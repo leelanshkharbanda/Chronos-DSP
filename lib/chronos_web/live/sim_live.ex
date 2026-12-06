@@ -711,7 +711,8 @@ defmodule ChronosWeb.SimLive do
 
   defp panel_wall(wall) do
     material = Material.get(wall.material)
-    z = World.wall_z(wall)
+    zs = Enum.map(wall.vertices, &Enum.at(&1, 2))
+    z = if zs == [], do: 0.0, else: Enum.sum(zs) / length(zs)
 
     %{
       id: wall.id,
