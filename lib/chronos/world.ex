@@ -165,14 +165,10 @@ defmodule Chronos.World do
   node with a typoed id.
   """
   @spec move_node(t(), term(), vec3(), vec3()) :: {:ok, t()} | {:error, :unknown_node}
-  def move_node(%__MODULE__{nodes: nodes} = world, id, pos, vel) do
-    case Map.fetch(nodes, id) do
-      {:ok, %Node{} = node} ->
-        {:ok, %{world | nodes: Map.put(nodes, id, %{node | pos: pos, vel: vel})}}
-
-      :error ->
-        {:error, :unknown_node}
-    end
+  def move_node(world, id, pos, vel) do
+    update_entity(world, :nodes, id, :unknown_node, fn node ->
+      %{node | pos: pos, vel: vel}
+    end)
   end
 
   @spec wall(%__MODULE__{}, term()) :: Wall.t() | nil
@@ -195,14 +191,10 @@ defmodule Chronos.World do
   Returns `{:ok, world}` or `{:error, :unknown_node}`.
   """
   @spec set_node_z(t(), term(), number()) :: {:ok, t()} | {:error, :unknown_node}
-  def set_node_z(%__MODULE__{nodes: nodes} = world, id, z) do
-    case Map.fetch(nodes, id) do
-      {:ok, %Node{pos: {x, y, _}} = node} ->
-        {:ok, %{world | nodes: Map.put(nodes, id, %{node | pos: {x, y, z * 1.0}})}}
-
-      :error ->
-        {:error, :unknown_node}
-    end
+  def set_node_z(world, id, z) do
+    update_entity(world, :nodes, id, :unknown_node, fn %Node{pos: {x, y, _}} = node ->
+      %{node | pos: {x, y, z * 1.0}}
+    end)
   end
 
   @doc """
@@ -227,16 +219,11 @@ defmodule Chronos.World do
   Returns `{:ok, world}` or `{:error, :unknown_wall}`.
   """
   @spec set_wall_z(t(), term(), number()) :: {:ok, t()} | {:error, :unknown_wall}
-  def set_wall_z(%__MODULE__{walls: walls} = world, id, z) do
-    case Map.fetch(walls, id) do
-      {:ok, %Wall{vertices: vertices} = wall} ->
-        delta = z * 1.0 - wall_z(wall)
-        moved = Enum.map(vertices, fn {x, y, vz} -> {x, y, vz + delta} end)
-        {:ok, %{world | walls: Map.put(walls, id, %{wall | vertices: moved})}}
-
-      :error ->
-        {:error, :unknown_wall}
-    end
+  def set_wall_z(world, id, z) do
+    update_entity(world, :walls, id, :unknown_wall, fn %Wall{vertices: vertices} = wall ->
+      delta = z * 1.0 - wall_z(wall)
+      %{wall | vertices: Enum.map(vertices, fn {x, y, vz} -> {x, y, vz + delta} end)}
+    end)
   end
 
   @doc """
@@ -245,14 +232,8 @@ defmodule Chronos.World do
   validated by the caller (`Chronos.PanelEdit` / `ChronosWeb.ApiParams`).
   """
   @spec set_wall_material(t(), term(), atom()) :: {:ok, t()} | {:error, :unknown_wall}
-  def set_wall_material(%__MODULE__{walls: walls} = world, id, material) do
-    case Map.fetch(walls, id) do
-      {:ok, %Wall{} = wall} ->
-        {:ok, %{world | walls: Map.put(walls, id, %{wall | material: material})}}
-
-      :error ->
-        {:error, :unknown_wall}
-    end
+  def set_wall_material(world, id, material) do
+    update_entity(world, :walls, id, :unknown_wall, &%{&1 | material: material})
   end
 
   @doc """
@@ -262,13 +243,18 @@ defmodule Chronos.World do
   """
   @spec set_wall_attenuation(t(), term(), number() | nil) ::
           {:ok, t()} | {:error, :unknown_wall}
-  def set_wall_attenuation(%__MODULE__{walls: walls} = world, id, attenuation_db) do
-    case Map.fetch(walls, id) do
-      {:ok, %Wall{} = wall} ->
-        {:ok, %{world | walls: Map.put(walls, id, %{wall | attenuation_db: attenuation_db})}}
+  def set_wall_attenuation(world, id, attenuation_db) do
+    update_entity(world, :walls, id, :unknown_wall, &%{&1 | attenuation_db: attenuation_db})
+  end
 
-      :error ->
-        {:error, :unknown_wall}
+  # One update shape for both entities: fetch, transform, put back, or the
+  # entity-specific error tag. `collection` is `:nodes` or `:walls`.
+  defp update_entity(%__MODULE__{} = world, collection, id, error, fun) do
+    entities = Map.fetch!(world, collection)
+
+    case Map.fetch(entities, id) do
+      {:ok, entity} -> {:ok, Map.put(world, collection, Map.put(entities, id, fun.(entity)))}
+      :error -> {:error, error}
     end
   end
 
