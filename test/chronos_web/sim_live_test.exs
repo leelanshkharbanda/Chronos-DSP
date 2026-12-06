@@ -2,6 +2,9 @@ defmodule ChronosWeb.SimLiveTest do
   # The endpoint and the global SimSupervisor are shared state.
   use ChronosWeb.ConnCase, async: false
 
+  import Chronos.TestHelpers, only: [assert_position_in_bounds: 2]
+  import ChronosWeb.LiveViewHelpers
+
   alias Chronos.DSP
   alias Chronos.Scenario
 
@@ -1155,28 +1158,5 @@ defmodule ChronosWeb.SimLiveTest do
       # Concave walls are ear-clipped in the wall plane.
       assert body =~ "ShapeUtils.triangulateShape"
     end
-  end
-
-  defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
-
-  defp pause_and_drain(view) do
-    render_click(view, "toggle")
-    drain_frames(view)
-  end
-
-  # Pushed events are delivered to the test process by the client proxy.
-  defp drain_frames(view) do
-    %{proxy: {ref, _topic, _pid}} = view
-
-    receive do
-      {^ref, {:push_event, "sim_frame", _payload}} -> drain_frames(view)
-    after
-      0 -> :ok
-    end
-  end
-
-  defp assert_position_in_bounds([x, y, _z], %{min: [min_x, min_y], max: [max_x, max_y]}) do
-    assert x >= min_x and x <= max_x
-    assert y >= min_y and y <= max_y
   end
 end

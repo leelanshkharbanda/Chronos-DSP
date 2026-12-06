@@ -21,6 +21,17 @@ defmodule Chronos.TelemetryCapture do
   @doc "Detaches a capturing handler by id."
   def detach(handler_id), do: :telemetry.detach(handler_id)
 
+  @doc """
+  Attaches a capturing handler for `events` and detaches it when the test exits.
+
+  Call from a `setup` block; returns `:ok`.
+  """
+  def attach_on_exit(events) do
+    handler_id = attach(events)
+    ExUnit.Callbacks.on_exit(fn -> detach(handler_id) end)
+    :ok
+  end
+
   @doc "Asserts the next captured event matches `event`; returns {measurements, metadata}."
   def next_event(event) do
     assert_receive {:telemetry, ^event, measurements, metadata}, 1_000

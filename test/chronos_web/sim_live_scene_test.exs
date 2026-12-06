@@ -3,6 +3,8 @@ defmodule ChronosWeb.SimLiveSceneTest do
   # are shared state.
   use ChronosWeb.ConnCase, async: false
 
+  import ChronosWeb.LiveViewHelpers
+
   alias Chronos.SceneStore
 
   setup do
@@ -300,21 +302,5 @@ defmodule ChronosWeb.SimLiveSceneTest do
       ],
       "walls" => []
     }
-  end
-
-  defp pause_and_drain(view) do
-    render_click(view, "toggle")
-    drain_frames(view)
-  end
-
-  # Pushed events are delivered to the test process by the client proxy.
-  defp drain_frames(view) do
-    %{proxy: {ref, _topic, _pid}} = view
-
-    receive do
-      {^ref, {:push_event, "sim_frame", _payload}} -> drain_frames(view)
-    after
-      0 -> :ok
-    end
   end
 end

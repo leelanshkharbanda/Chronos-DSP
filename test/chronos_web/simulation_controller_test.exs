@@ -1,6 +1,10 @@
 defmodule ChronosWeb.SimulationControllerTest do
   use ChronosWeb.ConnCase, async: false
 
+  alias Chronos.HttpTestClient
+
+  @port 4001
+
   test "a valid minimal request returns metrics and dsp", %{conn: conn} do
     conn = post_json(conn, %{tick: 0})
 
@@ -526,7 +530,9 @@ defmodule ChronosWeb.SimulationControllerTest do
     # server to assert what an actual client receives. json is the first
     # render_errors fallback format, so non-HTML API clients get JSON.
     {status, headers, body} =
-      http_post("/api/simulate", Jason.encode!(%{tick: 0}), [{"accept", "application/xml"}])
+      HttpTestClient.post_json(@port, "/api/simulate", Jason.encode!(%{tick: 0}), [
+        {"accept", "application/xml"}
+      ])
 
     assert status == 406
     assert {_, "application/json" <> _} = List.keyfind(headers, "content-type", 0)
@@ -535,7 +541,9 @@ defmodule ChronosWeb.SimulationControllerTest do
 
   test "a browser Accept header still gets an HTML 406 error page" do
     {status, headers, _body} =
-      http_post("/api/simulate", Jason.encode!(%{tick: 0}), [{"accept", "text/html"}])
+      HttpTestClient.post_json(@port, "/api/simulate", Jason.encode!(%{tick: 0}), [
+        {"accept", "text/html"}
+      ])
 
     assert status == 406
     assert {_, "text/html" <> _} = List.keyfind(headers, "content-type", 0)
@@ -545,83 +553,12 @@ defmodule ChronosWeb.SimulationControllerTest do
     body = Jason.encode!(%{tick: 0, pad: String.duplicate("x", 8_400_000)})
 
     {status, headers, resp_body} =
-      http_post("/api/simulate", body, [{"accept", "application/json"}])
+      HttpTestClient.post_json(@port, "/api/simulate", body, [{"accept", "application/json"}])
 
     assert status == 413
     assert {_, "application/json" <> _} = List.keyfind(headers, "content-type", 0)
     assert %{"error" => error} = Jason.decode!(resp_body)
     assert is_binary(error)
-  end
-
-  defp http_post(path, body, headers) do
-    {:ok, sock} =
-      :gen_tcp.connect(~c"127.0.0.1", 4001, [:binary, active: false, packet: :raw])
-
-    extra = Enum.map_join(headers, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
-
-    request =
-      "POST #{path} HTTP/1.1\r\n" <>
-        "Host: 127.0.0.1:4001\r\n" <>
-        "Content-Type: application/json\r\n" <>
-        extra <>
-        "Content-Length: #{byte_size(body)}\r\n" <>
-        "Connection: close\r\n\r\n" <> body
-
-    # The server may answer (e.g. 413) and close before reading the whole
-    # body; tolerate a closed socket while sending and still read the reply.
-    send_request(sock, request)
-    response = recv_response(sock, [])
-    :gen_tcp.close(sock)
-    parse_response(response)
-  end
-
-  defp send_request(_sock, <<>>), do: :ok
-
-  defp send_request(sock, data) do
-    size = min(byte_size(data), 65_536)
-    chunk = binary_part(data, 0, size)
-    rest = binary_part(data, size, byte_size(data) - size)
-
-    case :gen_tcp.send(sock, chunk) do
-      :ok -> send_request(sock, rest)
-      {:error, _reason} -> :ok
-    end
-  end
-
-  defp recv_response(sock, acc) do
-    data = IO.iodata_to_binary(acc)
-
-    if complete_response?(data) do
-      data
-    else
-      case :gen_tcp.recv(sock, 0, 2_000) do
-        {:ok, more} -> recv_response(sock, [acc, more])
-        {:error, _reason} -> data
-      end
-    end
-  end
-
-  defp complete_response?(data) do
-    with [head, body] <- String.split(data, "\r\n\r\n", parts: 2),
-         [_, length] <- Regex.run(~r/content-length:\s*(\d+)/i, head) do
-      byte_size(body) >= String.to_integer(length)
-    else
-      _ -> false
-    end
-  end
-
-  defp parse_response(response) do
-    [head, body] = String.split(response, "\r\n\r\n", parts: 2)
-    [status_line | header_lines] = String.split(head, "\r\n")
-    [_http, status, _reason] = String.split(status_line, " ", parts: 3)
-
-    headers =
-      Enum.map(header_lines, fn line ->
-        [k, v] = String.split(line, ":", parts: 2)
-        {String.downcase(String.trim(k)), String.trim(v)}
-      end)
-
-    {String.to_integer(status), headers, body}
   end
 
   defp decode_payload(conn), do: Jason.decode!(conn.resp_body)

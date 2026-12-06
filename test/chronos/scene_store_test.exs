@@ -1,6 +1,8 @@
 defmodule Chronos.SceneStoreTest do
   use ExUnit.Case, async: false
 
+  import Chronos.TestHelpers, only: [restore_application_env: 3]
+
   alias Chronos.Material
   alias Chronos.SceneStore
   alias Chronos.World
@@ -373,13 +375,5 @@ defmodule Chronos.SceneStoreTest do
         }
       ]
     }
-  end
-
-  defp restore_application_env(app, key, {:ok, value}) do
-    Application.put_env(app, key, value)
-  end
-
-  defp restore_application_env(app, key, :error) do
-    Application.delete_env(app, key)
   end
 end
