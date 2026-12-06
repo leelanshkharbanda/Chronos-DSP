@@ -13,6 +13,15 @@ defmodule ChronosWeb.Endpoint do
     websocket: [connect_info: [session: {__MODULE__, :runtime_session_options, []}]]
   )
 
+  socket("/api/socket", ChronosWeb.ApiSocket,
+    websocket: [
+      connect_info: [:peer_data, :x_headers],
+      max_frame_size: 65_536,
+      timeout: 60_000,
+      error_handler: {ChronosWeb.ApiSocket, :handle_error, []}
+    ]
+  )
+
   plug(Plug.Static,
     at: "/",
     from: :chronos,
