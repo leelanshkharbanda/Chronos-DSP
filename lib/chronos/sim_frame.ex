@@ -85,7 +85,11 @@ defmodule Chronos.SimFrame do
     tick = Keyword.fetch!(opts, :tick)
     bounds = Keyword.get_lazy(opts, :bounds, fn -> Scene.bounds(world) end)
 
-    {metrics, dsp, render_opts} = metrics_and_dsp_with_opts(world, opts)
+    # One path cache per frame: the metrics/DSP pass and the display-path pass
+    # share every computation whose (receiver, options) pair matches.
+    cache = %{}
+    {metrics, dsp, render_opts, cache} = do_metrics_and_dsp(world, opts, cache)
+    paths = build_paths(world, render_opts, cache)
 
     %{
       tick: tick,
@@ -95,7 +99,7 @@ defmodule Chronos.SimFrame do
         world.nodes |> Map.values() |> Enum.sort_by(&to_string(&1.id)) |> Enum.map(&encode_node/1),
       walls:
         world.walls |> Map.values() |> Enum.sort_by(&to_string(&1.id)) |> Enum.map(&encode_wall/1),
-      paths: build_paths(world, render_opts),
+      paths: paths,
       metrics: metrics,
       dsp: dsp
     }
@@ -112,14 +116,14 @@ defmodule Chronos.SimFrame do
   """
   @spec metrics_and_dsp(World.t(), keyword()) :: {map(), map()}
   def metrics_and_dsp(%World{} = world, opts) do
-    {metrics, dsp, _render_opts} = metrics_and_dsp_with_opts(world, opts)
+    {metrics, dsp, _render_opts, _cache} = do_metrics_and_dsp(world, opts, %{})
     {metrics, dsp}
   end
 
-  defp metrics_and_dsp_with_opts(world, opts) do
-    case render_metrics(world, opts) do
-      {:empty, metrics, render_opts} -> {metrics, empty_dsp(), render_opts}
-      {:ok, metrics, samples, render_opts} -> {metrics, build_dsp(samples), render_opts}
+  defp do_metrics_and_dsp(world, opts, cache) do
+    case render_metrics(world, opts, cache) do
+      {:empty, metrics, render_opts, cache} -> {metrics, empty_dsp(), render_opts, cache}
+      {:ok, metrics, samples, render_opts, cache} -> {metrics, build_dsp(samples), render_opts, cache}
     end
   end
 
@@ -134,13 +138,13 @@ defmodule Chronos.SimFrame do
   """
   @spec metrics(World.t(), keyword()) :: map()
   def metrics(%World{} = world, opts) do
-    case render_metrics(world, opts) do
-      {:empty, metrics, _render_opts} -> metrics
-      {:ok, metrics, _samples, _render_opts} -> metrics
+    case render_metrics(world, opts, %{}) do
+      {:empty, metrics, _render_opts, _cache} -> metrics
+      {:ok, metrics, _samples, _render_opts, _cache} -> metrics
     end
   end
 
-  defp render_metrics(world, opts) do
+  defp render_metrics(world, opts, cache) do
     tick = Keyword.fetch!(opts, :tick)
     seed = Keyword.get(opts, :seed, 1)
 
@@ -170,27 +174,45 @@ defmodule Chronos.SimFrame do
           :cable_loss_db
         ])
 
-    build_metrics(world, render_opts)
+    build_metrics(world, render_opts, cache)
   end
 
   # The dashboard draws the same paths the DSP renders, so the display paths
   # come straight from the channel model instead of a second copy of the
   # geometry code. Channel options (statistical TDL and its delay scale)
   # travel with the frame via render_opts so the canvas matches the rendered signal.
-  defp build_paths(world, opts) do
+  defp build_paths(world, opts, cache) do
     channel_opts = Keyword.put(opts, :max_paths, @display_path_limit)
 
     world
     |> nodes_of_type(:rx)
     |> Enum.flat_map(fn rx ->
-      case Channel.paths_for_rx(world, rx.id, channel_opts) do
-        {:ok, paths} -> Enum.map(paths, &encode_path/1)
-        {:error, :unknown_rx} -> []
-      end
+      {paths, _cache} = cached_paths(cache, world, rx.id, channel_opts)
+      Enum.map(paths, &encode_path/1)
     end)
   end
 
-  defp build_metrics(world, opts) do
+  # One path computation per (receiver, channel options) per frame. The world
+  # is immutable for the duration of a frame, so frame-scoped entries cannot go
+  # stale; threading the cache explicitly (rather than hiding it in the process
+  # dictionary) keeps concurrent frames independent and the data flow visible.
+  # The display pass (max_paths 64) and the DSP pass (default cap 32) are
+  # deliberately distinct entries: Channel.MultiBounce prunes candidates by
+  # max_paths, so a 32-cap result is not necessarily a prefix of the 64-cap one.
+  defp cached_paths(cache, world, rx_id, opts) do
+    key = {rx_id, opts}
+
+    case cache do
+      %{^key => paths} ->
+        {paths, cache}
+
+      _ ->
+        paths = Channel.paths_for_rx!(world, rx_id, opts)
+        {paths, Map.put(cache, key, paths)}
+    end
+  end
+
+  defp build_metrics(world, opts, cache) do
     # Fail loudly and uniformly on invalid channel opts before the readout
     # math touches them (the path models validate too, but the link metrics
     # run first).
@@ -200,16 +222,19 @@ defmodule Chronos.SimFrame do
     case nodes_of_type(world, :rx) do
       [] ->
         {:empty, empty_metrics() |> Map.merge(link) |> Map.merge(absolute_metrics([], opts)),
-         opts}
+        {:empty, empty_metrics() |> Map.merge(link) |> Map.merge(absolute_metrics([], opts)),
+         opts, cache}
 
       [rx | _] ->
         {bits, tx_block} = default_tx_block(@bit_count)
 
-        rx_map = Sim.render(world, tx_block, opts)
+        # Compute this receiver's paths once and reuse them for the rendered
+        # block and the path count (previously two separate calls).
+        {paths, cache} = cached_paths(cache, world, rx.id, opts)
+        rx_map = Sim.render(world, tx_block, opts, %{rx.id => paths})
         rx_block = Map.get(rx_map, rx.id, <<>>)
         samples = Packing.unpack_complex!(rx_block)
         rx_bits = Modem.qpsk_demodulate(samples)
-        paths = Channel.paths_for_rx!(world, rx.id, opts)
 
         metrics =
           link
@@ -221,7 +246,7 @@ defmodule Chronos.SimFrame do
           })
           |> Map.merge(absolute_metrics(paths, opts))
 
-        {:ok, metrics, samples, opts}
+        {:ok, metrics, samples, opts, cache}
     end
   end
 

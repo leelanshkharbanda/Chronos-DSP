@@ -14,9 +14,15 @@ defmodule Chronos.Sim do
   default `10`), which scales the packed path gains before they reach the NIF
   or the reference renderer. Invalid sample rates and channel opts raise
   `ArgumentError` uniformly.
+
+  `paths_by_rx` optionally supplies already-computed paths keyed by receiver
+  id; a receiver missing from the map is computed as usual. Callers that need
+  the same paths elsewhere in a frame (the dashboard's display paths, the
+  metrics path count) pass them in instead of recomputing them.
   """
-  @spec render(World.t(), binary(), keyword()) :: map()
-  def render(%World{} = world, tx_block, opts \\ []) do
+  @spec render(World.t(), binary(), keyword(), %{optional(term()) => list(Channel.Path.t())}) ::
+          map()
+  def render(%World{} = world, tx_block, opts \\ [], paths_by_rx \\ %{}) do
     sample_rate =
       opts
       |> Keyword.get(:sample_rate, SampleRate.default())
@@ -33,7 +39,11 @@ defmodule Chronos.Sim do
         result =
           receivers
           |> Enum.map(fn rx ->
-            paths = Channel.paths_for_rx!(world, rx.id, opts)
+            paths =
+              Map.get_lazy(paths_by_rx, rx.id, fn ->
+                Channel.paths_for_rx!(world, rx.id, opts)
+              end)
+
             paths_bin = Packing.pack_paths(Enum.map(paths, &Map.from_struct/1))
 
             rx_block =
