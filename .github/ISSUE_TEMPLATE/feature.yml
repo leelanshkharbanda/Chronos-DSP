@@ -8,9 +8,10 @@ body:
         Chronos-DSP is a single-tenant public showcase with teaching-first,
         honest physics
         ([ADR 0001](https://github.com/leelanshkharbanda/Chronos-DSP/blob/master/docs/adr/0001-public-showcase-posture.md)):
-        no auth, capped ephemeral scenes, knife-edge diffraction (not UTD), and
-        illustrative material values. Proposals that need auth, multi-user
-        isolation, or durable storage are explicitly revisiting that decision.
+        no auth, capped ephemeral scenes, knife-edge diffraction by default
+        (UTD is opt-in), and illustrative material values. Proposals that need
+        auth, multi-user isolation, or durable storage are explicitly revisiting
+        that decision.
 
         Use the vocabulary in
         [GLOSSARY.md](https://github.com/leelanshkharbanda/Chronos-DSP/blob/master/GLOSSARY.md)
@@ -53,6 +54,6 @@ body:
             or explicitly proposes revisiting it.
           required: true
         - label: >
-            This makes no calibrated-physics claims (knife-edge is not UTD;
-            material values are illustrative).
+            This makes no calibrated-physics claims (knife-edge is the default,
+            UTD is opt-in; material values are illustrative).
           required: false

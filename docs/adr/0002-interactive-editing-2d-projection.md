@@ -37,3 +37,12 @@ dependency is added now. The full editing design is locked in
   `docs/research/3d-rendering.md`, gated on WebGL2 with the existing Canvas2D
   renderer as fallback; the isometric Canvas mode is a separate follow-up
   validated by the #27 prototype.
+
+## Status update
+
+Status update (2026-12-07): the isometric Canvas toggle shipped as #71 and the
+full 3D viewer shipped as #72 (`ThreeScene`, using the vendored three.js r185
+behind a WebGL2 gate with the Canvas 2D fallback). Interactive editing still
+stays a height-aware 2D XY projection: drag is XY-only and z is edited through
+the panel field. The decision above is unchanged; this note records the later
+status. The 3D research notes remain on branch `research/3d-rendering`.

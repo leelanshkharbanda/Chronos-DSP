@@ -14,7 +14,8 @@ A user-defined world (nodes and walls) saved under a name in the scene store.
 _Avoid_: scenario (for user worlds), map, level
 
 **Scenario**:
-A built-in parametric world generator (`orbit`, `open_field`).
+A built-in parametric world generator (`orbit`, `open_field`,
+`statistical_tdl`).
 _Avoid_: scene (for built-ins), preset
 
 **Path**:
@@ -33,9 +34,9 @@ losses in dB.
 _Avoid_: surface type, wall kind
 
 **Knife-edge diffraction**:
-The ITU-R P.526 single knife-edge model currently implemented for paths bending
-around wall edges.
-_Avoid_: UTD (not implemented)
+The ITU-R P.526 single knife-edge model, the default for paths bending around
+wall edges; true UTD is an opt-in model.
+_Avoid_: UTD (as a synonym; it is the opt-in model)
 
 **Transmission path**:
 A path through a blocking wall, summing the transmission losses of the walls it
@@ -112,8 +113,9 @@ link-budget mode.
 _Avoid_: TX strength (for gain), antenna power
 
 **Link-budget mode**:
-Whether path gain uses the normalized default (unit gain at one metre) or the
-physical Friis form with wavelength and antenna gains.
+Whether path gain uses the normalized default (unit gain at one metre), the
+physical Friis form with wavelength and antenna gains, or the absolute mode
+that adds the dBm/noise/SNR readout.
 _Avoid_: gain mode, calibration mode
 
 ### Engine

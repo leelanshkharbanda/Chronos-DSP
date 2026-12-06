@@ -7,12 +7,13 @@ session; it is a spec, not code. The decision record is
 [ADR 0003](../adr/0003-physics-depth-models.md). Research findings and every
 number quoted below are on `docs/research/physics-depth.md` (branch
 `research/physics-depth`, issue #24), recomputed by
-`docs/research/physics-depth-verify.exs`.
+`docs/research/physics-depth-verify.exs` (same branch).
 
 Posture (settled decision 6): teaching-first, plausible, deterministic, and
 documented. Verification is analytic (ITU-R recommendations, Friis, canonical
 cases). There are **no measurement-calibration claims** anywhere in this work.
-Diffraction is knife-edge, not UTD; the material catalogue stays illustrative.
+Diffraction defaults to knife-edge; true UTD is an opt-in
+`:diffraction_model`. The material catalogue stays illustrative.
 
 ## Scope
 
@@ -68,12 +69,17 @@ within 0.123 dB of the exact Eq. 30 Fresnel-integral form for `v >= -0.78`
 Fixtures: `J(0) = 6.0329`, `J(1) = 13.9257`, `J(2) = 19.0429` dB. Exact Eq. 30
 gives 6.0206 / 13.8641 / 19.0910 dB; the gap is accepted.
 
+> Status update (#67): the exact Eq. 30 Fresnel loss has since shipped, so
+> `knife_edge_loss_db/1` returns 6.0206 / 13.8641 / 19.0910 dB at v = 0 / 1 / 2
+> and negative v is unclamped (focusing gain). The approximation above is kept
+> as the locked record.
+
 ### 1.3 No material double-count
 
 The knife-edge loss is the whole diffraction loss. **Do not add**
 `Material.diffraction_loss_db/1`. Fixture: `J(1) + 6 dB concrete = 19.9257 dB`
 against the physical 13.9257 dB. The material catalogue keeps its diffraction
-coefficient as metadata for the deferred UTD work; the knife-edge path model
+coefficient as metadata for the opt-in UTD model; the knife-edge path model
 does not apply it.
 
 ### 1.4 Edges and multiple walls
@@ -275,25 +281,31 @@ deferred.
 
 ## 4. Rendering
 
-Height-aware 2D stays the rendering mode ([ADR 0002](../adr/0002-interactive-editing-2d-projection.md)).
-The isometric Canvas toggle and full 3D are deferred; full 3D keeps the
-vendored three.js r185 escape hatch (WebGL2-gated, Canvas 2D fallback) from
-`docs/research/3d-rendering.md`. This lock adds no rendering dependency.
+Height-aware 2D stays the editing mode
+([ADR 0002](../adr/0002-interactive-editing-2d-projection.md)). The isometric
+Canvas toggle (#71) and the full 3D viewer (#72) have since shipped; 3D uses
+the vendored three.js r185 escape hatch (WebGL2-gated, Canvas 2D fallback).
+The research notes are in `docs/research/3d-rendering.md` (branch
+`research/3d-rendering`). This lock added no rendering dependency.
 
 ## Deferred
 
-| Item | Why not now | Ticket |
-| --- | --- | --- |
-| True UTD diffraction (P.526 §6) | Needs complex path fields and polarization; knife-edge covers the teaching case | #66 |
-| Exact Fresnel Eq. 30 and negative-v focusing gain | Eq. 31 is within 0.123 dB; the clamp is the P.526 engineering choice | #67 |
-| Absolute-power link budget (−174 dBm/Hz + noise figure) | Follows the Friis terms and the material reconciliation | #69 |
-| Antenna-gain sliders | Read-only metrics land first; sliders are a UX change | #70 |
-| Isometric Canvas view toggle | Height-aware 2D is locked; this is polish, zero dependencies | #71 |
-| Full 3D (three.js r185) | ~187 KB gzip, WebGL2-only, works against teaching clarity | #72 |
-| Versioned CSV metrics contract | CSV stays stable in this work | #73 |
-| Per-material complex reflection phase | Reflection phase is π here (hard-boundary convention), documented illustrative | — |
-| Lagrange/windowed-sinc fractional delay | Linear interpolation is adequate at 48 kHz; droop documented | — |
-| Corner/vertex diffraction (higher-order edges) | Out of scope for the single-edge model | — |
+Status update: every ticketed row below has shipped (#66, #67, #69, #70, #71,
+#72, #73); the rows stay for the record, marked in the Status column. The
+unticketed rows are still open.
+
+| Item | Why it waited | Ticket | Status |
+| --- | --- | --- | --- |
+| True UTD diffraction (P.526 §6) | Needs complex path fields and polarization; knife-edge covers the teaching case | #66 | Shipped (opt-in `:diffraction_model`) |
+| Exact Fresnel Eq. 30 and negative-v focusing gain | Eq. 31 is within 0.123 dB; the clamp is the P.526 engineering choice | #67 | Shipped |
+| Absolute-power link budget (−174 dBm/Hz + noise figure) | Follows the Friis terms and the material reconciliation | #69 | Shipped (`:link_budget` `:absolute`) |
+| Antenna-gain sliders | Read-only metrics land first; sliders are a UX change | #70 | Shipped |
+| Isometric Canvas view toggle | Height-aware 2D is locked; this is polish, zero dependencies | #71 | Shipped |
+| Full 3D (three.js r185) | ~187 KB gzip, WebGL2-only, works against teaching clarity | #72 | Shipped (opt-in viewer) |
+| Versioned CSV metrics contract | CSV stays stable in this work | #73 | Shipped (`version=2`) |
+| Per-material complex reflection phase | Reflection phase is π here (hard-boundary convention), documented illustrative | — | Open |
+| Lagrange/windowed-sinc fractional delay | Linear interpolation is adequate at 48 kHz; droop documented | — | Open |
+| Corner/vertex diffraction (higher-order edges) | Out of scope for the single-edge model | — | Open |
 
 ## Implementation slices
 
@@ -306,9 +318,10 @@ Each slice is one issue and one pull request:
 5. Statistical scenario + delay-scaling control — #65 (blocked by #64).
 6. High-sample-rate mode — #68 (blocked by #62).
 
-Blocking edges on the map: #61–#65 wait for this lock (#21); #62 also waits
-for #61, #64 for #62, and #65 for #64. Of the deferred set, #66 waits for #62,
-#67 for #61, #69/#70/#73 for #63, #72 for #71, and #71 for nothing.
+Blocking edges on the map: #61–#65 waited for this lock (#21); #62 also waited
+for #61, #64 for #62, and #65 for #64. Of the deferred set, #66 waited for #62,
+#67 for #61, #69/#70/#73 for #63, and #72 for #71. All of these have since
+landed.
 
 Every slice keeps the full checks green: `bin/test` (including the 80%
 coverage gate), `mix format --check-formatted`, and the Rust `fmt`/`clippy`/

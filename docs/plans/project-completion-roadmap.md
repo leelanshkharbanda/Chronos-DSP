@@ -1,10 +1,10 @@
 # Chronos-DSP Completion Roadmap
 
-Status after v0.2.0 (2026-10-28): the simulator is a working, deployable
-single-node demo. The control plane, Rust NIF, Elixir reference, LiveView
-dashboard, CI, release workflow, container/deploy configuration, and docs are in
-place. The remaining work is correctness hardening and product depth, not
-scaffolding.
+Status after v0.3.0 plus the current Unreleased work (2026-12-07): the
+simulator is a working, deployable single-node demo. The control plane, Rust
+NIF, Elixir reference, LiveView dashboard, CI, release workflow,
+container/deploy configuration, and docs are in place. The remaining work is
+product depth and performance, not scaffolding.
 
 ## Where it stands
 
@@ -12,17 +12,18 @@ scaffolding.
   `SimFrame`, `SimServer`, `SimSupervisor`, `Scene`, `Metrics`, `Runtime`.
 - Rust NIF data plane with a pure-Elixir reference that mirrors its RNG and
   sample order.
-- Live dashboard: Canvas 2D scene, vendored ECharts telemetry, play/pause/step/
-  reset, speed, noise, and `orbit` / `open_field` scenarios.
+- Live dashboard: Canvas 2D scene with top-down/isometric views plus the
+  opt-in 3D viewer, vendored ECharts telemetry, play/pause/step/reset, speed,
+  noise, and `orbit` / `open_field` / `statistical_tdl` scenarios.
 - Per-connection supervised sessions, bounded tick/noise inputs, frame-error
   isolation, artifact magic validation, health/readiness endpoints.
 - CI for Elixir and Rust, tag-triggered multi-arch GHCR release, Docker,
   Compose, Fly.io, Render, and deployment docs.
 - MIT license.
-- Test inventory: 120 Elixir tests, 2 Rust tests, all passing. Coverage includes
-  channel/scenario geometry, DSP reference/NIF parity, packing, modem, scene
-  bounds, frame/server/supervisor behavior, LiveView controls, and health
-  endpoints.
+- Test inventory: 678 Elixir tests plus 45 StreamData properties (723 total),
+  8 Rust tests, all passing. Coverage includes channel/scenario geometry, DSP
+  reference/NIF parity, packing, modem, scene bounds, frame/server/supervisor
+  behavior, LiveView controls, and health endpoints.
 
 ## Completed in v0.2.0
 
@@ -52,13 +53,15 @@ scaffolding.
 2. **Pin and verify the Rust toolchain.** `.tool-versions` is the source of
    truth for asdf/mise; keep it on a version that can read the v4 Cargo
    lockfile, and keep `cargo test`/`clippy` in the release gate.
-3. **Add property tests.** StreamData round-trips for `Packing`, geometry
-   invariants, and scene bounds; fuzz the Rust binary decoders.
+3. ~~**Add property tests.**~~ Done: StreamData round-trips for `Packing`,
+   geometry invariants, and scene bounds, plus Rust binary-decoder fuzzing
+   (45 properties in the Elixir suite).
 4. **Document the deployment files as the contract.** Keep
    `docs/DEPLOYMENT.md` aligned with `Dockerfile`, `docker-compose.yml`,
    `fly.toml`, and `render.yaml` whenever those change.
-5. **Add a release smoke test.** Boot the built image, wait for `/readyz`, and
-   fetch `/` to catch missing assets or a NIF that failed to load.
+5. ~~**Add a release smoke test.**~~ Done: `bin/smoke` boots a fresh release,
+   waits for `/readyz`, and checks the dashboard HTML and static assets to
+   catch missing assets or a NIF that failed to load.
 
 ## Physics depth (next major value)
 
@@ -72,25 +75,27 @@ scaffolding.
    [design](../design/physics-depth.md), [ADR 0003](../adr/0003-physics-depth-models.md))
    specifies the corrected model: signed obstruction height, no material
    double-count, and per-wall edge selection (independent per-wall paths).
-   Multiple-edge models (#75) and full UTD (#66) remain deferred.
+   Multiple-edge models (#75) and full UTD as an opt-in
+   `:diffraction_model` (#66) have since shipped.
 3. Frequency-selective channel: per-path delay spread and a tapped delay line.
    Locked direction (#21): static carrier phase per path, optional ITU-R
    M.1225 statistical TDL profiles, and an illustrative delay-scaling control;
-   a high-sample-rate mode is deferred (#68).
+   the high-sample-rate mode has since shipped (#68).
 4. ~~Material library (concrete, glass, drywall) with attenuation
    coefficients.~~ Done in `Chronos.Material`; the values are illustrative, so
    calibrated coefficients are still future work.
 5. Link budget: antenna gains, transmit power, and the Friis wavelength term
    behind an opt-in physical mode, with the normalized default preserved
-   (#21, #63). No calibration claims; an absolute-power mode is deferred
-   (#69).
+   (#21, #63). No calibration claims; the absolute-power mode has since
+   shipped (#69), followed by antenna-gain sliders (#70).
 6. Height-aware rendering, staged per the #20 design lock
    ([spec](../design/interactive-editing.md)): height-aware 2D now — z shown
    through node size/color and wall labels, edited via a panel field. The
-   physics lock (#21) keeps that mode and defers the isometric Canvas toggle
-   (#71) and full 3D (#72). Full 3D keeps the vendored three.js r185 escape
-   hatch (WebGL2-gated, Canvas2D fallback) per `docs/research/3d-rendering.md`
-   (branch `research/3d-rendering`). ECharts GL rejected.
+   physics lock (#21) kept that mode; the isometric Canvas toggle (#71) and
+   full 3D (#72) have since shipped, while editing stays 2D (ADR 0002). The
+   3D viewer uses the vendored three.js r185 escape hatch (WebGL2-gated,
+   Canvas 2D fallback) per `docs/research/3d-rendering.md` (branch
+   `research/3d-rendering`). ECharts GL rejected.
 
 ## Performance and scale
 
@@ -110,11 +115,14 @@ scaffolding.
 4. Persistence: save/load scenes, named scenarios, seed management.
 5. Authentication and multi-user sessions only if hosted publicly; otherwise
    keep the local-first single-tenant model.
-6. Consider WebSocket streaming for non-LiveView clients.
+6. ~~Consider WebSocket streaming for non-LiveView clients.~~ Done: the raw
+   `/api/socket/websocket` endpoint (#23) streams `SimFrame` JSON with
+   backpressure.
 
 ## Quality and operations
 
-1. Coverage target (≥80% on the control plane) and a coverage gate.
+1. ~~Coverage target (≥80% on the control plane) and a coverage gate.~~ Done:
+   `coveralls.json` enforces ≥80% in `bin/test` and CI.
 2. Structured logging and telemetry for render timing and session lifecycle.
 3. Load test with many concurrent LiveViews; document connection limits.
 4. Add a staging deployment using the same image with `RUNTIME_ENV=staging`.
@@ -129,8 +137,8 @@ scaffolding.
 
 ## Sequencing
 
-1. v0.2.x: CI verification, toolchain pin, property tests, release smoke test,
-   docs alignment.
+1. v0.2.x: CI verification, toolchain pin, and docs alignment (property tests
+   and the release smoke test have shipped).
 2. v0.3: multi-bounce/diffraction behind a path cap, plus benchmarks. (The
    multi-bounce/diffraction work landed earlier; benchmarks remain.)
 3. v0.4: API/export and persistence if the product direction requires them.

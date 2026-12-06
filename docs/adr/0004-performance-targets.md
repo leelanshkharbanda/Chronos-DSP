@@ -59,5 +59,5 @@ keeping the zero-dependency, teaching-first posture (design lock #22,
 - The gate is not wired into CI yet, so it is a local/tooling alarm until the
   follow-up job exists. Thresholds live in `scripts/perf_gate.exs` and the
   design doc and must stay in sync.
-- `docs/research/perf-baseline.md` remains the measurement baseline; the
-  design doc records the post-change numbers.
+- `docs/research/perf-baseline.md` (branch `research/perf-baseline`) remains
+  the measurement baseline; the design doc records the post-change numbers.
