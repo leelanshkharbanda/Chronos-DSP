@@ -223,6 +223,27 @@ defmodule ChronosWeb.SimLiveTest do
     assert view |> has_element?("button[phx-value-value='0.15'].is-active")
   end
 
+  test "link budget select defaults to normalized and switches to physical", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    assert view |> has_element?("#link-budget option[value='normalized'][selected]")
+    assert view |> has_element?("#link-budget option[value='physical']")
+    assert view |> has_element?(".link-budget-readout", "TX 0.0 dBi · RX 0.0 dBi (read-only)")
+
+    render_change(view, "link_budget", %{"value" => "physical"})
+    assert view |> has_element?("#link-budget option[value='physical'][selected]")
+
+    # Invalid values are rejected uniformly: the selection does not move.
+    for invalid <- ["bogus", "", "Normalized"] do
+      render_change(view, "link_budget", %{"value" => invalid})
+      assert view |> has_element?("#link-budget option[value='physical'][selected]")
+    end
+
+    render_click(view, "step")
+    assert_push_event(view, "sim_frame", %{metrics: %{link_budget_mode: "physical"}})
+  end
+
   test "switching scenario resets the tick and swaps the scene geometry", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
 

@@ -18,6 +18,8 @@ defmodule Chronos.SimServer do
   @default_seed 7
   @default_noise_power 0.01
   @default_tx_power 10
+  @default_link_budget Chronos.Channel.Physics.default_link_budget()
+  @link_budget_modes Chronos.Channel.Physics.link_budget_modes()
   @default_sample_rate 48_000.0
   @call_timeout 10_000
 
@@ -53,6 +55,17 @@ defmodule Chronos.SimServer do
   @spec set_tx_power(pid(), integer()) :: :ok | {:error, :invalid_value}
   def set_tx_power(pid, tx_power),
     do: GenServer.call(pid, {:set_tx_power, tx_power}, @call_timeout)
+
+  @doc """
+  Changes the link-budget mode (`:normalized` or `:physical`).
+
+  A render option like `tx_power`: it selects the channel's Friis terms
+  without touching the world, and survives `reset/1` and `set_scenario/2`.
+  Any other value is rejected with `{:error, :invalid_value}`.
+  """
+  @spec set_link_budget(pid(), :normalized | :physical) :: :ok | {:error, :invalid_value}
+  def set_link_budget(pid, mode),
+    do: GenServer.call(pid, {:set_link_budget, mode}, @call_timeout)
 
   @doc "Switches to a built-in scenario and resets the tick counter."
   @spec set_scenario(pid(), Scenario.id()) :: :ok
@@ -103,6 +116,7 @@ defmodule Chronos.SimServer do
       tick_ms: clamp(Keyword.get(opts, :tick_ms, @default_tick_ms), 20, 2_000),
       noise_power: clamp(Keyword.get(opts, :noise_power, @default_noise_power), 0.0, 1.0),
       tx_power: clamp(Keyword.get(opts, :tx_power, @default_tx_power), 0, 30),
+      link_budget: normalize_link_budget(Keyword.get(opts, :link_budget, @default_link_budget)),
       sample_rate: Keyword.get(opts, :sample_rate, @default_sample_rate),
       owner: Keyword.get(opts, :owner),
       started_at: System.monotonic_time()
@@ -196,6 +210,14 @@ defmodule Chronos.SimServer do
     {:reply, {:error, :invalid_value}, state}
   end
 
+  def handle_call({:set_link_budget, mode}, _from, state) when mode in @link_budget_modes do
+    {:reply, :ok, %{state | link_budget: mode}}
+  end
+
+  def handle_call({:set_link_budget, _value}, _from, state) do
+    {:reply, {:error, :invalid_value}, state}
+  end
+
   def handle_call({:set_scenario, scenario}, _from, state) do
     scenario = normalize_scenario(scenario)
     world = Scenario.world(scenario)
@@ -230,7 +252,8 @@ defmodule Chronos.SimServer do
         bounds: state.bounds,
         sample_rate: state.sample_rate,
         noise_power: state.noise_power,
-        tx_power: state.tx_power
+        tx_power: state.tx_power,
+        link_budget: state.link_budget
       )
 
     {:ok, frame}
@@ -262,4 +285,7 @@ defmodule Chronos.SimServer do
     id = to_string(scenario)
     if id in Scenario.ids(), do: id, else: Scenario.default_id()
   end
+
+  defp normalize_link_budget(mode) when mode in @link_budget_modes, do: mode
+  defp normalize_link_budget(_mode), do: @default_link_budget
 end

@@ -83,6 +83,99 @@ defmodule Chronos.SimServerTest do
     end
   end
 
+  describe "set_link_budget/2 (#63)" do
+    defp static_link_world do
+      World.new()
+      |> World.add_node(%World.Node{
+        id: :tx1,
+        type: :tx,
+        pos: {0.0, 0.0, 0.0},
+        vel: {0.0, 0.0, 0.0}
+      })
+      |> World.add_node(%World.Node{
+        id: :rx1,
+        type: :rx,
+        pos: {2.0, 0.0, 0.0},
+        vel: {0.0, 0.0, 0.0}
+      })
+    end
+
+    defp frame_metrics(pid) do
+      {:ok, frame} = SimServer.next_frame(pid)
+      frame.metrics
+    end
+
+    test "defaults to normalized and matches an explicit :normalized session" do
+      {:ok, pid} = SimServer.start_link(world: static_link_world(), seed: 7, noise_power: 0.0)
+
+      {:ok, explicit} =
+        SimServer.start_link(
+          world: static_link_world(),
+          seed: 7,
+          noise_power: 0.0,
+          link_budget: :normalized
+        )
+
+      assert frame_metrics(pid) == frame_metrics(explicit)
+      assert frame_metrics(pid).link_budget_mode == "normalized"
+    end
+
+    test "switching to physical applies the Friis terms to the next frame" do
+      {:ok, pid} = SimServer.start_link(world: static_link_world(), seed: 7, noise_power: 0.0)
+      normalized = frame_metrics(pid)
+
+      assert :ok = SimServer.set_link_budget(pid, :physical)
+      physical = frame_metrics(pid)
+
+      assert physical.link_budget_mode == "physical"
+      assert physical.received_power < normalized.received_power
+      # The physical/normalized amplitude ratio is lambda/(4 pi) at any
+      # distance, so received power scales by its square.
+      expected_ratio = :math.pow(Chronos.Channel.Physics.wavelength([]) / (4.0 * :math.pi()), 2)
+
+      assert_in_delta physical.received_power / normalized.received_power,
+                      expected_ratio,
+                      expected_ratio * 1.0e-5
+    end
+
+    test "rejects unknown modes without touching the session" do
+      {:ok, pid} = SimServer.start_link(world: static_link_world(), seed: 7, noise_power: 0.0)
+      before = frame_metrics(pid)
+
+      for value <- [:bogus, "physical", nil] do
+        assert {:error, :invalid_value} = SimServer.set_link_budget(pid, value)
+      end
+
+      assert frame_metrics(pid) == before
+    end
+
+    test "unknown start options fall back to normalized" do
+      {:ok, pid} =
+        SimServer.start_link(
+          world: static_link_world(),
+          seed: 7,
+          noise_power: 0.0,
+          link_budget: :bogus
+        )
+
+      assert frame_metrics(pid).link_budget_mode == "normalized"
+    end
+
+    test "survives reset and scenario switches (a render option, not geometry)" do
+      {:ok, pid} = SimServer.start_link(seed: 7, noise_power: 0.0, link_budget: :physical)
+      {:ok, frame} = SimServer.next_frame(pid)
+      assert frame.metrics.link_budget_mode == "physical"
+
+      assert :ok = SimServer.reset(pid)
+      {:ok, frame} = SimServer.next_frame(pid)
+      assert frame.metrics.link_budget_mode == "physical"
+
+      assert :ok = SimServer.set_scenario(pid, "open_field")
+      {:ok, frame} = SimServer.next_frame(pid)
+      assert frame.metrics.link_budget_mode == "physical"
+    end
+  end
+
   describe "set_tx_power/2 (panel slider, #35)" do
     # A static world (zero velocities) keeps received power comparable across
     # frames: only the tx_power render option changes.

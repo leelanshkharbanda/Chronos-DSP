@@ -6,11 +6,15 @@ defmodule Chronos.Channel.Physics do
   conventions that the LOS, reflection, transmission, diffraction, and
   multi-bounce models must agree on:
 
-    * free-space amplitude decays as `1 / distance`, normalized at one metre;
+    * free-space amplitude decays as `1 / distance`, normalized at one metre,
+      in the default `:normalized` link-budget mode. The opt-in `:physical`
+      mode uses the Friis amplitude `(λ / (4πd)) * sqrt(Gt * Gr)` with
+      `Gt = 10^(tx_gain_dbi / 10)` and `Gr = 10^(rx_gain_dbi / 10)`;
     * material losses are decibels and are converted with `db_to_linear/1`;
     * transmit power (`:tx_power`, integer dBm) scales every path gain as a
       relative dB offset from the default, which calibrates the one-metre
-      unit-gain normalization;
+      unit-gain normalization. It composes multiplicatively with the antenna
+      gains of the physical link-budget mode;
     * Doppler uses the first and last leg of a path, projected onto the
       transmitter and receiver velocities respectively;
     * every path carries the static carrier phase it accumulates over its
@@ -32,6 +36,12 @@ defmodule Chronos.Channel.Physics do
   @default_tx_power_dbm 10
   @min_tx_power_dbm 0
   @max_tx_power_dbm 30
+  @default_antenna_gain_dbi 0.0
+  # Caps 10^((tx + rx) / 20) <= 1.0e15 so packed f32 path gains stay finite
+  # across tx_power 0..30 dBm and sub-metre distances.
+  @max_antenna_gain_dbi 150.0
+  @link_budget_modes [:normalized, :physical]
+  @default_link_budget :normalized
 
   @type vec3 :: Geometry.vec3()
   @type opts :: keyword()
@@ -107,10 +117,83 @@ defmodule Chronos.Channel.Physics do
   @spec db_to_linear(number()) :: float()
   def db_to_linear(db), do: :math.pow(10.0, db / 20.0)
 
-  @doc "Free-space amplitude, normalized so a one-metre path has unit gain."
+  @doc "The supported link-budget modes, `[:normalized, :physical]`."
+  @spec link_budget_modes() :: [:normalized | :physical]
+  def link_budget_modes, do: @link_budget_modes
+
+  @doc "The default link-budget mode, `:normalized`."
+  @spec default_link_budget() :: :normalized
+  def default_link_budget, do: @default_link_budget
+
+  @doc """
+  Link-budget mode from `:link_budget` (default `:normalized`).
+
+  `:normalized` keeps the historical one-metre unit-gain amplitude `1 / d`.
+  `:physical` applies the Friis amplitude `(λ / (4πd)) * sqrt(Gt * Gr)`.
+  """
+  @spec link_budget_mode(opts()) :: :normalized | :physical
+  def link_budget_mode(opts), do: Keyword.get(opts, :link_budget, @default_link_budget)
+
+  @doc "Transmit antenna gain in dBi (default `0.0`)."
+  @spec tx_gain_dbi(opts()) :: number()
+  def tx_gain_dbi(opts), do: Keyword.get(opts, :tx_gain_dbi, @default_antenna_gain_dbi)
+
+  @doc "Receive antenna gain in dBi (default `0.0`)."
+  @spec rx_gain_dbi(opts()) :: number()
+  def rx_gain_dbi(opts), do: Keyword.get(opts, :rx_gain_dbi, @default_antenna_gain_dbi)
+
+  @doc """
+  Combined antenna amplitude gain `sqrt(Gt * Gr)`.
+
+  `Gt = 10^(tx_gain_dbi / 10)` and `Gr = 10^(rx_gain_dbi / 10)`, so the
+  defaults are exactly `1.0`; negative dBi yields an amplitude below one.
+  """
+  @spec antenna_gain(opts()) :: float()
+  def antenna_gain(opts) do
+    db_to_linear(tx_gain_dbi(opts) + rx_gain_dbi(opts))
+  end
+
+  @doc """
+  Free-space path loss in dB, `20 log10(4πd / λ)`.
+
+  The spreading loss for a straight-line separation of `distance` metres at
+  the carrier frequency; it excludes antenna gains and transmit power. A
+  non-positive distance returns `0.0`.
+  """
+  @spec fspl_db(number(), opts()) :: float()
+  def fspl_db(distance, opts) when is_number(distance) and distance > 0.0 do
+    20.0 * :math.log10(4.0 * :math.pi() * distance / wavelength(opts))
+  end
+
+  def fspl_db(_distance, _opts), do: 0.0
+
+  @doc """
+  Free-space amplitude at `distance`.
+
+  In the default `:normalized` mode this is `1 / distance`, unit gain at one
+  metre. In `:physical` mode it is the Friis amplitude
+  `(λ / (4πd)) * sqrt(Gt * Gr)`. A non-positive distance keeps the historical
+  unit gain.
+  """
+  @spec free_space_gain(float(), opts()) :: float()
+  def free_space_gain(distance, opts) when is_number(distance) and distance > 0.0 do
+    case link_budget_mode(opts) do
+      :physical ->
+        wavelength(opts) / (4.0 * :math.pi() * distance) * antenna_gain(opts)
+
+      :normalized ->
+        1.0 / distance
+    end
+  end
+
+  def free_space_gain(_distance, _opts), do: 1.0
+
+  @doc """
+  Free-space amplitude in the default `:normalized` mode, unit gain at one
+  metre. See `free_space_gain/2` for the physical link-budget mode.
+  """
   @spec free_space_gain(float()) :: float()
-  def free_space_gain(distance) when distance > 0.0, do: 1.0 / distance
-  def free_space_gain(_distance), do: 1.0
+  def free_space_gain(distance), do: free_space_gain(distance, [])
 
   @doc "Total geometric length of a polyline path."
   @spec path_length([vec3()]) :: float()
@@ -153,13 +236,14 @@ defmodule Chronos.Channel.Physics do
   @doc """
   Linear gain for a path with a total geometric length and a total loss in dB.
 
-  The transmit-power factor and the global gain option are applied last so
-  callers can attenuate or boost a whole scene without touching individual
-  path models.
+  The free-space factor follows the `:link_budget` mode (see
+  `free_space_gain/2`). The transmit-power factor and the global gain option
+  are applied last so callers can attenuate or boost a whole scene without
+  touching individual path models.
   """
   @spec path_gain(float(), float(), opts()) :: float()
   def path_gain(length, loss_db, opts) do
-    free_space_gain(length) * db_to_linear(-loss_db) * tx_gain(opts) * global_gain(opts)
+    free_space_gain(length, opts) * db_to_linear(-loss_db) * tx_gain(opts) * global_gain(opts)
   end
 
   @doc "Global gain multiplier applied to every path (default `1.0`)."
@@ -206,11 +290,14 @@ defmodule Chronos.Channel.Physics do
   Checked: `:speed_of_light` (1.0..1.0e12 m/s) and `:carrier_freq_hz`
   (1.0..1.0e15 Hz), with a finite positive wavelength; `:global_gain` (finite,
   magnitude <= 1.0e100); `:tx_power` (integer, 0..30 dBm when present);
-  `:max_paths`, `:max_bounces`, and `:max_candidates` (positive integers when
-  present); and `:extra_transmission_loss_db` (finite, 0..1.0e6 dB when
-  present). The magnitude bounds keep downstream float arithmetic from
-  overflowing into arithmetic errors on this OTP, which raises on overflow
-  instead of producing infinity.
+  `:link_budget` (`:normalized` or `:physical` when present);
+  `:tx_gain_dbi` and `:rx_gain_dbi` (finite numbers, magnitude <= 150 dBi when
+  present; negative dBi is allowed); `:max_paths`, `:max_bounces`, and
+  `:max_candidates` (positive integers when present); and
+  `:extra_transmission_loss_db` (finite, 0..1.0e6 dB when present). The
+  magnitude bounds keep downstream float arithmetic from overflowing into
+  arithmetic errors on this OTP, which raises on overflow instead of
+  producing infinity.
   """
   @spec validate_opts!(opts()) :: opts()
   def validate_opts!(opts) do
@@ -255,6 +342,31 @@ defmodule Chronos.Channel.Physics do
 
       :error ->
         :ok
+    end
+
+    case Keyword.fetch(opts, :link_budget) do
+      {:ok, mode} when mode in @link_budget_modes ->
+        :ok
+
+      {:ok, mode} ->
+        raise ArgumentError,
+              ":link_budget must be :normalized or :physical, got: #{inspect(mode)}"
+
+      :error ->
+        :ok
+    end
+
+    for key <- [:tx_gain_dbi, :rx_gain_dbi] do
+      case Keyword.fetch(opts, key) do
+        {:ok, value} ->
+          unless finite?(value) and abs(value) <= @max_antenna_gain_dbi do
+            raise ArgumentError,
+                  "#{key} must be a finite number with magnitude <= #{@max_antenna_gain_dbi} dBi, got: #{inspect(value)}"
+          end
+
+        :error ->
+          :ok
+      end
     end
 
     for key <- [:max_paths, :max_bounces, :max_candidates] do

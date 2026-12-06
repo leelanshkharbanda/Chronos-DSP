@@ -31,9 +31,22 @@ defmodule ChronosWeb.SimulationControllerTest do
     payload = conn |> post_json(%{tick: 0}) |> decode_payload()
 
     assert Map.keys(payload["metrics"]) |> Enum.sort() ==
-             ["ber", "path_count", "received_power", "rx_id"]
+             [
+               "ber",
+               "fspl_db",
+               "link_budget_mode",
+               "path_count",
+               "received_power",
+               "rx_gain_dbi",
+               "rx_id",
+               "tx_gain_dbi"
+             ]
 
     assert payload["metrics"]["rx_id"] == "rx1"
+    assert payload["metrics"]["link_budget_mode"] == "normalized"
+    assert payload["metrics"]["tx_gain_dbi"] == 0
+    assert payload["metrics"]["rx_gain_dbi"] == 0
+    assert is_number(payload["metrics"]["fspl_db"])
     assert is_number(payload["metrics"]["ber"])
     assert is_integer(payload["metrics"]["path_count"])
     assert is_number(payload["metrics"]["received_power"])
@@ -191,6 +204,42 @@ defmodule ChronosWeb.SimulationControllerTest do
     rp = reference["metrics"]["received_power"]
     assert_in_delta boosted["metrics"]["received_power"], rp * 10.0, rp * 1.0e-4
     assert_in_delta cut["metrics"]["received_power"], rp / 10.0, rp * 1.0e-4
+  end
+
+  test "the link_budget default matches explicit normalized exactly", %{conn: conn} do
+    request = %{tick: 2, scenario: "orbit", seed: 42, noise_power: 0.05}
+    default = conn |> post_json(request) |> decode_payload()
+    explicit = conn |> post_json(Map.put(request, :link_budget, "normalized")) |> decode_payload()
+
+    assert default["metrics"] == explicit["metrics"]
+    assert default["dsp"] == explicit["dsp"]
+    assert default["metrics"]["link_budget_mode"] == "normalized"
+  end
+
+  test "link_budget physical selects the Friis terms", %{conn: conn} do
+    base = %{tick: 0, scenario: "open_field", noise_power: 0.0}
+
+    normalized = conn |> post_json(base) |> decode_payload()
+    physical = conn |> post_json(Map.put(base, :link_budget, "physical")) |> decode_payload()
+
+    assert physical["metrics"]["link_budget_mode"] == "physical"
+    # The wavelength term alone drops the 4 m open-field LOS by ~40 dB in
+    # amplitude (16 dB in power) relative to the one-metre normalization.
+    assert physical["metrics"]["received_power"] <
+             normalized["metrics"]["received_power"] * 1.0e-3
+
+    assert physical["metrics"]["fspl_db"] == normalized["metrics"]["fspl_db"]
+  end
+
+  test "invalid link_budget values return a uniform bad request error", %{conn: conn} do
+    for link_budget <- ["bogus", "", "Normalized", 1, true, nil] do
+      conn = post_json(conn, %{tick: 0, link_budget: link_budget})
+
+      assert conn.status == 400
+
+      assert %{"error" => "link_budget must be one of: normalized, physical"} =
+               Jason.decode!(conn.resp_body)
+    end
   end
 
   test "malformed JSON returns a bad request error", %{conn: conn} do

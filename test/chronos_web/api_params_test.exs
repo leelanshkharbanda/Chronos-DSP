@@ -46,6 +46,27 @@ defmodule ChronosWeb.ApiParamsTest do
     end
   end
 
+  describe "link budget" do
+    test "modes are normalized and physical, defaulting to normalized" do
+      assert ApiParams.link_budget_modes() == [:normalized, :physical]
+      assert ApiParams.default_link_budget() == :normalized
+    end
+
+    test "accepts the mode as a string or an atom" do
+      assert {:ok, :normalized} = ApiParams.validate_link_budget("normalized")
+      assert {:ok, :physical} = ApiParams.validate_link_budget("physical")
+      assert {:ok, :normalized} = ApiParams.validate_link_budget(:normalized)
+      assert {:ok, :physical} = ApiParams.validate_link_budget(:physical)
+    end
+
+    test "rejects anything else uniformly" do
+      for value <- ["", "Normalized", "PHYSICAL", "bogus", :bogus, nil, 1, true] do
+        assert {:error, message} = ApiParams.validate_link_budget(value)
+        assert message == "link_budget must be one of: normalized, physical"
+      end
+    end
+  end
+
   describe "material id" do
     test "accepts every catalogue id as string or atom and returns the atom" do
       for id <- Material.ids() do

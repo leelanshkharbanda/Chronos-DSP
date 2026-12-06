@@ -78,6 +78,42 @@ defmodule ChronosWeb.ApiParams do
     end
   end
 
+  @link_budget_modes Chronos.Channel.Physics.link_budget_modes()
+
+  @doc """
+  The supported link-budget modes, matching
+  `Chronos.Channel.Physics.link_budget_modes/0`. Shared by the simulation
+  controller and the LiveView control bar.
+  """
+  @spec link_budget_modes() :: [atom()]
+  def link_budget_modes, do: @link_budget_modes
+
+  @doc "The default link-budget mode from `Chronos.Channel.Physics`."
+  @spec default_link_budget() :: atom()
+  def default_link_budget, do: Chronos.Channel.Physics.default_link_budget()
+
+  @doc """
+  Validates a `link_budget` value from a JSON body or a LiveView form:
+  `normalized` or `physical`, as a string or an atom. Anything else is
+  rejected uniformly (never defaulted). Returns `{:ok, atom}` or
+  `{:error, message}`.
+  """
+  @spec validate_link_budget(term()) :: {:ok, atom()} | {:error, String.t()}
+  def validate_link_budget(value) when value in @link_budget_modes, do: {:ok, value}
+
+  def validate_link_budget(value) when is_binary(value) do
+    case Enum.find(@link_budget_modes, &(Atom.to_string(&1) == value)) do
+      nil -> {:error, link_budget_message()}
+      mode -> {:ok, mode}
+    end
+  end
+
+  def validate_link_budget(_value), do: {:error, link_budget_message()}
+
+  defp link_budget_message do
+    "link_budget must be one of: #{Enum.map_join(@link_budget_modes, ", ", &Atom.to_string/1)}"
+  end
+
   @doc """
   The per-wall attenuation-override bounds in dB (`0..40`) for the editing
   panel (#35), matching the interactive-editing design lock. Mirrored by

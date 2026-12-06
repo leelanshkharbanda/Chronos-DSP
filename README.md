@@ -17,9 +17,9 @@ a deterministic pure-Elixir reference implementation otherwise.
   specular reflections off planar wall polygons (first order and higher, via
   the image-source method), knife-edge diffraction around blocking walls,
   transmission through walls, wall occlusion, `1/r` free-space amplitude
-  normalized at one metre, material-driven attenuation in dB, and Doppler from
-  relative velocity projected onto each path. Path count is capped so a busy
-  scene stays bounded.
+  normalized at one metre (opt-in Friis physical mode), material-driven
+  attenuation in dB, and Doppler from relative velocity projected onto each
+  path. Path count is capped so a busy scene stays bounded.
 - **QPSK DSP** (`Chronos.Modem`, `Chronos.DSP`): QPSK modulation/demodulation,
   fractional-delay interpolation, Doppler phase rotation, complex AWGN,
   received power, and BER. Noise uses an explicit xorshift64* seed, so runs are
@@ -36,7 +36,8 @@ a deterministic pure-Elixir reference implementation otherwise.
   vanilla JS), plus vendored ECharts panels for constellation, waveform,
   spectrum, and BER history. No PixiJS, no CDN, no frontend build step.
 - **Controls**: play/pause, single step, reset, speed (0.5x/1x/2x/5x), noise
-  (off/low/medium/high), and scenario switching (`orbit`, `open_field`).
+  (off/low/medium/high), scenario switching (`orbit`, `open_field`), and a
+  link-budget select (`normalized` default, `physical`).
 - **Supervised sessions**: every browser connection owns a `Chronos.SimServer`
   under `Chronos.SimSupervisor`; sessions are `:temporary`, monitor their owner,
   clamp tick interval to 20-2000 ms and noise power to 0.0-1.0, and stop on
@@ -60,8 +61,10 @@ Physics scope: the channel covers line-of-sight, multi-order reflections
 (default up to two bounces), knife-edge diffraction, wall transmission, and a
 material catalogue with per-material reflection, transmission, and diffraction
 losses. Diffraction is the ITU-R P.526-style single knife-edge model, not full
-UTD. The material losses are illustrative rather than calibrated measurements,
-and there is no frequency-selective channel, no antenna/link budget, and no 3D
+UTD. The default link budget is normalized (`1/d`, unit gain at one metre); an
+opt-in `physical` mode applies the Friis wavelength and antenna-gain terms (see
+[Link budget](#link-budget)). The material losses are illustrative rather than
+calibrated measurements, and there is no frequency-selective channel and no 3D
 height-aware rendering yet. The signal chain is QPSK over a complex baseband
 block; there is no OFDM or FEC.
 
@@ -135,6 +138,7 @@ overrides). The body must be `application/json` and at most 8 MB.
 | `sample_rate` | number | 1,000–1,000,000 | `48000` |
 | `noise_power` | number | 0–1 | `0.01` |
 | `tx_power` | integer | 0–30 dBm | `10` |
+| `link_budget` | string | `normalized`, `physical` | `normalized` |
 
 ```bash
 curl -s localhost:4000/api/simulate \
@@ -143,11 +147,33 @@ curl -s localhost:4000/api/simulate \
 ```
 
 The response is `{tick, time_s, metrics, dsp}`: `metrics` carries `ber`,
-`path_count`, `received_power`, and `rx_id`; `dsp` carries `constellation`
+`path_count`, `received_power`, `rx_id`, `link_budget_mode`, `fspl_db`,
+`tx_gain_dbi`, and `rx_gain_dbi`; `dsp` carries `constellation`
 (128 `[re, im]` pairs), `waveform` (128 real samples), and `spectrum` (64
 magnitudes). Errors use a uniform `{"error": message}` JSON shape for 400,
 404, 406, and 413; browsers that send `Accept: text/html` still receive HTML
 error pages. There is no authentication or rate limiting yet.
+
+## Link budget
+
+The link budget has two modes, selected by `:link_budget` (channel opt),
+`link_budget` (JSON body), or the dashboard select:
+
+- `normalized` (default) keeps the historical free-space amplitude `1/d`,
+  unit gain at one metre, so existing scenes and goldens are bit-identical.
+- `physical` uses the Friis amplitude
+  `(λ / (4πd)) * sqrt(Gt * Gr)`, where `Gt = 10^(tx_gain_dbi / 10)` and
+  `Gr = 10^(rx_gain_dbi / 10)`. `:tx_gain_dbi` and `:rx_gain_dbi` default to
+  `0` and may be negative; they are read-only in the UI until the antenna
+  slider work (#70).
+
+Transmit power stays the existing amplitude factor `10^((P - 10) / 20)`, so
+power and antenna terms compose multiplicatively. Free-space path loss is
+`FSPL = 20 log10(4πd / λ)` at 2.4 GHz: 40.0520 / 46.0726 / 60.0520 / 80.0520 dB
+at 1 / 2 / 10 / 100 m (+6.0206 dB per distance doubling). The textbook link
+`Pt = 20 dBm`, `Gt = Gr = 0 dBi`, `d = 10 m` gives `Pr = -40.0520 dBm`. These
+are analytic checks, not measurement calibration, and the normalized default
+is not an absolute-power reference.
 
 ## CSV export
 

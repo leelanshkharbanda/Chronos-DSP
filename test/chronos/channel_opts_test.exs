@@ -57,6 +57,13 @@ defmodule Chronos.ChannelOptsTest do
       [tx_power: "10"],
       [tx_power: :foo],
       [tx_power: nil],
+      [link_budget: :bogus],
+      [link_budget: "physical"],
+      [link_budget: nil],
+      [tx_gain_dbi: "3"],
+      [tx_gain_dbi: nil],
+      [tx_gain_dbi: 1001.0],
+      [rx_gain_dbi: -1001.0],
       [max_paths: 0],
       [max_paths: -1],
       [max_paths: 1.5],
@@ -81,7 +88,15 @@ defmodule Chronos.ChannelOptsTest do
   end
 
   test "valid options still produce paths" do
-    opts = [speed_of_light: 1.0, carrier_freq_hz: 1.0, max_paths: 8, max_bounces: 2]
+    opts = [
+      speed_of_light: 1.0,
+      carrier_freq_hz: 1.0,
+      max_paths: 8,
+      max_bounces: 2,
+      link_budget: :physical,
+      tx_gain_dbi: -3.0,
+      rx_gain_dbi: 6.0
+    ]
 
     assert is_list(Channel.paths_for_rx!(world(), :rx, opts))
     assert %Chronos.Channel.Path{} = Channel.los_path(@tx, @rx, [], opts)

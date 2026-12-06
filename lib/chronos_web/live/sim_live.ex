@@ -52,7 +52,8 @@ defmodule ChronosWeb.SimLive do
   @impl true
   def mount(_params, _session, socket) do
     scenario = Scenario.default_id()
-    frame = build_frame(scenario, @default_noise_power, @default_tx_power)
+    link_budget = ApiParams.default_link_budget()
+    frame = build_frame(scenario, @default_noise_power, @default_tx_power, link_budget)
 
     socket =
       assign(socket,
@@ -64,6 +65,8 @@ defmodule ChronosWeb.SimLive do
         noise_power: @default_noise_power,
         noise_levels: @noise_levels,
         tx_power: @default_tx_power,
+        link_budget: link_budget,
+        link_budget_modes: ApiParams.link_budget_modes(),
         materials: Material.list(),
         panel: panel_view(frame, @default_tx_power),
         running: false,
@@ -95,7 +98,13 @@ defmodule ChronosWeb.SimLive do
       )
 
     if connected?(socket) do
-      case start_sim(scenario, @default_speed_ms, @default_noise_power, @default_tx_power) do
+      case start_sim(
+             scenario,
+             @default_speed_ms,
+             @default_noise_power,
+             @default_tx_power,
+             link_budget
+           ) do
         {:ok, pid} ->
           ref = Process.monitor(pid)
           send(self(), :tick)
@@ -327,6 +336,18 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
+  # Link-budget mode (#63): a render option, validated server-side. Invalid
+  # values are rejected uniformly and leave the selection untouched. Antenna
+  # gains stay at their 0 dBi defaults until the #70 slider work.
+  def handle_event("link_budget", %{"value" => value}, socket) when is_binary(value) do
+    with {:ok, mode} <- ApiParams.validate_link_budget(value) do
+      if socket.assigns.sim, do: SimServer.set_link_budget(socket.assigns.sim, mode)
+      {:noreply, assign(socket, link_budget: mode)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_event("set_wall_attenuation", %{"id" => id, "value" => value}, socket)
       when is_binary(id) and is_binary(value) do
     apply_float_panel_edit(socket, value, &ApiParams.validate_attenuation/1, fn world, db ->
@@ -529,6 +550,14 @@ defmodule ChronosWeb.SimLive do
               <strong><%= format_power(@frame.metrics.received_power) %></strong>
             </div>
             <div class="stat">
+              <span>Link budget</span>
+              <strong><%= @frame.metrics.link_budget_mode %></strong>
+            </div>
+            <div class="stat">
+              <span>FSPL</span>
+              <strong><%= format_db(@frame.metrics.fspl_db) %> dB</strong>
+            </div>
+            <div class="stat">
               <span>Scene</span>
               <strong><%= length(@frame.nodes) %>n / <%= length(@frame.walls) %>w</strong>
             </div>
@@ -662,6 +691,24 @@ defmodule ChronosWeb.SimLive do
                   <%= scenario.name %>
                 </button>
               </div>
+            </div>
+
+            <div class="control-group">
+              <label class="control-label" for="link-budget">Link budget</label>
+              <select id="link-budget" name="value" phx-change="link_budget">
+                <option
+                  :for={mode <- @link_budget_modes}
+                  value={mode}
+                  selected={@link_budget == mode}
+                >
+                  <%= link_budget_label(mode) %>
+                </option>
+              </select>
+              <p class="muted link-budget-readout">
+                TX <%= format_gain(@frame.metrics.tx_gain_dbi) %> dBi · RX <%= format_gain(
+                  @frame.metrics.rx_gain_dbi
+                ) %> dBi (read-only)
+              </p>
             </div>
           </section>
 
@@ -915,7 +962,7 @@ defmodule ChronosWeb.SimLive do
     """
   end
 
-  defp build_frame(scenario, noise_power, tx_power) do
+  defp build_frame(scenario, noise_power, tx_power, link_budget) do
     scenario
     |> Scenario.world()
     |> SimFrame.from_world(
@@ -924,17 +971,19 @@ defmodule ChronosWeb.SimLive do
       bounds: Scenario.bounds(scenario),
       sample_rate: 48_000.0,
       noise_power: noise_power,
-      tx_power: tx_power
+      tx_power: tx_power,
+      link_budget: link_budget
     )
   end
 
-  defp start_sim(scenario, speed_ms, noise_power, tx_power) do
+  defp start_sim(scenario, speed_ms, noise_power, tx_power, link_budget) do
     SimSupervisor.start_sim(
       scenario: scenario,
       seed: @seed,
       tick_ms: speed_ms,
       noise_power: noise_power,
       tx_power: tx_power,
+      link_budget: link_budget,
       owner: self()
     )
   end
@@ -1021,7 +1070,13 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp apply_nil_sim_scenario(socket, scenario_id) do
-    frame = build_frame(scenario_id, socket.assigns.noise_power, socket.assigns.tx_power)
+    frame =
+      build_frame(
+        scenario_id,
+        socket.assigns.noise_power,
+        socket.assigns.tx_power,
+        socket.assigns.link_budget
+      )
 
     socket
     |> assign(scenario: scenario_id, custom_world: false)
@@ -1321,7 +1376,8 @@ defmodule ChronosWeb.SimLive do
            socket.assigns.scenario,
            socket.assigns.speed_ms,
            socket.assigns.noise_power,
-           socket.assigns.tx_power
+           socket.assigns.tx_power,
+           socket.assigns.link_budget
          ) do
       {:ok, pid} ->
         ref = Process.monitor(pid)
@@ -1374,6 +1430,22 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp format_power(_value), do: "—"
+
+  defp format_db(value) when is_number(value) do
+    :erlang.float_to_binary(value * 1.0, decimals: 2)
+  end
+
+  defp format_db(_value), do: "—"
+
+  defp format_gain(value) when is_number(value) do
+    :erlang.float_to_binary(value * 1.0, decimals: 1)
+  end
+
+  defp format_gain(_value), do: "—"
+
+  defp link_budget_label(:normalized), do: "Normalized (1/d)"
+  defp link_budget_label(:physical), do: "Physical (Friis)"
+  defp link_budget_label(mode), do: to_string(mode)
 
   defp speed_label(ms) do
     Enum.find_value(@speeds, "#{ms} ms", fn speed -> if speed.ms == ms, do: speed.label end)
