@@ -9,6 +9,8 @@ defmodule ChronosWeb.SimLive do
 
   use ChronosWeb, :live_view
 
+  alias Phoenix.LiveView.JS
+
   require Logger
 
   alias Chronos.Channel.StatisticalTDL
@@ -261,6 +263,12 @@ defmodule ChronosWeb.SimLive do
 
   def handle_event("toggle_export_menu", _params, socket) do
     {:noreply, assign(socket, export_menu_open: !socket.assigns.export_menu_open)}
+  end
+
+  # Click-away and Escape close the export menu; the JS command that sends
+  # this event also returns focus to the trigger.
+  def handle_event("close_export_menu", _params, socket) do
+    {:noreply, assign(socket, export_menu_open: false)}
   end
 
   def handle_event("toggle_snap", _params, socket) do
@@ -578,7 +586,38 @@ defmodule ChronosWeb.SimLive do
               <h2>Scene</h2>
               <p><%= scenario_name(@scenario) %></p>
             </div>
-            <span class="tick">tick <%= @frame.tick %></span>
+            <div class="scene-head-meta">
+              <div class="segmented view-toggle" role="group" aria-label="Canvas view">
+                <button
+                  class={["segment", @view_mode == "top_down" && "is-active"]}
+                  phx-click="view_mode"
+                  phx-value-mode="top_down"
+                  aria-pressed={to_string(@view_mode == "top_down")}
+                  title="Top-down XY view"
+                >
+                  Top-down
+                </button>
+                <button
+                  class={["segment", @view_mode == "isometric" && "is-active"]}
+                  phx-click="view_mode"
+                  phx-value-mode="isometric"
+                  aria-pressed={to_string(@view_mode == "isometric")}
+                  title="2:1 isometric view with painter's-algorithm depth sorting"
+                >
+                  Isometric
+                </button>
+                <button
+                  class={["segment", @view_mode == "three_d" && "is-active"]}
+                  phx-click="view_mode"
+                  phx-value-mode="three_d"
+                  aria-pressed={to_string(@view_mode == "three_d")}
+                  title="Freely orbitable 3D view (WebGL2; falls back to Canvas 2D)"
+                >
+                  3D
+                </button>
+              </div>
+              <span class="tick">tick <%= @frame.tick %></span>
+            </div>
           </div>
 
           <div
@@ -603,6 +642,8 @@ defmodule ChronosWeb.SimLive do
             <p class="scene-3d-hint" aria-hidden="true">
               Drag to orbit · scroll to zoom · right-drag to pan
             </p>
+            <p class="scene-3d-loading" role="status" hidden>Loading 3D...</p>
+            <button type="button" class="scene-3d-reset" hidden>Reset view</button>
             <p class="scene-3d-note" role="status" hidden></p>
           </div>
 
@@ -627,11 +668,17 @@ defmodule ChronosWeb.SimLive do
             </div>
             <div class="stat">
               <span>RX power</span>
-              <strong><%= format_power(@frame.metrics.received_power) %></strong>
+              <strong>
+                <%= rx_power_value(@frame.metrics) %><span class="stat-unit"><%= rx_power_unit(
+                  @frame.metrics.link_budget_mode
+                ) %></span>
+              </strong>
             </div>
             <div class="stat">
               <span>Link budget</span>
-              <strong><%= @frame.metrics.link_budget_mode %></strong>
+              <span class="stat-chip"><%= link_budget_mode_label(
+                @frame.metrics.link_budget_mode
+              ) %></span>
             </div>
             <div class="stat">
               <span>FSPL</span>
@@ -655,23 +702,31 @@ defmodule ChronosWeb.SimLive do
               </button>
               <button class="button" phx-click="step">Step</button>
               <button class="button ghost" phx-click="reset">Reset</button>
-              <div class="export-control">
+              <div
+                class="export-control"
+                phx-click-away={
+                  @export_menu_open &&
+                    (JS.push("close_export_menu") |> JS.focus(to: "#export-trigger"))
+                }
+              >
                 <button
+                  id="export-trigger"
                   class={["button ghost", @export_menu_open && "is-active"]}
                   phx-click="toggle_export_menu"
                   aria-expanded={to_string(@export_menu_open)}
-                  aria-haspopup="menu"
                   title="Export CSV from the built-in scenario"
                 >
                   Export CSV
                 </button>
-                <div :if={@export_menu_open} class="export-menu" role="menu">
-                  <a
-                    :for={link <- export_links(assigns)}
-                    href={link.href}
-                    download={link.file}
-                    role="menuitem"
-                  >
+                <div
+                  :if={@export_menu_open}
+                  class="export-menu"
+                  phx-window-keydown={
+                    JS.push("close_export_menu") |> JS.focus(to: "#export-trigger")
+                  }
+                  phx-key="Escape"
+                >
+                  <a :for={link <- export_links(assigns)} href={link.href} download={link.file}>
                     <%= link.label %>
                   </a>
                   <p :if={@custom_world} class="export-note is-warning">
@@ -712,45 +767,17 @@ defmodule ChronosWeb.SimLive do
               >
                 Snap grid
               </button>
-              <div class="segmented view-toggle" role="group" aria-label="Canvas view">
-                <button
-                  class={["segment", @view_mode == "top_down" && "is-active"]}
-                  phx-click="view_mode"
-                  phx-value-mode="top_down"
-                  aria-pressed={to_string(@view_mode == "top_down")}
-                  title="Top-down XY view"
-                >
-                  Top-down
-                </button>
-                <button
-                  class={["segment", @view_mode == "isometric" && "is-active"]}
-                  phx-click="view_mode"
-                  phx-value-mode="isometric"
-                  aria-pressed={to_string(@view_mode == "isometric")}
-                  title="2:1 isometric view with painter's-algorithm depth sorting"
-                >
-                  Isometric
-                </button>
-                <button
-                  class={["segment", @view_mode == "three_d" && "is-active"]}
-                  phx-click="view_mode"
-                  phx-value-mode="three_d"
-                  aria-pressed={to_string(@view_mode == "three_d")}
-                  title="Freely orbitable 3D view (WebGL2; falls back to Canvas 2D)"
-                >
-                  3D
-                </button>
-              </div>
             </div>
 
             <div class="control-group">
               <span class="control-label">Speed</span>
-              <div class="segmented">
+              <div class="segmented" role="group" aria-label="Speed">
                 <button
                   :for={speed <- @speeds}
                   class={["segment", @speed_ms == speed.ms && "is-active"]}
                   phx-click="speed"
                   phx-value-ms={speed.ms}
+                  aria-pressed={to_string(@speed_ms == speed.ms)}
                 >
                   <%= speed.label %>
                 </button>
@@ -759,12 +786,13 @@ defmodule ChronosWeb.SimLive do
 
             <div class="control-group">
               <span class="control-label">Noise</span>
-              <div class="segmented">
+              <div class="segmented" role="group" aria-label="Noise">
                 <button
                   :for={noise <- @noise_levels}
                   class={["segment", @noise_power == noise.value && "is-active"]}
                   phx-click="noise"
                   phx-value-value={noise.value}
+                  aria-pressed={to_string(@noise_power == noise.value)}
                 >
                   <%= noise.label %>
                 </button>
@@ -773,13 +801,14 @@ defmodule ChronosWeb.SimLive do
 
             <div class="control-group">
               <span class="control-label">Scenario</span>
-              <div class="segmented wrap">
+              <div class="segmented wrap" role="group" aria-label="Scenario">
                 <button
                   :for={scenario <- @scenarios}
                   class={["segment", @scenario == scenario.id && "is-active"]}
                   phx-click="scenario"
                   phx-value-id={scenario.id}
                   title={scenario.description}
+                  aria-pressed={to_string(@scenario == scenario.id)}
                 >
                   <%= scenario.name %>
                 </button>
@@ -1678,6 +1707,31 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp format_power(_value), do: "—"
+
+  # RX power readout (#72 craft pass): the unit follows the link-budget mode.
+  # Absolute mode reports the aggregate dBm metric; physical (Friis) mode
+  # reports the linear sample power in dB; normalized stays linear.
+  defp rx_power_value(%{link_budget_mode: "absolute"} = metrics) do
+    format_db(Map.get(metrics, :received_power_dbm))
+  end
+
+  defp rx_power_value(%{link_budget_mode: "physical"} = metrics) do
+    format_db(linear_to_db(metrics.received_power))
+  end
+
+  defp rx_power_value(metrics), do: format_power(metrics.received_power)
+
+  defp rx_power_unit("absolute"), do: "dBm"
+  defp rx_power_unit("physical"), do: "dB"
+  defp rx_power_unit(_mode), do: "linear"
+
+  defp link_budget_mode_label("normalized"), do: "Normalized"
+  defp link_budget_mode_label("physical"), do: "Physical"
+  defp link_budget_mode_label("absolute"), do: "Absolute"
+  defp link_budget_mode_label(mode), do: to_string(mode)
+
+  defp linear_to_db(value) when is_number(value) and value > 0, do: 10 * :math.log10(value)
+  defp linear_to_db(_value), do: nil
 
   defp format_db(value) when is_number(value) do
     :erlang.float_to_binary(value * 1.0, decimals: 2)

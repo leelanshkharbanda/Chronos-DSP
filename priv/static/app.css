@@ -6,7 +6,12 @@
   --border: #1e293b;
   --border-strong: #263449;
   --text: #e2e8f0;
-  --muted: #7c8ba1;
+  --muted: #8b9bb1;
+  /* Four-step type scale: caption / label / body / metric. */
+  --text-caption: 10px;
+  --text-label: 11px;
+  --text-body: 13px;
+  --text-metric: 20px;
   --cyan: #22d3ee;
   --cyan-soft: rgba(34, 211, 238, 0.12);
   --orange: #fb923c;
@@ -100,7 +105,7 @@ button:focus-visible {
 .brand p {
   margin: 2px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-label);
 }
 
 .topbar-right {
@@ -121,7 +126,7 @@ button:focus-visible {
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.7);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-label);
   font-weight: 600;
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -166,7 +171,7 @@ button:focus-visible {
   margin: 0;
   padding: 10px 14px;
   border-radius: 10px;
-  font-size: 13px;
+  font-size: var(--text-body);
   border: 1px solid;
 }
 
@@ -199,6 +204,7 @@ button:focus-visible {
   gap: 12px;
   padding: 16px;
   min-height: min(78vh, 860px);
+  position: relative;
 }
 
 .panel-head {
@@ -211,25 +217,40 @@ button:focus-visible {
 .panel-head h2 {
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-label);
   font-weight: 700;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
 }
 
 .panel-head p {
   margin: 5px 0 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 
 .panel-head.compact {
   align-items: center;
 }
 
+/* View-mode segmented control moved into the scene panel head (#72). */
+.scene-head-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.scene-head-meta .segment {
+  padding: 3px 8px;
+  font-size: var(--text-caption);
+}
+
 .muted {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-label);
+  line-height: 1.5;
   font-family: var(--font-mono);
 }
 
@@ -239,7 +260,7 @@ button:focus-visible {
   border-radius: 7px;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
@@ -282,14 +303,24 @@ button:focus-visible {
   height: 100%;
 }
 
+/* The fallback keeps the Canvas 2D stage and floats the explanation over it
+   as a pill, just above the legend. */
 .scene-3d.is-fallback {
-  flex: 0 0 auto;
-  min-height: 0;
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 52px;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
   border: 0;
   background: transparent;
+  pointer-events: none;
 }
 
-.scene-3d.is-fallback .scene-3d-hint {
+.scene-3d.is-fallback .scene-3d-hint,
+.scene-3d.is-fallback .scene-3d-loading,
+.scene-3d.is-fallback .scene-3d-reset {
   display: none;
 }
 
@@ -303,22 +334,84 @@ button:focus-visible {
   background: rgba(11, 15, 20, 0.72);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-label);
+  pointer-events: none;
+  transition: opacity 600ms ease;
+}
+
+.scene-3d-hint.is-faded {
+  opacity: 0;
+}
+
+.scene-3d-loading {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+  letter-spacing: 0.02em;
   pointer-events: none;
 }
 
-.scene-3d-note {
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+.scene-3d-loading[hidden] {
+  display: none;
+}
+
+.scene-3d-reset {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 3px 8px;
+  background: rgba(11, 15, 20, 0.78);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+
+.scene-3d-reset:hover {
+  color: var(--text);
+  border-color: #334155;
+}
+
+.scene-3d-reset[hidden] {
+  display: none;
+}
+
+.scene-3d-note {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  margin: 0;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(11, 15, 20, 0.88);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  line-height: 1.5;
 }
 
 .scene-3d-note[hidden] {
   display: none;
+}
+
+/* The fallback floats over the stage, so the note is the pill itself. */
+.scene-3d.is-fallback .scene-3d-note {
+  position: static;
+  transform: none;
+  max-width: 100%;
+  border-radius: 999px;
+  background: rgba(11, 15, 20, 0.88);
 }
 
 .legend {
@@ -326,7 +419,7 @@ button:focus-visible {
   flex-wrap: wrap;
   gap: 6px 16px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-label);
 }
 
 .legend span {
@@ -335,25 +428,47 @@ button:focus-visible {
   gap: 6px;
 }
 
+/* Shape codes, not five identical squares: circles for TX/RX nodes, a solid
+   line for LOS, a dashed line for reflections, a filled square for walls.
+   The hues stay the same as the canvas. */
 .swatch {
-  width: 9px;
-  height: 9px;
-  border-radius: 3px;
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 2px;
   display: inline-block;
   background: var(--muted);
 }
 
 .swatch.tx,
-.swatch.los {
+.swatch.rx {
+  border-radius: 50%;
+}
+
+.swatch.tx {
   background: var(--cyan);
 }
 
-.swatch.rx,
-.swatch.reflection {
+.swatch.rx {
   background: var(--orange);
 }
 
+.swatch.los,
+.swatch.reflection {
+  width: 14px;
+  height: 0;
+  border-radius: 0;
+  background: transparent;
+  border-top: 2px solid var(--cyan);
+}
+
+.swatch.reflection {
+  border-top-color: var(--orange);
+  border-top-style: dashed;
+}
+
 .swatch.wall {
+  border-radius: 0;
   background: #64748b;
 }
 
@@ -381,9 +496,9 @@ button:focus-visible {
 .stat span {
   display: block;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-caption);
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
 }
 
@@ -391,13 +506,36 @@ button:focus-visible {
   display: block;
   margin-top: 5px;
   font-family: var(--font-mono);
-  font-size: 20px;
+  font-size: var(--text-metric);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.stat-unit {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: var(--text-label);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+/* The link-budget mode is a label, not a headline metric. */
+.stat-chip {
+  display: inline-block;
+  margin-top: 7px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .controls,
@@ -421,7 +559,7 @@ button:focus-visible {
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-label);
 }
 
 .scene-state.is-dirty {
@@ -521,7 +659,7 @@ button:focus-visible {
   text-align: right;
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -536,7 +674,7 @@ button:focus-visible {
   flex-shrink: 0;
   min-width: 64px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-label);
   font-weight: 600;
 }
 
@@ -567,7 +705,7 @@ button:focus-visible {
 
 .empty-note {
   margin: 4px 0 0;
-  font-size: 11px;
+  font-size: var(--text-label);
 }
 
 .wall-card {
@@ -595,7 +733,7 @@ button:focus-visible {
 
 .button.small {
   padding: 3px 8px;
-  font-size: 11px;
+  font-size: var(--text-label);
 }
 
 .button:disabled {
@@ -608,7 +746,7 @@ button:focus-visible {
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-label);
   font-weight: 600;
   cursor: pointer;
 }
@@ -710,8 +848,8 @@ button:focus-visible {
   margin: 4px 0 0;
   padding: 0 8px;
   color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.45;
+  font-size: var(--text-caption);
+  line-height: 1.5;
 }
 
 .export-note.is-warning {
@@ -727,9 +865,9 @@ button:focus-visible {
 
 .control-label {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-caption);
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
 }
 
@@ -750,7 +888,7 @@ button:focus-visible {
   padding: 5px 9px;
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-label);
   font-weight: 600;
   cursor: pointer;
   transition:
@@ -789,9 +927,9 @@ button:focus-visible {
 .chart-card figcaption {
   margin: 0 0 2px 2px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--text-caption);
   font-weight: 700;
-  letter-spacing: 0.13em;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
 }
 
@@ -808,7 +946,7 @@ button:focus-visible {
   padding: 12px 2px 2px;
   border-top: 1px solid var(--border);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-label);
 }
 
 @media (max-width: 1180px) {
@@ -850,12 +988,14 @@ button:focus-visible {
     min-height: 300px;
   }
 
-  .stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .scene-3d.is-fallback {
+    left: 12px;
+    right: 12px;
+    bottom: 46px;
   }
 
-  .stat strong {
-    font-size: 18px;
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .chart-grid {

@@ -165,7 +165,13 @@
   function isWebGL2Available() {
     try {
       const canvas = document.createElement("canvas");
-      return Boolean(window.WebGL2RenderingContext && canvas.getContext("webgl2"));
+      const context = window.WebGL2RenderingContext ? canvas.getContext("webgl2") : null;
+      // Release the probe context immediately; browsers cap live WebGL contexts.
+      if (context) {
+        const lose = context.getExtension("WEBGL_lose_context");
+        if (lose) lose.loseContext();
+      }
+      return Boolean(window.WebGL2RenderingContext && context);
     } catch (_error) {
       return false;
     }
@@ -244,6 +250,9 @@
       this.dpr = 1;
       this.view = null;
       this.drag = null;
+      this.hover = null;
+      this.hoverKey = "";
+      this.dragPointer = null;
       this.snap = this.el.dataset.snap === "true";
       // Isometric view is opt-in (#71); the top-down projection stays the
       // default and the same code path when off.
@@ -255,6 +264,10 @@
       this.onPointerMove = this.onPointerMove.bind(this);
       this.onPointerUp = this.onPointerUp.bind(this);
       this.onPointerCancel = this.onPointerCancel.bind(this);
+      this.onPointerLeave = this.onPointerLeave.bind(this);
+      this.onLostPointerCapture = this.onLostPointerCapture.bind(this);
+      this.onWindowBlur = this.onWindowBlur.bind(this);
+      this.onKeyDown = this.onKeyDown.bind(this);
       this.observer = new ResizeObserver(this.onResize);
       this.observer.observe(this.el);
 
@@ -281,7 +294,11 @@
         this.canvas.addEventListener("pointermove", this.onPointerMove);
         this.canvas.addEventListener("pointerup", this.onPointerUp);
         this.canvas.addEventListener("pointercancel", this.onPointerCancel);
+        this.canvas.addEventListener("pointerleave", this.onPointerLeave);
+        this.canvas.addEventListener("lostpointercapture", this.onLostPointerCapture);
       }
+      window.addEventListener("blur", this.onWindowBlur);
+      window.addEventListener("keydown", this.onKeyDown);
 
       this.onResize();
     },
@@ -328,7 +345,10 @@
 
     draw() {
       const ctx = this.ctx;
-      if (!ctx) return;
+      // Pause the 2D canvas while the 3D stage owns the scene (offsetParent
+      // is null while an ancestor is hidden). The next view_mode/sim_frame
+      // event redraws it when it becomes visible again.
+      if (!ctx || !this.canvas || this.canvas.offsetParent === null) return;
 
       const { width: w, height: h, dpr } = this;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -376,6 +396,8 @@
         this.drawPaths(ctx, frame.paths || [], view.project);
         this.drawNodes(ctx, nodes, view.project);
       }
+      if (this.hover) this.drawHover(ctx, view);
+      if (this.drag && this.drag.preview) this.drawDragCue(ctx);
       this.drawScaleBar(ctx, { w, h, ...view });
     },
 
@@ -395,7 +417,7 @@
       if (this.isometric) {
         // Fit both the z = 0 floor diamond (height span / 2) and any elevated
         // or recessed geometry (minZ..maxZ) inside the padded viewport.
-        const { minZ, maxZ } = zRange(this.frame);
+        const { minZ, maxZ } = zRange(frame);
         const span = Math.max(spanX + spanY, 1e-6);
         const isoHeight = Math.max(span / 2 + (maxZ - minZ), 1e-6);
         const scale = Math.max(
@@ -720,6 +742,97 @@
       });
     },
 
+    // Hover feedback (#72 craft pass): a dashed halo around the entity the
+    // pointer would grab, drawn in the same projection as the scene.
+    drawHover(ctx, view) {
+      const hit = this.hover;
+      const frame = this.frame;
+      if (!hit || !frame) return;
+
+      ctx.save();
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.85)";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+
+      if (hit.kind === "node") {
+        const node = (frame.nodes || []).find((item) => item.id === hit.id);
+        if (node && node.pos) {
+          const [x, y] = view.project(node.pos);
+          ctx.beginPath();
+          ctx.arc(x, y, nodeRadius(Number(node.pos[2]) || 0) + 6, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (hit.kind === "wall_vertex") {
+        const wall = (frame.walls || []).find((item) => item.id === hit.id);
+        const vertex = wall && wall.vertices ? wall.vertices[hit.index] : null;
+        if (vertex) {
+          const [x, y] = view.project(vertex);
+          ctx.beginPath();
+          ctx.arc(x, y, 9, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (hit.kind === "wall") {
+        const wall = (frame.walls || []).find((item) => item.id === hit.id);
+        const points = wall ? (wall.vertices || []).map(view.project) : [];
+        if (points.length > 1) {
+          ctx.beginPath();
+          ctx.moveTo(points[0][0], points[0][1]);
+          points.slice(1).forEach(([x, y]) => ctx.lineTo(x, y));
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
+
+      ctx.restore();
+    },
+
+    // Drag feedback (#72 craft pass): a snap crosshair at the pointer and the
+    // snapped x,y readout for the previewed entity.
+    drawDragCue(ctx) {
+      const pointer = this.dragPointer;
+      const preview = this.drag && this.drag.preview;
+      if (!pointer || !preview) return;
+      const [px, py] = pointer;
+
+      let world = null;
+      if (preview.kind === "node") {
+        world = preview.pos;
+      } else if (preview.kind === "wall_vertex") {
+        world = preview.vertices[preview.index];
+      } else if (preview.vertices && preview.vertices.length) {
+        const count = preview.vertices.length;
+        world = [
+          preview.vertices.reduce((sum, vertex) => sum + vertex[0], 0) / count,
+          preview.vertices.reduce((sum, vertex) => sum + vertex[1], 0) / count
+        ];
+      }
+
+      ctx.save();
+      ctx.strokeStyle = "rgba(226, 232, 240, 0.7)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(px - 10, py);
+      ctx.lineTo(px + 10, py);
+      ctx.moveTo(px, py - 10);
+      ctx.lineTo(px, py + 10);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (world) {
+        const label = `${formatNumber(world[0])}, ${formatNumber(world[1])} m`;
+        ctx.font = "600 10px ui-monospace, SFMono-Regular, monospace";
+        const width = ctx.measureText(label).width;
+        const lx = px + 14;
+        const ly = py - 14;
+        ctx.fillStyle = "rgba(11, 15, 20, 0.88)";
+        ctx.fillRect(lx - 4, ly - 10, width + 8, 14);
+        ctx.fillStyle = COLORS.text;
+        ctx.fillText(label, lx, ly);
+      }
+      ctx.restore();
+    },
+
     drawScaleBar(ctx, { w, h, scale, minX, minY, maxX, maxY, isometric }) {
       const step = niceStep(Math.max(maxX - minX, maxY - minY), scale, 64);
       const length = (isometric ? step * Math.SQRT2 : step) * scale;
@@ -816,7 +929,7 @@
       if (!target) return;
 
       const [wx, wy] = this.view.unproject(px, py);
-      const drag = { target, preview: null };
+      const drag = { target, preview: null, pointerId: event.pointerId };
 
       if (target.kind === "node") {
         const node = (this.frame.nodes || []).find((n) => n.id === target.id);
@@ -837,6 +950,7 @@
       }
 
       this.drag = drag;
+      this.dragPointer = [px, py];
       try {
         this.canvas.setPointerCapture(event.pointerId);
       } catch (_error) {
@@ -853,11 +967,20 @@
       if (!this.drag) {
         // Hover affordance only; no state changes, no server traffic.
         if (this.canvas && event.pointerType === "mouse") {
-          this.canvas.style.cursor = this.hitTest(px, py) ? "grab" : "";
+          const hit = this.hitTest(px, py);
+          const key = hit ? `${hit.kind}:${hit.id}:${hit.index ?? ""}` : "";
+          this.canvas.style.cursor = hit ? "grab" : "";
+          if (key !== this.hoverKey) {
+            this.hoverKey = key;
+            this.hover = hit;
+            this.scheduleDraw();
+          }
         }
         return;
       }
 
+      if (event.pointerId !== this.drag.pointerId) return;
+      this.dragPointer = [px, py];
       const view = this.view;
       if (!view) return;
       const [wx, wy] = view.unproject(px, py);
@@ -935,7 +1058,7 @@
     },
 
     onPointerUp(event) {
-      if (!this.drag) return;
+      if (!this.drag || event.pointerId !== this.drag.pointerId || event.button !== 0) return;
       const { preview } = this.drag;
 
       if (preview) {
@@ -965,22 +1088,57 @@
     },
 
     onPointerCancel(event) {
-      if (this.drag) this.endDrag(event.pointerId);
+      if (this.drag && event.pointerId === this.drag.pointerId) this.cancelDrag();
+    },
+
+    // Capture can be lost to the browser (window switch, gesture) without a
+    // pointerup: never commit in that case.
+    onLostPointerCapture(event) {
+      if (this.drag && event.pointerId === this.drag.pointerId) this.cancelDrag();
+    },
+
+    onWindowBlur() {
+      if (this.drag) this.cancelDrag();
+    },
+
+    onPointerLeave() {
+      if (!this.hover && this.hoverKey === "") return;
+      this.hover = null;
+      this.hoverKey = "";
+      this.scheduleDraw();
+    },
+
+    onKeyDown(event) {
+      if (event.key !== "Escape" || !this.drag) return;
+      event.preventDefault();
+      this.cancelDrag();
+    },
+
+    cancelDrag() {
+      const pointerId = this.drag ? this.drag.pointerId : null;
+      this.drag = null;
+      this.dragPointer = null;
+      this.releasePointer(pointerId);
+      this.scheduleDraw();
     },
 
     endDrag(pointerId) {
       this.drag = null;
-      if (this.canvas) {
-        try {
-          if (this.canvas.hasPointerCapture(pointerId)) {
-            this.canvas.releasePointerCapture(pointerId);
-          }
-        } catch (_error) {
-          // Pointer already released; nothing to do.
-        }
-        this.canvas.style.cursor = "";
-      }
+      this.dragPointer = null;
+      this.releasePointer(pointerId);
       this.scheduleDraw();
+    },
+
+    releasePointer(pointerId) {
+      if (!this.canvas) return;
+      try {
+        if (pointerId != null && this.canvas.hasPointerCapture(pointerId)) {
+          this.canvas.releasePointerCapture(pointerId);
+        }
+      } catch (_error) {
+        // Pointer already released; nothing to do.
+      }
+      this.canvas.style.cursor = "";
     },
 
     destroyed() {
@@ -989,12 +1147,17 @@
         this.canvas.removeEventListener("pointermove", this.onPointerMove);
         this.canvas.removeEventListener("pointerup", this.onPointerUp);
         this.canvas.removeEventListener("pointercancel", this.onPointerCancel);
+        this.canvas.removeEventListener("pointerleave", this.onPointerLeave);
+        this.canvas.removeEventListener("lostpointercapture", this.onLostPointerCapture);
       }
+      window.removeEventListener("blur", this.onWindowBlur);
+      window.removeEventListener("keydown", this.onKeyDown);
       if (this.observer) this.observer.disconnect();
       if (this.raf) cancelAnimationFrame(this.raf);
       this.observer = null;
       this.raf = null;
       this.drag = null;
+      this.hover = null;
     }
   };
 
@@ -1011,7 +1174,14 @@
       threeModules = Promise.all([
         import("three"),
         import("/assets/vendor/OrbitControls.js")
-      ]).then(([THREE, controls]) => ({ THREE, OrbitControls: controls.OrbitControls }));
+      ])
+        .then(([THREE, controls]) => ({ THREE, OrbitControls: controls.OrbitControls }))
+        .catch((error) => {
+          // Do not cache the rejection: a later 3D activation retries the
+          // import instead of latching the failure forever.
+          threeModules = null;
+          throw error;
+        });
     }
     return threeModules;
   }
@@ -1031,6 +1201,12 @@
       this.wanted = null;
       this.loading = false;
       this.failed = false;
+      this.hasFramed = false;
+      this.previousMode =
+        this.el.dataset.view && this.el.dataset.view !== "three_d"
+          ? this.el.dataset.view
+          : "top_down";
+      this.pixelRatio = clamp(window.devicePixelRatio || 1, 1, 2.5);
       this.raf = null;
       this.observer = null;
       this.width = 1;
@@ -1042,6 +1218,9 @@
       this.materials = {};
       this.geometries = new Set();
       this.note = this.el.querySelector(".scene-3d-note");
+      this.hint = this.el.querySelector(".scene-3d-hint");
+      this.loadingEl = this.el.querySelector(".scene-3d-loading");
+      this.resetButton = this.el.querySelector(".scene-3d-reset");
 
       this.onResize = this.onResize.bind(this);
 
@@ -1056,20 +1235,34 @@
     },
 
     setMode(mode) {
-      if (mode === "three_d") this.activate();
-      else this.deactivate();
+      if (mode === "three_d") {
+        this.activate();
+      } else {
+        this.previousMode = mode;
+        this.deactivate();
+      }
+    },
+
+    // The hook pushed a mode back: the server assigns it and echoes it to the
+    // 2D and 3D hooks, so the fallback stage and the segmented control agree.
+    pushBackMode() {
+      this.pushEvent("view_mode", { mode: this.previousMode || "top_down" });
     },
 
     activate() {
       this.wanted = "three_d";
       if (this.failed) {
         this.showFallback();
+        this.pushBackMode();
         return;
       }
       if (this.active) return;
       if (!isWebGL2Available()) {
+        // Only WebGL2 support is a permanent failure; module-load errors are
+        // retried on the next activation.
         this.failed = true;
         this.showFallback();
+        this.pushBackMode();
         return;
       }
       if (this.renderer) {
@@ -1082,6 +1275,7 @@
       }
       if (this.loading) return;
       this.loading = true;
+      this.showLoading();
 
       loadThreeModules()
         .then(({ THREE, OrbitControls }) => {
@@ -1090,6 +1284,7 @@
           if (!isWebGL2Available()) {
             this.failed = true;
             this.showFallback();
+            this.pushBackMode();
             return;
           }
           this.THREE = THREE;
@@ -1103,9 +1298,11 @@
         })
         .catch((error) => {
           this.loading = false;
-          this.failed = true;
           console.error("3D scene failed to load:", error);
-          if (this.wanted === "three_d") this.showFallback();
+          if (this.wanted === "three_d") {
+            this.showFallback();
+            this.pushBackMode();
+          }
         });
     },
 
@@ -1113,6 +1310,19 @@
       this.el.hidden = false;
       this.el.classList.remove("is-fallback");
       if (this.note) this.note.hidden = true;
+      if (this.loadingEl) this.loadingEl.hidden = true;
+      if (this.resetButton) this.resetButton.hidden = false;
+      const canvas2d = document.getElementById("sim-canvas");
+      if (canvas2d) canvas2d.hidden = true;
+    },
+
+    // Centered status while the three.js modules import.
+    showLoading() {
+      this.el.hidden = false;
+      this.el.classList.remove("is-fallback");
+      if (this.note) this.note.hidden = true;
+      if (this.loadingEl) this.loadingEl.hidden = false;
+      if (this.resetButton) this.resetButton.hidden = true;
       const canvas2d = document.getElementById("sim-canvas");
       if (canvas2d) canvas2d.hidden = true;
     },
@@ -1122,13 +1332,15 @@
     showFallback() {
       this.el.hidden = false;
       this.el.classList.add("is-fallback");
+      if (this.loadingEl) this.loadingEl.hidden = true;
+      if (this.resetButton) this.resetButton.hidden = true;
       const canvas2d = document.getElementById("sim-canvas");
       if (canvas2d) canvas2d.hidden = false;
       if (this.note) {
         this.note.hidden = false;
         this.note.textContent = isWebGL2Available()
-          ? "3D view failed to load - showing the Canvas 2D view."
-          : "3D view needs WebGL2, which this browser does not provide - showing the Canvas 2D view.";
+          ? "3D view failed to load — showing the Canvas 2D view."
+          : "3D view needs WebGL2, which this browser does not provide — showing the Canvas 2D view.";
       }
     },
 
@@ -1140,6 +1352,8 @@
       this.el.hidden = true;
       this.el.classList.remove("is-fallback");
       if (this.note) this.note.hidden = true;
+      if (this.loadingEl) this.loadingEl.hidden = true;
+      if (this.resetButton) this.resetButton.hidden = true;
       const canvas2d = document.getElementById("sim-canvas");
       if (canvas2d) canvas2d.hidden = false;
     },
@@ -1151,7 +1365,8 @@
         antialias: true,
         powerPreference: "high-performance"
       });
-      this.renderer.setPixelRatio(clamp(window.devicePixelRatio || 1, 1, 2.5));
+      this.pixelRatio = clamp(window.devicePixelRatio || 1, 1, 2.5);
+      this.renderer.setPixelRatio(this.pixelRatio);
       this.renderer.setClearColor(SCENE3D_COLORS.background, 1);
       this.el.appendChild(this.renderer.domElement);
 
@@ -1169,6 +1384,15 @@
       this.controls.minPolarAngle = 0.05;
       // Stay above the floor plane: the scene is a room, not a planet.
       this.controls.maxPolarAngle = Math.PI / 2 - 0.02;
+
+      // The orbit hint is a one-time affordance: fade it after the first
+      // interaction, and keep the explicit reset control as the way back.
+      this.onControlsStart = () => {
+        if (this.hint) this.hint.classList.add("is-faded");
+      };
+      this.controls.addEventListener("start", this.onControlsStart);
+      this.onResetView = () => this.resetView();
+      if (this.resetButton) this.resetButton.addEventListener("click", this.onResetView);
 
       this.scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.2));
 
@@ -1249,6 +1473,11 @@
 
     onResize() {
       if (!this.renderer || !this.camera) return;
+      const dpr = clamp(window.devicePixelRatio || 1, 1, 2.5);
+      if (dpr !== this.pixelRatio) {
+        this.pixelRatio = dpr;
+        this.renderer.setPixelRatio(dpr);
+      }
       const width = Math.max(1, Math.round(this.el.clientWidth));
       const height = Math.max(1, Math.round(this.el.clientHeight));
       if (width === this.width && height === this.height) return;
@@ -1301,6 +1530,13 @@
       this.controls.update();
     },
 
+    // Explicit camera reset; auto-framing otherwise happens only once.
+    resetView() {
+      if (!this.controls) return;
+      this.frameCamera(this.frameBounds(this.frame));
+      this.hasFramed = true;
+    },
+
     syncFrame(frame) {
       if (!this.scene) return;
       const bounds = this.frameBounds(frame);
@@ -1308,7 +1544,10 @@
       if (key !== this.boundsKey) {
         this.boundsKey = key;
         this.syncGrid(bounds);
+      }
+      if (!this.hasFramed) {
         this.frameCamera(bounds);
+        this.hasFramed = true;
       }
       this.syncWalls(frame.walls || []);
       this.syncPaths(frame.paths || []);
@@ -1352,30 +1591,87 @@
       this.world.add(this.grid);
     },
 
-    // Walls are planar polygons with real z (the demo walls span z -1..+1), so
-    // a centroid fan triangulates each one as an extruded quad.
+    // Walls are planar polygons with real z (the demo walls span z -1..+1).
+    // Project onto the wall plane and ear-clip so concave walls triangulate
+    // correctly instead of a centroid fan that spills outside the polygon.
     wallGeometryData(vertices) {
-      const centroid = [0, 0, 0];
-      vertices.forEach((v) => {
-        centroid[0] += (Number(v[0]) || 0) / vertices.length;
-        centroid[1] += (Number(v[1]) || 0) / vertices.length;
-        centroid[2] += (Number(v[2]) || 0) / vertices.length;
-      });
-
-      const fan = [];
+      const THREE = this.THREE;
+      const points = vertices.map((v) => [
+        Number(v[0]) || 0,
+        Number(v[1]) || 0,
+        Number(v[2]) || 0
+      ]);
+      const count = points.length;
       const edges = [];
-      for (let i = 0; i < vertices.length; i += 1) {
-        const a = vertices[i];
-        const b = vertices[(i + 1) % vertices.length];
-        const ax = Number(a[0]) || 0;
-        const ay = Number(a[1]) || 0;
-        const az = Number(a[2]) || 0;
-        const bx = Number(b[0]) || 0;
-        const by = Number(b[1]) || 0;
-        const bz = Number(b[2]) || 0;
-        fan.push(centroid[0], centroid[1], centroid[2], ax, ay, az, bx, by, bz);
-        edges.push(ax, ay, az, bx, by, bz);
+      for (let i = 0; i < count; i += 1) {
+        const a = points[i];
+        const b = points[(i + 1) % count];
+        edges.push(a[0], a[1], a[2], b[0], b[1], b[2]);
       }
+
+      // Newell's method gives a stable plane normal for the vertex loop.
+      let nx = 0;
+      let ny = 0;
+      let nz = 0;
+      for (let i = 0; i < count; i += 1) {
+        const a = points[i];
+        const b = points[(i + 1) % count];
+        nx += (a[1] - b[1]) * (a[2] + b[2]);
+        ny += (a[2] - b[2]) * (a[0] + b[0]);
+        nz += (a[0] - b[0]) * (a[1] + b[1]);
+      }
+      const normalLength = Math.hypot(nx, ny, nz);
+      const fan = [];
+
+      if (normalLength > 1e-9) {
+        nx /= normalLength;
+        ny /= normalLength;
+        nz /= normalLength;
+
+        const helper = Math.abs(nz) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+        let ux = helper[1] * nz - helper[2] * ny;
+        let uy = helper[2] * nx - helper[0] * nz;
+        let uz = helper[0] * ny - helper[1] * nx;
+        const uLength = Math.hypot(ux, uy, uz) || 1;
+        ux /= uLength;
+        uy /= uLength;
+        uz /= uLength;
+        const vx = ny * uz - nz * uy;
+        const vy = nz * ux - nx * uz;
+        const vz = nx * uy - ny * ux;
+
+        const contour = points.map(
+          (point) =>
+            new THREE.Vector2(
+              point[0] * ux + point[1] * uy + point[2] * uz,
+              point[0] * vx + point[1] * vy + point[2] * vz
+            )
+        );
+
+        THREE.ShapeUtils.triangulateShape(contour, []).forEach(([a, b, c]) => {
+          const pa = points[a];
+          const pb = points[b];
+          const pc = points[c];
+          if (!pa || !pb || !pc) return;
+          fan.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2], pc[0], pc[1], pc[2]);
+        });
+      }
+
+      if (!fan.length) {
+        // Degenerate polygon: fall back to the centroid fan.
+        const centroid = [0, 0, 0];
+        points.forEach((point) => {
+          centroid[0] += point[0] / count;
+          centroid[1] += point[1] / count;
+          centroid[2] += point[2] / count;
+        });
+        for (let i = 0; i < count; i += 1) {
+          const a = points[i];
+          const b = points[(i + 1) % count];
+          fan.push(centroid[0], centroid[1], centroid[2], a[0], a[1], a[2], b[0], b[1], b[2]);
+        }
+      }
+
       return { fan, edges };
     },
 
@@ -1459,9 +1755,14 @@
 
         let entry = this.paths.get(key);
         if (!entry) {
-          entry = { line: null, geometry: null, count: 0 };
+          entry = { line: null, geometry: null, count: 0, positions: null };
           this.paths.set(key, entry);
         }
+
+        const changed =
+          !entry.positions ||
+          entry.positions.length !== positions.length ||
+          positions.some((value, i) => value !== entry.positions[i]);
 
         if (!entry.line || entry.count !== points.length) {
           this.disposePath(entry);
@@ -1469,12 +1770,15 @@
           entry.geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
           entry.line = new THREE.Line(entry.geometry, this.materials[kind]);
           entry.count = points.length;
+          entry.positions = positions.slice();
           this.world.add(entry.line);
-        } else {
+          if (entry.line.material.isLineDashedMaterial) this.updateLineDistances(entry.geometry);
+        } else if (changed) {
           entry.geometry.attributes.position.array.set(positions);
           entry.geometry.attributes.position.needsUpdate = true;
+          entry.positions = positions.slice();
+          if (entry.line.material.isLineDashedMaterial) this.updateLineDistances(entry.geometry);
         }
-        if (entry.line.material.isLineDashedMaterial) entry.line.computeLineDistances();
       });
 
       this.paths.forEach((entry, key) => {
@@ -1484,6 +1788,31 @@
       });
     },
 
+    // LineDashedMaterial needs a lineDistance attribute. Do it in place (no
+    // new buffer per frame) and only when the path points changed.
+    updateLineDistances(geometry) {
+      const THREE = this.THREE;
+      const position = geometry.attributes.position;
+      if (!position) return;
+      let attribute = geometry.attributes.lineDistance;
+      if (!attribute || attribute.count !== position.count) {
+        attribute = new THREE.BufferAttribute(new Float32Array(position.count), 1);
+        geometry.setAttribute("lineDistance", attribute);
+      }
+      const distances = attribute.array;
+      let distance = 0;
+      for (let i = 0; i < position.count; i += 1) {
+        if (i > 0) {
+          const dx = position.getX(i) - position.getX(i - 1);
+          const dy = position.getY(i) - position.getY(i - 1);
+          const dz = position.getZ(i) - position.getZ(i - 1);
+          distance += Math.sqrt(dx * dx + dy * dy + dz * dz);
+        }
+        distances[i] = distance;
+      }
+      attribute.needsUpdate = true;
+    },
+
     disposePath(entry) {
       if (!entry) return;
       if (entry.line && this.world) this.world.remove(entry.line);
@@ -1491,6 +1820,7 @@
       entry.line = null;
       entry.geometry = null;
       entry.count = 0;
+      entry.positions = null;
     },
 
     syncNodes(nodes, bounds) {
@@ -1546,6 +1876,12 @@
       this.raf = null;
       if (this.observer) this.observer.disconnect();
       this.observer = null;
+      if (this.controls && this.onControlsStart) {
+        this.controls.removeEventListener("start", this.onControlsStart);
+      }
+      if (this.resetButton && this.onResetView) {
+        this.resetButton.removeEventListener("click", this.onResetView);
+      }
       if (this.controls) this.controls.dispose();
       this.walls.forEach((entry) => this.disposeWall(entry));
       this.walls.clear();
@@ -1558,6 +1894,8 @@
       this.materials = {};
       if (this.renderer) {
         this.renderer.dispose();
+        // dispose() frees three's objects but not the WebGL context itself.
+        this.renderer.forceContextLoss();
         const canvas = this.renderer.domElement;
         if (canvas && canvas.parentNode) canvas.parentNode.removeChild(canvas);
         this.renderer = null;

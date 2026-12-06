@@ -268,6 +268,26 @@ defmodule ChronosWeb.SimLiveTest do
     assert view |> has_element?(".link-budget-readout", "dBm")
   end
 
+  test "RX power unit follows the link-budget mode and the mode is a chip", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    assert view |> has_element?(".stat .stat-unit", "linear")
+    assert view |> has_element?(".stat-chip", "Normalized")
+
+    render_change(view, "link_budget", %{"value" => "absolute"})
+    render_click(view, "step")
+    drain_frames(view)
+    assert view |> has_element?(".stat .stat-unit", "dBm")
+    assert view |> has_element?(".stat-chip", "Absolute")
+
+    render_change(view, "link_budget", %{"value" => "physical"})
+    render_click(view, "step")
+    drain_frames(view)
+    assert view |> has_element?(".stat .stat-unit", "dB")
+    assert view |> has_element?(".stat-chip", "Physical")
+  end
+
   test "switching scenario resets the tick and swaps the scene geometry", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
 
@@ -1102,6 +1122,17 @@ defmodule ChronosWeb.SimLiveTest do
              |> has_element?("button[phx-click='view_mode'][phx-value-mode='top_down'].is-active")
     end
 
+    test "the view control lives in the scene panel head", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      assert view
+             |> has_element?(
+               ".scene-panel .panel-head .view-toggle[role='group'][aria-label='Canvas view']"
+             )
+
+      refute view |> has_element?(".button-row .view-toggle")
+    end
+
     test "app.js implements the 2:1 projection, its exact inverse, and a stable depth sort" do
       body = build_conn() |> get("/assets/app.js") |> response(200)
 
@@ -1111,6 +1142,8 @@ defmodule ChronosWeb.SimLiveTest do
       assert body =~ "compareIsoItems"
       assert body =~ "drawIsoScene"
       assert body =~ "drawIsoGrid"
+      # Elevated geometry is part of the isometric fit (#72 craft pass).
+      assert body =~ "maxAbsZ"
       # Inverse of the floor mapping: u = x - y, v = x + y,
       # x = (u + v) / 2, y = (v - u) / 2.
       assert body =~ "(u + v) / 2"
@@ -1124,6 +1157,8 @@ defmodule ChronosWeb.SimLiveTest do
 
       assert view |> has_element?("button[phx-value-mode='three_d']", "3D")
       refute view |> has_element?("button[phx-value-mode='three_d'].is-active")
+      assert view |> has_element?("#sim-3d .scene-3d-loading", "Loading 3D...")
+      assert view |> has_element?("#sim-3d button.scene-3d-reset", "Reset view")
       assert html =~ ~s(type="importmap")
       assert html =~ "/assets/vendor/three.module.min.js"
     end
@@ -1147,6 +1182,22 @@ defmodule ChronosWeb.SimLiveTest do
       assert view |> has_element?("#sim-canvas[data-view='top_down']")
     end
 
+    test "a failed 3D activation can push the previous mode back", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      render_click(view, "view_mode", %{"mode" => "isometric"})
+      assert_push_event(view, "view_mode", %{mode: "isometric"})
+
+      render_click(view, "view_mode", %{"mode" => "three_d"})
+      assert_push_event(view, "view_mode", %{mode: "three_d"})
+
+      # The ThreeScene hook pushes the previous mode back when WebGL2 or the
+      # modules fail; the server treats it like any other view-mode change.
+      render_hook(view, "view_mode", %{"mode" => "isometric"})
+      assert assigns(view).view_mode == "isometric"
+      assert_push_event(view, "view_mode", %{mode: "isometric"})
+    end
+
     test "app.js implements the ThreeScene hook behind a WebGL2 gate", %{conn: conn} do
       body = build_conn() |> get("/assets/app.js") |> response(200)
 
@@ -1159,6 +1210,15 @@ defmodule ChronosWeb.SimLiveTest do
       assert body =~ "material.dispose()"
       assert body =~ "renderer.dispose()"
       assert body =~ "controls.dispose()"
+      # Context hygiene and honest state (#72 craft pass).
+      assert body =~ "WEBGL_lose_context"
+      assert body =~ "forceContextLoss"
+      assert body =~ ~s(pushEvent("view_mode")
+      # Dashed paths reuse the lineDistance attribute instead of rebuilding it.
+      assert body =~ "lineDistance"
+      refute body =~ "computeLineDistances"
+      # Concave walls are ear-clipped in the wall plane.
+      assert body =~ "ShapeUtils.triangulateShape"
     end
   end
 
