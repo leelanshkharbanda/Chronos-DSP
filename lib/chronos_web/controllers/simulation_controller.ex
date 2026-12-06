@@ -34,9 +34,14 @@ defmodule ChronosWeb.SimulationController do
   an optional integer from `0` through `30` dBm (default `10`), validated by
   `ChronosWeb.ApiParams.validate_tx_power/1`; it scales the rendered signal
   power while leaving the noise floor unchanged. `link_budget` is an optional
-  `normalized` (default) or `physical` string, validated by
+  `normalized` (default), `physical`, or `absolute` string, validated by
   `ChronosWeb.ApiParams.validate_link_budget/1`; it selects the Friis
-  wavelength and antenna-gain terms. `delay_scale` is an optional finite
+  wavelength and antenna-gain terms, and `absolute` adds the dBm metrics.
+  `noise_figure_db` (0–100 dB, default 5), `bandwidth_hz` (1–1e12 Hz,
+  default: the sample rate), and `cable_loss_db` (0–1000 dB, default 2) tune
+  the absolute-power readout and are validated by
+  `ChronosWeb.ApiParams.validate_noise_figure/1`,
+  `validate_bandwidth/1`, and `validate_cable_loss/1`. `delay_scale` is an optional finite
   number in `0.1..1000.0` (default `1.0`), validated by
   `ChronosWeb.ApiParams.validate_delay_scale/1`; it multiplies the statistical
   TDL profile's excess tap delays and is only accepted with
@@ -82,6 +87,9 @@ defmodule ChronosWeb.SimulationController do
           noise_power: options.noise_power,
           tx_power: options.tx_power,
           link_budget: options.link_budget,
+          noise_figure_db: options.noise_figure_db,
+          bandwidth_hz: options.bandwidth_hz,
+          cable_loss_db: options.cable_loss_db,
           delay_scale: options.delay_scale
         ] ++ Scenario.channel_opts(options.scenario)
       )
@@ -131,7 +139,10 @@ defmodule ChronosWeb.SimulationController do
          {:ok, sample_rate} <- validate_sample_rate(params),
          {:ok, noise_power} <- validate_noise_power(params),
          {:ok, tx_power} <- validate_tx_power(params),
-         {:ok, link_budget} <- validate_link_budget(params) do
+         {:ok, link_budget} <- validate_link_budget(params),
+         {:ok, noise_figure_db} <- validate_noise_figure(params),
+         {:ok, bandwidth_hz} <- validate_bandwidth(params, sample_rate),
+         {:ok, cable_loss_db} <- validate_cable_loss(params) do
       {:ok,
        %{
          tick: tick,
@@ -141,7 +152,10 @@ defmodule ChronosWeb.SimulationController do
          sample_rate: sample_rate,
          noise_power: noise_power,
          tx_power: tx_power,
-         link_budget: link_budget
+         link_budget: link_budget,
+         noise_figure_db: noise_figure_db,
+         bandwidth_hz: bandwidth_hz,
+         cable_loss_db: cable_loss_db
        }}
     end
   end
@@ -220,6 +234,20 @@ defmodule ChronosWeb.SimulationController do
     ApiParams.validate_link_budget(
       Map.get(params, "link_budget", ApiParams.default_link_budget())
     )
+  end
+
+  defp validate_noise_figure(params) do
+    default = Chronos.Channel.Physics.default_noise_figure_db()
+    ApiParams.validate_noise_figure(Map.get(params, "noise_figure_db", default))
+  end
+
+  defp validate_bandwidth(params, sample_rate) do
+    ApiParams.validate_bandwidth(Map.get(params, "bandwidth_hz", sample_rate))
+  end
+
+  defp validate_cable_loss(params) do
+    default = Chronos.Channel.Physics.default_cable_loss_db()
+    ApiParams.validate_cable_loss(Map.get(params, "cable_loss_db", default))
   end
 
   defp bad_request(conn, message) do

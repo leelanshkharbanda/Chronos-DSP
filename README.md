@@ -38,7 +38,7 @@ a deterministic pure-Elixir reference implementation otherwise.
 - **Controls**: play/pause, single step, reset, speed (0.5x/1x/2x/5x), noise
   (off/low/medium/high), scenario switching (`orbit`, `open_field`,
   `statistical_tdl`), a sample-rate select (48 kHz default, 10 MHz, 100 MHz),
-  a link-budget select (`normalized` default, `physical`), and (on the
+  a link-budget select (`normalized` default, `physical`, `absolute`), and (on the
   statistical scenario) an illustrative delay-scale input with a read-only
   profile/rms-delay-spread readout.
 - **Supervised sessions**: every browser connection owns a `Chronos.SimServer`
@@ -149,7 +149,10 @@ overrides). The body must be `application/json` and at most 8 MB.
 | `sample_rate` | number | 1,000–100,000,000 | `48000` |
 | `noise_power` | number | 0–1 | `0.01` |
 | `tx_power` | integer | 0–30 dBm | `10` |
-| `link_budget` | string | `normalized`, `physical` | `normalized` |
+| `link_budget` | string | `normalized`, `physical`, `absolute` | `normalized` |
+| `noise_figure_db` | number | 0–100 dB | `5` |
+| `bandwidth_hz` | number | 1–1e12 Hz | `sample_rate` |
+| `cable_loss_db` | number | 0–1000 dB | `2` |
 | `delay_scale` | number | 0.1–1000 | `1.0` |
 
 `delay_scale` applies only to `statistical_tdl` (it is rejected for the
@@ -166,7 +169,9 @@ curl -s localhost:4000/api/simulate \
 
 The response is `{tick, time_s, metrics, dsp}`: `metrics` carries `ber`,
 `path_count`, `received_power`, `rx_id`, `link_budget_mode`, `fspl_db`,
-`tx_gain_dbi`, and `rx_gain_dbi`; `dsp` carries `constellation`
+`tx_gain_dbi`, and `rx_gain_dbi`; in `absolute` mode it also carries
+`received_power_dbm`, `noise_power_dbm`, `snr_db`, and the per-path lists
+`path_received_power_dbm` / `path_snr_db`; `dsp` carries `constellation`
 (128 `[re, im]` pairs), `waveform` (128 real samples), and `spectrum` (64
 magnitudes). Errors use a uniform `{"error": message}` JSON shape for 400,
 404, 406, and 413; browsers that send `Accept: text/html` still receive HTML
@@ -174,7 +179,7 @@ error pages. There is no authentication or rate limiting yet.
 
 ## Link budget
 
-The link budget has two modes, selected by `:link_budget` (channel opt),
+The link budget has three modes, selected by `:link_budget` (channel opt),
 `link_budget` (JSON body), or the dashboard select:
 
 - `normalized` (default) keeps the historical free-space amplitude `1/d`,
@@ -184,6 +189,8 @@ The link budget has two modes, selected by `:link_budget` (channel opt),
   `Gr = 10^(rx_gain_dbi / 10)`. `:tx_gain_dbi` and `:rx_gain_dbi` default to
   `0` and may be negative; they are read-only in the UI until the antenna
   slider work (#70).
+- `absolute` uses the same Friis spreading as `physical` and adds the
+  dBm readout: received power, thermal noise, and SNR (below).
 
 Transmit power stays the existing amplitude factor `10^((P - 10) / 20)`, so
 power and antenna terms compose multiplicatively. Free-space path loss is
@@ -192,6 +199,35 @@ at 1 / 2 / 10 / 100 m (+6.0206 dB per distance doubling). The textbook link
 `Pt = 20 dBm`, `Gt = Gr = 0 dBi`, `d = 10 m` gives `Pr = -40.0520 dBm`. These
 are analytic checks, not measurement calibration, and the normalized default
 is not an absolute-power reference.
+
+### Absolute power
+
+`absolute` mode (`:link_budget` equals `:absolute`) keeps the Friis path
+amplitude and reports a dBm budget:
+
+- Received power per path: `Pr = Pt + Gt + Gr - FSPL - cable_loss`
+  (plus the path's own material/diffraction loss, which is already in its
+  amplitude gain). `received_power_dbm` is the aggregate: each path power is
+  converted to mW, summed, and converted back to dBm, so two equal paths are
+  `+3.0103 dB` above one.
+- Thermal noise: `N = -174 dBm/Hz + 10 log10(B_hz) + NF`, using the
+  room-temperature (290 K) noise floor.
+- SNR: `Pr - N`, per path (`path_snr_db`) and aggregate (`snr_db`).
+
+The options are `:noise_figure_db` (default `5`, range `0..100`),
+`:bandwidth_hz` (default: `:sample_rate`, range `1..1e12`), and
+`:cable_loss_db` (default `2`, range `0..1000`), all validated finite. The
+JSON API accepts `noise_figure_db`, `bandwidth_hz`, and `cable_loss_db`
+alongside `link_budget: "absolute"`, and the metrics appear in the API
+response and the dashboard readout. With `B = 20 MHz` and `NF = 5 dB` the
+noise power is `-95.9897 dBm` (~`-96 dBm`).
+
+The defaults follow the ITU-R M.1225 Table 6 template (receiver noise figure
+5 dB, indoor antenna gains 2 dBi, cable loss 2 dB) and are **illustrative, not
+calibration**: the template is a starting point for indoor profiles, not a
+measured claim about this model. Chronos keeps the antenna-gain defaults at
+0 dBi for backward compatibility; the 2 dBi template value is documented
+here rather than silently applied.
 
 ## Sample rate
 

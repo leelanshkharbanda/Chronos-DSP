@@ -122,9 +122,9 @@ defmodule ChronosWeb.ApiParams do
   @link_budget_modes Chronos.Channel.Physics.link_budget_modes()
 
   @doc """
-  The supported link-budget modes, matching
-  `Chronos.Channel.Physics.link_budget_modes/0`. Shared by the simulation
-  controller and the LiveView control bar.
+  The supported link-budget modes, `[:normalized, :physical, :absolute]`,
+  matching `Chronos.Channel.Physics.link_budget_modes/0`. Shared by the
+  simulation controller and the LiveView control bar.
   """
   @spec link_budget_modes() :: [atom()]
   def link_budget_modes, do: @link_budget_modes
@@ -135,8 +135,8 @@ defmodule ChronosWeb.ApiParams do
 
   @doc """
   Validates a `link_budget` value from a JSON body or a LiveView form:
-  `normalized` or `physical`, as a string or an atom. Anything else is
-  rejected uniformly (never defaulted). Returns `{:ok, atom}` or
+  `normalized`, `physical`, or `absolute`, as a string or an atom. Anything
+  else is rejected uniformly (never defaulted). Returns `{:ok, atom}` or
   `{:error, message}`.
   """
   @spec validate_link_budget(term()) :: {:ok, atom()} | {:error, String.t()}
@@ -153,6 +153,64 @@ defmodule ChronosWeb.ApiParams do
 
   defp link_budget_message do
     "link_budget must be one of: #{Enum.map_join(@link_budget_modes, ", ", &Atom.to_string/1)}"
+  end
+
+  @noise_figure_range Chronos.Channel.Physics.noise_figure_range()
+  @bandwidth_range Chronos.Channel.Physics.bandwidth_range()
+  @cable_loss_range Chronos.Channel.Physics.cable_loss_range()
+
+  @doc """
+  The absolute-power receiver bounds: noise figure `{0.0, 100.0}` dB,
+  bandwidth `{1.0, 1.0e12}` Hz, and cable loss `{0.0, 1000.0}` dB, matching
+  `Chronos.Channel.Physics.validate_opts!/1`. Shared by the simulation
+  controller and the LiveView.
+  """
+  @spec noise_figure_range() :: {float(), float()}
+  def noise_figure_range, do: @noise_figure_range
+
+  @doc "The bandwidth bounds in Hz, `{1.0, 1.0e12}`."
+  @spec bandwidth_range() :: {float(), float()}
+  def bandwidth_range, do: @bandwidth_range
+
+  @doc "The cable-loss bounds in dB, `{0.0, 1000.0}`."
+  @spec cable_loss_range() :: {float(), float()}
+  def cable_loss_range, do: @cable_loss_range
+
+  @doc """
+  Validates a `noise_figure_db` value: a finite number in `0..100` dB.
+  Returns `{:ok, float}` or `{:error, message}`.
+  """
+  @spec validate_noise_figure(term()) :: {:ok, float()} | {:error, String.t()}
+  def validate_noise_figure(value) do
+    validate_number_in_range(value, @noise_figure_range, "noise_figure_db", "dB")
+  end
+
+  @doc """
+  Validates a `bandwidth_hz` value: a finite number in `1.0..1.0e12` Hz.
+  Returns `{:ok, float}` or `{:error, message}`.
+  """
+  @spec validate_bandwidth(term()) :: {:ok, float()} | {:error, String.t()}
+  def validate_bandwidth(value) do
+    validate_number_in_range(value, @bandwidth_range, "bandwidth_hz", "Hz")
+  end
+
+  @doc """
+  Validates a `cable_loss_db` value: a finite number in `0..1000` dB.
+  Returns `{:ok, float}` or `{:error, message}`.
+  """
+  @spec validate_cable_loss(term()) :: {:ok, float()} | {:error, String.t()}
+  def validate_cable_loss(value) do
+    validate_number_in_range(value, @cable_loss_range, "cable_loss_db", "dB")
+  end
+
+  defp validate_number_in_range(value, {minimum, maximum}, key, unit) do
+    if is_number(value) and Chronos.Channel.Physics.finite?(value) and
+         value >= minimum and value <= maximum do
+      {:ok, value * 1.0}
+    else
+      {:error,
+       "#{key} must be a number between #{format_bound(minimum)} and #{format_bound(maximum)} #{unit}"}
+    end
   end
 
   @doc """

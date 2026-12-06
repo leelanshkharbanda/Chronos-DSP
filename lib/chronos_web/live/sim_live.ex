@@ -793,7 +793,7 @@ defmodule ChronosWeb.SimLive do
               </p>
             </form>
 
-            <div class="control-group">
+            <form class="control-group" onsubmit="return false;">
               <label class="control-label" for="link-budget">Link budget</label>
               <select id="link-budget" name="value" phx-change="link_budget">
                 <option
@@ -808,8 +808,13 @@ defmodule ChronosWeb.SimLive do
                 TX <%= format_gain(@frame.metrics.tx_gain_dbi) %> dBi · RX <%= format_gain(
                   @frame.metrics.rx_gain_dbi
                 ) %> dBi (read-only)
+                <%= if @frame.metrics.link_budget_mode == "absolute" do %>
+                  · RX <%= format_db(Map.get(@frame.metrics, :received_power_dbm)) %> dBm · Noise <%= format_db(
+                    Map.get(@frame.metrics, :noise_power_dbm)
+                  ) %> dBm · SNR <%= format_db(Map.get(@frame.metrics, :snr_db)) %> dB
+                <% end %>
               </p>
-            </div>
+            </form>
           </section>
 
           <section class="panel scenes-panel" aria-label="Saved scenes">
@@ -1585,6 +1590,7 @@ defmodule ChronosWeb.SimLive do
 
   defp link_budget_label(:normalized), do: "Normalized (1/d)"
   defp link_budget_label(:physical), do: "Physical (Friis)"
+  defp link_budget_label(:absolute), do: "Absolute (dBm + noise)"
   defp link_budget_label(mode), do: to_string(mode)
 
   defp sample_rate_label(48_000.0), do: "48 kHz (default)"

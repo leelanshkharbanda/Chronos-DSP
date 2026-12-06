@@ -244,6 +244,30 @@ defmodule ChronosWeb.SimLiveTest do
     assert_push_event(view, "sim_frame", %{metrics: %{link_budget_mode: "physical"}})
   end
 
+  test "link budget select offers absolute and shows the dBm readout", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    assert view |> has_element?("#link-budget option[value='absolute']")
+
+    render_change(view, "link_budget", %{"value" => "absolute"})
+    assert view |> has_element?("#link-budget option[value='absolute'][selected]")
+
+    render_click(view, "step")
+
+    assert_push_event(view, "sim_frame", %{
+      metrics: %{
+        link_budget_mode: "absolute",
+        received_power_dbm: received,
+        noise_power_dbm: noise,
+        snr_db: snr
+      }
+    })
+
+    assert_in_delta snr, received - noise, 1.0e-9
+    assert view |> has_element?(".link-budget-readout", "dBm")
+  end
+
   test "switching scenario resets the tick and swaps the scene geometry", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
 

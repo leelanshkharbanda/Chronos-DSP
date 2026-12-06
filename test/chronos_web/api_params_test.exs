@@ -47,22 +47,51 @@ defmodule ChronosWeb.ApiParamsTest do
   end
 
   describe "link budget" do
-    test "modes are normalized and physical, defaulting to normalized" do
-      assert ApiParams.link_budget_modes() == [:normalized, :physical]
+    test "modes are normalized, physical, and absolute, defaulting to normalized" do
+      assert ApiParams.link_budget_modes() == [:normalized, :physical, :absolute]
       assert ApiParams.default_link_budget() == :normalized
     end
 
     test "accepts the mode as a string or an atom" do
       assert {:ok, :normalized} = ApiParams.validate_link_budget("normalized")
       assert {:ok, :physical} = ApiParams.validate_link_budget("physical")
+      assert {:ok, :absolute} = ApiParams.validate_link_budget("absolute")
       assert {:ok, :normalized} = ApiParams.validate_link_budget(:normalized)
       assert {:ok, :physical} = ApiParams.validate_link_budget(:physical)
+      assert {:ok, :absolute} = ApiParams.validate_link_budget(:absolute)
     end
 
     test "rejects anything else uniformly" do
       for value <- ["", "Normalized", "PHYSICAL", "bogus", :bogus, nil, 1, true] do
         assert {:error, message} = ApiParams.validate_link_budget(value)
-        assert message == "link_budget must be one of: normalized, physical"
+        assert message == "link_budget must be one of: normalized, physical, absolute"
+      end
+    end
+
+    test "noise figure, bandwidth, and cable loss validate against their ranges" do
+      assert {:ok, 5.0} = ApiParams.validate_noise_figure(5)
+      assert {:ok, zero} = ApiParams.validate_noise_figure(0.0)
+      assert zero == 0.0
+      assert {:ok, 100.0} = ApiParams.validate_noise_figure(100.0)
+      assert {:ok, 20_000_000.0} = ApiParams.validate_bandwidth(20_000_000)
+      assert {:ok, 2.0} = ApiParams.validate_cable_loss(2)
+
+      for {fun, value} <- [
+            {&ApiParams.validate_noise_figure/1, -0.1},
+            {&ApiParams.validate_noise_figure/1, 100.1},
+            {&ApiParams.validate_noise_figure/1, "5"},
+            {&ApiParams.validate_noise_figure/1, nil},
+            {&ApiParams.validate_bandwidth/1, 0.0},
+            {&ApiParams.validate_bandwidth/1, 1.0e12 + 1.0},
+            {&ApiParams.validate_bandwidth/1, "20e6"},
+            {&ApiParams.validate_bandwidth/1, nil},
+            {&ApiParams.validate_cable_loss/1, -0.1},
+            {&ApiParams.validate_cable_loss/1, 1000.1},
+            {&ApiParams.validate_cable_loss/1, "2"},
+            {&ApiParams.validate_cable_loss/1, nil}
+          ] do
+        assert {:error, message} = fun.(value)
+        assert is_binary(message)
       end
     end
   end

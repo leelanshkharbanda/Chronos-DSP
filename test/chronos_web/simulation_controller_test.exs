@@ -304,13 +304,60 @@ defmodule ChronosWeb.SimulationControllerTest do
     assert physical["metrics"]["fspl_db"] == normalized["metrics"]["fspl_db"]
   end
 
+  test "link_budget absolute selects the Friis terms and adds the dBm metrics", %{conn: conn} do
+    base = %{tick: 0, scenario: "open_field", noise_power: 0.0, sample_rate: 20_000_000}
+    absolute = conn |> post_json(Map.put(base, :link_budget, "absolute")) |> decode_payload()
+
+    metrics = absolute["metrics"]
+    assert metrics["link_budget_mode"] == "absolute"
+    assert_in_delta metrics["noise_power_dbm"], -95.9897, 5.0e-5
+    assert is_number(metrics["received_power_dbm"])
+
+    assert_in_delta metrics["snr_db"],
+                    metrics["received_power_dbm"] - metrics["noise_power_dbm"],
+                    1.0e-9
+
+    assert is_list(metrics["path_received_power_dbm"])
+    assert is_list(metrics["path_snr_db"])
+
+    # The bandwidth defaults to the sample rate; an explicit value matches.
+    explicit =
+      conn
+      |> post_json(
+        base
+        |> Map.put(:link_budget, "absolute")
+        |> Map.put(:bandwidth_hz, 20_000_000)
+      )
+      |> decode_payload()
+
+    assert explicit["metrics"]["noise_power_dbm"] == metrics["noise_power_dbm"]
+  end
+
+  test "invalid absolute-power params return a uniform bad request error", %{conn: conn} do
+    for {field, value} <- [
+          {"noise_figure_db", -1},
+          {"noise_figure_db", 101},
+          {"noise_figure_db", "5"},
+          {"bandwidth_hz", 0},
+          {"bandwidth_hz", 1.0e12 + 1.0},
+          {"cable_loss_db", -1},
+          {"cable_loss_db", 1001}
+        ] do
+      conn = post_json(conn, Map.put(%{tick: 0}, field, value))
+
+      assert conn.status == 400
+      assert %{"error" => error} = Jason.decode!(conn.resp_body)
+      assert error =~ field
+    end
+  end
+
   test "invalid link_budget values return a uniform bad request error", %{conn: conn} do
     for link_budget <- ["bogus", "", "Normalized", 1, true, nil] do
       conn = post_json(conn, %{tick: 0, link_budget: link_budget})
 
       assert conn.status == 400
 
-      assert %{"error" => "link_budget must be one of: normalized, physical"} =
+      assert %{"error" => "link_budget must be one of: normalized, physical, absolute"} =
                Jason.decode!(conn.resp_body)
     end
   end

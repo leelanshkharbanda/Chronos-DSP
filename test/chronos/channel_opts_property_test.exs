@@ -32,9 +32,12 @@ defmodule Chronos.ChannelOptsPropertyTest do
           f <- StreamData.float(min: 1.0, max: 1.0e15),
           gain <- StreamData.float(min: -1.0e100, max: 1.0e100),
           tx_power <- StreamData.integer(0..30),
-          link_budget <- StreamData.member_of([:normalized, :physical]),
+          link_budget <- StreamData.member_of([:normalized, :physical, :absolute]),
           tx_gain_dbi <- StreamData.float(min: -150.0, max: 150.0),
           rx_gain_dbi <- StreamData.float(min: -150.0, max: 150.0),
+          noise_figure_db <- StreamData.float(min: 0.0, max: 100.0),
+          bandwidth_hz <- StreamData.float(min: 1.0, max: 1.0e12),
+          cable_loss_db <- StreamData.float(min: 0.0, max: 1000.0),
           max_paths <- StreamData.integer(1..1000),
           max_bounces <- StreamData.integer(1..8),
           max_candidates <- StreamData.integer(1..1000),
@@ -48,6 +51,9 @@ defmodule Chronos.ChannelOptsPropertyTest do
         link_budget: link_budget,
         tx_gain_dbi: tx_gain_dbi,
         rx_gain_dbi: rx_gain_dbi,
+        noise_figure_db: noise_figure_db,
+        bandwidth_hz: bandwidth_hz,
+        cable_loss_db: cable_loss_db,
         max_paths: max_paths,
         max_bounces: max_bounces,
         max_candidates: max_candidates,
@@ -69,6 +75,9 @@ defmodule Chronos.ChannelOptsPropertyTest do
       :link_budget,
       :tx_gain_dbi,
       :rx_gain_dbi,
+      :noise_figure_db,
+      :bandwidth_hz,
+      :cable_loss_db,
       :max_paths,
       :max_bounces,
       :max_candidates,
@@ -238,6 +247,41 @@ defmodule Chronos.ChannelOptsPropertyTest do
 
       assert_raise ArgumentError, ~r/rx_gain_dbi/, fn ->
         Physics.validate_opts!(rx_gain_dbi: gain)
+      end
+    end
+  end
+
+  property "negative, out-of-range, or non-numeric absolute-power opts raise" do
+    check all(
+            noise_figure_db <-
+              StreamData.one_of([
+                StreamData.float(min: -100.0, max: -0.001),
+                StreamData.float(min: 100.001, max: 1000.0),
+                wrong_type()
+              ]),
+            bandwidth_hz <-
+              StreamData.one_of([
+                StreamData.float(min: -1.0e12, max: 0.999),
+                StreamData.float(min: 1.0e12 + 1.0, max: 1.0e300),
+                wrong_type()
+              ]),
+            cable_loss_db <-
+              StreamData.one_of([
+                StreamData.float(min: -1000.0, max: -0.001),
+                StreamData.float(min: 1000.001, max: 1.0e6),
+                wrong_type()
+              ])
+          ) do
+      assert_raise ArgumentError, ~r/noise_figure_db/, fn ->
+        Physics.validate_opts!(noise_figure_db: noise_figure_db)
+      end
+
+      assert_raise ArgumentError, ~r/bandwidth_hz/, fn ->
+        Physics.validate_opts!(bandwidth_hz: bandwidth_hz)
+      end
+
+      assert_raise ArgumentError, ~r/cable_loss_db/, fn ->
+        Physics.validate_opts!(cable_loss_db: cable_loss_db)
       end
     end
   end
