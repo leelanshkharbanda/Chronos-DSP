@@ -226,8 +226,6 @@ defmodule Chronos.Channel.Diffraction do
   alias Chronos.Geometry
   alias Chronos.World
 
-  @default_max_paths 32
-
   # Fresnel-integral scheme (see "Loss function" in the moduledoc).
   @series_terms 16
   @series_crossover 2.0
@@ -303,7 +301,6 @@ defmodule Chronos.Channel.Diffraction do
          {:ok, _direction} <- line_direction(tx_pos, rx_pos) do
       wavelength = Physics.wavelength(opts)
       speed_of_light = Physics.speed_of_light(opts)
-      max_paths = Keyword.get(opts, :max_paths, @default_max_paths)
       config = diffraction_config(opts, wavelength)
 
       {interactions, total_loss_db, field} =
@@ -328,7 +325,6 @@ defmodule Chronos.Channel.Diffraction do
           )
         ]
         |> Enum.reject(&is_nil/1)
-        |> Enum.take(max_paths)
       else
         []
       end

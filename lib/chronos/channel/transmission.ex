@@ -21,8 +21,6 @@ defmodule Chronos.Channel.Transmission do
   @type vec3 :: Geometry.vec3()
   @type opts :: keyword()
 
-  @default_max_paths 32
-
   @doc """
   Returns the transmission path for the walls crossed by the direct tx->rx
   segment.
@@ -32,7 +30,6 @@ defmodule Chronos.Channel.Transmission do
     * `:transmission` - when `false`, returns `[]` (default `true`)
     * `:extra_transmission_loss_db` - extra loss added on top of the material
       loss for every penetration (default `0.0`)
-    * `:max_paths` - hard cap on returned paths (default `32`)
     * `:speed_of_light`, `:carrier_freq_hz`, `:global_gain`, `:tx_power` - the
       shared propagation options from `Chronos.Channel.Physics`
 
@@ -90,7 +87,6 @@ defmodule Chronos.Channel.Transmission do
         crossed ->
           [build_path(tx_pos, tx_vel, rx_pos, rx_vel, crossed, opts)]
           |> Enum.reject(&is_nil/1)
-          |> Enum.take(max_paths(opts))
       end
     end
   end
@@ -159,13 +155,6 @@ defmodule Chronos.Channel.Transmission do
 
       _ ->
         nil
-    end
-  end
-
-  defp max_paths(opts) do
-    case Keyword.get(opts, :max_paths, @default_max_paths) do
-      max_paths when is_integer(max_paths) and max_paths > 0 -> max_paths
-      _ -> 0
     end
   end
 end
