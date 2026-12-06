@@ -35,6 +35,14 @@ defmodule Chronos.Channel do
       `(λ / (4πd)) * sqrt(Gt * Gr)`.
     * `:tx_gain_dbi` / `:rx_gain_dbi` - antenna gains in dBi (default `0`),
       finite and allowed negative; they apply only in `:physical` mode.
+    * `:channel_model` - `:geometric` (default) keeps the geometric multipath
+      above; `{:statistical, profile}` replaces it with the ITU-R M.1225
+      taps of `Chronos.Channel.StatisticalTDL` for each TX-RX pair. Walls do
+      not affect the statistical taps.
+    * `:delay_scale` - finite positive multiplier on the statistical
+      profile's excess tap delays (default `1.0`).
+    * `:seed` - seed for the statistical tap draws (default `1`). The DSP
+      noise stream is separate and is not consumed by the tap draws.
 
   Paths are returned strongest first, so the cap keeps the paths that
   contribute the most energy.
@@ -47,6 +55,7 @@ defmodule Chronos.Channel do
   alias Chronos.Channel.MultiBounce
   alias Chronos.Channel.Path
   alias Chronos.Channel.Physics
+  alias Chronos.Channel.StatisticalTDL
   alias Chronos.Channel.Transmission
   alias Chronos.Geometry
   alias Chronos.World
@@ -63,6 +72,7 @@ defmodule Chronos.Channel do
           {:ok, list(Path.t())} | {:error, :unknown_rx}
   def paths_for_rx(%World{} = world, rx_id, opts \\ []) do
     opts = Physics.validate_opts!(opts)
+    opts = StatisticalTDL.validate_opts!(opts)
 
     case World.node(world, rx_id) do
       %World.Node{type: :rx} = rx ->
@@ -79,14 +89,20 @@ defmodule Chronos.Channel do
         path_opts = Keyword.put_new(opts, :max_paths, @default_max_paths)
 
         paths =
-          Enum.flat_map(txs, fn tx ->
-            los = los_path(tx, rx, walls, opts)
-            reflections = MultiBounce.paths(tx, rx, walls, bounce_opts(path_opts))
-            diffraction = Diffraction.paths(tx, rx, walls, path_opts)
-            transmission = Transmission.paths(tx, rx, walls, path_opts)
+          case StatisticalTDL.channel_model(opts) do
+            :geometric ->
+              Enum.flat_map(txs, fn tx ->
+                los = los_path(tx, rx, walls, opts)
+                reflections = MultiBounce.paths(tx, rx, walls, bounce_opts(path_opts))
+                diffraction = Diffraction.paths(tx, rx, walls, path_opts)
+                transmission = Transmission.paths(tx, rx, walls, path_opts)
 
-            Enum.reject([los | reflections ++ diffraction ++ transmission], &is_nil/1)
-          end)
+                Enum.reject([los | reflections ++ diffraction ++ transmission], &is_nil/1)
+              end)
+
+            {:statistical, _profile} ->
+              StatisticalTDL.paths(txs, rx, opts)
+          end
 
         # Sort across ALL transmitters before capping, so the cap keeps the
         # strongest paths in the scene, not the strongest of the first tx.
