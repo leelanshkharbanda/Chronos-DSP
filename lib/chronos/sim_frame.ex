@@ -355,23 +355,109 @@ defmodule Chronos.SimFrame do
     %{constellation: constellation, spectrum: spectrum, waveform: waveform}
   end
 
-  defp spectrum(waveform, points) do
+  # Magnitudes of the DFT bins, normalized by the sample count (the historic
+  # display convention). This is the DSP snapshot's dominant cost, so
+  # power-of-two counts use a radix-2 FFT; other counts keep the exact naive
+  # DFT so the function stays total.
+  @doc false
+  @spec spectrum(list(number()), pos_integer()) :: list(float())
+  def spectrum(waveform, points) do
     count = min(length(waveform), points)
 
     if count == 0 do
       []
     else
-      values = Enum.take(waveform, count)
+      waveform
+      |> Enum.take(count)
+      |> dft_magnitudes(count)
+      |> Enum.map(&(&1 / count))
+    end
+  end
 
-      for k <- 0..(count - 1) do
-        {re, im} =
-          Enum.reduce(Enum.with_index(values), {0.0, 0.0}, fn {x, n}, {acc_re, acc_im} ->
-            angle = -2.0 * :math.pi() * k * n / count
-            {acc_re + x * :math.cos(angle), acc_im + x * :math.sin(angle)}
+  defp dft_magnitudes(values, count) do
+    case power_of_two_exponent(count) do
+      nil -> naive_dft(values, count)
+      bits -> fft(values, bits) |> Enum.map(&magnitude/1)
+    end
+  end
+
+  defp magnitude({re, im}), do: :math.sqrt(re * re + im * im)
+
+  defp power_of_two_exponent(n) when is_integer(n) and n > 0 do
+    bits = n |> Integer.to_string(2) |> byte_size() |> Kernel.-(1)
+    if Bitwise.bsl(1, bits) == n, do: bits, else: nil
+  end
+
+  defp power_of_two_exponent(_n), do: nil
+
+  # Iterative radix-2 Cooley-Tukey FFT (decimation in time): bit-reversal
+  # permutation, then log2(n) butterfly stages with precomputed twiddles.
+  # Deterministic, no dependency, and O(n log n) instead of O(n^2).
+  defp fft(values, bits) do
+    n = length(values)
+
+    data =
+      values
+      |> Enum.with_index()
+      |> Enum.reduce(List.duplicate({0.0, 0.0}, n), fn {x, i}, acc ->
+        List.replace_at(acc, bit_reverse(i, bits), {x * 1.0, 0.0})
+      end)
+      |> List.to_tuple()
+
+    data =
+      Enum.reduce(1..bits//1, data, fn stage, data ->
+        half = Bitwise.bsl(1, stage - 1)
+        size = half * 2
+
+        twiddles =
+          0..(half - 1)
+          |> Enum.map(fn k ->
+            angle = -2.0 * :math.pi() * k / size
+            {:math.cos(angle), :math.sin(angle)}
           end)
+          |> List.to_tuple()
 
-        :math.sqrt(re * re + im * im) / count
+        Enum.reduce(0..(n - size)//size, data, fn start, data ->
+          Enum.reduce(0..(half - 1), data, fn k, data ->
+            i = start + k
+            j = i + half
+            {re_i, im_i} = elem(data, i)
+            {re_j, im_j} = elem(data, j)
+            {tw_re, tw_im} = elem(twiddles, k)
+            t_re = tw_re * re_j - tw_im * im_j
+            t_im = tw_re * im_j + tw_im * re_j
+
+            data
+            |> put_elem(i, {re_i + t_re, im_i + t_im})
+            |> put_elem(j, {re_i - t_re, im_i - t_im})
+          end)
+        end)
+      end)
+
+    Tuple.to_list(data)
+  end
+
+  defp bit_reverse(i, bits) do
+    Enum.reduce(0..(bits - 1)//1, 0, fn bit, acc ->
+      if Bitwise.band(i, Bitwise.bsl(1, bit)) != 0 do
+        Bitwise.bor(acc, Bitwise.bsl(1, bits - 1 - bit))
+      else
+        acc
       end
+    end)
+  end
+
+  # Reference implementation kept for non-power-of-two lengths: the exact
+  # O(n^2) DFT the FFT must agree with.
+  defp naive_dft(values, count) do
+    for k <- 0..(count - 1) do
+      {re, im} =
+        Enum.reduce(Enum.with_index(values), {0.0, 0.0}, fn {x, n}, {acc_re, acc_im} ->
+          angle = -2.0 * :math.pi() * k * n / count
+          {acc_re + x * :math.cos(angle), acc_im + x * :math.sin(angle)}
+        end)
+
+      :math.sqrt(re * re + im * im)
     end
   end
 

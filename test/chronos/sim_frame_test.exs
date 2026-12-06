@@ -48,4 +48,37 @@ defmodule Chronos.SimFrameTest do
     assert metrics.tx_gain_dbi == 3.0
     assert metrics.rx_gain_dbi == 3.0
   end
+
+  # Independent reference: the naive O(n^2) DFT the FFT replaced, normalized
+  # by the sample count exactly as the display convention does.
+  defp naive_dft(values, count) do
+    for k <- 0..(count - 1) do
+      {re, im} =
+        values
+        |> Enum.with_index()
+        |> Enum.reduce({0.0, 0.0}, fn {x, n}, {acc_re, acc_im} ->
+          angle = -2.0 * :math.pi() * k * n / count
+          {acc_re + x * :math.cos(angle), acc_im + x * :math.sin(angle)}
+        end)
+
+      :math.sqrt(re * re + im * im) / count
+    end
+  end
+
+  test "spectrum matches the naive DFT within 1e-9 on FFT and fallback lengths" do
+    waveform = for i <- 0..127, do: :math.sin(i * 0.37) + 0.5 * :math.cos(i * 0.11)
+
+    # Powers of two take the radix-2 FFT; 48/96 take the naive fallback. The
+    # frame itself uses 64 (min(128 samples, 64 display points)).
+    for count <- [1, 2, 4, 8, 16, 32, 48, 64, 96, 128] do
+      actual = Chronos.SimFrame.spectrum(waveform, count)
+      expected = naive_dft(Enum.take(waveform, count), count)
+
+      assert length(actual) == count
+
+      actual
+      |> Enum.zip(expected)
+      |> Enum.each(fn {a, e} -> assert_in_delta a, e, 1.0e-9 end)
+    end
+  end
 end
