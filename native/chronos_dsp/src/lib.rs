@@ -40,6 +40,7 @@ struct Path {
     delay_s: f64,
     gain: f32,
     doppler_hz: f32,
+    phase: f64,
 }
 
 #[rustler::nif]
@@ -93,9 +94,12 @@ fn normalize_seed(seed: &BigInt) -> Result<u64, Error> {
 // binary that Packing.unpack_complex!/1 cannot decode.
 fn validate_finite_inputs(tx: &[Complex], paths: &[Path]) -> Result<(), Error> {
     if !tx.iter().all(|s| s.re.is_finite() && s.im.is_finite())
-        || !paths
-            .iter()
-            .all(|p| p.delay_s.is_finite() && p.gain.is_finite() && p.doppler_hz.is_finite())
+        || !paths.iter().all(|p| {
+            p.delay_s.is_finite()
+                && p.gain.is_finite()
+                && p.doppler_hz.is_finite()
+                && p.phase.is_finite()
+        })
     {
         return Err(Error::BadArg);
     }
@@ -139,7 +143,7 @@ fn render_samples(
                 s0.scale(1.0 - frac).add(s1.scale(frac))
             };
 
-            let phase = (2.0 * std::f64::consts::PI) * (path.doppler_hz as f64) * t;
+            let phase = (2.0 * std::f64::consts::PI) * (path.doppler_hz as f64) * t + path.phase;
             let rot = Complex {
                 re: phase.cos() as f32,
                 im: phase.sin() as f32,
@@ -184,21 +188,26 @@ fn decode_paths(bin: &Binary<'_>) -> Result<Vec<Path>, Error> {
 
 // Byte-level decoder, split out for fuzz testing without a NIF env. Total on
 // well-sized binaries: f64/f32::from_le_bytes never panic on any bit pattern.
+// A path record is 24 bytes: delay (f64), gain (f32), Doppler (f32), phase (f64).
 fn decode_paths_bytes(bytes: &[u8]) -> Result<Vec<Path>, Error> {
-    if bytes.len() % 16 != 0 {
+    if bytes.len() % 24 != 0 {
         return Err(Error::BadArg);
     }
-    let mut out = Vec::with_capacity(bytes.len() / 16);
-    for chunk in bytes.chunks_exact(16) {
+    let mut out = Vec::with_capacity(bytes.len() / 24);
+    for chunk in bytes.chunks_exact(24) {
         let delay_s = f64::from_le_bytes([
             chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
         ]);
         let gain = f32::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11]]);
         let doppler_hz = f32::from_le_bytes([chunk[12], chunk[13], chunk[14], chunk[15]]);
+        let phase = f64::from_le_bytes([
+            chunk[16], chunk[17], chunk[18], chunk[19], chunk[20], chunk[21], chunk[22], chunk[23],
+        ]);
         out.push(Path {
             delay_s,
             gain,
             doppler_hz,
+            phase,
         });
     }
     Ok(out)
@@ -261,6 +270,7 @@ mod tests {
             delay_s: 0.0,
             gain: 1.0,
             doppler_hz: 0.0,
+            phase: 0.0,
         }];
 
         let out = render_samples(&tx, &paths, 1.0, 0.0, 1);
@@ -282,6 +292,7 @@ mod tests {
             delay_s: 1.0,
             gain: 1.0,
             doppler_hz: 0.0,
+            phase: 0.0,
         }];
 
         let out = render_samples(&tx, &paths, 1.0, 0.0, 1);
@@ -337,6 +348,7 @@ mod tests {
             delay_s: 0.0,
             gain: 1.0,
             doppler_hz: 0.0,
+            phase: 0.0,
         }];
         assert!(validate_finite_inputs(&ok_tx, &ok_paths).is_ok());
 
@@ -361,7 +373,8 @@ mod tests {
             &[Path {
                 delay_s: f64::NAN,
                 gain: 1.0,
-                doppler_hz: 0.0
+                doppler_hz: 0.0,
+                phase: 0.0
             }]
         )
         .is_err());
@@ -370,7 +383,8 @@ mod tests {
             &[Path {
                 delay_s: 0.0,
                 gain: f32::INFINITY,
-                doppler_hz: 0.0
+                doppler_hz: 0.0,
+                phase: 0.0
             }]
         )
         .is_err());
@@ -379,23 +393,59 @@ mod tests {
             &[Path {
                 delay_s: 0.0,
                 gain: 1.0,
-                doppler_hz: f32::NEG_INFINITY
+                doppler_hz: f32::NEG_INFINITY,
+                phase: 0.0
+            }]
+        )
+        .is_err());
+        assert!(validate_finite_inputs(
+            &ok_tx,
+            &[Path {
+                delay_s: 0.0,
+                gain: 1.0,
+                doppler_hz: 0.0,
+                phase: f64::NAN
+            }]
+        )
+        .is_err());
+        assert!(validate_finite_inputs(
+            &ok_tx,
+            &[Path {
+                delay_s: 0.0,
+                gain: 1.0,
+                doppler_hz: 0.0,
+                phase: f64::INFINITY
             }]
         )
         .is_err());
     }
 
     #[test]
+    fn static_phase_rotates_the_path() {
+        let tx = vec![Complex { re: 1.0, im: 0.0 }];
+        let paths = vec![Path {
+            delay_s: 0.0,
+            gain: 1.0,
+            doppler_hz: 0.0,
+            phase: std::f64::consts::FRAC_PI_2,
+        }];
+
+        let out = render_samples(&tx, &paths, 1.0, 0.0, 1);
+        assert!(out[0].re.abs() < 1.0e-6);
+        assert!((out[0].im - 1.0).abs() < 1.0e-6);
+    }
+
+    #[test]
     fn decode_paths_fuzz_is_total() {
         let mut rng = Rng::new(0xdead_beef_cafe_f00d);
-        for len in 0..=96usize {
+        for len in 0..=120usize {
             let bytes: Vec<u8> = (0..len).map(|_| (rng.next_u64() & 0xff) as u8).collect();
             match decode_paths_bytes(&bytes) {
                 Ok(paths) => {
-                    assert_eq!(len % 16, 0);
-                    assert_eq!(paths.len(), len / 16);
+                    assert_eq!(len % 24, 0);
+                    assert_eq!(paths.len(), len / 24);
                 }
-                Err(_) => assert_ne!(len % 16, 0),
+                Err(_) => assert_ne!(len % 24, 0),
             }
         }
     }

@@ -130,6 +130,7 @@ defmodule Chronos.Channel do
         delay_s: delay_s,
         gain: gain,
         doppler_hz: doppler_hz,
+        phase: Physics.path_phase(delay_s, opts),
         kind: :los,
         bounces: 0,
         points: [tx_pos, rx_pos],

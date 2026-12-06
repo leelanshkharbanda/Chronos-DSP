@@ -315,13 +315,16 @@ defmodule Chronos.Channel.Diffraction do
     total_length = Physics.path_length(points)
     gain = Physics.path_gain(total_length, total_loss_db, opts)
     doppler_hz = Physics.doppler_hz(points, tx_vel, rx_vel, wavelength)
+    delay_s = total_length / speed_of_light
+    phase = Physics.path_phase(delay_s, opts)
 
     if Physics.finite_positive?(total_length) and Physics.finite?(total_loss_db) and
-         Physics.finite?(gain) and Physics.finite?(doppler_hz) do
+         Physics.finite?(gain) and Physics.finite?(doppler_hz) and Physics.finite?(phase) do
       Path.new(
-        delay_s: total_length / speed_of_light,
+        delay_s: delay_s,
         gain: gain,
         doppler_hz: doppler_hz,
+        phase: phase,
         kind: :diffraction,
         bounces: 0,
         points: points,

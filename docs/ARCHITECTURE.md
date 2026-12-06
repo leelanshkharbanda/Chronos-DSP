@@ -19,13 +19,13 @@ dashboard renders a top-down XY view.
 | `Chronos.Geometry` | Vector, plane, reflection, polygon containment, and segment/polygon intersection math. |
 | `Chronos.Channel` | Orchestrates the four path models (LOS, reflections, diffraction, transmission) per receiver; occlusion tests; strongest-first path cap across all transmitters; shared-option validation. |
 | `Chronos.Channel.Physics` | Shared propagation conventions: free-space gain, dB conversion, transmit-power gain (`:tx_power`), path length, Doppler, finite guards, and `validate_opts!/1`. |
-| `Chronos.Channel.Path` | Path struct: delay/gain/Doppler plus kind, bounce order, polyline, and interactions. |
+| `Chronos.Channel.Path` | Path struct: delay/gain/Doppler/phase plus kind, bounce order, polyline, and interactions. |
 | `Chronos.Channel.MultiBounce` | Image-source reflections over distinct-wall sequences up to `:max_bounces`, deduplicated before the cap. |
 | `Chronos.Channel.Diffraction` | ITU-R P.526-style knife-edge paths around blocking-wall edges. |
 | `Chronos.Channel.Transmission` | One transmission path per blocked segment, summing crossed-wall transmission losses. |
 | `Chronos.Material` | Illustrative 11-material catalogue: reflection, transmission, and diffraction losses in dB. |
 | `Chronos.Scenario` | Built-in `orbit` / `open_field` worlds, viewport bounds, and per-tick kinematics. |
-| `Chronos.Packing` | Little-endian binary format for complex blocks (8 bytes/sample) and paths (16 bytes/path). |
+| `Chronos.Packing` | Little-endian binary format for complex blocks (8 bytes/sample) and paths (24 bytes/path). |
 | `Chronos.DSP` | NIF entry point, artifact presence/magic validation, one-time fallback warning, and fail-fast in production. |
 | `Chronos.DSP.Native` | Rustler declarations: `nif_loaded/0`, `render_rx_block/5`. |
 | `Chronos.DSP.Reference` | Pure-Elixir renderer with the same tick order and xorshift64* RNG as the NIF. |
@@ -164,13 +164,13 @@ tick are UI-local state.
 `render_rx_block(tx_block, paths_block, sample_rate, noise_power, seed)`:
 
 - `tx_block`: little-endian `{f32 re, f32 im}` per sample.
-- `paths_block`: little-endian `{f64 delay_s, f32 gain, f32 doppler_hz}` per
+- `paths_block`: little-endian `{f64 delay_s, f32 gain, f32 doppler_hz, f64 phase}` per
   path.
 - Output: the same complex layout as `tx_block`, one output sample per input
   sample.
 - The renderer linearly interpolates fractional delays, multiplies each path by
-  `gain * exp(j * 2π * doppler_hz * t)`, sums paths, and adds complex Gaussian
-  noise with power `noise_power` (variance split across I/Q).
+  `gain * exp(j * (2π * doppler_hz * t + phase))`, sums paths, and adds complex
+  Gaussian noise with power `noise_power` (variance split across I/Q).
 - Randomness is xorshift64* with the seed XORed by `0x9E3779B97F4A7C15`; the
   Elixir reference reproduces the NIF's sequence for differential testing.
 

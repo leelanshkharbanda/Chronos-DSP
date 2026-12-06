@@ -7,7 +7,7 @@ defmodule Chronos.DSPReferenceTest do
   test "render_rx_block identity path" do
     tx = [{1.0, 0.0}, {0.5, -0.5}]
     tx_bin = Packing.pack_complex(tx)
-    paths_bin = Packing.pack_paths([%{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0}])
+    paths_bin = Packing.pack_paths([%{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0, phase: 0.0}])
 
     rx_bin = Reference.render_rx_block(tx_bin, paths_bin, 1.0, 0.0, 1)
     assert tx == Packing.unpack_complex!(rx_bin)

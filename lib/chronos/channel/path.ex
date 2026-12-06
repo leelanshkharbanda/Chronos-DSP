@@ -2,10 +2,13 @@ defmodule Chronos.Channel.Path do
   @moduledoc """
   A single propagation path between a transmitter and receiver.
 
-  The DSP only consumes `delay_s`, `gain`, and `doppler_hz`. The remaining
+  The DSP consumes `delay_s`, `gain`, `doppler_hz`, and `phase`. The remaining
   fields describe how the path was built and are used by the dashboard and
   tests:
 
+    * `phase` - the static carrier phase in radians, wrapped to `-pi..pi`,
+      accumulated over the propagation delay (plus `pi` per reflection);
+      see `Chronos.Channel.Physics.path_phase/2`;
     * `kind` - which model produced the path (`:los`, `:reflection`,
       `:transmission`, or `:diffraction`);
     * `bounces` - how many reflections the path underwent;
@@ -13,6 +16,9 @@ defmodule Chronos.Channel.Path do
       receiver positions;
     * `interactions` - what happened along the path, one entry per interaction
       (`:reflection`, `:transmission`, or `:diffraction`).
+
+  The `phase` default of `0.0` is only for compatibility with plain struct
+  construction; every builder in this application sets it explicitly.
   """
 
   @enforce_keys [:delay_s, :gain, :doppler_hz]
@@ -20,6 +26,7 @@ defmodule Chronos.Channel.Path do
     :delay_s,
     :gain,
     :doppler_hz,
+    phase: 0.0,
     kind: :los,
     bounces: 0,
     points: [],
@@ -37,6 +44,7 @@ defmodule Chronos.Channel.Path do
           delay_s: float(),
           gain: float(),
           doppler_hz: float(),
+          phase: float(),
           kind: kind(),
           bounces: non_neg_integer(),
           points: [vec3()],
