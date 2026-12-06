@@ -58,7 +58,7 @@ defmodule Chronos.SceneEdit do
 
   def apply(%World{} = world, bounds, %{"kind" => "node", "id" => id, "pos" => pos}, opts) do
     with {:ok, x, y} <- parse_xy(pos),
-         {:ok, node} <- fetch_node(world, id) do
+         {:ok, node} <- World.fetch_node(world, id) do
       {x, y} = maybe_snap({x, y}, opts)
       {x, y} = clamp_point({x, y}, bounds)
       {_, _, z} = node.pos
@@ -73,7 +73,7 @@ defmodule Chronos.SceneEdit do
         %{"kind" => "wall", "id" => id, "vertices" => vertices},
         opts
       ) do
-    with {:ok, wall} <- fetch_wall(world, id),
+    with {:ok, wall} <- World.fetch_wall(world, id),
          {:ok, points} <- parse_vertices(vertices, length(wall.vertices)),
          {:ok, dx, dy} <- translation_delta(wall.vertices, points) do
       {dx, dy} = maybe_snap({dx, dy}, opts)
@@ -89,7 +89,7 @@ defmodule Chronos.SceneEdit do
         %{"kind" => "wall_vertex", "id" => id, "index" => index, "pos" => pos},
         opts
       ) do
-    with {:ok, wall} <- fetch_wall(world, id),
+    with {:ok, wall} <- World.fetch_wall(world, id),
          :ok <- validate_index(index, length(wall.vertices)),
          {:ok, x, y} <- parse_xy(pos) do
       requested = maybe_snap({x, y}, opts)
@@ -109,24 +109,6 @@ defmodule Chronos.SceneEdit do
   end
 
   def apply(_world, _bounds, _payload, _opts), do: {:error, :invalid_payload}
-
-  defp fetch_node(_world, id) when not is_binary(id), do: {:error, :invalid_payload}
-
-  defp fetch_node(world, id) do
-    case Enum.find(world.nodes, fn {node_id, _node} -> to_string(node_id) == id end) do
-      {_id, node} -> {:ok, node}
-      nil -> {:error, :unknown_entity}
-    end
-  end
-
-  defp fetch_wall(_world, id) when not is_binary(id), do: {:error, :invalid_payload}
-
-  defp fetch_wall(world, id) do
-    case Enum.find(world.walls, fn {wall_id, _wall} -> to_string(wall_id) == id end) do
-      {_id, wall} -> {:ok, wall}
-      nil -> {:error, :unknown_entity}
-    end
-  end
 
   defp put_wall(world, wall), do: %{world | walls: Map.put(world.walls, wall.id, wall)}
 

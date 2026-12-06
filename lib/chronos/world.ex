@@ -71,6 +71,37 @@ defmodule Chronos.World do
   def node(%__MODULE__{nodes: nodes}, id), do: Map.get(nodes, id)
 
   @doc """
+  Fetches a node by its string id, `{:ok, node}` or `{:error, :unknown_entity}`.
+
+  Shared by the scene and panel editing entry points, which receive ids from
+  client payloads as strings and must reject non-binary ids uniformly.
+  """
+  @spec fetch_node(t(), term()) :: {:ok, Node.t()} | {:error, :invalid_payload | :unknown_entity}
+  def fetch_node(_world, id) when not is_binary(id), do: {:error, :invalid_payload}
+
+  def fetch_node(%__MODULE__{nodes: nodes}, id) do
+    case Enum.find(nodes, fn {node_id, _node} -> to_string(node_id) == id end) do
+      {_id, node} -> {:ok, node}
+      nil -> {:error, :unknown_entity}
+    end
+  end
+
+  @doc """
+  Fetches a wall by its string id, `{:ok, wall}` or `{:error, :unknown_entity}`.
+
+  The wall counterpart of `fetch_node/2`.
+  """
+  @spec fetch_wall(t(), term()) :: {:ok, Wall.t()} | {:error, :invalid_payload | :unknown_entity}
+  def fetch_wall(_world, id) when not is_binary(id), do: {:error, :invalid_payload}
+
+  def fetch_wall(%__MODULE__{walls: walls}, id) do
+    case Enum.find(walls, fn {wall_id, _wall} -> to_string(wall_id) == id end) do
+      {_id, wall} -> {:ok, wall}
+      nil -> {:error, :unknown_entity}
+    end
+  end
+
+  @doc """
   Returns true when the segment `a`-`b` intersects any wall polygon.
 
   `ignore_ids` lists the walls that are skipped, which is how a path model

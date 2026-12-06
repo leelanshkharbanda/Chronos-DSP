@@ -32,7 +32,8 @@ defmodule Chronos.PanelEdit do
   alias Chronos.SceneStore
   alias Chronos.World
 
-  # Range constants mirror ChronosWeb.ApiParams (the form-boundary validators).
+  # Range constants are the single source for the form boundaries;
+  # ChronosWeb.ApiParams delegates its range getters here.
   @attenuation_range {0.0, 40.0}
   @z_range {-5.0, 5.0}
   @default_wall_half_length 0.5
@@ -61,7 +62,7 @@ defmodule Chronos.PanelEdit do
   @spec set_wall_attenuation(World.t(), term(), number() | nil) ::
           {:ok, World.t()} | {:error, :invalid_payload | :invalid_value | :unknown_entity}
   def set_wall_attenuation(%World{} = world, id, db) do
-    with {:ok, wall} <- fetch_wall(world, id),
+    with {:ok, wall} <- World.fetch_wall(world, id),
          :ok <- validate_attenuation(db) do
       World.set_wall_attenuation(world, wall.id, db)
     end
@@ -75,7 +76,7 @@ defmodule Chronos.PanelEdit do
   @spec set_node_z(World.t(), term(), number()) ::
           {:ok, World.t()} | {:error, :invalid_payload | :invalid_value | :unknown_entity}
   def set_node_z(%World{} = world, id, z) do
-    with {:ok, node} <- fetch_node(world, id),
+    with {:ok, node} <- World.fetch_node(world, id),
          :ok <- validate_z(z) do
       World.set_node_z(world, node.id, z)
     end
@@ -89,7 +90,7 @@ defmodule Chronos.PanelEdit do
   @spec set_wall_z(World.t(), term(), number()) ::
           {:ok, World.t()} | {:error, :invalid_payload | :invalid_value | :unknown_entity}
   def set_wall_z(%World{} = world, id, z) do
-    with {:ok, wall} <- fetch_wall(world, id),
+    with {:ok, wall} <- World.fetch_wall(world, id),
          :ok <- validate_z(z) do
       World.set_wall_z(world, wall.id, z)
     end
@@ -103,7 +104,7 @@ defmodule Chronos.PanelEdit do
   @spec set_wall_material(World.t(), term(), atom() | String.t()) ::
           {:ok, World.t()} | {:error, :invalid_payload | :invalid_value | :unknown_entity}
   def set_wall_material(%World{} = world, id, material) do
-    with {:ok, wall} <- fetch_wall(world, id),
+    with {:ok, wall} <- World.fetch_wall(world, id),
          {:ok, catalogue_id} <- validate_material(material) do
       World.set_wall_material(world, wall.id, catalogue_id)
     end
@@ -150,7 +151,7 @@ defmodule Chronos.PanelEdit do
   @spec remove_wall(World.t(), term()) ::
           {:ok, World.t()} | {:error, :invalid_payload | :unknown_entity}
   def remove_wall(%World{} = world, id) do
-    with {:ok, wall} <- fetch_wall(world, id) do
+    with {:ok, wall} <- World.fetch_wall(world, id) do
       World.remove_wall(world, wall.id)
     end
   end
@@ -183,24 +184,6 @@ defmodule Chronos.PanelEdit do
     case Material.fetch(id) do
       nil -> {:error, :invalid_value}
       material -> {:ok, material.id}
-    end
-  end
-
-  defp fetch_node(_world, id) when not is_binary(id), do: {:error, :invalid_payload}
-
-  defp fetch_node(world, id) do
-    case Enum.find(world.nodes, fn {node_id, _node} -> to_string(node_id) == id end) do
-      {_id, node} -> {:ok, node}
-      nil -> {:error, :unknown_entity}
-    end
-  end
-
-  defp fetch_wall(_world, id) when not is_binary(id), do: {:error, :invalid_payload}
-
-  defp fetch_wall(world, id) do
-    case Enum.find(world.walls, fn {wall_id, _wall} -> to_string(wall_id) == id end) do
-      {_id, wall} -> {:ok, wall}
-      nil -> {:error, :unknown_entity}
     end
   end
 end

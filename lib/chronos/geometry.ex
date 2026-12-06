@@ -168,12 +168,6 @@ defmodule Chronos.Geometry do
     end
   end
 
-  @doc "Returns the distance from `point` to the segment `{a, b}`."
-  @spec point_segment_distance(vec3(), {vec3(), vec3()}) :: float()
-  def point_segment_distance(point, segment) do
-    distance(point, closest_point_on_segment(point, segment))
-  end
-
   @spec segment_intersects_polygon?(vec3(), vec3(), list(vec3()), vec3()) :: boolean()
   def segment_intersects_polygon?(_a, _b, vertices, _plane_normal) when length(vertices) < 3,
     do: false

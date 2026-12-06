@@ -20,7 +20,9 @@ defmodule ChronosWeb.ApiParams do
     end
   end
 
-  defp decode_path_info(path_info) do
+  # URI-decodes each path segment; the rate-limit classifier shares it.
+  @spec decode_path_info([String.t()]) :: [String.t()]
+  def decode_path_info(path_info) do
     Enum.map(path_info, &URI.decode/1)
   rescue
     ArgumentError -> path_info
@@ -30,10 +32,6 @@ defmodule ChronosWeb.ApiParams do
   @default_tx_power 10
   @min_tx_power 0
   @max_tx_power 30
-  @min_attenuation 0.0
-  @max_attenuation 40.0
-  @min_z -5.0
-  @max_z 5.0
 
   @doc """
   The unsigned 32-bit ceiling for API noise seeds. `Chronos.SimFrame` mixes the
@@ -191,23 +189,6 @@ defmodule ChronosWeb.ApiParams do
   @cable_loss_range Chronos.Channel.Physics.cable_loss_range()
 
   @doc """
-  The absolute-power receiver bounds: noise figure `{0.0, 100.0}` dB,
-  bandwidth `{1.0, 1.0e12}` Hz, and cable loss `{0.0, 1000.0}` dB, matching
-  `Chronos.Channel.Physics.validate_opts!/1`. Shared by the simulation
-  controller and the LiveView.
-  """
-  @spec noise_figure_range() :: {float(), float()}
-  def noise_figure_range, do: @noise_figure_range
-
-  @doc "The bandwidth bounds in Hz, `{1.0, 1.0e12}`."
-  @spec bandwidth_range() :: {float(), float()}
-  def bandwidth_range, do: @bandwidth_range
-
-  @doc "The cable-loss bounds in dB, `{0.0, 1000.0}`."
-  @spec cable_loss_range() :: {float(), float()}
-  def cable_loss_range, do: @cable_loss_range
-
-  @doc """
   Validates a `noise_figure_db` value: a finite number in `0..100` dB.
   Returns `{:ok, float}` or `{:error, message}`.
   """
@@ -282,7 +263,7 @@ defmodule ChronosWeb.ApiParams do
   `Chronos.PanelEdit.attenuation_range/0`.
   """
   @spec attenuation_range() :: {float(), float()}
-  def attenuation_range, do: {@min_attenuation, @max_attenuation}
+  def attenuation_range, do: Chronos.PanelEdit.attenuation_range()
 
   @doc """
   Validates a per-wall attenuation override: a finite number in `0..40` dB.
@@ -310,7 +291,7 @@ defmodule ChronosWeb.ApiParams do
   by `Chronos.PanelEdit.z_range/0`.
   """
   @spec z_range() :: {float(), float()}
-  def z_range, do: {@min_z, @max_z}
+  def z_range, do: Chronos.PanelEdit.z_range()
 
   @doc """
   Validates a z-height edit: a finite number in `-5..+5` m. Form values arrive
