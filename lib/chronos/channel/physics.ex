@@ -40,6 +40,10 @@ defmodule Chronos.Channel.Physics do
   @min_tx_power_dbm 0
   @max_tx_power_dbm 30
   @default_antenna_gain_dbi 0.0
+  # The dashboard-slider / JSON-API antenna-gain range: wide enough for a
+  # lossy or a directional antenna, narrow enough to stay well inside the
+  # arithmetic-safety bound below. Step 0.5 dBi in the UI.
+  @antenna_gain_range {-10.0, 30.0}
   # Caps 10^((tx + rx) / 20) <= 1.0e15 so packed f32 path gains stay finite
   # across tx_power 0..30 dBm and sub-metre distances.
   @max_antenna_gain_dbi 150.0
@@ -176,6 +180,21 @@ defmodule Chronos.Channel.Physics do
   @doc "Receive antenna gain in dBi (default `0.0`)."
   @spec rx_gain_dbi(opts()) :: number()
   def rx_gain_dbi(opts), do: Keyword.get(opts, :rx_gain_dbi, @default_antenna_gain_dbi)
+
+  @doc """
+  The antenna-gain range in dBi for the dashboard sliders and JSON API,
+  `{-10.0, 30.0}` (slider step `0.5`).
+
+  `validate_opts!/1` keeps the wider arithmetic-safety bound (magnitude
+  `<= 1000` dBi) for library callers; the interactive surface is deliberately
+  narrower and `Chronos.SimServer` clamps runtime changes to this range.
+  """
+  @spec antenna_gain_range() :: {float(), float()}
+  def antenna_gain_range, do: @antenna_gain_range
+
+  @doc "The default antenna gain in dBi, `0.0`."
+  @spec default_antenna_gain_dbi() :: float()
+  def default_antenna_gain_dbi, do: @default_antenna_gain_dbi
 
   @doc """
   Combined antenna amplitude gain `sqrt(Gt * Gr)`.

@@ -37,6 +37,10 @@ defmodule ChronosWeb.SimulationController do
   `normalized` (default), `physical`, or `absolute` string, validated by
   `ChronosWeb.ApiParams.validate_link_budget/1`; it selects the Friis
   wavelength and antenna-gain terms, and `absolute` adds the dBm metrics.
+  `tx_gain_dbi` and `rx_gain_dbi` are optional finite antenna gains in
+  `-10..30` dBi (default `0`), validated by
+  `ChronosWeb.ApiParams.validate_tx_gain/1` / `validate_rx_gain/1`; they feed
+  the Friis `Gt` / `Gr` terms and have no effect in `normalized` mode.
   `noise_figure_db` (0–100 dB, default 5), `bandwidth_hz` (1–1e12 Hz,
   default: the sample rate), and `cable_loss_db` (0–1000 dB, default 2) tune
   the absolute-power readout and are validated by
@@ -87,6 +91,8 @@ defmodule ChronosWeb.SimulationController do
           noise_power: options.noise_power,
           tx_power: options.tx_power,
           link_budget: options.link_budget,
+          tx_gain_dbi: options.tx_gain_dbi,
+          rx_gain_dbi: options.rx_gain_dbi,
           noise_figure_db: options.noise_figure_db,
           bandwidth_hz: options.bandwidth_hz,
           cable_loss_db: options.cable_loss_db,
@@ -140,6 +146,8 @@ defmodule ChronosWeb.SimulationController do
          {:ok, noise_power} <- validate_noise_power(params),
          {:ok, tx_power} <- validate_tx_power(params),
          {:ok, link_budget} <- validate_link_budget(params),
+         {:ok, tx_gain_dbi} <- validate_tx_gain(params),
+         {:ok, rx_gain_dbi} <- validate_rx_gain(params),
          {:ok, noise_figure_db} <- validate_noise_figure(params),
          {:ok, bandwidth_hz} <- validate_bandwidth(params, sample_rate),
          {:ok, cable_loss_db} <- validate_cable_loss(params) do
@@ -153,6 +161,8 @@ defmodule ChronosWeb.SimulationController do
          noise_power: noise_power,
          tx_power: tx_power,
          link_budget: link_budget,
+         tx_gain_dbi: tx_gain_dbi,
+         rx_gain_dbi: rx_gain_dbi,
          noise_figure_db: noise_figure_db,
          bandwidth_hz: bandwidth_hz,
          cable_loss_db: cable_loss_db
@@ -234,6 +244,14 @@ defmodule ChronosWeb.SimulationController do
     ApiParams.validate_link_budget(
       Map.get(params, "link_budget", ApiParams.default_link_budget())
     )
+  end
+
+  defp validate_tx_gain(params) do
+    ApiParams.validate_tx_gain(Map.get(params, "tx_gain_dbi", ApiParams.default_antenna_gain()))
+  end
+
+  defp validate_rx_gain(params) do
+    ApiParams.validate_rx_gain(Map.get(params, "rx_gain_dbi", ApiParams.default_antenna_gain()))
   end
 
   defp validate_noise_figure(params) do

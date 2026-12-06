@@ -96,6 +96,32 @@ defmodule ChronosWeb.ApiParamsTest do
     end
   end
 
+  describe "antenna gains" do
+    test "range is -10..30 dBi, matching the physics module" do
+      assert ApiParams.antenna_gain_range() == {-10.0, 30.0}
+      assert ApiParams.antenna_gain_range() == Chronos.Channel.Physics.antenna_gain_range()
+      assert ApiParams.default_antenna_gain() == 0.0
+    end
+
+    test "accepts finite numbers in range, including the boundaries" do
+      for value <- [-10, -10.0, 0, 0.0, 7.5, 30, 30.0] do
+        assert {:ok, gain} = ApiParams.validate_tx_gain(value)
+        assert gain == value * 1.0
+        assert {:ok, ^gain} = ApiParams.validate_rx_gain(value)
+      end
+    end
+
+    test "rejects out-of-range and non-number values uniformly" do
+      for value <- [-10.1, 30.1, 1000, -1000, "10", nil, :foo, true] do
+        assert {:error, tx_message} = ApiParams.validate_tx_gain(value)
+        assert tx_message == "tx_gain_dbi must be a number between -10.0 and 30.0 dBi"
+
+        assert {:error, rx_message} = ApiParams.validate_rx_gain(value)
+        assert rx_message == "rx_gain_dbi must be a number between -10.0 and 30.0 dBi"
+      end
+    end
+  end
+
   describe "sample rate" do
     test "range and presets include the 48 kHz default and the high-rate mode" do
       assert ApiParams.sample_rate_range() == {1_000.0, 100_000_000.0}

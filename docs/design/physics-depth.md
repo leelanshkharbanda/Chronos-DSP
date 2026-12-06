@@ -252,8 +252,9 @@ doubling. Link example: `Pt = 20 dBm`, `Gt = Gr = 0 dBi`, `d = 10 m` gives
 
 The mode is selected by the `:link_budget` option (`:normalized` default,
 `:physical`), a `link_budget` field on `POST /api/simulate`, and a control-bar
-select in the LiveView. Gains stay at their default 0 until the deferred
-slider work; they are not editable in this slice.
+select in the LiveView. Antenna gains are editable from dashboard sliders in
+`-10..30` dBi (step 0.5; disabled in `:normalized`, where they have no effect)
+and through `tx_gain_dbi` / `rx_gain_dbi` on `POST /api/simulate`.
 
 Read-only metrics `link_budget_mode`, `fspl_db`, `tx_gain_dbi`, `rx_gain_dbi`
 appear in `Chronos.SimFrame.metrics/2`, the JSON API, and a LiveView readout.

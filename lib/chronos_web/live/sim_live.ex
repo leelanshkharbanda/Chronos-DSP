@@ -56,17 +56,22 @@ defmodule ChronosWeb.SimLive do
     link_budget = ApiParams.default_link_budget()
     delay_scale = StatisticalTDL.default_delay_scale()
     sample_rate = ApiParams.default_sample_rate()
+    tx_gain_dbi = ApiParams.default_antenna_gain()
+    rx_gain_dbi = ApiParams.default_antenna_gain()
     profile = Scenario.statistical_profile()
 
-    frame =
-      build_frame(
-        scenario,
-        @default_noise_power,
-        @default_tx_power,
-        link_budget,
-        delay_scale,
-        sample_rate
-      )
+    initial_opts = [
+      speed_ms: @default_speed_ms,
+      noise_power: @default_noise_power,
+      tx_power: @default_tx_power,
+      link_budget: link_budget,
+      tx_gain_dbi: tx_gain_dbi,
+      rx_gain_dbi: rx_gain_dbi,
+      delay_scale: delay_scale,
+      sample_rate: sample_rate
+    ]
+
+    frame = build_frame(scenario, initial_opts)
 
     socket =
       assign(socket,
@@ -80,6 +85,9 @@ defmodule ChronosWeb.SimLive do
         tx_power: @default_tx_power,
         link_budget: link_budget,
         link_budget_modes: ApiParams.link_budget_modes(),
+        tx_gain_dbi: tx_gain_dbi,
+        rx_gain_dbi: rx_gain_dbi,
+        antenna_gain_range: ApiParams.antenna_gain_range(),
         sample_rate: sample_rate,
         sample_rates: ApiParams.sample_rate_presets(),
         delay_scale: delay_scale,
@@ -117,15 +125,7 @@ defmodule ChronosWeb.SimLive do
       )
 
     if connected?(socket) do
-      case start_sim(
-             scenario,
-             @default_speed_ms,
-             @default_noise_power,
-             @default_tx_power,
-             link_budget,
-             delay_scale,
-             sample_rate
-           ) do
+      case start_sim(scenario, initial_opts) do
         {:ok, pid} ->
           ref = Process.monitor(pid)
           send(self(), :tick)
@@ -358,8 +358,7 @@ defmodule ChronosWeb.SimLive do
   end
 
   # Link-budget mode (#63): a render option, validated server-side. Invalid
-  # values are rejected uniformly and leave the selection untouched. Antenna
-  # gains stay at their 0 dBi defaults until the #70 slider work.
+  # values are rejected uniformly and leave the selection untouched.
   def handle_event("link_budget", %{"value" => value}, socket) when is_binary(value) do
     with {:ok, mode} <- ApiParams.validate_link_budget(value) do
       if socket.assigns.sim, do: SimServer.set_link_budget(socket.assigns.sim, mode)
@@ -368,6 +367,17 @@ defmodule ChronosWeb.SimLive do
       _ -> {:noreply, socket}
     end
   end
+
+  # Antenna gains (#70): render options like link_budget, validated server-side
+  # against the shared range. They only matter in physical/absolute mode (the
+  # sliders are disabled in normalized mode) but are kept across mode switches.
+  # A valid change re-renders immediately through SimServer so the frame
+  # metrics and the slider readout agree even while paused.
+  def handle_event("set_tx_gain", %{"value" => value}, socket) when is_binary(value),
+    do: apply_antenna_gain(socket, :tx_gain_dbi, value, &ApiParams.validate_tx_gain/1)
+
+  def handle_event("set_rx_gain", %{"value" => value}, socket) when is_binary(value),
+    do: apply_antenna_gain(socket, :rx_gain_dbi, value, &ApiParams.validate_rx_gain/1)
 
   # Sample rate (#68): a render option, validated server-side against the
   # shared range. Invalid values are rejected uniformly and leave the
@@ -805,9 +815,7 @@ defmodule ChronosWeb.SimLive do
                 </option>
               </select>
               <p class="muted link-budget-readout">
-                TX <%= format_gain(@frame.metrics.tx_gain_dbi) %> dBi · RX <%= format_gain(
-                  @frame.metrics.rx_gain_dbi
-                ) %> dBi (read-only)
+                TX <%= format_gain(@tx_gain_dbi) %> dBi · RX <%= format_gain(@rx_gain_dbi) %> dBi
                 <%= if @frame.metrics.link_budget_mode == "absolute" do %>
                   · RX <%= format_db(Map.get(@frame.metrics, :received_power_dbm)) %> dBm · Noise <%= format_db(
                     Map.get(@frame.metrics, :noise_power_dbm)
@@ -815,6 +823,47 @@ defmodule ChronosWeb.SimLive do
                 <% end %>
               </p>
             </form>
+
+            <div class="control-group antenna-gains">
+              <span class="control-label">Antenna gains</span>
+              <form class="slider-row" onsubmit="return false;">
+                <label class="slider-label" for="tx-gain">TX</label>
+                <input
+                  type="range"
+                  id="tx-gain"
+                  name="value"
+                  min={format_gain(elem(@antenna_gain_range, 0))}
+                  max={format_gain(elem(@antenna_gain_range, 1))}
+                  step="0.5"
+                  value={@tx_gain_dbi}
+                  disabled={@link_budget == :normalized}
+                  phx-change="set_tx_gain"
+                  phx-debounce="150"
+                />
+                <span class="slider-value"><%= format_gain(@tx_gain_dbi) %> dBi</span>
+              </form>
+              <form class="slider-row" onsubmit="return false;">
+                <label class="slider-label" for="rx-gain">RX</label>
+                <input
+                  type="range"
+                  id="rx-gain"
+                  name="value"
+                  min={format_gain(elem(@antenna_gain_range, 0))}
+                  max={format_gain(elem(@antenna_gain_range, 1))}
+                  step="0.5"
+                  value={@rx_gain_dbi}
+                  disabled={@link_budget == :normalized}
+                  phx-change="set_rx_gain"
+                  phx-debounce="150"
+                />
+                <span class="slider-value"><%= format_gain(@rx_gain_dbi) %> dBi</span>
+              </form>
+              <p class="muted antenna-gain-note">
+                Gains apply in physical and absolute modes (Friis Gt/Gr) and are
+                disabled in normalized mode, where the path model uses unit gain
+                at one metre (1/d).
+              </p>
+            </div>
           </section>
 
           <section class="panel scenes-panel" aria-label="Saved scenes">
@@ -895,7 +944,7 @@ defmodule ChronosWeb.SimLive do
 
             <div class="control-group">
               <label class="control-label" for="tx-power">TX power</label>
-              <div class="slider-row">
+              <form class="slider-row" onsubmit="return false;">
                 <input
                   type="range"
                   id="tx-power"
@@ -908,12 +957,12 @@ defmodule ChronosWeb.SimLive do
                   phx-debounce="150"
                 />
                 <span class="slider-value"><%= @panel.tx_power %> dBm</span>
-              </div>
+              </form>
             </div>
 
             <div class="control-group">
               <span class="control-label">Node height (z)</span>
-              <div :for={node <- @panel.nodes} class="field-row">
+              <form :for={node <- @panel.nodes} class="field-row" phx-value-id={node.id} onsubmit="return false;">
                 <label for={"node-z-#{node.id}"}><%= node.id %></label>
                 <input
                   type="number"
@@ -928,7 +977,7 @@ defmodule ChronosWeb.SimLive do
                   phx-debounce="300"
                 />
                 <span class="muted">m</span>
-              </div>
+              </form>
             </div>
 
             <div class="control-group">
@@ -961,7 +1010,7 @@ defmodule ChronosWeb.SimLive do
                   </button>
                 </div>
 
-                <div class="field-row">
+                <form class="field-row" phx-value-id={wall.id} onsubmit="return false;">
                   <label for={"wall-material-#{wall.id}"}>Material</label>
                   <select
                     id={"wall-material-#{wall.id}"}
@@ -977,22 +1026,24 @@ defmodule ChronosWeb.SimLive do
                       <%= material.name %>
                     </option>
                   </select>
-                </div>
+                </form>
 
-                <label class="checkbox-row" for={"wall-auto-#{wall.id}"}>
-                  <input
-                    type="checkbox"
-                    id={"wall-auto-#{wall.id}"}
-                    name="auto"
-                    value="true"
-                    checked={wall.auto}
-                    phx-change="set_wall_auto"
-                    phx-value-id={wall.id}
-                  />
-                  Auto (use material)
-                </label>
+                <form phx-value-id={wall.id} onsubmit="return false;">
+                  <label class="checkbox-row" for={"wall-auto-#{wall.id}"}>
+                    <input
+                      type="checkbox"
+                      id={"wall-auto-#{wall.id}"}
+                      name="auto"
+                      value="true"
+                      checked={wall.auto}
+                      phx-change="set_wall_auto"
+                      phx-value-id={wall.id}
+                    />
+                    Auto (use material)
+                  </label>
+                </form>
 
-                <div class="slider-row">
+                <form class="slider-row" phx-value-id={wall.id} onsubmit="return false;">
                   <input
                     type="range"
                     id={"wall-att-#{wall.id}"}
@@ -1010,9 +1061,9 @@ defmodule ChronosWeb.SimLive do
                   <span class="slider-value">
                             <%= if wall.auto, do: "auto · #{wall.material_reflection_db} dB", else: "#{wall.attenuation_db} dB" %>
                   </span>
-                </div>
+                </form>
 
-                <div class="field-row">
+                <form class="field-row" phx-value-id={wall.id} onsubmit="return false;">
                   <label for={"wall-z-#{wall.id}"}>Height (z)</label>
                   <input
                     type="number"
@@ -1027,7 +1078,7 @@ defmodule ChronosWeb.SimLive do
                     phx-debounce="300"
                   />
                   <span class="muted">m</span>
-                </div>
+                </form>
               </div>
             </div>
           </section>
@@ -1067,7 +1118,7 @@ defmodule ChronosWeb.SimLive do
     """
   end
 
-  defp build_frame(scenario, noise_power, tx_power, link_budget, delay_scale, sample_rate) do
+  defp build_frame(scenario, opts) do
     scenario
     |> Scenario.world()
     |> SimFrame.from_world(
@@ -1075,35 +1126,44 @@ defmodule ChronosWeb.SimLive do
         tick: 0,
         seed: @seed,
         bounds: Scenario.bounds(scenario),
-        sample_rate: sample_rate,
-        noise_power: noise_power,
-        tx_power: tx_power,
-        link_budget: link_budget,
-        delay_scale: delay_scale
+        sample_rate: Keyword.fetch!(opts, :sample_rate),
+        noise_power: Keyword.fetch!(opts, :noise_power),
+        tx_power: Keyword.fetch!(opts, :tx_power),
+        link_budget: Keyword.fetch!(opts, :link_budget),
+        tx_gain_dbi: Keyword.fetch!(opts, :tx_gain_dbi),
+        rx_gain_dbi: Keyword.fetch!(opts, :rx_gain_dbi),
+        delay_scale: Keyword.fetch!(opts, :delay_scale)
       ] ++ Scenario.channel_opts(scenario)
     )
   end
 
-  defp start_sim(
-         scenario,
-         speed_ms,
-         noise_power,
-         tx_power,
-         link_budget,
-         delay_scale,
-         sample_rate
-       ) do
+  defp start_sim(scenario, opts) do
     SimSupervisor.start_sim(
       scenario: scenario,
       seed: @seed,
-      tick_ms: speed_ms,
-      noise_power: noise_power,
-      tx_power: tx_power,
-      link_budget: link_budget,
-      delay_scale: delay_scale,
-      sample_rate: sample_rate,
+      tick_ms: Keyword.fetch!(opts, :speed_ms),
+      noise_power: Keyword.fetch!(opts, :noise_power),
+      tx_power: Keyword.fetch!(opts, :tx_power),
+      link_budget: Keyword.fetch!(opts, :link_budget),
+      tx_gain_dbi: Keyword.fetch!(opts, :tx_gain_dbi),
+      rx_gain_dbi: Keyword.fetch!(opts, :rx_gain_dbi),
+      delay_scale: Keyword.fetch!(opts, :delay_scale),
+      sample_rate: Keyword.fetch!(opts, :sample_rate),
       owner: self()
     )
+  end
+
+  defp sim_opts(assigns) do
+    [
+      speed_ms: assigns.speed_ms,
+      noise_power: assigns.noise_power,
+      tx_power: assigns.tx_power,
+      link_budget: assigns.link_budget,
+      tx_gain_dbi: assigns.tx_gain_dbi,
+      rx_gain_dbi: assigns.rx_gain_dbi,
+      delay_scale: assigns.delay_scale,
+      sample_rate: assigns.sample_rate
+    ]
   end
 
   # Assigns a fresh frame and rebuilds the editing-panel view model from it
@@ -1194,15 +1254,7 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp apply_nil_sim_scenario(socket, scenario_id) do
-    frame =
-      build_frame(
-        scenario_id,
-        socket.assigns.noise_power,
-        socket.assigns.tx_power,
-        socket.assigns.link_budget,
-        socket.assigns.delay_scale,
-        socket.assigns.sample_rate
-      )
+    frame = build_frame(scenario_id, sim_opts(socket.assigns))
 
     socket
     |> assign(scenario: scenario_id, custom_world: false)
@@ -1210,6 +1262,42 @@ defmodule ChronosWeb.SimLive do
     |> push_event("sim_frame", frame)
     |> set_scene_baseline(Scenario.world(scenario_id))
   end
+
+  # One validated antenna-gain change (#70): the shared API validator rejects
+  # out-of-range or non-numeric values, SimServer clamps as defence in depth,
+  # and the next frame is pushed so the metrics agree with the readout even
+  # while the simulation is paused.
+  defp apply_antenna_gain(socket, key, raw_value, validator) do
+    if socket.assigns.link_budget == :normalized do
+      {:noreply, socket}
+    else
+      with {gain, ""} <- Float.parse(raw_value),
+           {:ok, gain} <- validator.(gain) do
+        socket = assign(socket, [{key, gain}])
+
+        case socket.assigns.sim do
+          nil ->
+            {:noreply, socket}
+
+          pid ->
+            :ok = set_antenna_gain(pid, key, gain)
+
+            case safe_current_frame(pid) do
+              {:ok, frame} ->
+                {:noreply, socket |> put_frame(frame) |> push_event("sim_frame", frame)}
+
+              {:error, reason} ->
+                {:noreply, assign(socket, error: "Simulation error: #{reason}")}
+            end
+        end
+      else
+        _ -> {:noreply, socket}
+      end
+    end
+  end
+
+  defp set_antenna_gain(pid, :tx_gain_dbi, gain), do: SimServer.set_tx_gain_dbi(pid, gain)
+  defp set_antenna_gain(pid, :rx_gain_dbi, gain), do: SimServer.set_rx_gain_dbi(pid, gain)
 
   # One validated panel commit: fetch the live world, apply the pure edit,
   # then share the drag-commit path (undo push, world replace, re-render).
@@ -1242,6 +1330,14 @@ defmodule ChronosWeb.SimLive do
 
   defp safe_next_frame(pid) do
     SimServer.next_frame(pid)
+  catch
+    :exit, reason ->
+      Logger.warning("Simulation call failed: #{inspect(reason)}")
+      {:error, "process unavailable"}
+  end
+
+  defp safe_current_frame(pid) do
+    SimServer.current_frame(pid)
   catch
     :exit, reason ->
       Logger.warning("Simulation call failed: #{inspect(reason)}")
@@ -1498,15 +1594,7 @@ defmodule ChronosWeb.SimLive do
       if ref = socket.assigns.sim_ref, do: Process.demonitor(ref, [:flush])
     end
 
-    case start_sim(
-           socket.assigns.scenario,
-           socket.assigns.speed_ms,
-           socket.assigns.noise_power,
-           socket.assigns.tx_power,
-           socket.assigns.link_budget,
-           socket.assigns.delay_scale,
-           socket.assigns.sample_rate
-         ) do
+    case start_sim(socket.assigns.scenario, sim_opts(socket.assigns)) do
       {:ok, pid} ->
         ref = Process.monitor(pid)
 

@@ -384,4 +384,106 @@ defmodule Chronos.SimServerTest do
       assert frame.metrics.received_power == ref_frame.metrics.received_power
     end
   end
+
+  describe "set antenna gains (#70)" do
+    test "default to 0 dBi and only change physical-mode power" do
+      {:ok, pid} = SimServer.start_link(world: static_link_world(), seed: 7, noise_power: 0.0)
+      normalized = frame_metrics(pid)
+
+      assert normalized.tx_gain_dbi == 0.0
+      assert normalized.rx_gain_dbi == 0.0
+
+      assert :ok = SimServer.set_tx_gain_dbi(pid, 10.0)
+      assert :ok = SimServer.set_rx_gain_dbi(pid, 10.0)
+      still_normalized = frame_metrics(pid)
+
+      # The metrics report the options, but normalized spreading ignores them.
+      assert still_normalized.tx_gain_dbi == 10.0
+      assert still_normalized.rx_gain_dbi == 10.0
+      assert still_normalized.received_power == normalized.received_power
+
+      assert :ok = SimServer.set_link_budget(pid, :physical)
+      boosted = frame_metrics(pid)
+
+      assert :ok = SimServer.set_tx_gain_dbi(pid, 0.0)
+      assert :ok = SimServer.set_rx_gain_dbi(pid, 0.0)
+      plain = frame_metrics(pid)
+
+      # +10 dBi at each end is +20 dB of antenna gain, i.e. 100x signal power.
+      assert_in_delta boosted.received_power,
+                      plain.received_power * 100.0,
+                      plain.received_power * 1.0e-4
+    end
+
+    test "clamps out-of-range gains into the shared range" do
+      {:ok, pid} =
+        SimServer.start_link(world: static_link_world(), seed: 7, link_budget: :physical)
+
+      assert :ok = SimServer.set_tx_gain_dbi(pid, 99)
+      assert :ok = SimServer.set_rx_gain_dbi(pid, -99)
+
+      metrics = frame_metrics(pid)
+      assert metrics.tx_gain_dbi == 30.0
+      assert metrics.rx_gain_dbi == -10.0
+    end
+
+    test "rejects non-numeric gains without touching the session" do
+      {:ok, pid} =
+        SimServer.start_link(
+          world: static_link_world(),
+          seed: 7,
+          noise_power: 0.0,
+          link_budget: :physical
+        )
+
+      before = frame_metrics(pid)
+
+      for value <- ["10", nil, :foo] do
+        assert {:error, :invalid_value} = SimServer.set_tx_gain_dbi(pid, value)
+        assert {:error, :invalid_value} = SimServer.set_rx_gain_dbi(pid, value)
+      end
+
+      assert frame_metrics(pid) == before
+    end
+
+    test "invalid start options fall back to 0 dBi and valid ones clamp" do
+      {:ok, pid} =
+        SimServer.start_link(
+          world: static_link_world(),
+          seed: 7,
+          noise_power: 0.0,
+          tx_gain_dbi: :bogus,
+          rx_gain_dbi: 99
+        )
+
+      metrics = frame_metrics(pid)
+      assert metrics.tx_gain_dbi == 0.0
+      assert metrics.rx_gain_dbi == 30.0
+    end
+
+    test "survives reset and scenario switches (a render option, not geometry)" do
+      {:ok, pid} =
+        SimServer.start_link(
+          seed: 7,
+          noise_power: 0.0,
+          link_budget: :physical,
+          tx_gain_dbi: 6.0,
+          rx_gain_dbi: -3.0
+        )
+
+      {:ok, frame} = SimServer.next_frame(pid)
+      assert frame.metrics.tx_gain_dbi == 6.0
+      assert frame.metrics.rx_gain_dbi == -3.0
+
+      assert :ok = SimServer.reset(pid)
+      {:ok, reset_frame} = SimServer.next_frame(pid)
+      assert reset_frame.metrics.tx_gain_dbi == 6.0
+      assert reset_frame.metrics.rx_gain_dbi == -3.0
+
+      assert :ok = SimServer.set_scenario(pid, "open_field")
+      {:ok, switched} = SimServer.next_frame(pid)
+      assert switched.metrics.tx_gain_dbi == 6.0
+      assert switched.metrics.rx_gain_dbi == -3.0
+    end
+  end
 end
