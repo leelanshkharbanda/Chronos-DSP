@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `Chronos.Channel` & `Chronos.DSP`: every propagation path now carries its static carrier phase, `phase = wrap(-2*pi*f_c*delay_s)`, and the DSP rotates each path by `exp(j*(2*pi*doppler_hz*t + phase))` in both the Rust NIF and `Chronos.DSP.Reference` (#62). Reflections add `pi` per bounce (the hard-boundary convention, documented as illustrative because the material catalogue has no complex reflection coefficients); transmission and diffraction add no extra phase. The packed path record grows from 16 to 24 bytes (`delay` f64, `gain` f32, `Doppler` f32, `phase` f64) in `Chronos.Packing` and the Rust decoder, with the same non-finite totality guard plus finite validation for phase. This changes rendered output for scenes with paths (the exported `open_field` samples golden's first row is noise-only and unchanged).
+
 - `Chronos.Channel.Diffraction`: correct knife-edge diffraction to the locked ITU-R P.526 model (#61) — the obstruction height is now signed (negative when the edge is below the TX–RX line, with an edge on the line kept at the `J(0)` grazing floor), the additive material diffraction loss is removed (it double-counted; the catalogue field stays metadata for deferred UTD), each blocking wall keeps its least-loss edge, and blocking walls stay independent per-wall paths (never a parallel power sum). This changes rendered output; the exported `open_field` samples golden is unchanged because that scenario has no walls.
 
 ### Fixed

@@ -12,7 +12,14 @@ defmodule Chronos.Channel.Physics do
       relative dB offset from the default, which calibrates the one-metre
       unit-gain normalization;
     * Doppler uses the first and last leg of a path, projected onto the
-      transmitter and receiver velocities respectively.
+      transmitter and receiver velocities respectively;
+    * every path carries the static carrier phase it accumulates over its
+      propagation delay, `phase = -2 * pi * f_c * delay_s` wrapped to
+      `-pi..pi` (`path_phase/2`). A reflection adds `pi` (the hard-boundary
+      convention for a denser dielectric, `reflection_phase/1`); transmission
+      and diffraction add no phase beyond the delay phase. The material
+      catalogue has no complex reflection coefficients, so the reflection
+      phase is illustrative, not calibrated.
 
   Keeping the conventions in one module means each path model only has to
   describe *where* the path goes and *what* it loses.
@@ -40,6 +47,50 @@ defmodule Chronos.Channel.Physics do
   @doc "Carrier wavelength in metres."
   @spec wavelength(opts()) :: float()
   def wavelength(opts), do: speed_of_light(opts) / carrier_freq_hz(opts)
+
+  @doc """
+  Wraps an angle in radians into `-pi..pi`.
+
+  Uses `:math.fmod/2` rather than `atan2(sin, cos)` so the result is exact for
+  representable multiples of `pi` and does not depend on libm trigonometry.
+  """
+  @spec wrap_phase(number()) :: float()
+  def wrap_phase(phase) when is_number(phase) do
+    two_pi = 2.0 * :math.pi()
+    wrapped = :math.fmod(phase, two_pi)
+
+    cond do
+      wrapped > :math.pi() -> wrapped - two_pi
+      wrapped < -:math.pi() -> wrapped + two_pi
+      true -> wrapped
+    end
+  end
+
+  @doc """
+  Static carrier phase accumulated over a propagation delay, in radians.
+
+  `phase = wrap(-2 * pi * f_c * delay_s)`, wrapped to `-pi..pi`. This is the
+  phase the DSP rotates each path by (`exp(j * (2*pi*doppler_hz*t + phase))`);
+  without it every path would start in phase at `t = 0` and only the baseband
+  sample-grid delay would shape interference.
+  """
+  @spec path_phase(float(), opts()) :: float()
+  def path_phase(delay_s, opts) when is_number(delay_s) do
+    wrap_phase(-2.0 * :math.pi() * carrier_freq_hz(opts) * delay_s)
+  end
+
+  @doc """
+  Phase added by `bounces` reflections, in radians, wrapped to `-pi..pi`.
+
+  A reflection off a wall bounding a denser dielectric contributes `pi`
+  (the hard-boundary convention), so a multi-bounce path accumulates
+  `bounces * pi`. The material catalogue has no complex reflection
+  coefficients, so this convention is illustrative rather than calibrated.
+  """
+  @spec reflection_phase(non_neg_integer()) :: float()
+  def reflection_phase(bounces) when is_integer(bounces) and bounces >= 0 do
+    wrap_phase(bounces * :math.pi())
+  end
 
   @doc "Converts a decibel ratio to a linear amplitude ratio."
   @spec db_to_linear(number()) :: float()

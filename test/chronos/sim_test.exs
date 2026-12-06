@@ -28,6 +28,9 @@ defmodule Chronos.SimTest do
       Sim.render(world, tx_bin,
         sample_rate: 1.0,
         speed_of_light: 1.0,
+        # One carrier cycle per second keeps the static carrier phase a
+        # multiple of 2*pi, so this test still isolates the delay shift.
+        carrier_freq_hz: 1.0,
         noise_power: 0.0,
         seed: 1
       )
