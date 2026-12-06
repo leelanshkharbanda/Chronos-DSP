@@ -204,6 +204,60 @@ if config_env() == :prod do
         if origins == [], do: [default_origin], else: origins
     end
 
+  # ---------------------------------------------------------------------------
+  # Client IP trust behind the edge proxy
+  #
+  # Sockets and HTTP requests both need the real client address for per-IP
+  # rate limiting. RemoteIp walks forwarding headers right-to-left and stops at
+  # the first untrusted address, so the proxy ranges must be configured for
+  # platforms that append to a client-supplied X-Forwarded-For (Render).
+  # ---------------------------------------------------------------------------
+
+  client_ip_source = String.downcase(get_env.("CLIENT_IP_SOURCE") || "none")
+
+  client_ip_headers =
+    case get_env.("CLIENT_IP_HEADERS") do
+      nil ->
+        case client_ip_source do
+          "fly" -> ["fly-client-ip"]
+          "render" -> ["x-forwarded-for"]
+          _ -> []
+        end
+
+      raw ->
+        raw
+        |> String.split(",", trim: true)
+        |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+        |> Enum.reject(&(&1 == ""))
+    end
+
+  client_ip_proxies =
+    case get_env.("CLIENT_IP_PROXIES") do
+      nil ->
+        []
+
+      raw ->
+        raw
+        |> String.split(",", trim: true)
+        |> Enum.map(&String.trim/1)
+        |> Enum.reject(&(&1 == ""))
+    end
+
+  if client_ip_headers == [] and client_ip_source not in ["none", "direct"] do
+    IO.warn(
+      "CLIENT_IP_SOURCE=#{client_ip_source} is not recognized; client IP rewriting is disabled"
+    )
+  end
+
+  config :chronos,
+         :client_ip,
+         if(client_ip_headers == [],
+           do: [],
+           else:
+             [headers: client_ip_headers] ++
+               if(client_ip_proxies == [], do: [], else: [proxies: client_ip_proxies])
+         )
+
   force_ssl_config =
     if force_ssl? do
       [

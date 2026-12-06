@@ -7,6 +7,7 @@ defmodule Chronos.Application do
 
     children = [
       {Phoenix.PubSub, name: Chronos.PubSub},
+      {Chronos.RateLimit, clean_period: :timer.minutes(1)},
       Chronos.SimSupervisor,
       ChronosWeb.Endpoint
     ]

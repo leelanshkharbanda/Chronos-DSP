@@ -45,10 +45,14 @@ defmodule ChronosWeb.Endpoint do
   plug(Plug.RequestId)
   plug(Plug.Telemetry, event_prefix: [:phoenix, :endpoint])
   plug(ChronosWeb.TelemetryPlug)
+  plug(ChronosWeb.ClientIp)
+  plug(ChronosWeb.RateLimitPlug)
 
   plug(Plug.Parsers,
     parsers: [:urlencoded, :multipart, ChronosWeb.ApiParams.JSONParser],
     pass: ["*/*"],
+    length: 1_000_000,
+    query_string_length: 8_192,
     json_decoder: Phoenix.json_library()
   )
 
