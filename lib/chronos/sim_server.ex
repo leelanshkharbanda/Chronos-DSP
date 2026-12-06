@@ -16,6 +16,7 @@ defmodule Chronos.SimServer do
   alias Chronos.Scenario
   alias Chronos.Scene
   alias Chronos.SimFrame
+
   alias Chronos.World
 
   @default_tick_ms 100
