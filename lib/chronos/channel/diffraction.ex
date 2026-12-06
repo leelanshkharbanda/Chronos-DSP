@@ -2,10 +2,11 @@ defmodule Chronos.Channel.Diffraction do
   @moduledoc """
   Deterministic knife-edge diffraction paths around blocking wall polygons.
 
-  This is the ITU-R P.526 single knife-edge model. For each wall that
-  intersects the direct transmitter-to-receiver segment, the model evaluates
-  every polygon edge, keeps the least-loss edge, and emits one diffracted path
-  per blocking wall.
+  Two ITU-R P.526 mechanisms are combined:
+
+    * **finite-screen edge summation** (§5.1) for the edges of one wall;
+    * **multiple-knife-edge series diffraction** (§4.3, Deygout) across
+      successive blocking walls.
 
   ## Signed obstruction height
 
@@ -59,20 +60,60 @@ defmodule Chronos.Channel.Diffraction do
   that would double count. The material field stays as metadata for the
   deferred UTD model.
 
-  ## Edges and multiple walls
+  ## Finite-screen edge summation
 
-  Each blocking wall yields one path from its least-loss edge; ties break by
-  polygon vertex order. Multiple blocking walls yield **independent** per-wall
-  paths, which the DSP sums like any other paths.
+  Every edge of a blocking wall that survives the edge filter is a knife edge
+  with its own Fresnel parameter `v_i` and exact loss `J_i`. A scalar-gain
+  model has no field phase to add, so the edges of one wall combine as a power
+  sum over their linear amplitudes:
 
-  Do **not** combine blocking walls with a parallel power sum: P.526 §5.1's
-  `Jav = J - 10log10(N)` applies to the parallel edges of one finite screen,
-  not to successive obstacles in series, where it would reduce loss as
-  blockers are added. Multi-edge models are deferred (#75); this decision is
-  intentional and tested so it is not "fixed" back.
+      J_wall = -10 * log10( sum_i 10^(-J_i / 10) )
 
-  Both legs (TX->edge, edge->RX) are checked against every wall, including the
-  blocking wall itself. Walls are processed in stable id order. This is a
+  For `N` equal edges at loss `J` this is `J - 10 log10(N)` (P.526 §5.1's
+  finite-width-screen result). `finite_screen_loss_db/1` implements this
+  convention. Coherent (complex-amplitude) summation is not available in a
+  scalar-gain model: it would need a phase per edge that the knife-edge
+  approximation does not carry. The convention is intentionally additive in
+  power, so more edges of one screen can only lower the combined loss.
+
+  Edge filtering is unchanged from #61: an edge contributes when its closest
+  point is not a terminal, when neither leg to it is blocked by a wall that is
+  not part of the current series path, and its signed height is used as-is
+  (negative below the line is focusing gain). The least-loss edge of the wall
+  is its representative for path geometry and for choosing the dominant wall;
+  ties break by polygon vertex order.
+
+  ## Series walls: Deygout
+
+  Blocking walls in series are **not** power-summed. §5.1 applies to the
+  parallel edges of one screen; applying it across successive obstacles would
+  *reduce* the loss as blockers are added. Across walls the model uses the
+  Deygout construction of P.526 §4.3:
+
+    1. Of the walls blocking the current terminal-to-terminal segment, the
+       **dominant** wall has the largest main-edge Fresnel parameter `v`
+       (ties: wall id, then polygon vertex order).
+    2. Its finite-screen loss is computed from the true distances to the
+       current terminals (`d1` and `d2` are the actual terminal-to-edge
+       distances, not projections).
+    3. Its representative edge splits the path, and the terminal-to-edge and
+       edge-to-terminal sub-paths are solved recursively for the remaining
+       walls. The losses add in decibels, so successive obstructing walls
+       increase the total (a wall in the focusing region can still contribute
+       gain, exactly as a single edge can).
+
+  The result is **one** diffracted path per TX-RX pair: a wall set in series is
+  one path around all of them (the DSP would otherwise sum independent per-wall
+  paths and double count). `points` is the polyline
+  `TX -> edge_1 -> ... -> edge_n -> RX`, and `interactions` is one
+  `{:diffraction, wall_id, edge_point}` per contributing wall, in path order.
+  A single blocking wall still yields one path, with its edges summed by
+  `finite_screen_loss_db/1`.
+
+  Every leg of the returned polyline is checked against every wall
+  (`Chronos.World.segment_blocked_by?/4`): a leg may touch a wall at its
+  diffraction endpoint but may not pass through a wall interior. Walls are
+  processed in stable id order, so the result is deterministic. This is a
   teaching model, not a calibrated prediction.
   """
 
@@ -124,7 +165,7 @@ defmodule Chronos.Channel.Diffraction do
   @boersma_d_horner Enum.reverse(@boersma_d)
 
   @doc """
-  Returns the best diffracted path for every wall that blocks the direct path.
+  Returns the one combined diffracted path when walls block the direct path.
 
   Options:
 
@@ -137,7 +178,9 @@ defmodule Chronos.Channel.Diffraction do
   (`Chronos.Channel.Physics.validate_opts!/1`).
 
   Walls are processed in stable id order. If several edges on one wall have
-  the same loss, polygon vertex order breaks the tie.
+  the same loss, polygon vertex order breaks the tie. The returned path is the
+  Deygout series combination described in the moduledoc; a single blocking
+  wall still returns a single path.
   """
   @spec paths(World.Node.t(), World.Node.t(), list(World.Wall.t()), keyword()) :: [Path.t()]
   def paths(
@@ -149,146 +192,190 @@ defmodule Chronos.Channel.Diffraction do
     opts = Physics.validate_opts!(opts)
 
     with true <- Keyword.get(opts, :diffraction, true) != false,
-         {:ok, direction} <- line_direction(tx_pos, rx_pos) do
+         {:ok, _direction} <- line_direction(tx_pos, rx_pos) do
       wavelength = Physics.wavelength(opts)
       speed_of_light = Physics.speed_of_light(opts)
       max_paths = Keyword.get(opts, :max_paths, @default_max_paths)
 
-      walls
-      |> blocking_walls(tx_pos, rx_pos)
-      |> Enum.map(
-        &best_path_for_wall(
-          &1,
-          tx_pos,
-          rx_pos,
-          tx_vel,
-          rx_vel,
-          direction,
-          walls,
-          opts,
-          wavelength,
-          speed_of_light
-        )
-      )
-      |> Enum.reject(&is_nil/1)
-      |> Enum.take(max_paths)
+      {interactions, total_loss_db} = deygout(tx_pos, rx_pos, walls, walls, wavelength)
+
+      points =
+        [tx_pos | Enum.map(interactions, fn {:diffraction, _id, point} -> point end)] ++
+          [rx_pos]
+
+      if interactions != [] and valid_polyline?(points, walls) do
+        [
+          build_path(
+            interactions,
+            points,
+            total_loss_db,
+            tx_vel,
+            rx_vel,
+            opts,
+            wavelength,
+            speed_of_light
+          )
+        ]
+        |> Enum.reject(&is_nil/1)
+        |> Enum.take(max_paths)
+      else
+        []
+      end
     else
       _ -> []
     end
   end
 
-  defp blocking_walls(walls, tx_pos, rx_pos) do
-    walls
-    |> Enum.sort_by(&to_string(&1.id))
-    |> Enum.filter(fn
-      %World.Wall{vertices: vertices, normal: normal} ->
-        length(vertices) >= 3 and
-          Geometry.segment_intersects_polygon?(tx_pos, rx_pos, vertices, normal)
+  # Deygout recursion (P.526 §4.3): pick the dominant wall blocking `a`-`b`,
+  # add its finite-screen loss, then solve both sub-paths with the remaining
+  # walls while still testing occlusion against `all_walls`.
+  defp deygout(a, b, all_walls, remaining, wavelength) do
+    blocking = blocking_walls(remaining, a, b)
+    ignore_ids = Enum.map(blocking, & &1.id)
 
-      _ ->
-        false
-    end)
-  end
-
-  defp best_path_for_wall(
-         %World.Wall{vertices: vertices} = wall,
-         tx_pos,
-         rx_pos,
-         tx_vel,
-         rx_vel,
-         direction,
-         walls,
-         opts,
-         wavelength,
-         speed_of_light
-       ) do
-    centroid = vertex_centroid(vertices)
-
-    candidates =
-      vertices
-      |> Geometry.polygon_edges()
-      |> Enum.flat_map(fn edge ->
-        case edge_candidate(edge, tx_pos, rx_pos, direction, wall, centroid) do
-          nil -> []
-          candidate -> [candidate]
+    screens =
+      Enum.flat_map(blocking, fn wall ->
+        case wall_screen(wall, a, b, all_walls, ignore_ids, wavelength) do
+          {:ok, screen} -> [{wall, screen}]
+          :error -> []
         end
       end)
-      |> Enum.filter(fn {edge_point, _height, _distance_tx, _distance_rx} ->
-        not World.segment_blocked_by?(tx_pos, edge_point, walls, []) and
-          not World.segment_blocked_by?(edge_point, rx_pos, walls, [])
-      end)
-      |> Enum.map(fn {edge_point, height, distance_to_tx, distance_to_rx} ->
-        fresnel_parameter =
-          height *
-            :math.sqrt(2.0 / wavelength * (1.0 / distance_to_tx + 1.0 / distance_to_rx))
 
-        # The knife-edge loss is the whole diffraction loss. Do not add the
-        # material's diffraction loss here: it double counts (the catalogue
-        # field stays metadata for the deferred UTD work).
-        loss_db = knife_edge_loss_db(fresnel_parameter)
-        {edge_point, distance_to_tx, distance_to_rx, loss_db}
-      end)
-
-    case candidates do
+    case screens do
       [] ->
-        nil
+        {[], 0.0}
 
-      candidates ->
-        # One path per wall: keep the least-loss edge. Strict `<` keeps the
-        # earlier candidate on ties, and candidates are in polygon vertex
-        # order, so ties break deterministically by vertex order.
-        {edge_point, _distance_to_tx, _distance_to_rx, loss_db} =
-          Enum.reduce(candidates, hd(candidates), fn candidate, best ->
-            if elem(candidate, 3) < elem(best, 3), do: candidate, else: best
-          end)
+      screens ->
+        {wall, screen} = dominant_wall(screens)
+        rest = without_wall(remaining, wall.id)
+        interaction = {:diffraction, wall.id, screen.edge_point}
 
-        build_path(
-          wall,
-          edge_point,
-          loss_db,
-          tx_pos,
-          rx_pos,
-          tx_vel,
-          rx_vel,
-          opts,
-          wavelength,
-          speed_of_light
-        )
+        {left_interactions, left_loss} =
+          deygout(a, screen.edge_point, all_walls, rest, wavelength)
+
+        # Each wall contributes at most once to a path. A wall that would
+        # also block the RX side resolves to the TX side (left first) and
+        # the final polyline check rejects the path if a leg still passes
+        # through it.
+        used = MapSet.new(left_interactions, fn {:diffraction, id, _point} -> id end)
+        right_walls = without_used(rest, used)
+
+        {right_interactions, right_loss} =
+          deygout(screen.edge_point, b, all_walls, right_walls, wavelength)
+
+        {left_interactions ++ [interaction] ++ right_interactions,
+         left_loss + screen.loss_db + right_loss}
     end
   end
 
   @min_terminal_distance 1.0e-9
 
+  # One wall's finite-screen edge set for the segment `a`-`b`. Edges are
+  # filtered by endpoints and by occlusion; the wall's combined loss is the
+  # power sum of the surviving edge losses (see the moduledoc).
+  defp wall_screen(
+         %World.Wall{vertices: vertices} = wall,
+         a,
+         b,
+         all_walls,
+         ignore_ids,
+         wavelength
+       ) do
+    with {:ok, direction} <- line_direction(a, b) do
+      centroid = vertex_centroid(vertices)
+      ignore_ids = [wall.id | ignore_ids]
+
+      candidates =
+        vertices
+        |> Geometry.polygon_edges()
+        |> Enum.with_index()
+        |> Enum.map(fn {{from, to}, index} ->
+          edge_candidate(from, to, index, a, b, direction, wall, centroid, wavelength)
+        end)
+        |> Enum.reject(&is_nil/1)
+        |> Enum.filter(fn candidate ->
+          edge_point = candidate.edge_point
+
+          not World.segment_blocked_by?(a, edge_point, all_walls, ignore_ids) and
+            not World.segment_blocked_by?(edge_point, b, all_walls, ignore_ids)
+        end)
+
+      case candidates do
+        [] -> :error
+        candidates -> {:ok, screen(candidates)}
+      end
+    else
+      :error -> :error
+    end
+  end
+
+  # The representative edge is the least-loss one (ties by vertex order); the
+  # wall's loss is the power sum of every surviving edge.
+  defp screen(candidates) do
+    representative =
+      Enum.reduce(candidates, hd(candidates), fn candidate, best ->
+        if {candidate.loss_db, candidate.vertex_index} <
+             {best.loss_db, best.vertex_index},
+           do: candidate,
+           else: best
+      end)
+
+    %{
+      edge_point: representative.edge_point,
+      loss_db: finite_screen_loss_db(Enum.map(candidates, & &1.loss_db)),
+      fresnel: representative.fresnel,
+      vertex_index: representative.vertex_index
+    }
+  end
+
+  # Dominant obstacle: largest main-edge Fresnel parameter, ties by wall id,
+  # then polygon vertex order.
+  defp dominant_wall(screens) do
+    Enum.min_by(screens, fn {wall, screen} ->
+      {-screen.fresnel, to_string(wall.id), screen.vertex_index}
+    end)
+  end
+
   # Returns the point on an edge closest to the infinite direct line, its
-  # signed obstruction height, and its distances to the terminals, skipping
-  # zero-length edges and edges touching/underflowing either terminal.
-  defp edge_candidate({a, b}, tx_pos, rx_pos, direction, wall, centroid) do
-    edge_vector = Geometry.sub(b, a)
+  # signed obstruction height, and its Fresnel parameter and loss for the
+  # current terminals, skipping zero-length edges and edges touching either terminal.
+  defp edge_candidate(from, to, index, a, b, direction, wall, centroid, wavelength) do
+    edge_vector = Geometry.sub(to, from)
 
     with {:ok, edge_hat} <- Geometry.normalize(edge_vector) do
       perpendicular_edge = perpendicular_component(edge_vector, direction)
-      perpendicular_to_tx = perpendicular_component(Geometry.sub(a, tx_pos), direction)
+      perpendicular_to_a = perpendicular_component(Geometry.sub(from, a), direction)
       edge_length_squared = Geometry.dot(perpendicular_edge, perpendicular_edge)
 
       parameter =
         if edge_length_squared == 0.0 do
           0.0
         else
-          (-Geometry.dot(perpendicular_to_tx, perpendicular_edge) / edge_length_squared)
+          (-Geometry.dot(perpendicular_to_a, perpendicular_edge) / edge_length_squared)
           |> clamp(0.0, 1.0)
         end
 
-      edge_point = Geometry.add(a, Geometry.scale(edge_vector, parameter))
-      distance_to_tx = Geometry.distance(tx_pos, edge_point)
-      distance_to_rx = Geometry.distance(edge_point, rx_pos)
+      edge_point = Geometry.add(from, Geometry.scale(edge_vector, parameter))
+      distance_to_a = Geometry.distance(a, edge_point)
+      distance_to_b = Geometry.distance(edge_point, b)
 
-      if distance_to_tx > @min_terminal_distance and distance_to_rx > @min_terminal_distance do
-        line_point = closest_point_on_infinite_line(edge_point, tx_pos, direction)
+      if distance_to_a > @min_terminal_distance and distance_to_b > @min_terminal_distance do
+        line_point = closest_point_on_infinite_line(edge_point, a, direction)
 
         height =
-          signed_obstruction_height(edge_point, line_point, a, b, edge_hat, wall, centroid)
+          signed_obstruction_height(edge_point, line_point, from, to, edge_hat, wall, centroid)
 
-        {edge_point, height, distance_to_tx, distance_to_rx}
+        fresnel =
+          height *
+            :math.sqrt(2.0 / wavelength * (1.0 / distance_to_a + 1.0 / distance_to_b))
+
+        %{
+          edge_point: edge_point,
+          height: height,
+          fresnel: fresnel,
+          loss_db: knife_edge_loss_db(fresnel),
+          vertex_index: index
+        }
       end
     else
       {:error, :zero_vector} -> nil
@@ -364,18 +451,15 @@ defmodule Chronos.Channel.Diffraction do
   end
 
   defp build_path(
-         wall,
-         edge_point,
+         interactions,
+         points,
          total_loss_db,
-         tx_pos,
-         rx_pos,
          tx_vel,
          rx_vel,
          opts,
          wavelength,
          speed_of_light
        ) do
-    points = [tx_pos, edge_point, rx_pos]
     total_length = Physics.path_length(points)
     gain = Physics.path_gain(total_length, total_loss_db, opts)
     doppler_hz = Physics.doppler_hz(points, tx_vel, rx_vel, wavelength)
@@ -392,8 +476,41 @@ defmodule Chronos.Channel.Diffraction do
         kind: :diffraction,
         bounces: 0,
         points: points,
-        interactions: [{:diffraction, wall.id, edge_point}]
+        interactions: interactions
       )
+    end
+  end
+
+  @doc """
+  Combines the losses (dB) of the parallel edges of one finite screen.
+
+  Scalar-gain fields add in power, not in field amplitude:
+
+      J_comb = -10 * log10( sum_i 10^(-J_i / 10) )
+
+  so `N` equal edges at loss `J` combine to `J - 10 log10(N)` (P.526 §5.1).
+  More edges of one screen therefore lower the combined loss; a single edge
+  is returned unchanged. The empty list is `0.0` dB (no edge contributes).
+  Coherent summation is deliberately not used: the knife-edge model carries no
+  edge phase to add.
+  """
+  @spec finite_screen_loss_db([number()]) :: float()
+  def finite_screen_loss_db([]), do: 0.0
+
+  def finite_screen_loss_db([_ | _] = losses_db) do
+    min_loss = Enum.min(losses_db) * 1.0
+
+    # In the focusing region (negative loss = gain), keep the strongest edge
+    # rather than summing gain across edges above free space.
+    if min_loss < 0.0 do
+      min_loss
+    else
+      power =
+        Enum.reduce(losses_db, 0.0, fn loss_db, acc ->
+          acc + :math.pow(10.0, -(loss_db - min_loss) / 10.0)
+        end)
+
+      min_loss - 10.0 * :math.log10(power)
     end
   end
 
@@ -518,9 +635,51 @@ defmodule Chronos.Channel.Diffraction do
     Enum.reduce(coefficients, 0.0, fn coefficient, acc -> acc * x + coefficient end)
   end
 
-  defp closest_point_on_infinite_line(point, tx_pos, direction) do
-    projection = Geometry.dot(Geometry.sub(point, tx_pos), direction)
-    Geometry.add(tx_pos, Geometry.scale(direction, projection))
+  defp blocking_walls(walls, a, b) do
+    walls
+    |> Enum.filter(&match?(%World.Wall{}, &1))
+    |> Enum.sort_by(&to_string(&1.id))
+    |> Enum.filter(fn %World.Wall{vertices: vertices, normal: normal} ->
+      length(vertices) >= 3 and segment_intersects_polygon_interior?(a, b, vertices, normal)
+    end)
+  end
+
+  defp segment_intersects_polygon_interior?(a, b, vertices, normal) do
+    case Geometry.segment_plane_intersect(a, b, hd(vertices), normal) do
+      {:ok, point, t} ->
+        t > @min_terminal_distance and t < 1.0 - @min_terminal_distance and
+          Geometry.point_in_polygon(point, vertices, normal)
+
+      _ ->
+        false
+    end
+  end
+
+  # The whole polyline must be traversable: each leg may touch a wall at its
+  # diffraction endpoint but may not pass through a wall interior.
+  defp valid_polyline?([_single], _walls), do: true
+
+  defp valid_polyline?([a, b | rest], walls) do
+    not World.segment_blocked_by?(a, b, walls, []) and valid_polyline?([b | rest], walls)
+  end
+
+  defp without_wall(walls, id) do
+    Enum.reject(walls, fn
+      %World.Wall{id: wall_id} -> wall_id == id
+      _ -> false
+    end)
+  end
+
+  defp without_used(walls, used) do
+    Enum.reject(walls, fn
+      %World.Wall{id: id} -> MapSet.member?(used, id)
+      _ -> false
+    end)
+  end
+
+  defp closest_point_on_infinite_line(point, a, direction) do
+    projection = Geometry.dot(Geometry.sub(point, a), direction)
+    Geometry.add(a, Geometry.scale(direction, projection))
   end
 
   defp perpendicular_component(vector, direction) do
@@ -528,8 +687,8 @@ defmodule Chronos.Channel.Diffraction do
     Geometry.sub(vector, parallel)
   end
 
-  defp line_direction(tx_pos, rx_pos) do
-    case Geometry.normalize(Geometry.sub(rx_pos, tx_pos)) do
+  defp line_direction(a, b) do
+    case Geometry.normalize(Geometry.sub(b, a)) do
       {:ok, direction} -> {:ok, direction}
       {:error, :zero_vector} -> :error
     end
