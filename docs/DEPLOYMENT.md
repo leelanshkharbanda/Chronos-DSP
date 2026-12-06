@@ -43,6 +43,9 @@ so a typo cannot take the node down.
 | `LIVEVIEW_SIGNING_SALT` | no | derived from `SECRET_KEY_BASE` | HMAC-SHA256-derived salt (`chronos:live_view`). Set explicitly to rotate independently. |
 | `SESSION_SIGNING_SALT` | no | derived from `SECRET_KEY_BASE` | HMAC-SHA256-derived salt (`chronos:session`). Set explicitly to rotate independently. |
 | `CHECK_ORIGIN` | no | derived from `PHX_HOST`/scheme/port | Comma-separated origins. Accepts `example.com` or `https://example.com`; entries without a scheme use the active scheme. Malformed entries are dropped. |
+| `CLIENT_IP_SOURCE` | no | `none` | Forwarded-header trust for per-IP rate limits: `fly` (trusts `Fly-Client-IP`), `render` (trusts `X-Forwarded-For`), or `none`/`direct` (disabled). Never enable behind no proxy. |
+| `CLIENT_IP_HEADERS` | no | derived from `CLIENT_IP_SOURCE` | Comma-separated header names overriding the source's default (e.g. `cf-connecting-ip` on Render). |
+| `CLIENT_IP_PROXIES` | no | none | Comma-separated proxy CIDRs trusted by RemoteIp, e.g. Render/Cloudflare ranges. Required on Render for correct `X-Forwarded-For` parsing. |
 | `PHX_HOST` | no | `localhost` | Public host for URL generation. Accepts a bare host or a full URL; the path is stripped. |
 | `PORT` | no | `4000` | HTTP listen port. Must be an integer 1-65535 or boot fails. |
 | `PHX_SERVER` | no | `true` | Set `false`/`0` for release tasks that should not start the endpoint. |
@@ -155,6 +158,37 @@ and it is **ephemeral by design** (ADR 0001):
 
 No volume is configured by default in `fly.toml` or `render.yaml`; attaching one
 is a deliberate future step, not part of the stateless contract.
+
+## API hardening and client IPs
+
+The JSON API is rate limited per client IP and globally (Hammer on ETS), and
+request/connection sizes are bounded (`docs/design/api-hardening.md`). The
+defaults need no configuration for a direct or local deployment, where the
+socket peer is the real client.
+
+Behind Fly or Render, set `CLIENT_IP_SOURCE` so `remote_ip` is rewritten
+from the proxy's forwarding header:
+
+- **Fly:** `CLIENT_IP_SOURCE=fly` trusts `Fly-Client-IP`. This is correct only
+  when the app is reachable solely through Fly Proxy.
+- **Render:** `CLIENT_IP_SOURCE=render` trusts `X-Forwarded-For`, but Render
+  appends to client-supplied entries, so also set `CLIENT_IP_PROXIES` to the
+  Cloudflare/Render CIDRs (comma-separated) or set
+  `CLIENT_IP_HEADERS=cf-connecting-ip` instead. Proxy ranges are an
+  operational input, not a stable published trust boundary; Fly is the
+  simpler trust model.
+
+Do **not** set these when the container's port is directly exposed: a client
+can then choose its own rate-limit bucket by spoofing headers. A
+misconfigured source throttles the proxy (all visitors share one bucket)
+rather than each client. Rate-limit budgets are runtime configuration
+(`:chronos, :rate_limit`) with the defaults documented in the design lock;
+calibrate them with a load test before a public launch.
+
+Non-LiveView clients can stream frames from `ws://<host>/api/socket/websocket`
+(`subscribe`/`stop`/`ping` ops, one `SimServer` session per connection). The
+protocol is documented in `docs/design/api-hardening.md`; connections count
+against the same Ranch cap as HTTP.
 
 ## Fly.io
 

@@ -41,6 +41,7 @@ dashboard renders a top-down XY view.
 | `Chronos.SimFrame` | JSON-safe frame (`from_world/2`); `metrics_and_dsp/2` (API) and `metrics/2` (CSV export) skip scene/display geometry; `default_tx_block/1` is the shared deterministic QPSK test block. |
 | `Chronos.SimServer` | GenServer owning one session: world, tick, scenario, seed, sample rate, tick interval, noise power, transmit power, link-budget mode; `update_world/2`/`get_world/1` for editing (keeps an initial-world baseline). Emits session lifecycle telemetry. |
 | `Chronos.SimSupervisor` | `DynamicSupervisor` for per-connection sessions (`:temporary` children). |
+| `Chronos.RateLimit` | Hammer 7 ETS limiter (`:fix_window_per_key`) shared by HTTP and WebSocket connect checks; single-node by design (ADR 0001). |
 | `Chronos.Runtime` | App version, build/runtime env, NIF status, timestamp, uptime for health JSON. |
 | `Chronos.Config` | Production environment helpers: fail-closed `FORCE_SSL` resolution, scheme normalization, and port parsing for `config/runtime.exs`. |
 | `Chronos.Config.UrlPort` | Optional `PHX_URL_PORT` normalizer (warns and falls back to `443` or `PORT` on invalid input). |
@@ -52,17 +53,21 @@ dashboard renders a top-down XY view.
 | `ChronosWeb.SceneController` | `GET/POST/DELETE /api/scenes`: named-scene CRUD with uniform JSON errors. |
 | `ChronosWeb.ApiParams` | Endpoint-wide `/api/*` request rules (query/reserved-field rejection), JSON parser, shared seed ceiling + tx-power bounds/validation + link-budget validation + query-integer validation. |
 | `ChronosWeb.TelemetryPlug` | Emits `[:chronos, :api, :request]` start/stop events (duration, method, path, status) for `/api/*` requests; halt-safe. |
+| `ChronosWeb.ClientIp` | `RemoteIp` wrapper: rewrites `conn.remote_ip` from trusted proxy headers when `CLIENT_IP_SOURCE` is configured; also parses socket `connect_info` headers. |
+| `ChronosWeb.RateLimitPlug` | Per-IP endpoint-class and global Hammer budgets for `/api/*`, plus the WebSocket connect brake; JSON 429 with `Retry-After`. |
+| `ChronosWeb.ApiSocket` | Raw `Phoenix.Socket.Transport` WebSocket at `/api/socket/websocket`: owns one `SimServer`, streams `SimFrame` JSON, structured errors, halt-on-slow-consumer backpressure. |
 | `ChronosWeb.ErrorHTML` | HTML error pages (`404`, `405`, `406`, `413`, `500`, and fallback) for browser requests. |
 | `ChronosWeb.ErrorJSON` | Uniform `{"error": message}` JSON error rendering. |
-| `ChronosWeb.Endpoint` / `Router` | Static asset serving, LiveView socket, browser/API pipelines. |
+| `ChronosWeb.Endpoint` / `Router` | Static asset serving, LiveView and `/api/socket` WebSocket mounts, browser/API pipelines. |
 
 ## Supervision tree
 
 ```text
 Chronos.Supervisor (one_for_one)
 ├── Phoenix.PubSub (Chronos.PubSub)
+├── Chronos.RateLimit (Hammer ETS counters + periodic cleanup)
 ├── Chronos.SimSupervisor (DynamicSupervisor, one_for_one)
-│   └── Chronos.SimServer (temporary, one per connected LiveView; monitors owner)
+│   └── Chronos.SimServer (temporary, one per LiveView or WebSocket session; monitors owner)
 └── ChronosWeb.Endpoint
 ```
 

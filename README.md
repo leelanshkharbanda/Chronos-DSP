@@ -53,6 +53,9 @@ a deterministic pure-Elixir reference implementation otherwise.
 - **Headless JSON API** (`POST /api/simulate`): run a built-in scenario without
   a browser, with bounded, validated parameters and uniform JSON errors. See
   [JSON API](#json-api).
+- **WebSocket streaming** (`/api/socket/websocket`): subscribe to a
+  `SimServer` session and receive `SimFrame` JSON without LiveView. See
+  [WebSocket streaming](#websocket-streaming).
 - **CSV export** (`GET /api/export/{metrics,history,samples}`): metrics, tick
   history, and complex samples as CSV. See [CSV export](#csv-export).
 - **Named-scene store** (`GET/POST/DELETE /api/scenes`): capped, ephemeral
@@ -141,7 +144,7 @@ mix phx.server
 metrics and a DSP snapshot. Parameters come from the JSON body only — query
 strings are rejected on mutating `/api/*` requests, and top-level fields
 starting with `_` are reserved (this closes Phoenix's `_method`/`_format`
-overrides). The body must be `application/json` and at most 8 MB.
+overrides). The body must be `application/json` and at most 1 MB.
 
 | Field | Type | Range | Default |
 | --- | --- | --- | --- |
@@ -179,7 +182,29 @@ The response is `{tick, time_s, metrics, dsp}`: `metrics` carries `ber`,
 (128 `[re, im]` pairs), `waveform` (128 real samples), and `spectrum` (64
 magnitudes). Errors use a uniform `{"error": message}` JSON shape for 400,
 404, 406, and 413; browsers that send `Accept: text/html` still receive HTML
-error pages. There is no authentication or rate limiting yet.
+error pages. `/api/*` is rate limited per client IP and globally: over-budget
+requests get `429` with `{"error":"rate limited"}` and a `Retry-After` header
+(see [API hardening](docs/design/api-hardening.md)). There is no
+authentication.
+
+### WebSocket streaming
+
+Non-LiveView clients can stream frames over
+`ws://<host>/api/socket/websocket`, one `Chronos.SimServer` session per
+connection:
+
+```json
+{"op": "subscribe", "scenario": "orbit", "tick_ms": 100}
+```
+
+The socket replies `{"type":"subscribed",...}`, then one
+`{"type":"frame", ...}` per tick (the same frame as the dashboard, with a
+`type` discriminator). `{"op":"stop"}` ends the session, `{"op":"ping"}`
+answers `{"type":"pong"}`, malformed messages get
+`{"type":"error","code":...,"message":...}`, and a dead session pushes
+`{"type":"closed"}` before the socket closes. The full contract, validation
+rules, and backpressure policy are in
+[docs/design/api-hardening.md](docs/design/api-hardening.md).
 
 ## Link budget
 
@@ -398,6 +423,9 @@ Production (`MIX_ENV=prod`) reads these at boot in `config/runtime.exs`.
 | `LIVEVIEW_SIGNING_SALT` | no | derived from `SECRET_KEY_BASE` | LiveView token signing salt. Set explicitly to rotate it independently. |
 | `SESSION_SIGNING_SALT` | no | derived from `SECRET_KEY_BASE` | Cookie session signing salt. |
 | `CHECK_ORIGIN` | no | derived from `PHX_HOST`/scheme/port | Comma-separated browser origins allowed for LiveView/WebSocket. Malformed entries are ignored. |
+| `CLIENT_IP_SOURCE` | no | `none` | Trust forwarded client-IP headers behind a proxy: `fly` (`Fly-Client-IP`) or `render` (`X-Forwarded-For`). Leave unset when directly exposed. |
+| `CLIENT_IP_HEADERS` | no | from `CLIENT_IP_SOURCE` | Comma-separated header override, e.g. `cf-connecting-ip` on Render. |
+| `CLIENT_IP_PROXIES` | no | — | Comma-separated trusted proxy CIDRs for right-to-left `X-Forwarded-For` parsing. |
 | `PHX_HOST` | no | `localhost` | Public host for URL generation. Accepts a bare host or URL. |
 | `PORT` | no | `4000` | HTTP listen port. |
 | `PHX_SERVER` | no | `true` in prod | Set `false`/`0` to skip starting the endpoint (release tasks). |
