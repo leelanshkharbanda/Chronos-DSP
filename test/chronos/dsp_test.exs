@@ -28,7 +28,7 @@ defmodule Chronos.DSPTest do
     tx_bin = Packing.pack_complex(tx)
     paths_bin = Packing.pack_paths([%{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0, phase: 0.0}])
 
-    rx_bin = DSP.render_rx_block(tx_bin, paths_bin, 1.0, 0.0, 1)
+    rx_bin = DSP.render_rx_block(tx_bin, paths_bin, 48_000.0, 0.0, 1)
     assert tx == Packing.unpack_complex!(rx_bin)
   end
 
@@ -41,7 +41,7 @@ defmodule Chronos.DSPTest do
     paths_bin = Packing.pack_paths([%{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0, phase: 0.0}])
 
     with_dummy_nif_artifact(fn ->
-      rx_bin = DSP.render_rx_block(tx_bin, paths_bin, 1.0, 0.0, 1)
+      rx_bin = DSP.render_rx_block(tx_bin, paths_bin, 48_000.0, 0.0, 1)
       assert tx == Packing.unpack_complex!(rx_bin)
     end)
   end
@@ -70,7 +70,7 @@ defmodule Chronos.DSPTest do
     paths_bin = Packing.pack_paths([%{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0, phase: 0.0}])
 
     assert_raise RuntimeError, fn ->
-      DSP.render_rx_block(tx_bin, paths_bin, 1.0, 0.0, 1)
+      DSP.render_rx_block(tx_bin, paths_bin, 48_000.0, 0.0, 1)
     end
   end
 

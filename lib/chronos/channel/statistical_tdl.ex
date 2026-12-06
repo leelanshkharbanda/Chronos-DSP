@@ -59,9 +59,15 @@ defmodule Chronos.Channel.StatisticalTDL do
   ## Why statistical mode
 
   At the default 48 kHz the sample time (20.833 µs) is far larger than any
-  M.1225 excess delay (at most 2510 ns), so the geometric channel is flat:
-  `T_s >> σ_τ`. This mode exists to teach frequency selectivity with the
+  M.1225 excess delay (at most 2510 ns), so the channel is flat:
+  `T_s >> sigma_tau`. This mode teaches frequency selectivity with the
   standardized profile shapes; it is not a measurement-calibrated model.
+
+  Since #68 the sample rate is a render option (1 kHz to 100 MHz, default
+  48 kHz; see `Chronos.SampleRate`), so the same taps also become resolvable
+  at high rates: at 100 MHz (`T_s = 10 ns`) Indoor A bins to 0, 5, 11, 17, 29,
+  31. The statistical mode is one honest way to show selectivity; the
+  high-rate mode resolves the geometric channel too.
   """
 
   import Bitwise
@@ -69,6 +75,7 @@ defmodule Chronos.Channel.StatisticalTDL do
   alias Chronos.Channel.Path
   alias Chronos.Channel.Physics
   alias Chronos.Geometry
+  alias Chronos.SampleRate
   alias Chronos.World
 
   @type profile_id :: :indoor_a | :indoor_b | :pedestrian_a | :vehicular_a
@@ -170,6 +177,25 @@ defmodule Chronos.Channel.StatisticalTDL do
   @doc "The profile's tap table as `{delay_ns, average_power_db}` pairs."
   @spec taps(profile_id()) :: [tap()]
   def taps(id), do: profile(id).taps
+
+  @doc """
+  Nearest sample index of each profile tap at `sample_rate`.
+
+  Computes `round(delay_ns * 1e-9 * sample_rate)` from the profile's tap table
+  (never a hardcoded list), so it shows when a profile is resolvable: two taps
+  share an index exactly when they round to the same sample. At 48 kHz every
+  M.1225 tap rounds to 0 (`T_s >> sigma_tau`); at 100 MHz (`T_s = 10 ns`)
+  Indoor A gives `[0, 5, 11, 17, 29, 31]`. The sample rate is validated against
+  `Chronos.SampleRate.range/0`.
+  """
+  @spec tap_sample_indices(profile_id(), number()) :: [integer()]
+  def tap_sample_indices(id, sample_rate) do
+    sample_rate = SampleRate.validate!(sample_rate)
+
+    Enum.map(taps(id), fn {delay_ns, _power_db} ->
+      round(delay_ns * @ns_to_s * sample_rate)
+    end)
+  end
 
   @doc "The profile's Doppler spectrum: `:flat` or `:classical` (Jakes)."
   @spec doppler_spectrum(profile_id()) :: doppler_spectrum()

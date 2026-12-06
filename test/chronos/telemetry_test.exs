@@ -44,7 +44,7 @@ defmodule Chronos.TelemetryTest do
 
     result =
       Sim.render(one_rx_world(), tx_bin,
-        sample_rate: 1.0,
+        sample_rate: 48_000.0,
         speed_of_light: 1.0,
         noise_power: 0.0,
         seed: 42
@@ -55,13 +55,13 @@ defmodule Chronos.TelemetryTest do
     {start_measurements, start_metadata} = next_event([:chronos, :sim, :render, :start])
     assert is_integer(start_measurements.system_time)
     assert start_metadata.receiver_count == 1
-    assert start_metadata.sample_rate == 1.0
+    assert start_metadata.sample_rate == 48_000.0
     assert start_metadata.seed == 42
 
     {stop_measurements, stop_metadata} = next_event([:chronos, :sim, :render, :stop])
     assert stop_measurements.duration >= 0
     assert stop_metadata.receiver_count == 1
-    assert stop_metadata.sample_rate == 1.0
+    assert stop_metadata.sample_rate == 48_000.0
     assert stop_metadata.seed == 42
     assert stop_metadata.noise_power == 0.0
   end

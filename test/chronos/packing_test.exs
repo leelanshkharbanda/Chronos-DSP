@@ -55,4 +55,21 @@ defmodule Chronos.PackingTest do
     v1_path = <<0.0::float-64-little, 1.0::float-32-little, 0.0::float-32-little>>
     assert {:error, :invalid_binary} = Packing.unpack_paths(v1_path)
   end
+
+  test "tap separation at 100 MHz survives the path roundtrip" do
+    # delay_s is packed as f64, so 10 ns tap spacing (one sample at 100 MHz)
+    # is preserved exactly enough to bin into distinct indices.
+    paths =
+      for delay_s <- [0.0, 10.0e-9, 130.0e-9] do
+        %{delay_s: delay_s, gain: 1.0, doppler_hz: 0.0, phase: 0.0}
+      end
+
+    indices =
+      paths
+      |> Packing.pack_paths()
+      |> Packing.unpack_paths!()
+      |> Enum.map(&Chronos.SampleRate.nearest_sample_index(&1.delay_s, 100_000_000.0))
+
+    assert indices == [0, 1, 13]
+  end
 end

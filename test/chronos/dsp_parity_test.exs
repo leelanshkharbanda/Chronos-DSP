@@ -42,7 +42,7 @@ defmodule Chronos.DSPParityTest do
 
     assert [{1.0, 0.0}] ==
              tx_bin
-             |> Reference.render_rx_block(paths_bin, 1.0, 0.0, 1)
+             |> Reference.render_rx_block(paths_bin, @sample_rate, 0.0, 1)
              |> Packing.unpack_complex!()
   end
 
@@ -106,12 +106,12 @@ defmodule Chronos.DSPParityTest do
 
     for paths_bin <- bad_paths do
       assert_raise ArgumentError, fn ->
-        Reference.render_rx_block(tx_bin, paths_bin, 1.0, 0.0, 1)
+        Reference.render_rx_block(tx_bin, paths_bin, @sample_rate, 0.0, 1)
       end
 
       if native_available?() do
         assert_raise ArgumentError, fn ->
-          Native.render_rx_block(tx_bin, paths_bin, 1.0, 0.0, 1)
+          Native.render_rx_block(tx_bin, paths_bin, @sample_rate, 0.0, 1)
         end
       end
     end
@@ -123,12 +123,12 @@ defmodule Chronos.DSPParityTest do
 
     for bad_tx_bin <- bad_tx do
       assert_raise ArgumentError, fn ->
-        Reference.render_rx_block(bad_tx_bin, ok_paths, 1.0, 0.0, 1)
+        Reference.render_rx_block(bad_tx_bin, ok_paths, @sample_rate, 0.0, 1)
       end
 
       if native_available?() do
         assert_raise ArgumentError, fn ->
-          Native.render_rx_block(bad_tx_bin, ok_paths, 1.0, 0.0, 1)
+          Native.render_rx_block(bad_tx_bin, ok_paths, @sample_rate, 0.0, 1)
         end
       end
     end
@@ -186,6 +186,91 @@ defmodule Chronos.DSPParityTest do
       else
         assert DSP.render_rx_block(tx_bin, paths_bin, @sample_rate, 0.01, 7) == reference
       end
+    end
+  end
+
+  test "invalid sample rates are rejected by both backends" do
+    {tx_bin, paths_bin} = fixture()
+
+    for rate <- [0.0, -1.0, 999.9, 100_000_001.0] do
+      assert_raise ArgumentError, fn ->
+        Reference.render_rx_block(tx_bin, paths_bin, rate, 0.0, 1)
+      end
+
+      assert_raise ArgumentError, fn ->
+        DSP.render_rx_block(tx_bin, paths_bin, rate, 0.0, 1)
+      end
+
+      if native_available?() do
+        assert_raise ArgumentError, fn ->
+          Native.render_rx_block(tx_bin, paths_bin, rate, 0.0, 1)
+        end
+      end
+    end
+  end
+
+  test "a high sample rate resolves packed path delays that collapse at 48 kHz" do
+    tx_bin = Packing.pack_complex([{1.0, 0.0} | List.duplicate({0.0, 0.0}, 31)])
+
+    paths_bin =
+      Packing.pack_paths([
+        %{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0, phase: 0.0},
+        %{delay_s: 10.0e-9, gain: 0.5, doppler_hz: 0.0, phase: 0.0},
+        %{delay_s: 130.0e-9, gain: 0.25, doppler_hz: 0.0, phase: 0.0}
+      ])
+
+    render = fn rate ->
+      tx_bin
+      |> Reference.render_rx_block(paths_bin, rate, 0.0, 1)
+      |> Packing.unpack_complex!()
+    end
+
+    tail_energy = fn samples ->
+      samples
+      |> Enum.drop(6)
+      |> Enum.map(fn {re, im} -> re * re + im * im end)
+      |> Enum.sum()
+    end
+
+    fast = render.(100_000_000.0)
+    slow = render.(48_000.0)
+
+    # At 100 MHz the 10 ns and 130 ns taps land on distinct samples past 6;
+    # at 48 kHz every fractional delay is below one sample period.
+    assert tail_energy.(fast) > 0.01
+    assert tail_energy.(slow) == 0.0
+  end
+
+  test "reference and native agree at the 100 MHz high rate" do
+    tx =
+      for n <- 0..31 do
+        phase = 2.0 * :math.pi() * n / 8.0
+        {:math.cos(phase), :math.sin(phase)}
+      end
+
+    tx_bin = Packing.pack_complex(tx)
+
+    paths_bin =
+      Packing.pack_paths([
+        %{delay_s: 0.0, gain: 1.0, doppler_hz: 25.0, phase: 0.0},
+        %{delay_s: 5.0e-9, gain: 0.5, doppler_hz: -25.0, phase: 0.7},
+        %{delay_s: 25.0e-9, gain: 0.25, doppler_hz: 5.0, phase: -1.2}
+      ])
+
+    reference = Reference.render_rx_block(tx_bin, paths_bin, 100_000_000.0, 0.01, 7)
+
+    if native_available?() do
+      assert_samples_close(
+        Native.render_rx_block(tx_bin, paths_bin, 100_000_000.0, 0.01, 7),
+        reference
+      )
+
+      assert_samples_close(
+        DSP.render_rx_block(tx_bin, paths_bin, 100_000_000.0, 0.01, 7),
+        reference
+      )
+    else
+      assert DSP.render_rx_block(tx_bin, paths_bin, 100_000_000.0, 0.01, 7) == reference
     end
   end
 

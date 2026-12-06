@@ -221,6 +221,77 @@ defmodule Chronos.SimServerTest do
     end
   end
 
+  describe "set_sample_rate/2 (#68)" do
+    defp tdl_session(opts \\ []) do
+      SimServer.start_link(
+        Keyword.merge([scenario: "statistical_tdl", seed: 7, noise_power: 0.0], opts)
+      )
+    end
+
+    test "the default is 48 kHz and a high rate changes the rendered frame" do
+      {:ok, default} = tdl_session()
+      {:ok, slow} = SimServer.next_frame(default)
+
+      {:ok, pid} = tdl_session()
+      assert :ok = SimServer.set_sample_rate(pid, 100_000_000.0)
+      {:ok, fast} = SimServer.next_frame(pid)
+
+      {:ok, explicit} = tdl_session(sample_rate: 100_000_000.0)
+      {:ok, expected} = SimServer.next_frame(explicit)
+
+      assert fast == expected
+      refute fast.dsp == slow.dsp
+      assert fast.metrics.path_count == slow.metrics.path_count
+    end
+
+    test "rejects invalid rates without touching the session" do
+      {:ok, pid} = tdl_session()
+      {:ok, before} = SimServer.next_frame(pid)
+
+      for value <- [0, -1, 999.9, 100_000_001, "48000", nil] do
+        assert {:error, :invalid_value} = SimServer.set_sample_rate(pid, value)
+      end
+
+      assert :ok = SimServer.reset(pid)
+      {:ok, after_invalid} = SimServer.next_frame(pid)
+      assert after_invalid == before
+    end
+
+    test "an invalid start option falls back to 48 kHz" do
+      {:ok, fallback} = tdl_session(sample_rate: :bogus)
+      {:ok, fallback_frame} = SimServer.next_frame(fallback)
+
+      {:ok, default} = tdl_session()
+      {:ok, default_frame} = SimServer.next_frame(default)
+
+      assert fallback_frame == default_frame
+    end
+
+    test "survives reset and scenario switches (a render option, not geometry)" do
+      {:ok, pid} = tdl_session(sample_rate: 100_000_000.0)
+      {:ok, _frame} = SimServer.next_frame(pid)
+
+      assert :ok = SimServer.reset(pid)
+      {:ok, reset_frame} = SimServer.next_frame(pid)
+
+      assert :ok = SimServer.set_scenario(pid, "orbit")
+      {:ok, orbit_frame} = SimServer.next_frame(pid)
+
+      {:ok, reference} =
+        SimServer.start_link(
+          scenario: "orbit",
+          seed: 7,
+          noise_power: 0.0,
+          sample_rate: 100_000_000.0
+        )
+
+      {:ok, reference_frame} = SimServer.next_frame(reference)
+
+      assert reset_frame.metrics.path_count == 6
+      assert orbit_frame == reference_frame
+    end
+  end
+
   describe "set_tx_power/2 (panel slider, #35)" do
     # A static world (zero velocities) keeps received power comparable across
     # frames: only the tx_power render option changes.

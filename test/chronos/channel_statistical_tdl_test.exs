@@ -9,6 +9,7 @@ defmodule Chronos.Channel.StatisticalTDLTest do
   alias Chronos.DSP.Reference
   alias Chronos.Geometry
   alias Chronos.Packing
+  alias Chronos.SampleRate
   alias Chronos.World
 
   @pi :math.pi()
@@ -498,6 +499,53 @@ defmodule Chronos.Channel.StatisticalTDLTest do
       ref_gain = Physics.path_gain(10.0, 0.0, opts)
       assert length(paths) == 6
       assert_in_delta Enum.max_by(paths, & &1.gain).gain, ref_gain, 1.0e-15
+    end
+  end
+
+  describe "sample-rate tap binning (#68)" do
+    test "Indoor A at 100 MHz resolves to the locked bin indices" do
+      sample_rate = 100_000_000.0
+      indices = StatisticalTDL.tap_sample_indices(:indoor_a, sample_rate)
+
+      # Derived from the tap table and the sample period (10 ns), not a list
+      # copied from the ticket: round(delay_ns / 10).
+      derived =
+        Enum.map(StatisticalTDL.taps(:indoor_a), fn {delay_ns, _power_db} ->
+          round(delay_ns * 1.0e-9 * sample_rate)
+        end)
+
+      assert indices == derived
+      assert indices == [0, 5, 11, 17, 29, 31]
+    end
+
+    test "at 48 kHz every M.1225 tap collapses to index 0" do
+      for profile <- StatisticalTDL.profiles() do
+        assert StatisticalTDL.tap_sample_indices(profile, 48_000.0) |> Enum.uniq() == [0]
+      end
+    end
+
+    test "invalid sample rates raise like every other render entry point" do
+      for value <- [0, -1, 999.9, 100_000_001, "48000"] do
+        assert_raise ArgumentError, fn ->
+          StatisticalTDL.tap_sample_indices(:indoor_a, value)
+        end
+      end
+    end
+
+    test "the same seed and world resolve distinct taps at 100 MHz and collapse at 48 kHz" do
+      opts = [channel_model: {:statistical, :indoor_a}, seed: 7]
+      paths = Channel.paths_for_rx!(world(), :rx1, opts)
+      reference_delay = paths |> Enum.map(& &1.delay_s) |> Enum.min()
+
+      indices_at = fn sample_rate ->
+        paths
+        |> Enum.map(&SampleRate.nearest_sample_index(&1.delay_s - reference_delay, sample_rate))
+        |> Enum.uniq()
+        |> Enum.sort()
+      end
+
+      assert indices_at.(100_000_000.0) == [0, 5, 11, 17, 29, 31]
+      assert indices_at.(48_000.0) == [0]
     end
   end
 end

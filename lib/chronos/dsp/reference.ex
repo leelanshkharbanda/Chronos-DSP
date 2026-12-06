@@ -11,15 +11,22 @@ defmodule Chronos.DSP.Reference do
   import Bitwise
 
   alias Chronos.Packing
+  alias Chronos.SampleRate
 
   @u64_mask 0xFFFFFFFFFFFFFFFF
   @rng_seed_xor 0x9E3779B97F4A7C15
   @rng_multiplier 0x2545F4914F6CDD1D
   @two53 9_007_199_254_740_992.0
 
-  @doc "Renders a complex baseband block through the supplied paths."
+  @doc """
+  Renders a complex baseband block through the supplied paths.
+
+  Validates `sample_rate` against `Chronos.SampleRate.range/0` like the native
+  entry point, so both backends reject invalid rates with `ArgumentError`.
+  """
   @spec render_rx_block(binary(), binary(), float(), float(), non_neg_integer()) :: binary()
   def render_rx_block(tx_block, paths_block, sample_rate, noise_power, seed) do
+    sample_rate = SampleRate.validate!(sample_rate)
     tx = Packing.unpack_complex!(tx_block)
     paths = Packing.unpack_paths!(paths_block)
     rx = render_samples(tx, paths, sample_rate, noise_power, seed)
@@ -36,6 +43,7 @@ defmodule Chronos.DSP.Reference do
   @spec render_samples(list({float(), float()}), list(map()), float(), float(), non_neg_integer()) ::
           list({float(), float()})
   def render_samples(tx, paths, sample_rate, noise_power, seed) do
+    sample_rate = SampleRate.validate!(sample_rate)
     tx_len = length(tx)
 
     if tx_len == 0 do

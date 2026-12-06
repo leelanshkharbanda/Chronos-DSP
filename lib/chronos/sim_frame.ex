@@ -18,6 +18,7 @@ defmodule Chronos.SimFrame do
   alias Chronos.Material
   alias Chronos.Modem
   alias Chronos.Packing
+  alias Chronos.SampleRate
   alias Chronos.Scene
   alias Chronos.Sim
   alias Chronos.World
@@ -27,7 +28,6 @@ defmodule Chronos.SimFrame do
   @spectrum_points 64
   @bit_count @constellation_points * 2
 
-  @default_sample_rate 48_000.0
   @default_noise_power 0.01
   @default_tx_power 10
   @display_path_limit 64
@@ -50,7 +50,10 @@ defmodule Chronos.SimFrame do
 
     * `:tick` - required, monotonically increasing frame number
     * `:seed` - deterministic noise seed (default `1`)
-    * `:sample_rate` - samples per second (default `48_000.0`)
+    * `:sample_rate` - samples per second (default `48_000.0`), a finite
+      number in `Chronos.SampleRate.range/0` (1 kHz to 100 MHz); raising it
+      resolves multipath delays into distinct taps but shortens the block's
+      time span and costs more NIF work per second of signal
     * `:noise_power` - complex noise power (default `0.01`)
     * `:tx_power` - transmit power in dBm, integer `0..30` (default `10`);
       scales the rendered signal, not the noise
@@ -130,7 +133,12 @@ defmodule Chronos.SimFrame do
   defp render_metrics(world, opts) do
     tick = Keyword.fetch!(opts, :tick)
     seed = Keyword.get(opts, :seed, 1)
-    sample_rate = Keyword.get(opts, :sample_rate, @default_sample_rate)
+
+    sample_rate =
+      opts
+      |> Keyword.get(:sample_rate, SampleRate.default())
+      |> SampleRate.validate!()
+
     noise_power = Keyword.get(opts, :noise_power, @default_noise_power)
     tx_power = Keyword.get(opts, :tx_power, @default_tx_power)
 

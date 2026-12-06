@@ -15,11 +15,9 @@ defmodule ChronosWeb.SimulationController do
   @default_seed 1
   @max_tick 1_000_000
   @max_seed ChronosWeb.ApiParams.max_seed()
-  @default_sample_rate 48_000.0
+  @default_sample_rate ApiParams.default_sample_rate()
   @default_noise_power 0.01
   @default_tx_power ApiParams.default_tx_power()
-  @min_sample_rate 1_000.0
-  @max_sample_rate 1_000_000.0
   @min_noise_power 0.0
   @max_noise_power 1.0
 
@@ -28,8 +26,12 @@ defmodule ChronosWeb.SimulationController do
 
   `tick` must be an integer from `0` through `1_000_000`, and `seed` must be
   an integer from `0` through `4_294_967_295` (default `1`). Values outside
-  those ranges return a `400` response with a JSON error. `tx_power` is an
-  optional integer from `0` through `30` dBm (default `10`), validated by
+  those ranges return a `400` response with a JSON error. `sample_rate` is an
+  optional finite number from 1 kHz through 100 MHz (default 48 kHz),
+  validated by `ChronosWeb.ApiParams.validate_sample_rate/1`: 48 kHz is flat
+  for indoor multipath, while 10/100 MHz resolve path delays into distinct
+  taps (more samples for the same time span, so more NIF work). `tx_power` is
+  an optional integer from `0` through `30` dBm (default `10`), validated by
   `ChronosWeb.ApiParams.validate_tx_power/1`; it scales the rendered signal
   power while leaving the noise floor unchanged. `link_budget` is an optional
   `normalized` (default) or `physical` string, validated by
@@ -197,13 +199,7 @@ defmodule ChronosWeb.SimulationController do
   end
 
   defp validate_sample_rate(params) do
-    value = Map.get(params, "sample_rate", @default_sample_rate)
-
-    if is_number(value) and value >= @min_sample_rate and value <= @max_sample_rate do
-      {:ok, value}
-    else
-      {:error, "sample_rate must be a number between 1000.0 and 1000000.0"}
-    end
+    ApiParams.validate_sample_rate(Map.get(params, "sample_rate", @default_sample_rate))
   end
 
   defp validate_noise_power(params) do

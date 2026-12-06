@@ -10,6 +10,7 @@ defmodule Chronos.SimServer do
   require Logger
 
   alias Chronos.Channel.StatisticalTDL
+  alias Chronos.SampleRate
   alias Chronos.Scenario
   alias Chronos.Scene
   alias Chronos.SimFrame
@@ -21,7 +22,7 @@ defmodule Chronos.SimServer do
   @default_tx_power 10
   @default_link_budget Chronos.Channel.Physics.default_link_budget()
   @link_budget_modes Chronos.Channel.Physics.link_budget_modes()
-  @default_sample_rate 48_000.0
+  @default_sample_rate SampleRate.default()
   @call_timeout 10_000
 
   @doc "Starts a simulation process."
@@ -81,6 +82,20 @@ defmodule Chronos.SimServer do
   def set_delay_scale(pid, delay_scale),
     do: GenServer.call(pid, {:set_delay_scale, delay_scale}, @call_timeout)
 
+  @doc """
+  Changes the render sample rate.
+
+  A render option like `delay_scale`: it survives `reset/1` and
+  `set_scenario/2` without touching the world. The rate must be a finite
+  number in `Chronos.SampleRate.range/0` (1 kHz to 100 MHz); anything else is
+  rejected with `{:error, :invalid_value}`. Higher rates resolve multipath
+  delays into distinct taps but shorten the block's time span and cost more
+  NIF work per second of signal.
+  """
+  @spec set_sample_rate(pid(), number()) :: :ok | {:error, :invalid_value}
+  def set_sample_rate(pid, sample_rate),
+    do: GenServer.call(pid, {:set_sample_rate, sample_rate}, @call_timeout)
+
   @doc "Switches to a built-in scenario and resets the tick counter."
   @spec set_scenario(pid(), Scenario.id()) :: :ok
   def set_scenario(pid, scenario),
@@ -132,7 +147,7 @@ defmodule Chronos.SimServer do
       tx_power: clamp(Keyword.get(opts, :tx_power, @default_tx_power), 0, 30),
       link_budget: normalize_link_budget(Keyword.get(opts, :link_budget, @default_link_budget)),
       delay_scale: normalize_delay_scale(Keyword.get(opts, :delay_scale)),
-      sample_rate: Keyword.get(opts, :sample_rate, @default_sample_rate),
+      sample_rate: normalize_sample_rate(Keyword.get(opts, :sample_rate)),
       owner: Keyword.get(opts, :owner),
       started_at: System.monotonic_time()
     }
@@ -245,6 +260,18 @@ defmodule Chronos.SimServer do
     {:reply, {:error, :invalid_value}, state}
   end
 
+  def handle_call({:set_sample_rate, value}, _from, state) when is_number(value) do
+    if SampleRate.valid?(value) do
+      {:reply, :ok, %{state | sample_rate: value * 1.0}}
+    else
+      {:reply, {:error, :invalid_value}, state}
+    end
+  end
+
+  def handle_call({:set_sample_rate, _value}, _from, state) do
+    {:reply, {:error, :invalid_value}, state}
+  end
+
   def handle_call({:set_scenario, scenario}, _from, state) do
     scenario = normalize_scenario(scenario)
     world = Scenario.world(scenario)
@@ -325,6 +352,16 @@ defmodule Chronos.SimServer do
       value * 1.0
     else
       StatisticalTDL.default_delay_scale()
+    end
+  end
+
+  # Like the other render options, an invalid start option falls back to the
+  # default; runtime changes go through set_sample_rate/2, which rejects them.
+  defp normalize_sample_rate(value) do
+    if SampleRate.valid?(value) do
+      value * 1.0
+    else
+      @default_sample_rate
     end
   end
 end

@@ -67,6 +67,28 @@ defmodule ChronosWeb.ApiParamsTest do
     end
   end
 
+  describe "sample rate" do
+    test "range and presets include the 48 kHz default and the high-rate mode" do
+      assert ApiParams.sample_rate_range() == {1_000.0, 100_000_000.0}
+      assert ApiParams.default_sample_rate() == 48_000.0
+      assert ApiParams.sample_rate_presets() == [48_000.0, 10_000_000.0, 100_000_000.0]
+    end
+
+    test "accepts finite numbers in range, including the boundaries" do
+      for value <- [1_000, 48_000, 10_000_000, 100_000_000, 99_999_999.5] do
+        assert {:ok, rate} = ApiParams.validate_sample_rate(value)
+        assert rate == value * 1.0
+      end
+    end
+
+    test "rejects out-of-range and non-number values uniformly" do
+      for value <- [0, -1, 999.9, 100_000_001, "48000", nil, :foo, true] do
+        assert {:error, message} = ApiParams.validate_sample_rate(value)
+        assert message == "sample_rate must be a number between 1000.0 and 100000000.0"
+      end
+    end
+  end
+
   describe "material id" do
     test "accepts every catalogue id as string or atom and returns the atom" do
       for id <- Material.ids() do

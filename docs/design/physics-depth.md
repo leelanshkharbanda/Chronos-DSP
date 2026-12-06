@@ -156,14 +156,23 @@ The Elixir decoder stays total: non-finite float patterns return
 `{:error, :invalid_binary}`. The Rust decoder keeps its never-crash guarantee.
 This is an internal format; there is no on-disk contract.
 
-### 2.3 Frequency selectivity at 48 kHz
+### 2.3 Frequency selectivity and the high-rate mode
 
 At the default 48 kHz the sample time is 20.833 µs, far larger than any indoor
 excess delay (M.1225 Indoor A max tap 310 ns; Indoor B 700 ns). The geometric
 channel therefore collapses to a single tap and fading is flat. That is
-physically correct, not a bug, and must be documented rather than hidden. The
-statistical mode and delay scaling exist to teach selectivity without claiming
-the geometric model demonstrates it at this rate.
+physically correct, not a bug, and must be documented rather than hidden.
+
+The sample rate is a validated render option in `Chronos.SampleRate`:
+`1_000..100_000_000` Hz (1 kHz to 100 MHz), default 48 kHz, with dashboard
+presets 48 kHz, 10 MHz and 100 MHz. It propagates through Sim, DSP, packing,
+the JSON API and the CSV export endpoints. At 10 MHz `T_s = 100 ns`; at
+100 MHz `T_s = 10 ns`, and the Indoor A taps bin to 0, 5, 11, 17, 29, 31. That
+is the high-rate mode that shows geometric frequency selectivity instead of
+only statistical profile shapes. The cost is honest: a fixed-length block
+spans `length / sample_rate` seconds, so a higher rate covers less time and
+rendering a fixed span costs proportionally more samples; the NIF is the hot
+path. No calibration claim is attached to the mode.
 
 ### 2.4 Statistical TDL mode
 
@@ -201,7 +210,8 @@ A `:delay_scale` option multiplies a statistical profile's **normalized** tap
 delays by a desired rms delay spread (the 38.901 Eq. 7.7-1 idea). Chronos
 labels it "illustrative time scaling — not a calibration" in the UI and docs.
 It is the honest way to show a selective channel without pretending a 48 kHz
-geometric channel is selective.
+geometric channel is selective; the high-rate mode (§2.3) is the complementary
+way to resolve the geometric channel itself.
 
 ### 2.6 Parity contract
 
@@ -263,7 +273,6 @@ vendored three.js r185 escape hatch (WebGL2-gated, Canvas 2D fallback) from
 | --- | --- | --- |
 | True UTD diffraction (P.526 §6) | Needs complex path fields and polarization; knife-edge covers the teaching case | #66 |
 | Exact Fresnel Eq. 30 and negative-v focusing gain | Eq. 31 is within 0.123 dB; the clamp is the P.526 engineering choice | #67 |
-| High-sample-rate mode (>= 10 MHz) | 48 kHz is honestly flat; statistical mode teaches selectivity instead | #68 |
 | Absolute-power link budget (−174 dBm/Hz + noise figure) | Follows the Friis terms and the material reconciliation | #69 |
 | Antenna-gain sliders | Read-only metrics land first; sliders are a UX change | #70 |
 | Isometric Canvas view toggle | Height-aware 2D is locked; this is polish, zero dependencies | #71 |
@@ -282,11 +291,11 @@ Each slice is one issue and one pull request:
 3. Friis link-budget terms — #63.
 4. Statistical TDL engine — #64 (blocked by #62).
 5. Statistical scenario + delay-scaling control — #65 (blocked by #64).
+6. High-sample-rate mode — #68 (blocked by #62).
 
 Blocking edges on the map: #61–#65 wait for this lock (#21); #62 also waits
 for #61, #64 for #62, and #65 for #64. Of the deferred set, #66 waits for #62,
-#67 for #61, #68 for #62, #69/#70/#73 for #63, #72 for #71, and #71 for
-nothing.
+#67 for #61, #69/#70/#73 for #63, #72 for #71, and #71 for nothing.
 
 Every slice keeps the full checks green: `bin/test` (including the 80%
 coverage gate), `mix format --check-formatted`, and the Rust `fmt`/`clippy`/
