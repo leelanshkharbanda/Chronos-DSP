@@ -272,10 +272,12 @@ defmodule ChronosWeb.SimLive do
      |> push_event("snap_state", %{enabled: enabled})}
   end
 
-  # Canvas projection toggle (#71). The hook is phx-update="ignore", so the
-  # mode travels as a push_event after mount (data-view seeds the first draw).
+  # Canvas projection toggle (#71, 3D in #72). The hooks are
+  # phx-update="ignore", so the mode travels as a push_event after mount
+  # (data-view seeds the first draw). "three_d" is a viewer only: the
+  # ThreeScene hook gates on WebGL2 and keeps Canvas 2D as the fallback.
   def handle_event("view_mode", %{"mode" => mode}, socket)
-      when mode in ["top_down", "isometric"] do
+      when mode in ["top_down", "isometric", "three_d"] do
     {:noreply,
      socket
      |> assign(view_mode: mode)
@@ -590,6 +592,20 @@ defmodule ChronosWeb.SimLive do
             <canvas aria-label={view_canvas_label(@view_mode)}></canvas>
           </div>
 
+          <div
+            id="sim-3d"
+            class="scene-3d"
+            phx-hook="ThreeScene"
+            phx-update="ignore"
+            data-view={@view_mode}
+            hidden
+          >
+            <p class="scene-3d-hint" aria-hidden="true">
+              Drag to orbit · scroll to zoom · right-drag to pan
+            </p>
+            <p class="scene-3d-note" role="status" hidden></p>
+          </div>
+
           <div class="legend">
             <span><i class="swatch tx"></i>Transmitter</span>
             <span><i class="swatch rx"></i>Receiver</span>
@@ -696,7 +712,7 @@ defmodule ChronosWeb.SimLive do
               >
                 Snap grid
               </button>
-              <div class="segmented" role="group" aria-label="Canvas view">
+              <div class="segmented view-toggle" role="group" aria-label="Canvas view">
                 <button
                   class={["segment", @view_mode == "top_down" && "is-active"]}
                   phx-click="view_mode"
@@ -714,6 +730,15 @@ defmodule ChronosWeb.SimLive do
                   title="2:1 isometric view with painter's-algorithm depth sorting"
                 >
                   Isometric
+                </button>
+                <button
+                  class={["segment", @view_mode == "three_d" && "is-active"]}
+                  phx-click="view_mode"
+                  phx-value-mode="three_d"
+                  aria-pressed={to_string(@view_mode == "three_d")}
+                  title="Freely orbitable 3D view (WebGL2; falls back to Canvas 2D)"
+                >
+                  3D
                 </button>
               </div>
             </div>
@@ -1711,11 +1736,13 @@ defmodule ChronosWeb.SimLive do
     end) || ""
   end
 
-  # Canvas projection labels (#71). Only "top_down" and "isometric" reach the
-  # assign; unknown values fall back to the default top-down wording.
+  # Canvas projection labels (#71, 3D in #72). Only "top_down", "isometric",
+  # and "three_d" reach the assign; unknown values fall back to top-down.
   defp view_canvas_label("isometric"), do: "Isometric view of the simulated scene"
+  defp view_canvas_label("three_d"), do: "3D view of the simulated scene"
   defp view_canvas_label(_mode), do: "Top-down view of the simulated scene"
 
   defp view_footer("isometric"), do: "Isometric view · 2:1 projection"
+  defp view_footer("three_d"), do: "3D view · free orbit (WebGL2)"
   defp view_footer(_mode), do: "Top-down view · XY projection"
 end

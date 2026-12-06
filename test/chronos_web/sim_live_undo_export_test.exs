@@ -247,7 +247,7 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
 
       body = build_conn() |> get("/assets/app.js") |> response(200)
       assert body =~ "UndoKeys"
-      assert body =~ "SimCanvas, DspCharts, UndoKeys"
+      assert body =~ "SimCanvas, ThreeScene, DspCharts, UndoKeys"
       assert body =~ "keydown"
       assert body =~ "ctrlKey"
       assert body =~ "metaKey"

@@ -108,7 +108,6 @@
     });
     return { minZ, maxZ };
   }
-
   // Isometric view (#71): a standard 2:1 isometric projection of the floor
   // plane with the z axis as a vertical screen offset. No dependency.
   //
@@ -159,6 +158,51 @@
     return a.index - b.index;
   }
 
+  // --- 3D scene helpers (#72) ---------------------------------------------
+  // three.js has been WebGL2-only since r163, so the ThreeScene hook gates on
+  // this check and leaves the Canvas 2D renderer as the fallback. This is the
+  // same tiny probe three's examples/jsm/capabilities/WebGL.js performs.
+  function isWebGL2Available() {
+    try {
+      const canvas = document.createElement("canvas");
+      return Boolean(window.WebGL2RenderingContext && canvas.getContext("webgl2"));
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  // Palette mirrored from COLORS above (three wants numeric hex). The path
+  // hues are the 2D semantics: LOS cyan, reflection orange, diffraction
+  // violet, transmission pink.
+  const SCENE3D_COLORS = {
+    background: 0x0b0f14,
+    grid: 0x1e293b,
+    gridStrong: 0x334155,
+    wall: 0x94a3b8,
+    wallEdge: 0xcbd5e1,
+    tx: 0x22d3ee,
+    rx: 0xfb923c,
+    los: 0x22d3ee,
+    reflection: 0xfb923c,
+    diffraction: 0xa78bfa,
+    transmission: 0xf472b6
+  };
+
+  function pathColor3d(kind) {
+    if (kind === "reflection") return SCENE3D_COLORS.reflection;
+    if (kind === "diffraction") return SCENE3D_COLORS.diffraction;
+    if (kind === "transmission") return SCENE3D_COLORS.transmission;
+    return SCENE3D_COLORS.los;
+  }
+
+  // Same 1/2/5 grid step family as niceStep, but scale-free: pick the step
+  // that keeps roughly ten cells across the scene.
+  function gridStepFor(span) {
+    const raw = Math.max(span, 1e-6) / 10;
+    const power = Math.pow(10, Math.floor(Math.log10(raw)));
+    const candidates = [1, 2, 5, 10].map((multiplier) => multiplier * power);
+    return candidates.find((candidate) => candidate >= raw) || 10 * power;
+  }
   function clampAxis(value, lo, hi) {
     // lo > hi means the entity is wider than the clamp range; hold it still.
     return lo > hi ? 0 : clamp(value, lo, hi);
@@ -461,6 +505,57 @@
       ctx.restore();
     },
 
+    // Isometric floor grid: constant-x / constant-y world lines drawn as
+    // projected segments so they follow the diamond instead of staying
+    // axis-aligned on screen.
+    drawIsoGrid(ctx, { minX, minY, maxX, maxY, project, gridStep }) {
+      const step = gridStep > 0 ? gridStep : niceStep(Math.max(maxX - minX, maxY - minY), 1, 56);
+      const startX = Math.ceil(minX / step) * step;
+      const startY = Math.ceil(minY / step) * step;
+
+      ctx.save();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = COLORS.grid;
+
+      for (let x = startX; x <= maxX + step * 0.001; x += step) {
+        const [ax, ay] = project([x, minY]);
+        const [bx, by] = project([x, maxY]);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+      }
+
+      for (let y = startY; y <= maxY + step * 0.001; y += step) {
+        const [ax, ay] = project([minX, y]);
+        const [bx, by] = project([maxX, y]);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+      }
+
+      // Axis lines at the world origin when it is visible.
+      ctx.strokeStyle = COLORS.gridStrong;
+      if (minX <= 0 && maxX >= 0) {
+        const [ax, ay] = project([0, minY]);
+        const [bx, by] = project([0, maxY]);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+      }
+      if (minY <= 0 && maxY >= 0) {
+        const [ax, ay] = project([minX, 0]);
+        const [bx, by] = project([maxX, 0]);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+
     drawWalls(ctx, walls, project) {
       walls.forEach((wall) => this.drawWall(ctx, wall, project));
     },
@@ -578,7 +673,6 @@
       ctx.fillText(`z ${formatNumber(z)} m`, x + radius + 7, y + 12);
       ctx.restore();
     },
-
     // Isometric painter's-algorithm pass (#71): one flat list of walls,
     // paths, and nodes, each with its world-space centroid depth, sorted far
     // to near and drawn in that order. Ties break deterministically so
@@ -904,6 +998,579 @@
     }
   };
 
+  // --- ThreeScene hook (#72) ---------------------------------------------
+  // Freely-orbitable 3D view through the documented escape hatch: vendored
+  // three.js r185 (minified core + module) and OrbitControls, loaded lazily
+  // through the same-origin import map. This hook is a viewer only; editing
+  // stays on the Canvas 2D path (ADR 0002). Z is real height: the camera is
+  // Z-up and the floor grid lies on z = 0.
+  let threeModules = null;
+
+  function loadThreeModules() {
+    if (!threeModules) {
+      threeModules = Promise.all([
+        import("three"),
+        import("/assets/vendor/OrbitControls.js")
+      ]).then(([THREE, controls]) => ({ THREE, OrbitControls: controls.OrbitControls }));
+    }
+    return threeModules;
+  }
+
+  const ThreeScene = {
+    mounted() {
+      this.THREE = null;
+      this.OrbitControls = null;
+      this.renderer = null;
+      this.scene = null;
+      this.camera = null;
+      this.controls = null;
+      this.world = null;
+      this.grid = null;
+      this.frame = null;
+      this.active = false;
+      this.wanted = null;
+      this.loading = false;
+      this.failed = false;
+      this.raf = null;
+      this.observer = null;
+      this.width = 1;
+      this.height = 1;
+      this.boundsKey = "";
+      this.nodes = new Map();
+      this.walls = new Map();
+      this.paths = new Map();
+      this.materials = {};
+      this.geometries = new Set();
+      this.note = this.el.querySelector(".scene-3d-note");
+
+      this.onResize = this.onResize.bind(this);
+
+      this.handleEvent("sim_frame", (frame) => {
+        this.frame = frame;
+        if (this.active) this.syncFrame(frame);
+      });
+
+      this.handleEvent("view_mode", ({ mode }) => this.setMode(mode));
+
+      if (this.el.dataset.view === "three_d") this.setMode("three_d");
+    },
+
+    setMode(mode) {
+      if (mode === "three_d") this.activate();
+      else this.deactivate();
+    },
+
+    activate() {
+      this.wanted = "three_d";
+      if (this.failed) {
+        this.showFallback();
+        return;
+      }
+      if (this.active) return;
+      if (!isWebGL2Available()) {
+        this.failed = true;
+        this.showFallback();
+        return;
+      }
+      if (this.renderer) {
+        this.active = true;
+        this.show();
+        this.onResize();
+        this.start();
+        if (this.frame) this.syncFrame(this.frame);
+        return;
+      }
+      if (this.loading) return;
+      this.loading = true;
+
+      loadThreeModules()
+        .then(({ THREE, OrbitControls }) => {
+          this.loading = false;
+          if (this.wanted !== "three_d") return;
+          if (!isWebGL2Available()) {
+            this.failed = true;
+            this.showFallback();
+            return;
+          }
+          this.THREE = THREE;
+          this.OrbitControls = OrbitControls;
+          this.init();
+          this.active = true;
+          this.show();
+          this.onResize();
+          if (this.frame) this.syncFrame(this.frame);
+          this.start();
+        })
+        .catch((error) => {
+          this.loading = false;
+          this.failed = true;
+          console.error("3D scene failed to load:", error);
+          if (this.wanted === "three_d") this.showFallback();
+        });
+    },
+
+    show() {
+      this.el.hidden = false;
+      this.el.classList.remove("is-fallback");
+      if (this.note) this.note.hidden = true;
+      const canvas2d = document.getElementById("sim-canvas");
+      if (canvas2d) canvas2d.hidden = true;
+    },
+
+    // WebGL2 (or module) unavailable: keep the Canvas 2D renderer visible and
+    // explain the fallback instead of failing silently.
+    showFallback() {
+      this.el.hidden = false;
+      this.el.classList.add("is-fallback");
+      const canvas2d = document.getElementById("sim-canvas");
+      if (canvas2d) canvas2d.hidden = false;
+      if (this.note) {
+        this.note.hidden = false;
+        this.note.textContent = isWebGL2Available()
+          ? "3D view failed to load - showing the Canvas 2D view."
+          : "3D view needs WebGL2, which this browser does not provide - showing the Canvas 2D view.";
+      }
+    },
+
+    deactivate() {
+      this.wanted = null;
+      this.active = false;
+      if (this.raf) cancelAnimationFrame(this.raf);
+      this.raf = null;
+      this.el.hidden = true;
+      this.el.classList.remove("is-fallback");
+      if (this.note) this.note.hidden = true;
+      const canvas2d = document.getElementById("sim-canvas");
+      if (canvas2d) canvas2d.hidden = false;
+    },
+
+    init() {
+      const THREE = this.THREE;
+
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: "high-performance"
+      });
+      this.renderer.setPixelRatio(clamp(window.devicePixelRatio || 1, 1, 2.5));
+      this.renderer.setClearColor(SCENE3D_COLORS.background, 1);
+      this.el.appendChild(this.renderer.domElement);
+
+      this.scene = new THREE.Scene();
+      this.scene.background = new THREE.Color(SCENE3D_COLORS.background);
+
+      // Z is up in the physics world, so camera and controls are Z-up too.
+      this.camera = new THREE.PerspectiveCamera(48, 1, 0.05, 2000);
+      this.camera.up.set(0, 0, 1);
+
+      this.controls = new this.OrbitControls(this.camera, this.renderer.domElement);
+      this.controls.enableDamping = true;
+      this.controls.dampingFactor = 0.08;
+      this.controls.screenSpacePanning = true;
+      this.controls.minPolarAngle = 0.05;
+      // Stay above the floor plane: the scene is a room, not a planet.
+      this.controls.maxPolarAngle = Math.PI / 2 - 0.02;
+
+      this.scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.2));
+
+      const key = new THREE.DirectionalLight(0xffffff, 2.0);
+      key.position.set(6, -8, 12);
+      this.scene.add(key);
+
+      const fill = new THREE.DirectionalLight(0x64748b, 0.8);
+      fill.position.set(-8, 6, 4);
+      this.scene.add(fill);
+
+      this.world = new THREE.Group();
+      this.scene.add(this.world);
+
+      this.materials.wall = new THREE.MeshStandardMaterial({
+        color: SCENE3D_COLORS.wall,
+        transparent: true,
+        opacity: 0.3,
+        side: THREE.DoubleSide,
+        roughness: 0.8,
+        metalness: 0.1,
+        depthWrite: false
+      });
+      this.materials.wallEdge = new THREE.LineBasicMaterial({
+        color: SCENE3D_COLORS.wallEdge,
+        transparent: true,
+        opacity: 0.9
+      });
+      this.materials.tx = new THREE.MeshStandardMaterial({
+        color: SCENE3D_COLORS.tx,
+        emissive: 0x0e7490,
+        emissiveIntensity: 0.6,
+        roughness: 0.35
+      });
+      this.materials.rx = new THREE.MeshStandardMaterial({
+        color: SCENE3D_COLORS.rx,
+        emissive: 0x7c2d12,
+        emissiveIntensity: 0.6,
+        roughness: 0.35
+      });
+      this.materials.grid = new THREE.LineBasicMaterial({ color: SCENE3D_COLORS.grid });
+      this.materials.gridStrong = new THREE.LineBasicMaterial({ color: SCENE3D_COLORS.gridStrong });
+
+      ["los", "reflection", "diffraction", "transmission"].forEach((kind) => {
+        this.materials[kind] =
+          kind === "los"
+            ? new THREE.LineBasicMaterial({
+                color: SCENE3D_COLORS.los,
+                transparent: true,
+                opacity: 0.95
+              })
+            : new THREE.LineDashedMaterial({
+                color: pathColor3d(kind),
+                dashSize: 0.18,
+                gapSize: 0.12,
+                transparent: true,
+                opacity: 0.9
+              });
+      });
+
+      this.sphereGeometry = this.trackGeometry(new THREE.SphereGeometry(1, 20, 14));
+      this.stemGeometry = this.trackGeometry(new THREE.CylinderGeometry(0.5, 0.5, 1, 8));
+
+      this.observer = new ResizeObserver(this.onResize);
+      this.observer.observe(this.el);
+    },
+
+    trackGeometry(geometry) {
+      this.geometries.add(geometry);
+      return geometry;
+    },
+
+    releaseGeometry(geometry) {
+      if (!geometry) return;
+      this.geometries.delete(geometry);
+      geometry.dispose();
+    },
+
+    onResize() {
+      if (!this.renderer || !this.camera) return;
+      const width = Math.max(1, Math.round(this.el.clientWidth));
+      const height = Math.max(1, Math.round(this.el.clientHeight));
+      if (width === this.width && height === this.height) return;
+      this.width = width;
+      this.height = height;
+      this.camera.aspect = width / height;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(width, height, false);
+    },
+
+    start() {
+      if (this.raf) return;
+      const loop = () => {
+        this.raf = requestAnimationFrame(loop);
+        if (!this.active) return;
+        this.controls.update();
+        this.renderer.render(this.scene, this.camera);
+      };
+      this.raf = requestAnimationFrame(loop);
+    },
+
+    frameBounds(frame) {
+      const bounds = (frame && frame.bounds) || { min: [-5, -5], max: [5, 5] };
+      const minX = Number(bounds.min[0]);
+      const minY = Number(bounds.min[1]);
+      const maxX = Number(bounds.max[0]);
+      const maxY = Number(bounds.max[1]);
+
+      return {
+        minX,
+        minY,
+        maxX,
+        maxY,
+        cx: (minX + maxX) / 2,
+        cy: (minY + maxY) / 2,
+        span: Math.max(maxX - minX, maxY - minY, 1)
+      };
+    },
+
+    frameCamera(bounds) {
+      const distance = bounds.span * 1.15;
+      this.controls.target.set(bounds.cx, bounds.cy, 0);
+      this.camera.position.set(
+        bounds.cx + distance * 0.75,
+        bounds.cy - distance * 0.95,
+        distance * 0.8
+      );
+      this.controls.minDistance = bounds.span * 0.2;
+      this.controls.maxDistance = bounds.span * 6;
+      this.controls.update();
+    },
+
+    syncFrame(frame) {
+      if (!this.scene) return;
+      const bounds = this.frameBounds(frame);
+      const key = [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY].join(":");
+      if (key !== this.boundsKey) {
+        this.boundsKey = key;
+        this.syncGrid(bounds);
+        this.frameCamera(bounds);
+      }
+      this.syncWalls(frame.walls || []);
+      this.syncPaths(frame.paths || []);
+      this.syncNodes(frame.nodes || [], bounds);
+    },
+
+    syncGrid(bounds) {
+      const THREE = this.THREE;
+      if (this.grid) {
+        this.world.remove(this.grid);
+        this.grid.traverse((object) => {
+          if (object.geometry) this.releaseGeometry(object.geometry);
+        });
+        this.grid = null;
+      }
+
+      const step = gridStepFor(bounds.span);
+      const minor = [];
+      const major = [];
+      const startX = Math.ceil(bounds.minX / step) * step;
+      const startY = Math.ceil(bounds.minY / step) * step;
+
+      for (let x = startX; x <= bounds.maxX + step * 0.001; x += step) {
+        const target = Math.abs(x) < step * 0.001 ? major : minor;
+        target.push(x, bounds.minY, 0, x, bounds.maxY, 0);
+      }
+      for (let y = startY; y <= bounds.maxY + step * 0.001; y += step) {
+        const target = Math.abs(y) < step * 0.001 ? major : minor;
+        target.push(bounds.minX, y, 0, bounds.maxX, y, 0);
+      }
+
+      this.grid = new THREE.Group();
+      const addLines = (positions, material) => {
+        if (!positions.length) return;
+        const geometry = this.trackGeometry(new THREE.BufferGeometry());
+        geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+        this.grid.add(new THREE.LineSegments(geometry, material));
+      };
+      addLines(minor, this.materials.grid);
+      addLines(major, this.materials.gridStrong);
+      this.world.add(this.grid);
+    },
+
+    // Walls are planar polygons with real z (the demo walls span z -1..+1), so
+    // a centroid fan triangulates each one as an extruded quad.
+    wallGeometryData(vertices) {
+      const centroid = [0, 0, 0];
+      vertices.forEach((v) => {
+        centroid[0] += (Number(v[0]) || 0) / vertices.length;
+        centroid[1] += (Number(v[1]) || 0) / vertices.length;
+        centroid[2] += (Number(v[2]) || 0) / vertices.length;
+      });
+
+      const fan = [];
+      const edges = [];
+      for (let i = 0; i < vertices.length; i += 1) {
+        const a = vertices[i];
+        const b = vertices[(i + 1) % vertices.length];
+        const ax = Number(a[0]) || 0;
+        const ay = Number(a[1]) || 0;
+        const az = Number(a[2]) || 0;
+        const bx = Number(b[0]) || 0;
+        const by = Number(b[1]) || 0;
+        const bz = Number(b[2]) || 0;
+        fan.push(centroid[0], centroid[1], centroid[2], ax, ay, az, bx, by, bz);
+        edges.push(ax, ay, az, bx, by, bz);
+      }
+      return { fan, edges };
+    },
+
+    syncWalls(walls) {
+      const THREE = this.THREE;
+      const seen = new Set();
+
+      walls.forEach((wall) => {
+        const vertices = wall.vertices || [];
+        if (vertices.length < 3) return;
+        seen.add(wall.id);
+        const { fan, edges } = this.wallGeometryData(vertices);
+
+        let entry = this.walls.get(wall.id);
+        if (!entry) {
+          entry = { mesh: null, edge: null, geometry: null, edgeGeometry: null, count: 0 };
+          this.walls.set(wall.id, entry);
+        }
+
+        if (!entry.mesh || entry.count !== vertices.length) {
+          // Topology changed: replace buffers and dispose the old ones.
+          this.disposeWall(entry);
+          entry.geometry = this.trackGeometry(new THREE.BufferGeometry());
+          entry.geometry.setAttribute("position", new THREE.Float32BufferAttribute(fan, 3));
+          entry.geometry.computeVertexNormals();
+          entry.mesh = new THREE.Mesh(entry.geometry, this.materials.wall);
+
+          entry.edgeGeometry = this.trackGeometry(new THREE.BufferGeometry());
+          entry.edgeGeometry.setAttribute("position", new THREE.Float32BufferAttribute(edges, 3));
+          entry.edge = new THREE.LineSegments(entry.edgeGeometry, this.materials.wallEdge);
+
+          entry.count = vertices.length;
+          this.world.add(entry.mesh);
+          this.world.add(entry.edge);
+        } else {
+          // Same topology (a moving/rotating wall): update in place.
+          entry.geometry.attributes.position.array.set(fan);
+          entry.geometry.attributes.position.needsUpdate = true;
+          entry.geometry.computeVertexNormals();
+          entry.edgeGeometry.attributes.position.array.set(edges);
+          entry.edgeGeometry.attributes.position.needsUpdate = true;
+        }
+      });
+
+      this.walls.forEach((entry, id) => {
+        if (seen.has(id)) return;
+        this.disposeWall(entry);
+        this.walls.delete(id);
+      });
+    },
+
+    disposeWall(entry) {
+      if (!entry) return;
+      if (entry.mesh && this.world) this.world.remove(entry.mesh);
+      if (entry.edge && this.world) this.world.remove(entry.edge);
+      this.releaseGeometry(entry.geometry);
+      this.releaseGeometry(entry.edgeGeometry);
+      entry.mesh = null;
+      entry.edge = null;
+      entry.geometry = null;
+      entry.edgeGeometry = null;
+      entry.count = 0;
+    },
+
+    syncPaths(paths) {
+      const THREE = this.THREE;
+      const seen = new Set();
+
+      paths.forEach((path, index) => {
+        const points = path.points || [];
+        if (points.length < 2) return;
+        const kind =
+          path.kind === "reflection" || path.kind === "diffraction" || path.kind === "transmission"
+            ? path.kind
+            : "los";
+        const key = `${index}:${kind}`;
+        seen.add(key);
+
+        const positions = [];
+        points.forEach((p) => positions.push(Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0));
+
+        let entry = this.paths.get(key);
+        if (!entry) {
+          entry = { line: null, geometry: null, count: 0 };
+          this.paths.set(key, entry);
+        }
+
+        if (!entry.line || entry.count !== points.length) {
+          this.disposePath(entry);
+          entry.geometry = this.trackGeometry(new THREE.BufferGeometry());
+          entry.geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+          entry.line = new THREE.Line(entry.geometry, this.materials[kind]);
+          entry.count = points.length;
+          this.world.add(entry.line);
+        } else {
+          entry.geometry.attributes.position.array.set(positions);
+          entry.geometry.attributes.position.needsUpdate = true;
+        }
+        if (entry.line.material.isLineDashedMaterial) entry.line.computeLineDistances();
+      });
+
+      this.paths.forEach((entry, key) => {
+        if (seen.has(key)) return;
+        this.disposePath(entry);
+        this.paths.delete(key);
+      });
+    },
+
+    disposePath(entry) {
+      if (!entry) return;
+      if (entry.line && this.world) this.world.remove(entry.line);
+      this.releaseGeometry(entry.geometry);
+      entry.line = null;
+      entry.geometry = null;
+      entry.count = 0;
+    },
+
+    syncNodes(nodes, bounds) {
+      const THREE = this.THREE;
+      const seen = new Set();
+      const radius = Math.max(bounds.span * 0.018, 0.04);
+
+      nodes.forEach((node) => {
+        if (!node.pos) return;
+        seen.add(node.id);
+        const type = node.type === "tx" ? "tx" : "rx";
+
+        let entry = this.nodes.get(node.id);
+        if (!entry) {
+          entry = { group: new THREE.Group(), sphere: null, stem: null };
+          entry.sphere = new THREE.Mesh(this.sphereGeometry, this.materials[type]);
+          entry.stem = new THREE.Mesh(this.stemGeometry, this.materials[type]);
+          // CylinderGeometry is Y-aligned; rotate it onto the world's z axis.
+          entry.stem.rotation.x = Math.PI / 2;
+          entry.group.add(entry.sphere);
+          entry.group.add(entry.stem);
+          this.nodes.set(node.id, entry);
+          this.world.add(entry.group);
+        }
+
+        entry.sphere.material = this.materials[type];
+        entry.stem.material = this.materials[type];
+        const x = Number(node.pos[0]) || 0;
+        const y = Number(node.pos[1]) || 0;
+        const z = Number(node.pos[2]) || 0;
+        entry.sphere.position.set(x, y, z);
+        entry.sphere.scale.setScalar(radius);
+
+        const length = Math.abs(z);
+        entry.stem.visible = length > radius * 0.5;
+        if (entry.stem.visible) {
+          entry.stem.position.set(x, y, z / 2);
+          entry.stem.scale.set(radius * 0.35, length, radius * 0.35);
+        }
+      });
+
+      this.nodes.forEach((entry, id) => {
+        if (seen.has(id)) return;
+        this.world.remove(entry.group);
+        this.nodes.delete(id);
+      });
+    },
+
+    destroyed() {
+      this.wanted = null;
+      this.active = false;
+      if (this.raf) cancelAnimationFrame(this.raf);
+      this.raf = null;
+      if (this.observer) this.observer.disconnect();
+      this.observer = null;
+      if (this.controls) this.controls.dispose();
+      this.walls.forEach((entry) => this.disposeWall(entry));
+      this.walls.clear();
+      this.paths.forEach((entry) => this.disposePath(entry));
+      this.paths.clear();
+      this.nodes.clear();
+      this.geometries.forEach((geometry) => geometry.dispose());
+      this.geometries.clear();
+      Object.values(this.materials).forEach((material) => material.dispose());
+      this.materials = {};
+      if (this.renderer) {
+        this.renderer.dispose();
+        const canvas = this.renderer.domElement;
+        if (canvas && canvas.parentNode) canvas.parentNode.removeChild(canvas);
+        this.renderer = null;
+      }
+      this.grid = null;
+      this.scene = null;
+      this.camera = null;
+      this.controls = null;
+      this.world = null;
+      this.frame = null;
+    }
+  };
+
   const DspCharts = {
     mounted() {
       this.charts = {};
@@ -1096,7 +1763,7 @@
     }
   };
 
-  const Hooks = { SimCanvas, DspCharts, UndoKeys };
+  const Hooks = { SimCanvas, ThreeScene, DspCharts, UndoKeys };
   window.liveHooks = Hooks;
 
   const csrfToken = document.querySelector("meta[name='csrf-token']")?.getAttribute("content");

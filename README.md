@@ -31,10 +31,12 @@ a deterministic pure-Elixir reference implementation otherwise.
   magic is checked before loading so a missing or foreign binary degrades
   cleanly instead of crashing.
 - **Live dashboard** (`ChronosWeb.SimLive`): Canvas 2D scene with LOS,
-  reflection, diffraction, and transmission overlays, in the default top-down
-  XY view or an opt-in 2:1 isometric view (painter's-algorithm depth sorting in
-  vanilla JS), plus vendored ECharts panels for constellation, waveform,
-  spectrum, and BER history. No PixiJS, no CDN, no frontend build step.
+  reflection, diffraction, and transmission overlays in the default top-down
+  XY view or an opt-in 2:1 isometric view, plus an opt-in freely-orbitable 3D
+  view (vendored three.js r185 + OrbitControls over a same-origin import map,
+  WebGL2-gated with Canvas 2D as the fallback), and vendored ECharts panels
+  for constellation, waveform, spectrum, and BER history. No PixiJS, no CDN,
+  no frontend build step.
 - **Controls**: play/pause, single step, reset, speed (0.5x/1x/2x/5x), noise
   (off/low/medium/high), scenario switching (`orbit`, `open_field`,
   `statistical_tdl`), a sample-rate select (48 kHz default, 10 MHz, 100 MHz),
@@ -81,15 +83,17 @@ measurement. The default link budget
 is normalized (`1/d`, unit gain at one metre); an opt-in `physical` mode
 applies the Friis wavelength and antenna-gain terms (see
 [Link budget](#link-budget)). The material losses are illustrative rather than
-calibrated measurements, and there is no 3D height-aware rendering yet. The
+calibrated measurements. Height is real in 3D and height-aware in 2D, but the
+3D view is a viewer only: editing stays on the 2D canvas (ADR 0002). The
 signal chain is QPSK over a complex baseband block; there is no OFDM or FEC.
 
 ## Architecture
 
 ```text
 Browser
-  LiveView events (toggle / step / reset / speed / noise / scenario)
-  Canvas 2D scene  +  ECharts telemetry
+  LiveView events (toggle / step / reset / speed / noise / scenario / view)
+  Canvas 2D scene (top-down / isometric) + optional WebGL2 3D scene
+  ECharts telemetry
           │
           ▼
 ChronosWeb.SimLive ──owns──► Chronos.SimSupervisor (DynamicSupervisor)

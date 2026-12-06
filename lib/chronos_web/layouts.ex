@@ -18,6 +18,16 @@ defmodule ChronosWeb.Layouts do
         <title>Chronos-DSP · Wireless propagation lab</title>
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="stylesheet" href="/assets/app.css" />
+        <!-- Same-origin import map for the vendored three.js r185 escape
+             hatch (#72). Import maps must precede any module script; the
+             ThreeScene hook imports "three" lazily only when 3D is chosen. -->
+        <script type="importmap">
+          {
+            "imports": {
+              "three": "/assets/vendor/three.module.min.js"
+            }
+          }
+        </script>
       </head>
       <body>
         <%= @inner_content %>
