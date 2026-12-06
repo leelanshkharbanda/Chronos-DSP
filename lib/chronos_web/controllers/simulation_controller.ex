@@ -11,15 +11,11 @@ defmodule ChronosWeb.SimulationController do
   alias ChronosWeb.ApiParams.JSONParser
 
   @default_scenario "orbit"
-  @scenario_ids Scenario.ids()
   @default_seed 1
   @max_tick 1_000_000
-  @max_seed ChronosWeb.ApiParams.max_seed()
   @default_sample_rate ApiParams.default_sample_rate()
   @default_noise_power 0.01
   @default_tx_power ApiParams.default_tx_power()
-  @min_noise_power 0.0
-  @max_noise_power 1.0
 
   @doc """
   Runs a built-in scenario and returns its metrics and DSP snapshot.
@@ -186,12 +182,7 @@ defmodule ChronosWeb.SimulationController do
     end
   end
 
-  defp validate_scenario(params) do
-    case Map.get(params, "scenario", @default_scenario) do
-      scenario when scenario in @scenario_ids -> {:ok, scenario}
-      _other -> {:error, "scenario must be one of: #{Enum.join(@scenario_ids, ", ")}"}
-    end
-  end
+  defp validate_scenario(params), do: ApiParams.validate_scenario(params, @default_scenario)
 
   # delay_scale only means something for the statistical TDL scenario; reject
   # it elsewhere instead of silently ignoring it. The range is validated by
@@ -209,32 +200,14 @@ defmodule ChronosWeb.SimulationController do
     end
   end
 
-  defp validate_seed(params) do
-    case Map.get(params, "seed", @default_seed) do
-      seed when is_integer(seed) and seed >= 0 and seed <= @max_seed ->
-        {:ok, seed}
-
-      seed when is_integer(seed) and seed > @max_seed ->
-        {:error, "seed must be between 0 and #{@max_seed}"}
-
-      _other ->
-        {:error, "seed must be a non-negative integer"}
-    end
-  end
+  defp validate_seed(params), do: ApiParams.validate_seed(params, @default_seed)
 
   defp validate_sample_rate(params) do
     ApiParams.validate_sample_rate(Map.get(params, "sample_rate", @default_sample_rate))
   end
 
-  defp validate_noise_power(params) do
-    value = Map.get(params, "noise_power", @default_noise_power)
-
-    if is_number(value) and value >= @min_noise_power and value <= @max_noise_power do
-      {:ok, value}
-    else
-      {:error, "noise_power must be a number between 0.0 and 1.0"}
-    end
-  end
+  defp validate_noise_power(params),
+    do: ApiParams.validate_noise_power(params, @default_noise_power)
 
   defp validate_tx_power(params) do
     ApiParams.validate_tx_power(Map.get(params, "tx_power", @default_tx_power))

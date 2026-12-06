@@ -62,7 +62,6 @@ defmodule ChronosWeb.ApiSocket do
   @default_noise_power 0.01
   @max_frame_bytes 262_144
   @subscribe_fields ~w(op scenario tick_ms seed sample_rate noise_power tx_power)
-  @scenario_ids Scenario.ids()
 
   @impl true
   def child_spec(_opts), do: :ignore
@@ -289,12 +288,7 @@ defmodule ChronosWeb.ApiSocket do
     end
   end
 
-  defp validate_scenario(params) do
-    case Map.get(params, "scenario", Scenario.default_id()) do
-      scenario when scenario in @scenario_ids -> {:ok, scenario}
-      _other -> {:error, "scenario must be one of: #{Enum.join(@scenario_ids, ", ")}"}
-    end
-  end
+  defp validate_scenario(params), do: ApiParams.validate_scenario(params, Scenario.default_id())
 
   defp validate_tick_ms(params) do
     case Map.get(params, "tick_ms", @default_tick_ms) do
@@ -306,17 +300,7 @@ defmodule ChronosWeb.ApiSocket do
     end
   end
 
-  defp validate_seed(params) do
-    max_seed = ApiParams.max_seed()
-
-    case Map.get(params, "seed", @default_seed) do
-      value when is_integer(value) and value >= 0 and value <= max_seed ->
-        {:ok, value}
-
-      _other ->
-        {:error, "seed must be an integer between 0 and #{max_seed}"}
-    end
-  end
+  defp validate_seed(params), do: ApiParams.validate_seed(params, @default_seed)
 
   defp validate_sample_rate(params) do
     ApiParams.validate_sample_rate(
@@ -324,12 +308,8 @@ defmodule ChronosWeb.ApiSocket do
     )
   end
 
-  defp validate_noise_power(params) do
-    case Map.get(params, "noise_power", @default_noise_power) do
-      value when is_number(value) and value >= 0.0 and value <= 1.0 -> {:ok, value}
-      _other -> {:error, "noise_power must be a number between 0.0 and 1.0"}
-    end
-  end
+  defp validate_noise_power(params),
+    do: ApiParams.validate_noise_power(params, @default_noise_power)
 
   defp validate_tx_power(params) do
     ApiParams.validate_tx_power(Map.get(params, "tx_power", ApiParams.default_tx_power()))

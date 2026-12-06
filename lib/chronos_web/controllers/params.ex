@@ -29,6 +29,54 @@ defmodule ChronosWeb.ApiParams do
   end
 
   @max_seed 4_294_967_295
+
+  @doc """
+  Validates a `scenario` parameter against `Chronos.Scenario.ids/0`,
+  defaulting to `default`. Returns `{:ok, id}` or `{:error, message}`.
+
+  Shared by the JSON API, the WebSocket API and the export endpoints so the
+  whitelist and message cannot drift apart.
+  """
+  @spec validate_scenario(map(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def validate_scenario(params, default) do
+    ids = Chronos.Scenario.ids()
+    scenario = Map.get(params, "scenario", default)
+
+    if scenario in ids,
+      do: {:ok, scenario},
+      else: {:error, "scenario must be one of: #{Enum.join(ids, ", ")}"}
+  end
+
+  @doc """
+  Validates a `seed` parameter (default `1`) as an unsigned 32-bit integer.
+  Returns `{:ok, seed}` or `{:error, message}`.
+  """
+  @spec validate_seed(map(), non_neg_integer()) :: {:ok, non_neg_integer()} | {:error, String.t()}
+  def validate_seed(params, default) do
+    case Map.get(params, "seed", default) do
+      seed when is_integer(seed) and seed >= 0 and seed <= @max_seed ->
+        {:ok, seed}
+
+      seed when is_integer(seed) and seed > @max_seed ->
+        {:error, "seed must be between 0 and #{@max_seed}"}
+
+      _other ->
+        {:error, "seed must be a non-negative integer"}
+    end
+  end
+
+  @doc """
+  Validates a `noise_power` parameter (default `0.01`) in `0.0..1.0`.
+  Returns `{:ok, value}` or `{:error, message}`.
+  """
+  @spec validate_noise_power(map(), number()) :: {:ok, number()} | {:error, String.t()}
+  def validate_noise_power(params, default) do
+    case Map.get(params, "noise_power", default) do
+      value when is_number(value) and value >= 0.0 and value <= 1.0 -> {:ok, value}
+      _other -> {:error, "noise_power must be a number between 0.0 and 1.0"}
+    end
+  end
+
   @default_tx_power 10
   @min_tx_power 0
   @max_tx_power 30
