@@ -176,6 +176,51 @@ defmodule Chronos.SimServerTest do
     end
   end
 
+  describe "set_delay_scale/2 (#65)" do
+    defp tdl_excess_delays(frame) do
+      [reference | rest] = Enum.map(frame.paths, & &1.delay_s)
+      Enum.map(rest, &(&1 - reference))
+    end
+
+    test "defaults to 1.0 and stretches the statistical tap delays" do
+      {:ok, pid} = SimServer.start_link(scenario: "statistical_tdl", seed: 7, noise_power: 0.0)
+      {:ok, frame} = SimServer.next_frame(pid)
+
+      assert frame.metrics.path_count == 6
+      assert Enum.all?(frame.paths, &(&1.kind == "statistical"))
+      base = tdl_excess_delays(frame)
+
+      assert :ok = SimServer.set_delay_scale(pid, 10.0)
+      {:ok, frame} = SimServer.next_frame(pid)
+      scaled = tdl_excess_delays(frame)
+
+      for {plain, stretched} <- Enum.zip(base, scaled) do
+        assert_in_delta stretched, plain * 10.0, 1.0e-15
+      end
+    end
+
+    test "rejects out-of-range values without touching the session" do
+      {:ok, pid} = SimServer.start_link(scenario: "statistical_tdl", seed: 7, noise_power: 0.0)
+      {:ok, before} = SimServer.next_frame(pid)
+
+      for value <- [0.0, 0.05, 1000.1, -1, "2.0", nil] do
+        assert {:error, :invalid_value} = SimServer.set_delay_scale(pid, value)
+      end
+
+      assert :ok = SimServer.reset(pid)
+      {:ok, after_invalid} = SimServer.next_frame(pid)
+      assert after_invalid == before
+    end
+
+    test "same scenario, seed and delay scale render identical frames" do
+      opts = [scenario: "statistical_tdl", seed: 7, noise_power: 0.0, delay_scale: 3.0]
+      {:ok, first} = SimServer.start_link(opts)
+      {:ok, second} = SimServer.start_link(opts)
+
+      assert SimServer.next_frame(first) == SimServer.next_frame(second)
+    end
+  end
+
   describe "set_tx_power/2 (panel slider, #35)" do
     # A static world (zero velocities) keeps received power comparable across
     # frames: only the tx_power render option changes.

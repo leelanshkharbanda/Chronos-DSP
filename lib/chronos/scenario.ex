@@ -6,6 +6,9 @@ defmodule Chronos.Scenario do
   uses `:orbit` by default: a receiver circles a transmitter in front of two
   planar walls, so line-of-sight, reflections, path loss and Doppler all change
   over time. `:open_field` uses the same motion without walls.
+  `:statistical_tdl` uses the same motion with the ITU-R M.1225 statistical TDL
+  channel (Indoor A) instead of geometric multipath; its delay scaling is
+  illustrative, not a calibration.
   """
 
   alias Chronos.World
@@ -19,6 +22,9 @@ defmodule Chronos.Scenario do
   @orbit_omega 0.55
   @orbit_phase 0.0
   @default_bounds %{min: {-3.0, -3.0}, max: {4.4, 3.0}}
+  # The one M.1225 profile the statistical scenario exposes (#65). The profile
+  # catalogue lives in Chronos.Channel.StatisticalTDL.
+  @statistical_profile :indoor_a
 
   @scenarios [
     %{
@@ -30,6 +36,12 @@ defmodule Chronos.Scenario do
       id: "open_field",
       name: "Open field",
       description: "Line-of-sight only; useful as a clean baseline."
+    },
+    %{
+      id: "statistical_tdl",
+      name: "Statistical TDL (Indoor A)",
+      description:
+        "ITU-R M.1225 statistical tapped-delay-line channel; delay scaling is illustrative, not a calibration."
     }
   ]
 
@@ -47,6 +59,27 @@ defmodule Chronos.Scenario do
   @spec ids() :: [id()]
   def ids, do: Enum.map(@scenarios, & &1.id)
 
+  @doc "The M.1225 profile used by the `statistical_tdl` scenario."
+  @spec statistical_profile() :: atom()
+  def statistical_profile, do: @statistical_profile
+
+  @doc """
+  Returns the channel options a scenario implies.
+
+  `statistical_tdl` selects the statistical TDL channel with
+  `statistical_profile/0`; every other scenario keeps the geometric default
+  (an empty option list). Callers append render options such as
+  `:delay_scale`, which is validated by `Chronos.Channel.StatisticalTDL`.
+  """
+  @spec channel_opts(id() | atom()) :: keyword()
+  def channel_opts(id) do
+    if normalize(id) == "statistical_tdl" do
+      [channel_model: {:statistical, @statistical_profile}]
+    else
+      []
+    end
+  end
+
   @doc "Returns a human-readable scenario name."
   @spec name(id()) :: String.t()
   def name(id) do
@@ -61,6 +94,7 @@ defmodule Chronos.Scenario do
 
   def world("orbit"), do: base_world() |> add_orbit_walls()
   def world("open_field"), do: base_world()
+  def world("statistical_tdl"), do: base_world()
   def world(other) when is_atom(other), do: world(Atom.to_string(other))
   def world(_other), do: world(default_id())
 
@@ -79,6 +113,7 @@ defmodule Chronos.Scenario do
     case normalize(id) do
       "orbit" -> step_orbit(world, dt)
       "open_field" -> step_orbit(world, dt)
+      "statistical_tdl" -> step_orbit(world, dt)
       _other -> World.step(world, dt)
     end
   end

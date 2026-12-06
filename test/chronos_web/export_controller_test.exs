@@ -25,6 +25,30 @@ defmodule ChronosWeb.ExportControllerTest do
     assert conn.resp_body == expected_metrics_csv("open_field", 7, 3)
   end
 
+  test "statistical_tdl exports use the default delay scale", %{conn: conn} do
+    conn =
+      get(conn, "/api/export/metrics", %{
+        "scenario" => "statistical_tdl",
+        "seed" => "7",
+        "ticks" => "3"
+      })
+
+    assert conn.status == 200
+    assert conn.resp_body == expected_metrics_csv("statistical_tdl", 7, 3)
+
+    samples =
+      build_conn()
+      |> put_req_header("accept", "text/csv")
+      |> get("/api/export/samples", %{
+        "scenario" => "statistical_tdl",
+        "seed" => "7",
+        "limit" => "8"
+      })
+
+    assert samples.status == 200
+    assert length(String.split(samples.resp_body, "\n", trim: true)) == 9
+  end
+
   test "samples endpoint returns the requested rows with an exact first row", %{conn: conn} do
     conn =
       conn
@@ -349,11 +373,14 @@ defmodule ChronosWeb.ExportControllerTest do
       end)
 
     frame =
-      SimFrame.from_world(world,
-        tick: ticks,
-        seed: seed,
-        sample_rate: 48_000.0,
-        noise_power: 0.01
+      SimFrame.from_world(
+        world,
+        [
+          tick: ticks,
+          seed: seed,
+          sample_rate: 48_000.0,
+          noise_power: 0.01
+        ] ++ Scenario.channel_opts(scenario)
       )
 
     metric = Map.merge(frame.metrics, %{tick: frame.tick, time_s: frame.time_s})

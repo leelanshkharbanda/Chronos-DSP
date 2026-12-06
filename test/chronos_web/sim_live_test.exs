@@ -278,6 +278,43 @@ defmodule ChronosWeb.SimLiveTest do
     refute_receive {_, {:push_event, "sim_frame", _}}, 50
   end
 
+  test "statistical TDL scenario exposes the illustrative delay-scale control", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    # The control only exists for the statistical scenario.
+    refute view |> has_element?("#delay-scale")
+
+    render_click(view, "scenario", %{"id" => "statistical_tdl"})
+
+    assert view
+           |> has_element?(
+             "button[phx-click='scenario'][phx-value-id='statistical_tdl'].is-active"
+           )
+
+    assert view |> has_element?("#delay-scale[phx-change='delay_scale'][min='0.1'][max='1000.0']")
+    assert view |> has_element?("#tdl-readout", "Indoor A profile")
+    assert view |> has_element?(".tdl-note", "Illustrative time scaling - not a calibration.")
+
+    assert_push_event(view, "sim_frame", %{paths: paths, metrics: %{path_count: 6}})
+    assert Enum.all?(paths, &(&1.kind == "statistical"))
+
+    render_change(view, "delay_scale", %{"value" => "10"})
+    assert view |> has_element?("#delay-scale[value='10.0']")
+    assert view |> has_element?("#tdl-readout", "370.3 ns")
+
+    # Invalid values are rejected uniformly: the control does not move.
+    for invalid <- ["0", "1000.1", "abc", ""] do
+      render_change(view, "delay_scale", %{"value" => invalid})
+      assert view |> has_element?("#delay-scale[value='10.0']")
+    end
+
+    render_change(view, "delay_scale", %{"value" => "1.25"})
+    assert view |> has_element?("#delay-scale[value='1.25']")
+    assert view |> has_element?(".slider-value", "×1.25")
+    assert view |> has_element?("#tdl-readout", "46.3 ns")
+  end
+
   describe "canvas drag editing (#34)" do
     test "renders the snap toggle, default off", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")

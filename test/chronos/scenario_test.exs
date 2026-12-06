@@ -7,7 +7,7 @@ defmodule Chronos.ScenarioTest do
   test "list/0 exposes the catalogue used by the dashboard" do
     scenarios = Scenario.list()
 
-    assert Enum.map(scenarios, & &1.id) == ["orbit", "open_field"]
+    assert Enum.map(scenarios, & &1.id) == ["orbit", "open_field", "statistical_tdl"]
 
     for scenario <- scenarios do
       assert is_binary(scenario.name)
@@ -18,7 +18,7 @@ defmodule Chronos.ScenarioTest do
   end
 
   test "ids/0 and default_id/0 agree with the catalogue" do
-    assert Scenario.ids() == ["orbit", "open_field"]
+    assert Scenario.ids() == ["orbit", "open_field", "statistical_tdl"]
     assert Scenario.default_id() == "orbit"
     assert Scenario.default_id() in Scenario.ids()
   end
@@ -26,6 +26,7 @@ defmodule Chronos.ScenarioTest do
   test "name/1 resolves ids and falls back to the raw id" do
     assert Scenario.name("orbit") == "Orbit + corner walls"
     assert Scenario.name(:open_field) == "Open field"
+    assert Scenario.name("statistical_tdl") == "Statistical TDL (Indoor A)"
     assert Scenario.name("custom") == "custom"
     assert Scenario.name(:custom) == "custom"
   end
@@ -78,6 +79,25 @@ defmodule Chronos.ScenarioTest do
     assert Scenario.world("does_not_exist") == Scenario.world("orbit")
     assert Scenario.world(:does_not_exist) == Scenario.world("orbit")
     assert Scenario.world(nil) == Scenario.world("orbit")
+  end
+
+  test "statistical_tdl uses the orbit world with the Indoor A channel" do
+    world = Scenario.world("statistical_tdl")
+
+    assert %World{} = world
+    assert world.walls == %{}
+    assert map_size(world.nodes) == 2
+    assert Scenario.statistical_profile() == :indoor_a
+    assert Scenario.channel_opts("statistical_tdl") == [channel_model: {:statistical, :indoor_a}]
+    assert Scenario.channel_opts(:statistical_tdl) == [channel_model: {:statistical, :indoor_a}]
+
+    for id <- ["orbit", "open_field", "unknown"] do
+      assert Scenario.channel_opts(id) == []
+    end
+
+    stepped = Scenario.step(world, "statistical_tdl", 0.25)
+    assert_in_delta stepped.time_s, 0.25, 1.0e-12
+    refute World.node(stepped, :rx1).pos == World.node(world, :rx1).pos
   end
 
   test "orbit step moves the receiver along a curve and advances time" do

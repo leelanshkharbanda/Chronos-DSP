@@ -39,9 +39,12 @@ defmodule ChronosWeb.ExportController do
 
   The `seed` query parameter must be between 0 and #{@max_seed}. This keeps
   `seed + ticks` safely within the native DSP renderer's unsigned 64-bit
-  seed range. The optional `scenario` is `orbit` (the default) or
-  `open_field`. The optional `tx_power` is an integer between 0 and 30 dBm
-  (default #{@default_tx_power}); it scales the rendered signal power.
+  seed range. The optional `scenario` is one of `#{Enum.join(@scenario_ids, "`, `")}`
+  (`orbit` the default). The optional `tx_power` is an integer between 0 and 30
+  dBm (default #{@default_tx_power}); it scales the rendered signal power.
+  `statistical_tdl` uses the default delay scale (`1.0`): `delay_scale` is not
+  an export query parameter in this slice, so exports always use the
+  tabulated M.1225 delays.
   """
   @spec metrics(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def metrics(conn, params) do
@@ -50,7 +53,7 @@ defmodule ChronosWeb.ExportController do
 
       send_csv(
         conn,
-        Export.metrics_csv([metric_row(world, ticks, seed, tx_power)]),
+        Export.metrics_csv([metric_row(world, ticks, seed, tx_power, scenario)]),
         "metrics.csv"
       )
     else
@@ -88,9 +91,10 @@ defmodule ChronosWeb.ExportController do
 
   The `seed` query parameter must be between 0 and #{@max_seed}. This keeps
   the native DSP renderer's seed within its unsigned 64-bit range. The
-  optional `scenario` is `orbit` (the default) or `open_field`, `limit`
+  optional `scenario` is one of the built-in ids (`orbit` default), `limit`
   must be between 1 and 512, and `tx_power` is an integer between 0 and 30
-  dBm (default #{@default_tx_power}).
+  dBm (default #{@default_tx_power}). As with the metrics endpoints,
+  `statistical_tdl` exports use the default delay scale.
   """
   @spec samples(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def samples(conn, params) do
@@ -103,11 +107,14 @@ defmodule ChronosWeb.ExportController do
 
       rx_block =
         world
-        |> Sim.render(tx_block,
-          sample_rate: @sample_rate,
-          noise_power: @noise_power,
-          seed: seed,
-          tx_power: tx_power
+        |> Sim.render(
+          tx_block,
+          [
+            sample_rate: @sample_rate,
+            noise_power: @noise_power,
+            seed: seed,
+            tx_power: tx_power
+          ] ++ Scenario.channel_opts(scenario)
         )
         |> Map.fetch!(rx.id)
 
@@ -175,14 +182,17 @@ defmodule ChronosWeb.ExportController do
     end
   end
 
-  defp metric_row(world, tick, seed, tx_power) do
+  defp metric_row(world, tick, seed, tx_power, scenario) do
     metrics =
-      SimFrame.metrics(world,
-        tick: tick,
-        seed: seed,
-        sample_rate: @sample_rate,
-        noise_power: @noise_power,
-        tx_power: tx_power
+      SimFrame.metrics(
+        world,
+        [
+          tick: tick,
+          seed: seed,
+          sample_rate: @sample_rate,
+          noise_power: @noise_power,
+          tx_power: tx_power
+        ] ++ Scenario.channel_opts(scenario)
       )
 
     Map.merge(metrics, %{tick: tick, time_s: world.time_s})
@@ -198,7 +208,7 @@ defmodule ChronosWeb.ExportController do
   defp collect_history([], _world, _opts, acc), do: Enum.reverse(acc)
 
   defp collect_history([tick | rest], world, opts, acc) do
-    row = metric_row(world, tick, opts.seed, opts.tx_power)
+    row = metric_row(world, tick, opts.seed, opts.tx_power, opts.scenario)
     next_world = if rest == [], do: world, else: step_ticks(world, opts.scenario, opts.step)
     collect_history(rest, next_world, opts, [row | acc])
   end

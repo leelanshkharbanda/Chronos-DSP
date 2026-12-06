@@ -34,7 +34,12 @@ defmodule ChronosWeb.SimulationController do
   power while leaving the noise floor unchanged. `link_budget` is an optional
   `normalized` (default) or `physical` string, validated by
   `ChronosWeb.ApiParams.validate_link_budget/1`; it selects the Friis
-  wavelength and antenna-gain terms.
+  wavelength and antenna-gain terms. `delay_scale` is an optional finite
+  number in `0.1..1000.0` (default `1.0`), validated by
+  `ChronosWeb.ApiParams.validate_delay_scale/1`; it multiplies the statistical
+  TDL profile's excess tap delays and is only accepted with
+  `scenario: "statistical_tdl"`. The scaling is illustrative, not a
+  calibration.
 
   Top-level request-body fields whose names start with `_` are reserved and
   return `400` with `{"error":"reserved field"}`. This deliberately rejects
@@ -66,13 +71,17 @@ defmodule ChronosWeb.SimulationController do
       end
 
     {metrics, dsp} =
-      SimFrame.metrics_and_dsp(world,
-        tick: options.tick,
-        seed: options.seed,
-        sample_rate: options.sample_rate,
-        noise_power: options.noise_power,
-        tx_power: options.tx_power,
-        link_budget: options.link_budget
+      SimFrame.metrics_and_dsp(
+        world,
+        [
+          tick: options.tick,
+          seed: options.seed,
+          sample_rate: options.sample_rate,
+          noise_power: options.noise_power,
+          tx_power: options.tx_power,
+          link_budget: options.link_budget,
+          delay_scale: options.delay_scale
+        ] ++ Scenario.channel_opts(options.scenario)
       )
 
     json(conn, %{
@@ -115,6 +124,7 @@ defmodule ChronosWeb.SimulationController do
   defp validate_params(params) when is_map(params) do
     with {:ok, tick} <- validate_tick(params),
          {:ok, scenario} <- validate_scenario(params),
+         {:ok, delay_scale} <- validate_delay_scale(params, scenario),
          {:ok, seed} <- validate_seed(params),
          {:ok, sample_rate} <- validate_sample_rate(params),
          {:ok, noise_power} <- validate_noise_power(params),
@@ -124,6 +134,7 @@ defmodule ChronosWeb.SimulationController do
        %{
          tick: tick,
          scenario: scenario,
+         delay_scale: delay_scale,
          seed: seed,
          sample_rate: sample_rate,
          noise_power: noise_power,
@@ -153,6 +164,22 @@ defmodule ChronosWeb.SimulationController do
     case Map.get(params, "scenario", @default_scenario) do
       scenario when scenario in @scenario_ids -> {:ok, scenario}
       _other -> {:error, "scenario must be one of: #{Enum.join(@scenario_ids, ", ")}"}
+    end
+  end
+
+  # delay_scale only means something for the statistical TDL scenario; reject
+  # it elsewhere instead of silently ignoring it. The range is validated by
+  # ChronosWeb.ApiParams (the same rule the LiveView input uses).
+  defp validate_delay_scale(params, scenario) do
+    case Map.fetch(params, "delay_scale") do
+      :error ->
+        {:ok, ApiParams.default_delay_scale()}
+
+      {:ok, _value} when scenario != "statistical_tdl" ->
+        {:error, "delay_scale is only supported by the statistical_tdl scenario"}
+
+      {:ok, value} ->
+        ApiParams.validate_delay_scale(value)
     end
   end
 

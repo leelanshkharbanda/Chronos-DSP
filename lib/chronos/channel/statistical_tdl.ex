@@ -27,9 +27,11 @@ defmodule Chronos.Channel.StatisticalTDL do
   ## Channel composition
 
   `:channel_model` selects the mode: `:geometric` (default) or
-  `{:statistical, profile}`. `:delay_scale` (finite positive, default `1.0`)
-  multiplies only the profile's excess tap delays, so it stretches the delay
-  spread without touching gains or Doppler.
+  `{:statistical, profile}`. `:delay_scale` (default `1.0`, accepted range
+  `0.1..1000.0`) multiplies only the profile's excess tap delays, so it
+  stretches the delay spread without touching gains or Doppler. The scaling is
+  illustrative time scaling, not a calibration: it does not claim the profile
+  was measured at the scaled bandwidth.
 
   For a TX-RX pair at geometric distance `d`, the reference delay is `d / c`
   and the strongest tap's gain is `Physics.path_gain(d, 0, opts)`. Tap `k`
@@ -134,7 +136,7 @@ defmodule Chronos.Channel.StatisticalTDL do
 
   @default_channel_model :geometric
   @default_delay_scale 1.0
-  @max_delay_scale 1.0e12
+  @delay_scale_range {0.1, 1000.0}
   @default_seed 1
   @u64_mask 0xFFFFFFFFFFFFFFFF
   @xorshift_multiplier 0x2545F4914F6CDD1D
@@ -220,6 +222,28 @@ defmodule Chronos.Channel.StatisticalTDL do
   @spec delay_scale(opts()) :: number()
   def delay_scale(opts), do: Keyword.get(opts, :delay_scale, @default_delay_scale)
 
+  @doc "The default delay scale, `1.0` (the profile's tabulated delays)."
+  @spec default_delay_scale() :: float()
+  def default_delay_scale, do: @default_delay_scale
+
+  @doc "The accepted `:delay_scale` range, `{0.1, 1000.0}` (inclusive)."
+  @spec delay_scale_range() :: {float(), float()}
+  def delay_scale_range, do: @delay_scale_range
+
+  @doc """
+  Returns true when `value` is a finite number in `delay_scale_range/0`.
+
+  The lower bound keeps the tap delays ordered and positive; the upper bound
+  keeps the largest M.1225 excess delay (`2510 ns * 1000 = 2.51 ms`, about
+  120 samples at 48 kHz) finite while spanning many sample periods, so the
+  illustrative scaling can actually demonstrate selectivity.
+  """
+  @spec valid_delay_scale?(term()) :: boolean()
+  def valid_delay_scale?(value) do
+    {minimum, maximum} = @delay_scale_range
+    Physics.finite?(value) and value >= minimum and value <= maximum
+  end
+
   @doc "The tap-draw seed (default `1`)."
   @spec seed(opts()) :: non_neg_integer()
   def seed(opts), do: Keyword.get(opts, :seed, @default_seed)
@@ -229,8 +253,8 @@ defmodule Chronos.Channel.StatisticalTDL do
   first invalid value.
 
   Checked: `:channel_model` is `:geometric` or `{:statistical, profile}` with
-  a known profile; `:delay_scale` is finite and strictly positive when
-  present; `:seed` is a non-negative integer when the statistical mode is
+  a known profile; `:delay_scale` is a finite number in `delay_scale_range/0`
+  when present; `:seed` is a non-negative integer when the statistical mode is
   selected. Returns `opts` unchanged.
   """
   @spec validate_opts!(opts()) :: opts()
@@ -239,9 +263,11 @@ defmodule Chronos.Channel.StatisticalTDL do
 
     case Keyword.fetch(opts, :delay_scale) do
       {:ok, value} ->
-        unless Physics.finite_positive?(value) and value <= @max_delay_scale do
+        unless valid_delay_scale?(value) do
+          {minimum, maximum} = @delay_scale_range
+
           raise ArgumentError,
-                ":delay_scale must be a finite positive number <= #{@max_delay_scale}, got: #{inspect(value)}"
+                ":delay_scale must be a finite number in #{inspect(minimum)}..#{inspect(maximum)}, got: #{inspect(value)}"
         end
 
       :error ->
