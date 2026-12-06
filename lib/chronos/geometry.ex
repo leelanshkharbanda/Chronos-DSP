@@ -181,7 +181,9 @@ defmodule Chronos.Geometry do
     end
   end
 
-  defp clamp(value, min, max), do: value |> max(min) |> min(max)
+  @doc "Clamps `value` into `min..max` (`min` when the bounds are inverted)."
+  @spec clamp(number(), number(), number()) :: number()
+  def clamp(value, min, max), do: value |> max(min) |> min(max)
 
   # Points are considered on the plane when they are within this distance of
   # it. Coordinates are metres, so this is far below any physical resolution.

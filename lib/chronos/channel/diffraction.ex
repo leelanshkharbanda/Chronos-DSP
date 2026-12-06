@@ -224,6 +224,7 @@ defmodule Chronos.Channel.Diffraction do
   alias Chronos.Channel.Path
   alias Chronos.Channel.Physics
   alias Chronos.Geometry
+  import Chronos.Geometry, only: [clamp: 3]
   alias Chronos.World
 
   # Fresnel-integral scheme (see "Loss function" in the moduledoc).
@@ -1187,6 +1188,4 @@ defmodule Chronos.Channel.Diffraction do
       {:error, :zero_vector} -> :error
     end
   end
-
-  defp clamp(value, min, max), do: value |> max(min) |> min(max)
 end

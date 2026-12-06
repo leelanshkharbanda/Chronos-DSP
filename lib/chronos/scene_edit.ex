@@ -26,6 +26,7 @@ defmodule Chronos.SceneEdit do
   """
 
   alias Chronos.World
+  import Chronos.Geometry, only: [clamp: 3]
 
   @bounds_margin 0.25
   @min_wall_edge 0.1
@@ -261,6 +262,4 @@ defmodule Chronos.SceneEdit do
   end
 
   defp squared_distance({x1, y1}, {x2, y2}), do: (x1 - x2) ** 2 + (y1 - y2) ** 2
-
-  defp clamp(value, lower, upper), do: value |> max(lower) |> min(upper)
 end
