@@ -152,7 +152,7 @@ defmodule ChronosWeb.WebSocketClient do
             mask_size = if masked == 1, do: 4, else: 0
 
             case rest do
-              <<key::binary-size(mask_size), payload::binary-size(length), tail::binary>> ->
+              <<key::binary-size(^mask_size), payload::binary-size(^length), tail::binary>> ->
                 payload = if masked == 1, do: apply_mask(payload, key), else: payload
                 {:ok, opcode, payload, tail}
 
