@@ -68,6 +68,9 @@ defmodule ChronosWeb.SimLive do
         panel: panel_view(frame, @default_tx_power),
         running: false,
         snap_to_grid: false,
+        # Canvas projection (#71): top-down stays the default; the toggle
+        # pushes the mode to the SimCanvas hook, which owns the drawing.
+        view_mode: "top_down",
         sim: nil,
         sim_ref: nil,
         error: nil,
@@ -237,6 +240,16 @@ defmodule ChronosWeb.SimLive do
      socket
      |> assign(snap_to_grid: enabled)
      |> push_event("snap_state", %{enabled: enabled})}
+  end
+
+  # Canvas projection toggle (#71). The hook is phx-update="ignore", so the
+  # mode travels as a push_event after mount (data-view seeds the first draw).
+  def handle_event("view_mode", %{"mode" => mode}, socket)
+      when mode in ["top_down", "isometric"] do
+    {:noreply,
+     socket
+     |> assign(view_mode: mode)
+     |> push_event("view_mode", %{mode: mode})}
   end
 
   def handle_event("commit_geometry", params, socket) when is_map(params) do
@@ -487,8 +500,9 @@ defmodule ChronosWeb.SimLive do
             phx-hook="SimCanvas"
             phx-update="ignore"
             data-snap={@snap_to_grid}
+            data-view={@view_mode}
           >
-            <canvas aria-label="Top-down view of the simulated scene"></canvas>
+            <canvas aria-label={view_canvas_label(@view_mode)}></canvas>
           </div>
 
           <div class="legend">
@@ -585,6 +599,26 @@ defmodule ChronosWeb.SimLive do
               >
                 Snap grid
               </button>
+              <div class="segmented view-toggle" role="group" aria-label="Canvas view">
+                <button
+                  class={["segment", @view_mode == "top_down" && "is-active"]}
+                  phx-click="view_mode"
+                  phx-value-mode="top_down"
+                  aria-pressed={to_string(@view_mode == "top_down")}
+                  title="Top-down XY view"
+                >
+                  Top-down
+                </button>
+                <button
+                  class={["segment", @view_mode == "isometric" && "is-active"]}
+                  phx-click="view_mode"
+                  phx-value-mode="isometric"
+                  aria-pressed={to_string(@view_mode == "isometric")}
+                  title="2:1 isometric view with painter's-algorithm depth sorting"
+                >
+                  Isometric
+                </button>
+              </div>
             </div>
 
             <div class="control-group">
@@ -874,7 +908,7 @@ defmodule ChronosWeb.SimLive do
       </section>
 
       <footer class="footer">
-        <span>Top-down view · XY projection</span>
+        <span><%= view_footer(@view_mode) %></span>
         <span><%= scenario_description(@scenario) %></span>
       </footer>
     </main>
@@ -1354,4 +1388,12 @@ defmodule ChronosWeb.SimLive do
       if scenario.id == id, do: scenario.description
     end) || ""
   end
+
+  # Canvas projection labels (#71). Only "top_down" and "isometric" reach the
+  # assign; unknown values fall back to the default top-down wording.
+  defp view_canvas_label("isometric"), do: "Isometric view of the simulated scene"
+  defp view_canvas_label(_mode), do: "Top-down view of the simulated scene"
+
+  defp view_footer("isometric"), do: "Isometric view · 2:1 projection"
+  defp view_footer(_mode), do: "Top-down view · XY projection"
 end

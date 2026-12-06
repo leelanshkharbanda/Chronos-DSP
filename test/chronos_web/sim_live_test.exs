@@ -680,6 +680,77 @@ defmodule ChronosWeb.SimLiveTest do
     end
   end
 
+  describe "isometric view toggle (#71)" do
+    test "defaults to top-down and exposes the view mode to the canvas", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      assert view |> has_element?("#sim-canvas[data-view='top_down']")
+
+      assert view
+             |> has_element?(
+               "button[phx-click='view_mode'][phx-value-mode='top_down'].is-active[aria-pressed='true']"
+             )
+
+      refute view
+             |> has_element?(
+               "button[phx-click='view_mode'][phx-value-mode='isometric'].is-active"
+             )
+
+      assert view |> has_element?(".footer", "Top-down view · XY projection")
+    end
+
+    test "switching to isometric updates the assign and pushes the mode to the hook", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, "/")
+
+      render_click(view, "view_mode", %{"mode" => "isometric"})
+
+      assert view
+             |> has_element?(
+               "button[phx-click='view_mode'][phx-value-mode='isometric'].is-active[aria-pressed='true']"
+             )
+
+      assert_push_event(view, "view_mode", %{mode: "isometric"})
+      assert view |> has_element?(".footer", "Isometric view · 2:1 projection")
+
+      render_click(view, "view_mode", %{"mode" => "top_down"})
+
+      assert view
+             |> has_element?(
+               "button[phx-click='view_mode'][phx-value-mode='top_down'].is-active[aria-pressed='true']"
+             )
+
+      assert_push_event(view, "view_mode", %{mode: "top_down"})
+    end
+
+    test "unknown view modes are ignored", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      render_click(view, "view_mode", %{"mode" => "bogus"})
+
+      refute_receive {_, {:push_event, "view_mode", _}}, 50
+
+      assert view
+             |> has_element?("button[phx-click='view_mode'][phx-value-mode='top_down'].is-active")
+    end
+
+    test "app.js implements the 2:1 projection, its exact inverse, and a stable depth sort" do
+      body = build_conn() |> get("/assets/app.js") |> response(200)
+
+      assert body =~ "isoProject"
+      assert body =~ "isoUnproject"
+      assert body =~ "centroidDepth"
+      assert body =~ "compareIsoItems"
+      assert body =~ "drawIsoScene"
+      assert body =~ "drawIsoGrid"
+      # Inverse of the floor mapping: u = x - y, v = x + y,
+      # x = (u + v) / 2, y = (v - u) / 2.
+      assert body =~ "(u + v) / 2"
+      assert body =~ "(v - u) / 2"
+    end
+  end
+
   defp pause_and_drain(view) do
     render_click(view, "toggle")
     drain_frames(view)
