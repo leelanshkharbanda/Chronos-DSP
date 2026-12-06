@@ -23,10 +23,34 @@ defmodule Chronos.Channel.Diffraction do
 
   ## Loss function
 
-  `J(v)` is the P.526 Eq. 31 approximation of the exact Fresnel-integral loss
-  (Eq. 30), with the recommendation's `J = 0` clamp below `v = -0.78`. The
-  approximation is **within 0.123 dB** of exact Eq. 30 for `v >= -0.78`, so
-  the clamp and the approximation are kept as the P.526 engineering choice.
+  `J(v)` is the exact P.526 Eq. 30 knife-edge loss
+
+      J(v) = -20 * log10( sqrt((1 - C(v) - S(v))^2 + (C(v) - S(v))^2) / 2 )
+
+  where `C` and `S` are the Fresnel cosine and sine integrals
+  `C(v) = integral_0^v cos(pi t^2 / 2) dt` and
+  `S(v) = integral_0^v sin(pi t^2 / 2) dt`. There is **no clamp**: negative `v`
+  is the focusing region where the obstruction clears the direct path, and
+  `J(v)` is negative (gain) there, rippling toward `0 dB` as `v -> -inf`.
+  `J(0) = 6.0206 dB`, `J(2) = 19.0910 dB`, and `J(-1) = -1.0010 dB`.
+
+  `C` and `S` are evaluated with a fixed, mirrorable scheme (no adaptive
+  iteration and no library Fresnel routine):
+
+    * `|v| <= 2`: a 16-term alternating power series. The truncation error is
+      bounded by the first omitted term, below `1e-11` in `C` and `S` at
+      `|v| = 2` and far smaller below it.
+    * `2 < |v| <= 1e4`: the Boersma rational approximation used by P.526
+      §2.7 (Eq. 8b, the `x >= 4` branch, since `x = pi v^2 / 2 > 2 pi` at the
+      crossover), with absolute error below `5e-10` (Boersma 1960; see also
+      Mielenz, J. Res. NIST 105, 2000).
+    * `|v| > 1e4`: the asymptotic limits `C, S -> ±0.5`, and the loss uses
+      the leading Eq. 30 tail `20 log10(pi v) + 10 log10(2)` for positive `v`
+      (or `0 dB` for negative `v`), so every finite input returns a finite
+      result.
+
+  `C` and `S` are odd (`C(-v) = -C(v)`, `S(-v) = -S(v)`), so negative `v`
+  reuses the magnitude and flips the sign.
 
   ## No material double-count
 
@@ -58,6 +82,46 @@ defmodule Chronos.Channel.Diffraction do
   alias Chronos.World
 
   @default_max_paths 32
+
+  # Fresnel-integral scheme (see "Loss function" in the moduledoc).
+  @series_terms 16
+  @series_crossover 2.0
+  @asymptotic_parameter 1.0e4
+  @half_pi :math.pi() / 2.0
+  @half_pi_squared @half_pi * @half_pi
+
+  # Boersma coefficients as tabulated in ITU-R P.526 §2.7 (Eq. 8b).
+  @boersma_c [
+    0.0,
+    -0.024933975,
+    0.000003936,
+    0.005770956,
+    0.000689892,
+    -0.009497136,
+    0.011948809,
+    -0.006748873,
+    0.000246420,
+    0.002102967,
+    -0.001217930,
+    0.000233939
+  ]
+  @boersma_d [
+    0.199471140,
+    0.000000023,
+    -0.009351341,
+    0.000023006,
+    0.004851466,
+    0.001903218,
+    -0.017122914,
+    0.029064067,
+    -0.027928955,
+    0.016497308,
+    -0.005598515,
+    0.000838386
+  ]
+  # Highest-degree coefficient first, for Horner evaluation.
+  @boersma_c_horner Enum.reverse(@boersma_c)
+  @boersma_d_horner Enum.reverse(@boersma_d)
 
   @doc """
   Returns the best diffracted path for every wall that blocks the direct path.
@@ -334,7 +398,34 @@ defmodule Chronos.Channel.Diffraction do
   end
 
   @doc """
-  Returns the ITU-R P.526 single knife-edge diffraction loss in decibels.
+  Returns the Fresnel cosine and sine integrals `{C(v), S(v)}`:
+
+      C(v) = integral_0^v cos(pi t^2 / 2) dt
+      S(v) = integral_0^v sin(pi t^2 / 2) dt
+
+  Evaluation is the fixed scheme documented in the moduledoc: a 16-term power
+  series for `|v| <= 2`, the Boersma rational approximation for
+  `2 < |v| <= 1e4`, and the asymptotic limit `{±0.5, ±0.5}` beyond. `C` and
+  `S` are odd, so a negative argument returns the negated positive-argument
+  value. Every finite input returns finite values.
+  """
+  @spec fresnel_integrals(number()) :: {float(), float()}
+  def fresnel_integrals(v) when is_number(v) do
+    v = v * 1.0
+    magnitude = abs(v)
+
+    {c, s} =
+      cond do
+        magnitude > @asymptotic_parameter -> {0.5, 0.5}
+        magnitude <= @series_crossover -> power_series(magnitude)
+        true -> boersma(magnitude)
+      end
+
+    if v < 0.0, do: {-c, -s}, else: {c, s}
+  end
+
+  @doc """
+  Returns the exact ITU-R P.526 single knife-edge diffraction loss in decibels.
 
   `fresnel_parameter` is the signed Fresnel parameter `v`:
 
@@ -342,26 +433,89 @@ defmodule Chronos.Channel.Diffraction do
 
   where `h` is the signed obstruction height above the direct path (negative
   below it), and `d1` and `d2` are the distances from the transmitter and the
-  receiver to the obstruction. The loss is
+  receiver to the obstruction. The loss is the exact P.526 Eq. 30
 
-      J(v) = 6.9 + 20 * log10(sqrt((v - 0.1)^2 + 1) + v - 0.1)
+      J(v) = -20 * log10( sqrt((1 - C(v) - S(v))^2 + (C(v) - S(v))^2) / 2 )
 
-  which gives about 6 dB at `v = 0`, 14 dB at `v = 1`, and 19 dB at `v = 2`.
-  This is the P.526 Eq. 31 approximation, within 0.123 dB of the exact Eq. 30
-  Fresnel-integral form for `v >= -0.78`. Values below `-0.78` mean the
-  obstruction is well clear of the direct path (negative clearance), so the
-  diffraction loss is clamped to zero: the recommendation's own engineering
-  simplification.
+  with `C` and `S` the Fresnel integrals. There is no clamp: negative `v`
+  (obstruction clear of the direct path) is the focusing region, where the
+  loss is negative (gain) and ripples toward `0 dB` as `v -> -inf`. Canonical
+  values: `J(0) = 6.0206`, `J(2) = 19.0910`, `J(-1) = -1.0010`,
+  `J(-1.2) = -1.3661` dB.
+
+  The function is total for every finite input: beyond `|v| = 1e4` it uses the
+  asymptotic tail instead of the Fresnel values, which would otherwise lose
+  all precision to cancellation.
   """
-  @spec knife_edge_loss_db(float()) :: float()
-  def knife_edge_loss_db(fresnel_parameter) when fresnel_parameter < -0.78, do: 0.0
+  @spec knife_edge_loss_db(number()) :: float()
+  def knife_edge_loss_db(fresnel_parameter) when is_number(fresnel_parameter) do
+    v = fresnel_parameter * 1.0
 
-  def knife_edge_loss_db(fresnel_parameter) do
-    argument =
-      :math.sqrt((fresnel_parameter - 0.1) * (fresnel_parameter - 0.1) + 1.0) +
-        fresnel_parameter - 0.1
+    cond do
+      v > @asymptotic_parameter ->
+        asymptotic_loss_db(v)
 
-    6.9 + 20.0 * :math.log10(argument)
+      v < -@asymptotic_parameter ->
+        0.0
+
+      true ->
+        {c, s} = fresnel_integrals(v)
+        magnitude = :math.sqrt((1.0 - c - s) * (1.0 - c - s) + (c - s) * (c - s)) / 2.0
+        -20.0 * :math.log10(magnitude)
+    end
+  end
+
+  # Eq. 30's magnitude is |Fc(v) - (1 + j)/2| / sqrt(2), and the tail is
+  # |Fc(v) - (1 + j)/2| ~ 1 / (pi v), giving 20 log10(pi v) + 10 log10(2).
+  defp asymptotic_loss_db(v) do
+    20.0 * (:math.log10(v) + :math.log10(:math.pi())) + 10.0 * :math.log10(2.0)
+  end
+
+  # Fixed-term alternating power series for |v| <= 2. Terms are generated by
+  # the ratio of consecutive series coefficients, so the operation order is
+  # fixed and mirrorable; the alternating truncation error is bounded by the
+  # first omitted term.
+  defp power_series(v) do
+    v4 = v * v * v * v
+
+    {sum_c, sum_s, _c, _s} =
+      Enum.reduce(
+        0..(@series_terms - 1),
+        {0.0, 0.0, v, @half_pi * v * v * v / 3.0},
+        fn n, {sum_c, sum_s, c, s} ->
+          next_c =
+            -c * @half_pi_squared * v4 * (4 * n + 1) /
+              ((2 * n + 1) * (2 * n + 2) * (4 * n + 5))
+
+          next_s =
+            -s * @half_pi_squared * v4 * (4 * n + 3) /
+              ((2 * n + 2) * (2 * n + 3) * (4 * n + 7))
+
+          {sum_c + c, sum_s + s, next_c, next_s}
+        end
+      )
+
+    {sum_c, sum_s}
+  end
+
+  # ITU-R P.526 §2.7 Eq. 8b, the x >= 4 branch (guaranteed by the crossover:
+  # x = pi v^2 / 2 > 2 pi whenever v > 2).
+  defp boersma(v) do
+    x = @half_pi * v * v
+    argument = 4.0 / x
+    real = horner(@boersma_c_horner, argument)
+    imaginary = -horner(@boersma_d_horner, argument)
+    scale = :math.sqrt(argument)
+    real = real * scale
+    imaginary = imaginary * scale
+    cos_x = :math.cos(x)
+    sin_x = :math.sin(x)
+
+    {cos_x * real - sin_x * imaginary + 0.5, sin_x * real + cos_x * imaginary + 0.5}
+  end
+
+  defp horner(coefficients, x) do
+    Enum.reduce(coefficients, 0.0, fn coefficient, acc -> acc * x + coefficient end)
   end
 
   defp closest_point_on_infinite_line(point, tx_pos, direction) do
