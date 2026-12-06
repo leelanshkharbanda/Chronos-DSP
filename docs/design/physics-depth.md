@@ -121,6 +121,18 @@ including the blocking wall itself. The existing behaviour on `master` is
 correct; keep it. Endpoint contact with a wall is allowed (it is the edge
 touch); passing through a wall interior is not.
 
+> Implemented in #66: true UTD is available as an opt-in model
+> (`:diffraction_model` is `:knife_edge` (default) or `:utd`) in
+> `Chronos.Channel.Diffraction`. The complex diffracted field is carried in
+> the existing path record in polar form (magnitude in `gain`, argument plus
+> the delay phase in `phase`), which is exact for the 24-byte packing, the NIF,
+> and `Chronos.DSP.Reference` - no format change. The knife-edge default stays
+> bit-identical and UTD is never substituted silently. Polarization
+> (`:soft` default, `:hard`, `:average`) and material
+> (`:relative_permittivity`, `:conductivity_s_per_m`) are illustrative
+> options, and the model is the documented 2D straight-edge/perpendicular-plane
+> specialization (skew caveat in the research).
+
 ## 2. Static carrier phase and the TDL
 
 ### 2.1 Static carrier phase

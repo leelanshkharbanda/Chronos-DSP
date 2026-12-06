@@ -72,6 +72,108 @@ defmodule Chronos.Channel.DiffractionTest do
     refute_in_delta path.gain, Physics.path_gain(path_length, material_loss, opts), 1.0e-9
   end
 
+  test "diffraction_model :utd is opt-in and keeps the knife-edge geometry" do
+    opts = [carrier_freq_hz: 2.4e9]
+    [knife] = Diffraction.paths(tx_node(), rx_node(), [blocking_wall()], opts)
+
+    [utd] =
+      Diffraction.paths(
+        tx_node(),
+        rx_node(),
+        [blocking_wall()],
+        opts ++ [diffraction_model: :utd]
+      )
+
+    assert utd.kind == :diffraction
+    assert utd.points == knife.points
+    assert utd.interactions == knife.interactions
+    # The complex field lands in the existing path record: a different gain
+    # and an extra phase on top of the delay phase, both finite and inside the
+    # documented ranges.
+    assert utd.gain != knife.gain
+    assert utd.phase != knife.phase
+    assert utd.gain > 0.0
+    assert utd.phase >= -:math.pi() and utd.phase <= :math.pi()
+  end
+
+  test "the default diffraction model is bit-identical to explicit :knife_edge" do
+    opts = [carrier_freq_hz: 2.4e9]
+
+    assert Diffraction.paths(tx_node(), rx_node(), [blocking_wall()], opts) ==
+             Diffraction.paths(
+               tx_node(),
+               rx_node(),
+               [blocking_wall()],
+               opts ++ [diffraction_model: :knife_edge]
+             )
+  end
+
+  test "UTD polarization and material options shape the path field" do
+    opts = [carrier_freq_hz: 2.4e9, diffraction_model: :utd]
+    [soft] = Diffraction.paths(tx_node(), rx_node(), [blocking_wall()], opts)
+
+    [hard] =
+      Diffraction.paths(tx_node(), rx_node(), [blocking_wall()], opts ++ [polarization: :hard])
+
+    [absorbing] =
+      Diffraction.paths(
+        tx_node(),
+        rx_node(),
+        [blocking_wall()],
+        opts ++ [relative_permittivity: 1.0, conductivity_s_per_m: 0.0]
+      )
+
+    [concrete] =
+      Diffraction.paths(
+        tx_node(),
+        rx_node(),
+        [blocking_wall()],
+        opts ++ [relative_permittivity: 5.3, conductivity_s_per_m: 0.01]
+      )
+
+    [pec] =
+      Diffraction.paths(
+        tx_node(),
+        rx_node(),
+        [blocking_wall()],
+        opts ++ [relative_permittivity: 1.0e6, conductivity_s_per_m: 0.0]
+      )
+
+    assert soft.gain != hard.gain
+    assert soft.phase != hard.phase
+    # More reflective faces produce a weaker diffracted field in this
+    # geometry: absorbing > concrete > PEC in amplitude.
+    assert absorbing.gain > concrete.gain
+    assert concrete.gain > pec.gain
+  end
+
+  test "UTD keeps a finite path when the edge frame is degenerate" do
+    opts = [carrier_freq_hz: 2.4e9, diffraction_model: :utd]
+
+    # Same non-convex wall as the knife-edge degenerate-inward test: the
+    # centroid lies on the line of the two vertical edges, so their inward
+    # direction is degenerate and UTD falls back to the scalar amplitude.
+    wall = %World.Wall{
+      id: :degenerate_inward,
+      vertices: [
+        {0.0, -1.0, -1.0},
+        {0.0, 1.0, -1.0},
+        {0.0, 1.0, -0.5},
+        {0.0, 3.0, -0.5},
+        {0.0, 3.0, 0.5},
+        {0.0, 1.0, 0.5},
+        {0.0, 1.0, 1.0},
+        {0.0, -1.0, 1.0}
+      ],
+      normal: {1.0, 0.0, 0.0}
+    }
+
+    assert [path] = Diffraction.paths(tx_node(), rx_node(), [wall], opts)
+    assert is_float(path.gain)
+    assert path.gain > 0.0
+    assert is_float(path.phase)
+  end
+
   test "the edges of one finite screen combine by power sum (P.526 §5.1)" do
     opts = [carrier_freq_hz: 2.4e9]
     # An equilateral triangle centred on the TX-RX line whose inradius is

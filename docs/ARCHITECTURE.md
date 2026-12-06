@@ -137,12 +137,12 @@ tick are UI-local state.
   its wall polygon and every leg must be clear of the other walls.
 - Reflection gain is `1 / total_distance` multiplied by the linear loss of
   every wall the path touches.
-- Diffraction uses an ITU-R P.526-style single knife edge: for each blocking
-  wall, the edge closest to the direct line gives a Fresnel parameter, and the
-  knife-edge loss is added to the wall material's diffraction loss. A finite 3D
-  wall can straddle the direct line, so the obstruction height is the
-  (unsigned) distance from that line to the closest edge of the wall, and the
-  cheapest edge wins.
+- Diffraction uses the corrected ITU-R P.526 knife-edge model by default:
+  signed obstruction height, exact Eq. 30 Fresnel loss, no material
+  double-count, the edges of one finite screen power-summed, and series walls
+  combined by Deygout. Opt-in `:utd` (P.526 §6) carries the complex wedge field
+  in the path's `gain`/`phase` with illustrative polarization and material
+  options; it is documented in `Chronos.Channel.Diffraction`.
 - Transmission paths exist only when the direct segment is blocked. There is one
   per blocked segment, and it accumulates the transmission loss of every wall
   it crosses exactly once.
@@ -278,9 +278,10 @@ changing the event contract.
 ## Known limitations
 
 - Reflections are distinct-wall sequences up to `:max_bounces` (default 2);
-  there are no repeated-wall bounces and no full UTD diffraction (knife-edge
-  only). The built-in scenarios use one transmitter and one receiver, though
-  `World` and `Channel` support multiple nodes.
+  there are no repeated-wall bounces. Diffraction is the knife-edge model by
+  default; the opt-in `:utd` model is a 2D-specialized teaching approximation,
+  not a calibrated full-3D UTD. The built-in scenarios use one transmitter and
+  one receiver, though `World` and `Channel` support multiple nodes.
 - The page renders a height-aware top-down projection: Z affects geometry, path
   delays, and node/wall height cues, but the layout stays planar (ADR 0002).
 - The physical link-budget mode is relative: the one-metre normalization is

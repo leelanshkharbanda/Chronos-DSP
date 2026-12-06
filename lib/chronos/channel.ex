@@ -24,6 +24,10 @@ defmodule Chronos.Channel do
     * `:max_bounces` - highest reflection order to compute (default `2`)
     * `:max_paths` - hard cap on the paths returned per receiver (default `32`)
     * `:diffraction` - set to `false` to skip diffracted paths (default `true`)
+    * `:diffraction_model` - `:knife_edge` (default) or the opt-in `:utd`
+      model of `Chronos.Channel.Diffraction`, with `:polarization`,
+      `:relative_permittivity`, and `:conductivity_s_per_m` as its documented
+      illustrative options
     * `:transmission` - set to `false` to skip transmission paths (default `true`)
     * `:tx_power` - transmit power in dBm, integer `0..30` (default `10`).
       Scales every path gain by `10 ** ((tx_power - 10) / 20)`; the default

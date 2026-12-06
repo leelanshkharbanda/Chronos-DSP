@@ -50,6 +50,19 @@ defmodule Chronos.Channel.Physics do
   @link_budget_modes [:normalized, :physical, :absolute]
   @default_link_budget :normalized
 
+  # Diffraction model selection (issue #66). The knife-edge model is the
+  # default; UTD is opt-in. The material defaults are concrete-like
+  # illustrative values (relative permittivity, conductivity) used only by the
+  # UTD model through its face reflection coefficients.
+  @diffraction_models [:knife_edge, :utd]
+  @default_diffraction_model :knife_edge
+  @polarizations [:soft, :hard, :average]
+  @default_polarization :soft
+  @default_relative_permittivity 5.3
+  @default_conductivity_s_per_m 0.01
+  @max_relative_permittivity 1.0e6
+  @max_conductivity_s_per_m 1.0e6
+
   # Absolute-power terms (issue #69). The defaults follow the ITU-R M.1225
   # Table 6 template (5 dB receiver noise figure, 2 dB cable loss); they are
   # illustrative starting points, not measurement calibration.
@@ -172,6 +185,52 @@ defmodule Chronos.Channel.Physics do
   """
   @spec link_budget_mode(opts()) :: :normalized | :physical | :absolute
   def link_budget_mode(opts), do: Keyword.get(opts, :link_budget, @default_link_budget)
+
+  @doc """
+  Diffraction model from `:diffraction_model` (default `:knife_edge`).
+
+  `:knife_edge` is the corrected ITU-R P.526 single-edge model
+  (`Chronos.Channel.Diffraction`); `:utd` selects the opt-in ITU-R P.526 §6
+  uniform theory of diffraction for a finitely conducting wedge. UTD never
+  replaces the knife-edge model silently: it must be requested explicitly.
+  """
+  @spec diffraction_model(opts()) :: :knife_edge | :utd
+  def diffraction_model(opts),
+    do: Keyword.get(opts, :diffraction_model, @default_diffraction_model)
+
+  @doc """
+  Polarization convention for the UTD model, `:soft | :hard | :average`
+  (default `:soft`).
+
+  `:soft` is perpendicular (TE) polarization, `:hard` is parallel (TM)
+  polarization, and `:average` is the arithmetic mean of the two complex
+  diffraction coefficients. Chronos carries no polarization state, so the
+  choice is illustrative; it has no effect on the knife-edge model.
+  """
+  @spec polarization(opts()) :: :soft | :hard | :average
+  def polarization(opts), do: Keyword.get(opts, :polarization, @default_polarization)
+
+  @doc """
+  Relative permittivity of the diffracting wedge material (default `5.3`,
+  concrete-like and illustrative).
+
+  Used only by the UTD model, through the face reflection coefficients
+  `R0`/`Rn`; the material catalogue is unchanged.
+  """
+  @spec relative_permittivity(opts()) :: number()
+  def relative_permittivity(opts),
+    do: Keyword.get(opts, :relative_permittivity, @default_relative_permittivity)
+
+  @doc """
+  Conductivity of the diffracting wedge material in S/m (default `0.01`,
+  concrete-like and illustrative).
+
+  Used only by the UTD model, through the complex relative permittivity
+  `eta = relative_permittivity - j * 18e9 * conductivity / frequency_hz`.
+  """
+  @spec conductivity_s_per_m(opts()) :: number()
+  def conductivity_s_per_m(opts),
+    do: Keyword.get(opts, :conductivity_s_per_m, @default_conductivity_s_per_m)
 
   @doc "Transmit antenna gain in dBi (default `0.0`)."
   @spec tx_gain_dbi(opts()) :: number()
@@ -465,6 +524,10 @@ defmodule Chronos.Channel.Physics do
   (1.0..1.0e15 Hz), with a finite positive wavelength; `:global_gain` (finite,
   magnitude <= 1.0e100); `:tx_power` (integer, 0..30 dBm when present);
   `:link_budget` (`:normalized`, `:physical`, or `:absolute` when present);
+  `:diffraction_model` (`:knife_edge` or `:utd` when present);
+  `:polarization` (`:soft`, `:hard`, or `:average` when present);
+  `:relative_permittivity` (finite, 1.0..1.0e6 when present) and
+  `:conductivity_s_per_m` (finite, 0..1.0e6 when present);
   `:tx_gain_dbi` and `:rx_gain_dbi` (finite numbers, magnitude <= 150 dBi when
   present; negative dBi is allowed); `:noise_figure_db` (finite, 0..100 dB),
   `:bandwidth_hz` (finite, 1.0..1.0e12 Hz; defaults to `:sample_rate`), and
@@ -527,6 +590,52 @@ defmodule Chronos.Channel.Physics do
       {:ok, mode} ->
         raise ArgumentError,
               ":link_budget must be one of :normalized, :physical, :absolute, got: #{inspect(mode)}"
+
+      :error ->
+        :ok
+    end
+
+    case Keyword.fetch(opts, :diffraction_model) do
+      {:ok, model} when model in @diffraction_models ->
+        :ok
+
+      {:ok, model} ->
+        raise ArgumentError,
+              ":diffraction_model must be one of :knife_edge, :utd, got: #{inspect(model)}"
+
+      :error ->
+        :ok
+    end
+
+    case Keyword.fetch(opts, :polarization) do
+      {:ok, polarization} when polarization in @polarizations ->
+        :ok
+
+      {:ok, polarization} ->
+        raise ArgumentError,
+              ":polarization must be one of :soft, :hard, :average, got: #{inspect(polarization)}"
+
+      :error ->
+        :ok
+    end
+
+    case Keyword.fetch(opts, :relative_permittivity) do
+      {:ok, value} ->
+        unless finite?(value) and value >= 1.0 and value <= @max_relative_permittivity do
+          raise ArgumentError,
+                ":relative_permittivity must be finite and in 1.0..#{@max_relative_permittivity}, got: #{inspect(value)}"
+        end
+
+      :error ->
+        :ok
+    end
+
+    case Keyword.fetch(opts, :conductivity_s_per_m) do
+      {:ok, value} ->
+        unless finite?(value) and value >= 0.0 and value <= @max_conductivity_s_per_m do
+          raise ArgumentError,
+                ":conductivity_s_per_m must be finite and in 0..#{@max_conductivity_s_per_m} S/m, got: #{inspect(value)}"
+        end
 
       :error ->
         :ok
