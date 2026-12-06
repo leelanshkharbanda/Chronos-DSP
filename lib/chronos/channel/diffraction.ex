@@ -2,27 +2,60 @@ defmodule Chronos.Channel.Diffraction do
   @moduledoc """
   Deterministic knife-edge diffraction paths around blocking wall polygons.
 
-  This is an ITU-R P.526-style approximation. For each wall that intersects
-  the direct transmitter-to-receiver segment, the model finds the polygon edge
-  closest to the infinite direct line, evaluates the Fresnel knife-edge
-  parameter at that point, and keeps the least-loss edge on the wall.
+  This is the ITU-R P.526 single knife-edge model. For each wall that
+  intersects the direct transmitter-to-receiver segment, the model evaluates
+  every polygon edge, keeps the least-loss edge, and emits one diffracted path
+  per blocking wall.
 
-  A finite wall in three dimensions can straddle the direct line, so there is
-  no single global side on which every boundary edge lies. The obstruction
-  height is therefore the shortest non-negative distance from the selected
-  edge point to the direct line. Both sides of a blocking wall remain
-  eligible, while an edge that lies directly on the line is not a diffraction
-  edge and is skipped.
+  ## Signed obstruction height
 
-  The ideal knife-edge loss `J(v)` assumes a perfectly conducting edge; the
-  wall material's diffraction loss is added on top as an illustrative
-  correction. This is a teaching model, not a calibrated prediction.
+  The obstruction height `h` is the height of the selected edge point `E`
+  above the straight TX-RX line, and is **negative when `E` lies below that
+  line** (P.526 Eq. 26 defines `h` this way). With `P` the closest point on the
+  infinite line, `ê = (E - P) / ||E - P||`, and `ŵ` the unit direction from `E`
+  into the wall interior perpendicular to the edge (the vertex centroid minus
+  `E`, projected off the edge direction, normalized):
+
+      h = -||E - P|| * dot(ê, ŵ)
+
+  This is exact for a convex polygon. An edge point exactly on the line has
+  `h = 0` and is kept (grazing), not skipped. If `ŵ` is degenerate because the
+  centroid lies on the edge's line, `h` deterministically falls back to `0`.
+
+  ## Loss function
+
+  `J(v)` is the P.526 Eq. 31 approximation of the exact Fresnel-integral loss
+  (Eq. 30), with the recommendation's `J = 0` clamp below `v = -0.78`. The
+  approximation is **within 0.123 dB** of exact Eq. 30 for `v >= -0.78`, so
+  the clamp and the approximation are kept as the P.526 engineering choice.
+
+  ## No material double-count
+
+  `J(v)` is the whole diffraction loss of the opaque knife edge. The wall
+  material's catalogue `diffraction_loss_db` is deliberately **not** added:
+  that would double count. The material field stays as metadata for the
+  deferred UTD model.
+
+  ## Edges and multiple walls
+
+  Each blocking wall yields one path from its least-loss edge; ties break by
+  polygon vertex order. Multiple blocking walls yield **independent** per-wall
+  paths, which the DSP sums like any other paths.
+
+  Do **not** combine blocking walls with a parallel power sum: P.526 §5.1's
+  `Jav = J - 10log10(N)` applies to the parallel edges of one finite screen,
+  not to successive obstacles in series, where it would reduce loss as
+  blockers are added. Multi-edge models are deferred (#75); this decision is
+  intentional and tested so it is not "fixed" back.
+
+  Both legs (TX->edge, edge->RX) are checked against every wall, including the
+  blocking wall itself. Walls are processed in stable id order. This is a
+  teaching model, not a calibrated prediction.
   """
 
   alias Chronos.Channel.Path
   alias Chronos.Channel.Physics
   alias Chronos.Geometry
-  alias Chronos.Material
   alias Chronos.World
 
   @default_max_paths 32
@@ -111,11 +144,12 @@ defmodule Chronos.Channel.Diffraction do
     # through its interior. For a planar wall a leg ending on the wall plane
     # can only contact it at that endpoint, so this is defense in depth.
     ignored_ids = MapSet.new()
+    centroid = vertex_centroid(vertices)
 
     candidates =
       vertices
       |> Geometry.polygon_edges()
-      |> Enum.map(&edge_candidate(&1, tx_pos, direction))
+      |> Enum.map(&edge_candidate(&1, tx_pos, direction, centroid))
       |> Enum.filter(fn {edge_point, _height, _distance} ->
         edge_point != tx_pos and edge_point != rx_pos
       end)
@@ -130,7 +164,10 @@ defmodule Chronos.Channel.Diffraction do
           height *
             :math.sqrt(2.0 / wavelength * (1.0 / distance_to_tx + 1.0 / distance_to_rx))
 
-        loss_db = knife_edge_loss_db(fresnel_parameter) + Material.diffraction_loss_db(wall)
+        # The knife-edge loss is the whole diffraction loss. Do not add the
+        # material's diffraction loss here: it double counts (the catalogue
+        # field stays metadata for the deferred UTD work).
+        loss_db = knife_edge_loss_db(fresnel_parameter)
         {edge_point, distance_to_tx, distance_to_rx, loss_db}
       end)
 
@@ -139,6 +176,9 @@ defmodule Chronos.Channel.Diffraction do
         nil
 
       candidates ->
+        # One path per wall: keep the least-loss edge. Strict `<` keeps the
+        # earlier candidate on ties, and candidates are in polygon vertex
+        # order, so ties break deterministically by vertex order.
         {edge_point, _distance_to_tx, _distance_to_rx, loss_db} =
           Enum.reduce(candidates, hd(candidates), fn candidate, best ->
             if elem(candidate, 3) < elem(best, 3), do: candidate, else: best
@@ -160,8 +200,8 @@ defmodule Chronos.Channel.Diffraction do
   end
 
   # Returns the point on an edge closest to the infinite direct line, its
-  # obstruction height, and its distance to the transmitter.
-  defp edge_candidate({a, b}, tx_pos, direction) do
+  # signed obstruction height, and its distance to the transmitter.
+  defp edge_candidate({a, b}, tx_pos, direction, centroid) do
     edge_vector = Geometry.sub(b, a)
     perpendicular_edge = perpendicular_component(edge_vector, direction)
     perpendicular_to_tx = perpendicular_component(Geometry.sub(a, tx_pos), direction)
@@ -177,9 +217,47 @@ defmodule Chronos.Channel.Diffraction do
 
     edge_point = Geometry.add(a, Geometry.scale(edge_vector, parameter))
     line_point = closest_point_on_infinite_line(edge_point, tx_pos, direction)
-    height = Geometry.distance(edge_point, line_point)
+    height = signed_obstruction_height(edge_point, line_point, edge_vector, centroid)
 
     {edge_point, height, Geometry.distance(tx_pos, edge_point)}
+  end
+
+  # ITU-R P.526 Eq. 26 signed obstruction height: positive when the edge
+  # protrudes above the TX-RX line (the wall interior points back toward the
+  # line), negative when the edge is on the clearance side below it.
+  #
+  #   h = -||E - P|| * dot(e_hat, w_hat)
+  #
+  # with P the closest point on the infinite line, e_hat = (E - P)/||E - P||,
+  # and w_hat the unit direction from E into the wall interior, perpendicular
+  # to the edge. Deterministic fallbacks: an edge point exactly on the line
+  # has h = 0 (grazing is kept, not skipped), and a degenerate w_hat (the
+  # centroid lies on the edge's line, or the edge is zero length) also gives
+  # h = 0.
+  defp signed_obstruction_height(edge_point, line_point, edge_vector, centroid) do
+    offset = Geometry.sub(edge_point, line_point)
+    distance = Geometry.norm(offset)
+
+    with true <- distance > 0.0,
+         {:ok, e_hat} <- Geometry.normalize(offset),
+         {:ok, edge_hat} <- Geometry.normalize(edge_vector),
+         inward = perpendicular_component(Geometry.sub(centroid, edge_point), edge_hat),
+         {:ok, w_hat} <- Geometry.normalize(inward) do
+      -distance * Geometry.dot(e_hat, w_hat)
+    else
+      _ -> 0.0
+    end
+  end
+
+  # Vertex centroid: the mean of the polygon's vertices. Used only to pick the
+  # inward direction of an edge, so any interior reference point works for a
+  # convex polygon.
+  defp vertex_centroid(vertices) do
+    count = length(vertices)
+
+    vertices
+    |> Enum.reduce({0.0, 0.0, 0.0}, fn vertex, acc -> Geometry.add(acc, vertex) end)
+    |> Geometry.scale(1.0 / count)
   end
 
   defp build_path(
@@ -216,21 +294,22 @@ defmodule Chronos.Channel.Diffraction do
   @doc """
   Returns the ITU-R P.526 single knife-edge diffraction loss in decibels.
 
-  `fresnel_parameter` is the Fresnel parameter `v`:
+  `fresnel_parameter` is the signed Fresnel parameter `v`:
 
       v = h * sqrt(2 / wavelength * (1 / d1 + 1 / d2))
 
-  where `h` is the obstruction height above the direct path, and `d1` and `d2`
-  are the distances from the transmitter and the receiver to the obstruction.
-  The loss is
+  where `h` is the signed obstruction height above the direct path (negative
+  below it), and `d1` and `d2` are the distances from the transmitter and the
+  receiver to the obstruction. The loss is
 
       J(v) = 6.9 + 20 * log10(sqrt((v - 0.1)^2 + 1) + v - 0.1)
 
   which gives about 6 dB at `v = 0`, 14 dB at `v = 1`, and 19 dB at `v = 2`.
-  Values below `-0.78` mean the obstruction is well clear of the direct path
-  (negative clearance), so the diffraction loss is negligible. The geometric
-  model only produces `v >= 0` because the obstruction height is unsigned;
-  this clause keeps the function total for direct callers.
+  This is the P.526 Eq. 31 approximation, within 0.123 dB of the exact Eq. 30
+  Fresnel-integral form for `v >= -0.78`. Values below `-0.78` mean the
+  obstruction is well clear of the direct path (negative clearance), so the
+  diffraction loss is clamped to zero: the recommendation's own engineering
+  simplification.
   """
   @spec knife_edge_loss_db(float()) :: float()
   def knife_edge_loss_db(fresnel_parameter) when fresnel_parameter < -0.78, do: 0.0
