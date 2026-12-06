@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `Chronos.Channel.Diffraction`: correct knife-edge diffraction to the locked ITU-R P.526 model (#61) — the obstruction height is now signed (negative when the edge is below the TX–RX line, with an edge on the line kept at the `J(0)` grazing floor), the additive material diffraction loss is removed (it double-counted; the catalogue field stays metadata for deferred UTD), each blocking wall keeps its least-loss edge, and blocking walls stay independent per-wall paths (never a parallel power sum). This changes rendered output; the exported `open_field` samples golden is unchanged because that scenario has no walls.
+
 ### Fixed
 
 - `Chronos.Geometry`: include the first polygon edge `(v0 -> v1)` in `polygon_edges_2d/1` so boundary and grazing-leg classification are vertex-order independent (#46).
