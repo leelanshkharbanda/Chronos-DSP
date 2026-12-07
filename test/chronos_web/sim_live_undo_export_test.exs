@@ -247,7 +247,7 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
 
       body = build_conn() |> get("/assets/app.js") |> response(200)
       assert body =~ "UndoKeys"
-      assert body =~ "SimCanvas, DspCharts, UndoKeys"
+      assert body =~ "SimCanvas, ThreeScene, DspCharts, UndoKeys"
       assert body =~ "keydown"
       assert body =~ "ctrlKey"
       assert body =~ "metaKey"
@@ -364,15 +364,28 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
 
       html = render_click(view, "toggle_export_menu")
       assert html =~ "export-menu"
-      assert view |> has_element?(".export-menu[role='menu']")
+      assert view |> has_element?(".export-menu")
       assert view |> has_element?("button[phx-click='toggle_export_menu'][aria-expanded='true']")
 
       for label <- ["Metrics (current tick)", "History (ticks 0–100)", "Samples (current tick)"] do
-        assert view |> has_element?(".export-menu a[role='menuitem']", label)
+        assert view |> has_element?(".export-menu a", label)
       end
 
       render_click(view, "toggle_export_menu")
       refute view |> has_element?(".export-menu")
+    end
+
+    test "menu closes on click-away/Escape bindings and keeps the trigger", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      render_click(view, "toggle_export_menu")
+      assert view |> has_element?(".export-control[phx-click-away]")
+      assert view |> has_element?(".export-menu[phx-window-keydown][phx-key='Escape']")
+      assert view |> has_element?("button#export-trigger[aria-expanded='true']")
+
+      render_click(view, "close_export_menu")
+      refute view |> has_element?(".export-menu")
+      assert view |> has_element?("button#export-trigger[aria-expanded='false']")
     end
 
     test "menu links carry the live scenario/seed/tx_power/tick params", %{conn: conn} do

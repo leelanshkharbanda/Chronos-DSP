@@ -42,16 +42,22 @@ defmodule ChronosWeb.SimLiveTest do
     assert html =~ "Real-time wireless propagation lab"
   end
 
-  test "app.js defines both hooks" do
+  test "app.js wires all hooks from local ES modules" do
     body = build_conn() |> get("/assets/app.js") |> response(200)
+    canvas_body = build_conn() |> get("/assets/js/sim_canvas.js") |> response(200)
+    charts_body = build_conn() |> get("/assets/js/dsp_charts.js") |> response(200)
 
     assert body =~ "SimCanvas"
+    assert body =~ "ThreeScene"
     assert body =~ "DspCharts"
-    assert body =~ "sim_frame"
+    assert canvas_body =~ "sim_frame"
+    assert charts_body =~ "sim_frame"
+    assert charts_body =~ ~s("pdp")
+    assert charts_body =~ "buildPdpData"
   end
 
-  test "app.js wires canvas drag editing with one commit on release" do
-    body = build_conn() |> get("/assets/app.js") |> response(200)
+  test "sim_canvas.js wires canvas drag editing with one commit on release" do
+    body = build_conn() |> get("/assets/js/sim_canvas.js") |> response(200)
 
     assert body =~ "commit_geometry"
     assert body =~ "snap_state"
@@ -266,6 +272,26 @@ defmodule ChronosWeb.SimLiveTest do
 
     assert_in_delta snr, received - noise, 1.0e-9
     assert view |> has_element?(".link-budget-readout", "dBm")
+  end
+
+  test "RX power unit follows the link-budget mode and the mode is a chip", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    assert view |> has_element?(".stat .stat-unit", "linear")
+    assert view |> has_element?(".stat-chip", "Normalized")
+
+    render_change(view, "link_budget", %{"value" => "absolute"})
+    render_click(view, "step")
+    drain_frames(view)
+    assert view |> has_element?(".stat .stat-unit", "dBm")
+    assert view |> has_element?(".stat-chip", "Absolute")
+
+    render_change(view, "link_budget", %{"value" => "physical"})
+    render_click(view, "step")
+    drain_frames(view)
+    assert view |> has_element?(".stat .stat-unit", "dB")
+    assert view |> has_element?(".stat-chip", "Physical")
   end
 
   test "switching scenario resets the tick and swaps the scene geometry", %{conn: conn} do
@@ -778,8 +804,8 @@ defmodule ChronosWeb.SimLiveTest do
       assert view |> has_element?(".controls .panel-head .muted", "2×")
     end
 
-    test "app.js draws height-aware node and wall cues" do
-      body = build_conn() |> get("/assets/app.js") |> response(200)
+    test "sim_canvas.js draws height-aware node and wall cues" do
+      body = build_conn() |> get("/assets/js/sim_canvas.js") |> response(200)
       assert body =~ "heightColor"
       assert body =~ "nodeRadius"
       assert body =~ "meanZ"
@@ -844,8 +870,19 @@ defmodule ChronosWeb.SimLiveTest do
              |> has_element?("button[phx-click='view_mode'][phx-value-mode='top_down'].is-active")
     end
 
-    test "app.js implements the 2:1 projection, its exact inverse, and a stable depth sort" do
-      body = build_conn() |> get("/assets/app.js") |> response(200)
+    test "the view control lives in the scene panel head", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      assert view
+             |> has_element?(
+               ".scene-panel .panel-head .view-toggle[role='group'][aria-label='Canvas view']"
+             )
+
+      refute view |> has_element?(".button-row .view-toggle")
+    end
+
+    test "sim_canvas.js implements the 2:1 projection, its exact inverse, and a stable depth sort" do
+      body = build_conn() |> get("/assets/js/sim_canvas.js") |> response(200)
 
       assert body =~ "isoProject"
       assert body =~ "isoUnproject"
@@ -855,31 +892,28 @@ defmodule ChronosWeb.SimLiveTest do
 
       if node = System.find_executable("node") do
         script = ~S"""
-        const fs = require("fs");
-        const vm = require("vm");
-        const code = fs.readFileSync("priv/static/app.js", "utf8");
+        import { pathToFileURL } from "url";
+
         const drawOrder = [];
         const ctx = {
           save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
           fill() {}, stroke() {}, arc() {}, fillText() {}, setLineDash() {}, clearRect() {},
-          setTransform() {}, measureText() { return { width: 10 }; }
+          setTransform() {}, fillRect() {}, strokeRect() {}, roundRect() {},
+          measureText() { return { width: 10 }; }
         };
         const canvas = {
           width: 0, height: 0, style: {},
           getContext() { return ctx; },
           getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 400 }; },
-          addEventListener() {}, setAttribute() {}
+          addEventListener() {}, removeEventListener() {}, setAttribute() {}
         };
-        const sandbox = {
-          window: { liveHooks: null, addEventListener() {}, removeEventListener() {}, devicePixelRatio: 1 },
-          document: { querySelector() { return null; }, getElementById() { return null; } },
-          ResizeObserver: class { observe() {} disconnect() {} },
-          requestAnimationFrame: () => 1,
-          cancelAnimationFrame: () => {},
-          console
-        };
-        vm.runInNewContext(code, sandbox);
-        const SimCanvas = sandbox.window.liveHooks.SimCanvas;
+        globalThis.window = { liveHooks: null, addEventListener() {}, removeEventListener() {}, devicePixelRatio: 1 };
+        globalThis.document = { querySelector() { return null; }, getElementById() { return null; } };
+        globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+        globalThis.requestAnimationFrame = () => 1;
+        globalThis.cancelAnimationFrame = () => {};
+
+        const { SimCanvas } = await import(pathToFileURL("priv/static/js/sim_canvas.js").href);
         const hook = Object.create(SimCanvas);
         hook.el = { clientWidth: 800, clientHeight: 400, dataset: { view: "isometric", snap: "false" }, querySelector: () => canvas };
         hook.handleEvent = () => {};
@@ -900,7 +934,7 @@ defmodule ChronosWeb.SimLiveTest do
           ],
           paths: [{ kind: "los", points: [[-3.2, -3.2, 0], [4, 4, 4]] }]
         };
-        const view = hook.computeView(hook.frame.bounds, 800, 400);
+        const view = hook.computeView(hook.frame, 800, 400);
         const [sx, sy] = view.project([1.25, -2.5, 0]);
         const [ux, uy] = view.unproject(sx, sy);
         if (Math.hypot(ux - 1.25, uy + 2.5) > 1e-12) throw new Error(`roundtrip failed: ${ux},${uy}`);
@@ -914,7 +948,9 @@ defmodule ChronosWeb.SimLiveTest do
         }
         """
 
-        {out, status} = System.cmd(node, ["-e", script], stderr_to_stdout: true)
+        {out, status} =
+          System.cmd(node, ["--input-type=module", "-e", script], stderr_to_stdout: true)
+
         assert status == 0, "Node isometric verification failed:\n#{out}"
       end
     end
@@ -1044,6 +1080,80 @@ defmodule ChronosWeb.SimLiveTest do
       render_change(view, "link_budget", %{"value" => "absolute"})
       refute view |> has_element?("#tx-gain[disabled]")
       assert view |> has_element?("#tx-gain[value='12.5']")
+    end
+  end
+
+  describe "3D view toggle (#72)" do
+    test "exposes a 3D option next to top-down and isometric", %{conn: conn} do
+      {:ok, view, html} = live(conn, "/")
+
+      assert view |> has_element?("button[phx-value-mode='three_d']", "3D")
+      refute view |> has_element?("button[phx-value-mode='three_d'].is-active")
+      assert view |> has_element?("#sim-3d .scene-3d-loading", "Loading 3D...")
+      assert view |> has_element?("#sim-3d button.scene-3d-reset", "Reset view")
+      assert view |> has_element?("#chart-pdp")
+      assert html =~ ~s(type="importmap")
+      assert html =~ "/assets/vendor/three.module.min.js"
+    end
+
+    test "switching to 3D updates the assign and pushes the mode", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      render_click(view, "view_mode", %{"mode" => "three_d"})
+
+      assert view
+             |> has_element?(
+               "button[phx-click='view_mode'][phx-value-mode='three_d'].is-active[aria-pressed='true']"
+             )
+
+      assert assigns(view).view_mode == "three_d"
+      assert_push_event(view, "view_mode", %{mode: "three_d"})
+      assert view |> has_element?(".footer", "3D view · free orbit (WebGL2)")
+
+      render_click(view, "view_mode", %{"mode" => "top_down"})
+      assert_push_event(view, "view_mode", %{mode: "top_down"})
+      assert view |> has_element?("#sim-canvas[data-view='top_down']")
+    end
+
+    test "a failed 3D activation can push the previous mode back", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      render_click(view, "view_mode", %{"mode" => "isometric"})
+      assert_push_event(view, "view_mode", %{mode: "isometric"})
+
+      render_click(view, "view_mode", %{"mode" => "three_d"})
+      assert_push_event(view, "view_mode", %{mode: "three_d"})
+
+      # The ThreeScene hook pushes the previous mode back when WebGL2 or the
+      # modules fail; the server treats it like any other view-mode change.
+      render_hook(view, "view_mode", %{"mode" => "isometric"})
+      assert assigns(view).view_mode == "isometric"
+      assert_push_event(view, "view_mode", %{mode: "isometric"})
+    end
+
+    test "three_scene.js implements the ThreeScene hook behind a WebGL2 gate", %{conn: _conn} do
+      body = build_conn() |> get("/assets/js/three_scene.js") |> response(200)
+
+      assert body =~ "export const ThreeScene = {"
+      assert body =~ "isWebGL2Available"
+      assert body =~ "WebGL2RenderingContext"
+      assert body =~ "OrbitControls"
+      assert body =~ "ViewHelper"
+      assert body =~ "CSS2DRenderer"
+      assert body =~ "destroyed()"
+      assert body =~ "geometry.dispose()"
+      assert body =~ "material.dispose()"
+      assert body =~ "renderer.dispose()"
+      assert body =~ "controls.dispose()"
+      # Context hygiene and honest state (#72 craft pass).
+      assert body =~ "WEBGL_lose_context"
+      assert body =~ "forceContextLoss"
+      assert body =~ ~s(pushEvent("view_mode")
+      # Dashed paths reuse the lineDistance attribute instead of rebuilding it.
+      assert body =~ "lineDistance"
+      refute body =~ "computeLineDistances"
+      # Concave walls are ear-clipped in the wall plane.
+      assert body =~ "ShapeUtils.triangulateShape"
     end
   end
 

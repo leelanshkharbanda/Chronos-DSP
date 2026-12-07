@@ -9,6 +9,8 @@ defmodule ChronosWeb.SimLive do
 
   use ChronosWeb, :live_view
 
+  import ChronosWeb.SimComponents
+
   require Logger
 
   alias Chronos.Channel.StatisticalTDL
@@ -263,6 +265,12 @@ defmodule ChronosWeb.SimLive do
     {:noreply, assign(socket, export_menu_open: !socket.assigns.export_menu_open)}
   end
 
+  # Click-away and Escape close the export menu; the JS command that sends
+  # this event also returns focus to the trigger.
+  def handle_event("close_export_menu", _params, socket) do
+    {:noreply, assign(socket, export_menu_open: false)}
+  end
+
   def handle_event("toggle_snap", _params, socket) do
     enabled = !socket.assigns.snap_to_grid
 
@@ -272,10 +280,12 @@ defmodule ChronosWeb.SimLive do
      |> push_event("snap_state", %{enabled: enabled})}
   end
 
-  # Canvas projection toggle (#71). The hook is phx-update="ignore", so the
-  # mode travels as a push_event after mount (data-view seeds the first draw).
+  # Canvas projection toggle (#71, 3D in #72). The hooks are
+  # phx-update="ignore", so the mode travels as a push_event after mount
+  # (data-view seeds the first draw). "three_d" is a viewer only: the
+  # ThreeScene hook gates on WebGL2 and keeps Canvas 2D as the fallback.
   def handle_event("view_mode", %{"mode" => mode}, socket)
-      when mode in ["top_down", "isometric"] do
+      when mode in ["top_down", "isometric", "three_d"] do
     {:noreply,
      socket
      |> assign(view_mode: mode)
@@ -570,543 +580,53 @@ defmodule ChronosWeb.SimLive do
       <p :if={@error} class="banner banner-error" role="alert"><%= @error %></p>
 
       <section class="workspace">
-        <section class="panel scene-panel">
-          <div class="panel-head">
-            <div>
-              <h2>Scene</h2>
-              <p><%= scenario_name(@scenario) %></p>
-            </div>
-            <span class="tick">tick <%= @frame.tick %></span>
-          </div>
-
-          <div
-            id="sim-canvas"
-            class="scene-canvas"
-            phx-hook="SimCanvas"
-            phx-update="ignore"
-            data-snap={@snap_to_grid}
-            data-view={@view_mode}
-          >
-            <canvas aria-label={view_canvas_label(@view_mode)}></canvas>
-          </div>
-
-          <div class="legend">
-            <span><i class="swatch tx"></i>Transmitter</span>
-            <span><i class="swatch rx"></i>Receiver</span>
-            <span><i class="swatch los"></i>Line of sight</span>
-            <span><i class="swatch reflection"></i>Reflection</span>
-            <span><i class="swatch wall"></i>Wall</span>
-          </div>
-        </section>
+        <div class="workspace-main">
+          <.scene_stage
+            scenario={@scenario}
+            view_mode={@view_mode}
+            snap_to_grid={@snap_to_grid}
+            tick={@frame.tick}
+          />
+          <.stats_strip frame={@frame} />
+          <.telemetry_panel />
+        </div>
 
         <aside class="side">
-          <section class="stats" aria-label="Link metrics">
-            <div class="stat">
-              <span>Paths</span>
-              <strong><%= @frame.metrics.path_count %></strong>
-            </div>
-            <div class="stat">
-              <span>BER</span>
-              <strong><%= format_ber(@frame.metrics.ber) %></strong>
-            </div>
-            <div class="stat">
-              <span>RX power</span>
-              <strong><%= format_power(@frame.metrics.received_power) %></strong>
-            </div>
-            <div class="stat">
-              <span>Link budget</span>
-              <strong><%= @frame.metrics.link_budget_mode %></strong>
-            </div>
-            <div class="stat">
-              <span>FSPL</span>
-              <strong><%= format_db(@frame.metrics.fspl_db) %> dB</strong>
-            </div>
-            <div class="stat">
-              <span>Scene</span>
-              <strong><%= length(@frame.nodes) %>n / <%= length(@frame.walls) %>w</strong>
-            </div>
-          </section>
-
-          <section class="panel controls">
-            <div class="panel-head compact">
-              <h2>Controls</h2>
-              <span class="muted"><%= speed_label(@speed_ms) %></span>
-            </div>
-
-            <div class="button-row">
-              <button class="button primary" phx-click="toggle">
-                <%= if @running, do: "Pause", else: "Play" %>
-              </button>
-              <button class="button" phx-click="step">Step</button>
-              <button class="button ghost" phx-click="reset">Reset</button>
-              <div class="export-control">
-                <button
-                  class={["button ghost", @export_menu_open && "is-active"]}
-                  phx-click="toggle_export_menu"
-                  aria-expanded={to_string(@export_menu_open)}
-                  aria-haspopup="menu"
-                  title="Export CSV from the built-in scenario"
-                >
-                  Export CSV
-                </button>
-                <div :if={@export_menu_open} class="export-menu" role="menu">
-                  <a
-                    :for={link <- export_links(assigns)}
-                    href={link.href}
-                    download={link.file}
-                    role="menuitem"
-                  >
-                    <%= link.label %>
-                  </a>
-                  <p :if={@custom_world} class="export-note is-warning">
-                    This world has been edited — export reflects the built-in
-                    <%= scenario_name(@scenario) %> scenario, not your edits.
-                  </p>
-                  <p class="export-note">
-                    CSV re-simulates the scenario at 0.1 s/tick with the live seed,
-                    TX power and sample rate; noise is fixed by the export API (0.01).
-                  </p>
-                  <p :if={@scenario == "statistical_tdl"} class="export-note">
-                    Export uses the default delay scale (1.0); the delay-scale
-                    control is not an export parameter in this slice.
-                  </p>
-                </div>
-              </div>
-              <button
-                class="button ghost"
-                phx-click="undo"
-                disabled={@undo_stack == []}
-                title="Undo the last edit (Ctrl/Cmd+Z)"
-              >
-                Undo
-              </button>
-              <button
-                class="button ghost"
-                phx-click="revert_to_saved"
-                disabled={not @scene_dirty}
-                title="Restore the last saved/loaded snapshot"
-              >
-                Revert to saved
-              </button>
-              <button
-                class={["button ghost", @snap_to_grid && "is-active"]}
-                phx-click="toggle_snap"
-                aria-pressed={to_string(@snap_to_grid)}
-                title="Snap canvas drags to the drawn grid"
-              >
-                Snap grid
-              </button>
-              <div class="segmented" role="group" aria-label="Canvas view">
-                <button
-                  class={["segment", @view_mode == "top_down" && "is-active"]}
-                  phx-click="view_mode"
-                  phx-value-mode="top_down"
-                  aria-pressed={to_string(@view_mode == "top_down")}
-                  title="Top-down XY view"
-                >
-                  Top-down
-                </button>
-                <button
-                  class={["segment", @view_mode == "isometric" && "is-active"]}
-                  phx-click="view_mode"
-                  phx-value-mode="isometric"
-                  aria-pressed={to_string(@view_mode == "isometric")}
-                  title="2:1 isometric view with painter's-algorithm depth sorting"
-                >
-                  Isometric
-                </button>
-              </div>
-            </div>
-
-            <div class="control-group">
-              <span class="control-label">Speed</span>
-              <div class="segmented">
-                <button
-                  :for={speed <- @speeds}
-                  class={["segment", @speed_ms == speed.ms && "is-active"]}
-                  phx-click="speed"
-                  phx-value-ms={speed.ms}
-                >
-                  <%= speed.label %>
-                </button>
-              </div>
-            </div>
-
-            <div class="control-group">
-              <span class="control-label">Noise</span>
-              <div class="segmented">
-                <button
-                  :for={noise <- @noise_levels}
-                  class={["segment", @noise_power == noise.value && "is-active"]}
-                  phx-click="noise"
-                  phx-value-value={noise.value}
-                >
-                  <%= noise.label %>
-                </button>
-              </div>
-            </div>
-
-            <div class="control-group">
-              <span class="control-label">Scenario</span>
-              <div class="segmented wrap">
-                <button
-                  :for={scenario <- @scenarios}
-                  class={["segment", @scenario == scenario.id && "is-active"]}
-                  phx-click="scenario"
-                  phx-value-id={scenario.id}
-                  title={scenario.description}
-                >
-                  <%= scenario.name %>
-                </button>
-              </div>
-            </div>
-
-            <div :if={@scenario == "statistical_tdl"} class="control-group tdl-controls">
-              <label class="control-label" for="delay-scale">Delay scale</label>
-              <form class="slider-row" onsubmit="return false;">
-                <input
-                  type="number"
-                  id="delay-scale"
-                  name="value"
-                  min={format_scale(elem(@delay_scale_range, 0))}
-                  max={format_scale(elem(@delay_scale_range, 1))}
-                  step="0.1"
-                  value={format_scale(@delay_scale)}
-                  phx-change="delay_scale"
-                  phx-debounce="150"
-                />
-                <span class="slider-value">×<%= format_scale(@delay_scale) %></span>
-              </form>
-              <p id="tdl-readout" class="muted tdl-readout">
-                <%= tdl_profile_label(@tdl_profile) %> profile · rms delay spread <%= format_ns(
-                  @tdl_rms_delay_spread_ns * @delay_scale
-                ) %> ns
-              </p>
-              <p class="muted tdl-note">Illustrative time scaling - not a calibration.</p>
-            </div>
-
-            <form class="control-group" onsubmit="return false;">
-              <label class="control-label" for="sample-rate">Sample rate</label>
-              <select id="sample-rate" name="value" phx-change="sample_rate">
-                <option
-                  :for={rate <- @sample_rates}
-                  value={sample_rate_value(rate)}
-                  selected={@sample_rate == rate}
-                >
-                  <%= sample_rate_label(rate) %>
-                </option>
-              </select>
-              <p class="muted sample-rate-note">
-                48 kHz is flat for indoor multipath (T_s &gt;&gt; delay spread);
-                10/100 MHz resolve taps into distinct samples. Higher rates shorten
-                each block's time span and cost more NIF work per second.
-              </p>
-            </form>
-
-            <form class="control-group" onsubmit="return false;">
-              <label class="control-label" for="link-budget">Link budget</label>
-              <select id="link-budget" name="value" phx-change="link_budget">
-                <option
-                  :for={mode <- @link_budget_modes}
-                  value={mode}
-                  selected={@link_budget == mode}
-                >
-                  <%= link_budget_label(mode) %>
-                </option>
-              </select>
-              <p class="muted link-budget-readout">
-                TX <%= format_gain(@tx_gain_dbi) %> dBi · RX <%= format_gain(@rx_gain_dbi) %> dBi
-                <%= if @frame.metrics.link_budget_mode == "absolute" do %>
-                  · RX <%= format_db(Map.get(@frame.metrics, :received_power_dbm)) %> dBm · Noise <%= format_db(
-                    Map.get(@frame.metrics, :noise_power_dbm)
-                  ) %> dBm · SNR <%= format_db(Map.get(@frame.metrics, :snr_db)) %> dB
-                <% end %>
-              </p>
-            </form>
-
-            <div class="control-group antenna-gains">
-              <span class="control-label">Antenna gains</span>
-              <form class="slider-row" onsubmit="return false;">
-                <label class="slider-label" for="tx-gain">TX</label>
-                <input
-                  type="range"
-                  id="tx-gain"
-                  name="value"
-                  min={format_gain(elem(@antenna_gain_range, 0))}
-                  max={format_gain(elem(@antenna_gain_range, 1))}
-                  step="0.5"
-                  value={@tx_gain_dbi}
-                  disabled={@link_budget == :normalized}
-                  phx-change="set_tx_gain"
-                  phx-debounce="150"
-                />
-                <span class="slider-value"><%= format_gain(@tx_gain_dbi) %> dBi</span>
-              </form>
-              <form class="slider-row" onsubmit="return false;">
-                <label class="slider-label" for="rx-gain">RX</label>
-                <input
-                  type="range"
-                  id="rx-gain"
-                  name="value"
-                  min={format_gain(elem(@antenna_gain_range, 0))}
-                  max={format_gain(elem(@antenna_gain_range, 1))}
-                  step="0.5"
-                  value={@rx_gain_dbi}
-                  disabled={@link_budget == :normalized}
-                  phx-change="set_rx_gain"
-                  phx-debounce="150"
-                />
-                <span class="slider-value"><%= format_gain(@rx_gain_dbi) %> dBi</span>
-              </form>
-              <p class="muted antenna-gain-note">
-                Gains apply in physical and absolute modes (Friis Gt/Gr) and are
-                disabled in normalized mode, where the path model uses unit gain
-                at one metre (1/d).
-              </p>
-            </div>
-          </section>
-
-          <section class="panel scenes-panel" aria-label="Saved scenes">
-            <div class="panel-head compact">
-              <h2>Scenes</h2>
-              <span class="muted scene-count"><%= length(@scenes) %>/<%= @max_scenes %> scenes</span>
-            </div>
-
-            <span class={["scene-state", @scene_dirty && "is-dirty"]}>
-              <span :if={@scene_dirty} class="dirty-dot" aria-hidden="true"></span>
-              <%= if @scene_dirty, do: "Dirty — live world differs from the last snapshot", else: "Clean — matches the last saved/loaded snapshot" %>
-            </span>
-
-            <form id="scene-save" phx-submit="save_scene" class="scene-save-form">
-              <input
-                type="text"
-                id="scene-name"
-                name="name"
-                value={@scene_name_input}
-                phx-change="set_scene_name"
-                phx-debounce="200"
-                maxlength="64"
-                placeholder="scene-name"
-                aria-label="Scene name"
-                autocomplete="off"
-              />
-              <button class="button primary" type="submit">Save scene</button>
-            </form>
-
-            <p
-              :if={@scene_message}
-              class={["banner", @scene_message.kind == :error && "banner-error", @scene_message.kind == :info && "banner-info"]}
-              role={if @scene_message.kind == :error, do: "alert", else: "status"}
-            >
-              <%= @scene_message.text %>
-            </p>
-
-            <div class="control-group">
-              <span class="control-label">Load a scene (replaces the current world)</span>
-              <p :if={@scenes == []} class="muted empty-note">
-                No saved scenes yet. Save the current world to create one.
-              </p>
-              <ul :if={@scenes != []} class="scene-list">
-                <li :for={name <- @scenes} class="scene-row">
-                  <button
-                    class="button ghost scene-load"
-                    phx-click="load_scene"
-                    phx-value-name={name}
-                    title={"Load #{name} — replaces the current world"}
-                  >
-                    <%= name %>
-                  </button>
-                  <button
-                    class="button ghost small"
-                    phx-click="delete_scene"
-                    phx-value-name={name}
-                    aria-label={"Delete #{name}"}
-                    title={"Delete #{name}"}
-                  >
-                    Delete
-                  </button>
-                </li>
-              </ul>
-            </div>
-
-            <p class="muted eviction-note">
-              Capped at <%= @max_scenes %> scenes; when full, the oldest scene (by
-              modification time) is evicted first. Scenes are ephemeral — they
-              vanish on redeploy.
-            </p>
-          </section>
-
-          <section class="panel edit-panel" aria-label="Scene editing">
-            <div class="panel-head compact">
-              <h2>Editing</h2>
-              <span class="muted"><%= @panel.wall_count %>/<%= @panel.max_walls %> walls</span>
-            </div>
-
-            <div class="control-group">
-              <label class="control-label" for="tx-power">TX power</label>
-              <form class="slider-row" onsubmit="return false;">
-                <input
-                  type="range"
-                  id="tx-power"
-                  name="value"
-                  min="0"
-                  max="30"
-                  step="1"
-                  value={@panel.tx_power}
-                  phx-change="set_tx_power"
-                  phx-debounce="150"
-                />
-                <span class="slider-value"><%= @panel.tx_power %> dBm</span>
-              </form>
-            </div>
-
-            <div class="control-group">
-              <span class="control-label">Node height (z)</span>
-              <form :for={node <- @panel.nodes} class="field-row" phx-value-id={node.id} onsubmit="return false;">
-                <label for={"node-z-#{node.id}"}><%= node.id %></label>
-                <input
-                  type="number"
-                  id={"node-z-#{node.id}"}
-                  name="value"
-                  min="-5"
-                  max="5"
-                  step="0.1"
-                  value={format_z(node.z)}
-                  phx-change="set_node_z"
-                  phx-value-id={node.id}
-                  phx-debounce="300"
-                />
-                <span class="muted">m</span>
-              </form>
-            </div>
-
-            <div class="control-group">
-              <div class="wall-head">
-                <span class="control-label">Walls</span>
-                <button
-                  class="button ghost"
-                  phx-click="add_wall"
-                  disabled={@panel.wall_count >= @panel.max_walls}
-                  title="Add a short default wall near the scene center"
-                >
-                  Add wall
-                </button>
-              </div>
-
-              <p :if={@panel.walls == []} class="muted empty-note">
-                No walls in this scene. Add one to edit its material and height.
-              </p>
-
-              <div :for={wall <- @panel.walls} class="wall-card" id={"wall-card-#{wall.id}"}>
-                <div class="wall-card-head">
-                  <strong><%= wall.id %></strong>
-                  <button
-                    class="button ghost small"
-                    phx-click="remove_wall"
-                    phx-value-id={wall.id}
-                    title={"Remove #{wall.id}"}
-                  >
-                    Remove
-                  </button>
-                </div>
-
-                <form class="field-row" phx-value-id={wall.id} onsubmit="return false;">
-                  <label for={"wall-material-#{wall.id}"}>Material</label>
-                  <select
-                    id={"wall-material-#{wall.id}"}
-                    name="value"
-                    phx-change="set_wall_material"
-                    phx-value-id={wall.id}
-                  >
-                    <option
-                      :for={material <- @materials}
-                      value={material.id}
-                      selected={to_string(material.id) == wall.material}
-                    >
-                      <%= material.name %>
-                    </option>
-                  </select>
-                </form>
-
-                <form phx-value-id={wall.id} onsubmit="return false;">
-                  <label class="checkbox-row" for={"wall-auto-#{wall.id}"}>
-                    <input
-                      type="checkbox"
-                      id={"wall-auto-#{wall.id}"}
-                      name="auto"
-                      value="true"
-                      checked={wall.auto}
-                      phx-change="set_wall_auto"
-                      phx-value-id={wall.id}
-                    />
-                    Auto (use material)
-                  </label>
-                </form>
-
-                <form class="slider-row" phx-value-id={wall.id} onsubmit="return false;">
-                  <input
-                    type="range"
-                    id={"wall-att-#{wall.id}"}
-                    name="value"
-                    min="0"
-                    max="40"
-                    step="0.5"
-                    value={wall.display_attenuation}
-                    disabled={wall.auto}
-                    phx-change="set_wall_attenuation"
-                    phx-value-id={wall.id}
-                    phx-debounce="150"
-                    aria-label={"#{wall.id} attenuation override"}
-                  />
-                  <span class="slider-value">
-                            <%= if wall.auto, do: "auto · #{wall.material_reflection_db} dB", else: "#{wall.attenuation_db} dB" %>
-                  </span>
-                </form>
-
-                <form class="field-row" phx-value-id={wall.id} onsubmit="return false;">
-                  <label for={"wall-z-#{wall.id}"}>Height (z)</label>
-                  <input
-                    type="number"
-                    id={"wall-z-#{wall.id}"}
-                    name="value"
-                    min="-5"
-                    max="5"
-                    step="0.1"
-                    value={format_z(wall.z)}
-                    phx-change="set_wall_z"
-                    phx-value-id={wall.id}
-                    phx-debounce="300"
-                  />
-                  <span class="muted">m</span>
-                </form>
-              </div>
-            </div>
-          </section>
-          <section class="panel telemetry">
-            <div class="panel-head compact">
-              <h2>Telemetry</h2>
-              <span class="muted">first receiver</span>
-            </div>
-
-            <div id="dsp-charts" phx-hook="DspCharts" phx-update="ignore" class="chart-grid">
-              <figure class="chart-card">
-                <figcaption>Constellation</figcaption>
-                <div id="chart-constellation" class="chart"></div>
-              </figure>
-              <figure class="chart-card">
-                <figcaption>Waveform</figcaption>
-                <div id="chart-waveform" class="chart"></div>
-              </figure>
-              <figure class="chart-card">
-                <figcaption>Spectrum</figcaption>
-                <div id="chart-spectrum" class="chart"></div>
-              </figure>
-              <figure class="chart-card">
-                <figcaption>BER history</figcaption>
-                <div id="chart-ber" class="chart"></div>
-              </figure>
-            </div>
-          </section>
+          <.controls_panel
+            running={@running}
+            speed_ms={@speed_ms}
+            speeds={@speeds}
+            noise_power={@noise_power}
+            noise_levels={@noise_levels}
+            scenario={@scenario}
+            scenarios={@scenarios}
+            delay_scale={@delay_scale}
+            delay_scale_range={@delay_scale_range}
+            tdl_profile={@tdl_profile}
+            tdl_rms_delay_spread_ns={@tdl_rms_delay_spread_ns}
+            sample_rate={@sample_rate}
+            sample_rates={@sample_rates}
+            link_budget={@link_budget}
+            link_budget_modes={@link_budget_modes}
+            tx_gain_dbi={@tx_gain_dbi}
+            rx_gain_dbi={@rx_gain_dbi}
+            antenna_gain_range={@antenna_gain_range}
+            frame={@frame}
+            undo_stack={@undo_stack}
+            scene_dirty={@scene_dirty}
+            snap_to_grid={@snap_to_grid}
+            custom_world={@custom_world}
+            export_menu_open={@export_menu_open}
+            export_links={export_links(assigns)}
+          />
+          <.scenes_panel
+            scenes={@scenes}
+            max_scenes={@max_scenes}
+            scene_dirty={@scene_dirty}
+            scene_name_input={@scene_name_input}
+            scene_message={@scene_message}
+          />
+          <.editing_panel panel={@panel} materials={@materials} />
         </aside>
       </section>
 
@@ -1634,88 +1154,4 @@ defmodule ChronosWeb.SimLive do
         )
     end
   end
-
-  defp format_z(value) when is_number(value) do
-    :erlang.float_to_binary(value * 1.0, decimals: 1)
-  end
-
-  defp format_z(_value), do: "0.0"
-
-  defp format_ber(value) when is_number(value) do
-    :erlang.float_to_binary(value, decimals: 4)
-  end
-
-  defp format_ber(_value), do: "—"
-
-  defp format_power(value) when is_number(value) do
-    value
-    |> :erlang.float_to_binary(decimals: 4)
-  end
-
-  defp format_power(_value), do: "—"
-
-  defp format_db(value) when is_number(value) do
-    :erlang.float_to_binary(value * 1.0, decimals: 2)
-  end
-
-  defp format_db(_value), do: "—"
-
-  defp format_gain(value) when is_number(value) do
-    :erlang.float_to_binary(value * 1.0, decimals: 1)
-  end
-
-  defp format_gain(_value), do: "—"
-
-  defp format_scale(value) when is_number(value) do
-    :erlang.float_to_binary(value * 1.0, [:compact, decimals: 3])
-  end
-
-  defp format_scale(_value), do: "1.0"
-
-  defp format_ns(value) when is_number(value) do
-    :erlang.float_to_binary(value * 1.0, decimals: 1)
-  end
-
-  defp tdl_profile_label(profile) do
-    profile
-    |> to_string()
-    |> String.split("_")
-    |> Enum.map_join(" ", &String.capitalize/1)
-  end
-
-  defp link_budget_label(:normalized), do: "Normalized (1/d)"
-  defp link_budget_label(:physical), do: "Physical (Friis)"
-  defp link_budget_label(:absolute), do: "Absolute (dBm + noise)"
-  defp link_budget_label(mode), do: to_string(mode)
-
-  defp sample_rate_label(48_000.0), do: "48 kHz (default)"
-  defp sample_rate_label(10_000_000.0), do: "10 MHz (high rate)"
-  defp sample_rate_label(100_000_000.0), do: "100 MHz (high rate)"
-
-  # Readable, exact option values: "48000.0" instead of HEEx's "4.8e4".
-  defp sample_rate_value(rate) when is_number(rate) do
-    :erlang.float_to_binary(rate * 1.0, [:compact, decimals: 6])
-  end
-
-  defp speed_label(ms) do
-    Enum.find_value(@speeds, "#{ms} ms", fn speed -> if speed.ms == ms, do: speed.label end)
-  end
-
-  defp scenario_name(id) do
-    Scenario.name(id)
-  end
-
-  defp scenario_description(id) do
-    Enum.find_value(Scenario.list(), fn scenario ->
-      if scenario.id == id, do: scenario.description
-    end) || ""
-  end
-
-  # Canvas projection labels (#71). Only "top_down" and "isometric" reach the
-  # assign; unknown values fall back to the default top-down wording.
-  defp view_canvas_label("isometric"), do: "Isometric view of the simulated scene"
-  defp view_canvas_label(_mode), do: "Top-down view of the simulated scene"
-
-  defp view_footer("isometric"), do: "Isometric view · 2:1 projection"
-  defp view_footer(_mode), do: "Top-down view · XY projection"
 end
