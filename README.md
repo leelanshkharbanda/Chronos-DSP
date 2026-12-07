@@ -30,10 +30,11 @@ a deterministic pure-Elixir reference implementation otherwise.
   and RNG. The NIF is required in production and optional in dev/test; artifact
   magic is checked before loading so a missing or foreign binary degrades
   cleanly instead of crashing.
-- **Live dashboard** (`ChronosWeb.SimLive`): top-down Canvas 2D scene with LOS,
-  reflection, diffraction, and transmission overlays, plus vendored ECharts
-  panels for constellation, waveform, spectrum, and BER history. No PixiJS, no
-  CDN, no frontend build step.
+- **Live dashboard** (`ChronosWeb.SimLive`): Canvas 2D scene with LOS,
+  reflection, diffraction, and transmission overlays, in the default top-down
+  XY view or an opt-in 2:1 isometric view (painter's-algorithm depth sorting in
+  vanilla JS), plus vendored ECharts panels for constellation, waveform,
+  spectrum, and BER history. No PixiJS, no CDN, no frontend build step.
 - **Controls**: play/pause, single step, reset, speed (0.5x/1x/2x/5x), noise
   (off/low/medium/high), and scenario switching (`orbit`, `open_field`).
 - **Supervised sessions**: every browser connection owns a `Chronos.SimServer`

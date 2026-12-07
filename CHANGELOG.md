@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Isometric Canvas view toggle (#71): an opt-in "Top-down / Isometric" control in `ChronosWeb.SimLive` switches the `SimCanvas` scene to a standard 2:1 isometric projection of the floor plane with z drawn as a vertical screen offset. Walls, paths, and nodes are depth-sorted by world-space centroid along the (1, 1, 1) view axis before painting, with deterministic kind/id/index tie-breaks. `unproject` is the exact algebraic inverse of `project` on the z = 0 floor plane, so hit-testing, pointer drags, snapping, and panel edits keep editing the same world coordinates; top-down stays the default and keeps its existing code path. Vanilla JS, no new dependency or build step.
+
 ### Fixed
 
 - `Chronos.Geometry`: include the first polygon edge `(v0 -> v1)` in `polygon_edges_2d/1` so boundary and grazing-leg classification are vertex-order independent (#46).
