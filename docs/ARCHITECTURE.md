@@ -18,7 +18,7 @@ dashboard renders a top-down XY view.
 | `Chronos.World` | Immutable-by-replacement world state: `Node` (`:tx`/`:rx`) and planar `Wall` structs, lookup, kinematic `step/2`, and `to_scene/3` serialization. |
 | `Chronos.Geometry` | Vector, plane, reflection, polygon containment, and segment/polygon intersection math. |
 | `Chronos.Channel` | Orchestrates the four path models (LOS, reflections, diffraction, transmission) per receiver; occlusion tests; strongest-first path cap across all transmitters; shared-option validation. |
-| `Chronos.Channel.Physics` | Shared propagation conventions: free-space gain, dB conversion, transmit-power gain (`:tx_power`), path length, Doppler, finite guards, and `validate_opts!/1`. |
+| `Chronos.Channel.Physics` | Shared propagation conventions: free-space gain (normalized or physical Friis), dB conversion, transmit-power gain (`:tx_power`), link-budget mode (`:link_budget`), antenna gains (`:tx_gain_dbi`/`:rx_gain_dbi`), path length, Doppler, static carrier phase, finite guards, and `validate_opts!/1`. |
 | `Chronos.Channel.Path` | Path struct: delay/gain/Doppler/phase plus kind, bounce order, polyline, and interactions. |
 | `Chronos.Channel.MultiBounce` | Image-source reflections over distinct-wall sequences up to `:max_bounces`, deduplicated before the cap. |
 | `Chronos.Channel.Diffraction` | ITU-R P.526-style knife-edge paths around blocking-wall edges. |
@@ -39,7 +39,7 @@ dashboard renders a top-down XY view.
 | `Chronos.PanelEdit` | Pure server-side validation/application of panel property edits (attenuation/Auto, z, material, add/remove wall); bounds and catalogue guards. |
 | `Chronos.SceneSnapshot` | Normalized geometry snapshot (node/wall positions, material, attenuation; no `time_s`/velocities) used to compute the dirty-state indicator. |
 | `Chronos.SimFrame` | JSON-safe frame (`from_world/2`); `metrics_and_dsp/2` (API) and `metrics/2` (CSV export) skip scene/display geometry; `default_tx_block/1` is the shared deterministic QPSK test block. |
-| `Chronos.SimServer` | GenServer owning one session: world, tick, scenario, seed, sample rate, tick interval, noise power, transmit power; `update_world/2`/`get_world/1` for editing (keeps an initial-world baseline). Emits session lifecycle telemetry. |
+| `Chronos.SimServer` | GenServer owning one session: world, tick, scenario, seed, sample rate, tick interval, noise power, transmit power, link-budget mode; `update_world/2`/`get_world/1` for editing (keeps an initial-world baseline). Emits session lifecycle telemetry. |
 | `Chronos.SimSupervisor` | `DynamicSupervisor` for per-connection sessions (`:temporary` children). |
 | `Chronos.Runtime` | App version, build/runtime env, NIF status, timestamp, uptime for health JSON. |
 | `Chronos.Config` | Production environment helpers: fail-closed `FORCE_SSL` resolution, scheme normalization, and port parsing for `config/runtime.exs`. |
@@ -50,7 +50,7 @@ dashboard renders a top-down XY view.
 | `ChronosWeb.SimulationController` | `POST /api/simulate`: stateless JSON metrics + DSP snapshot. |
 | `ChronosWeb.ExportController` | `GET /api/export/{metrics,history,samples}`: CSV-only export. |
 | `ChronosWeb.SceneController` | `GET/POST/DELETE /api/scenes`: named-scene CRUD with uniform JSON errors. |
-| `ChronosWeb.ApiParams` | Endpoint-wide `/api/*` request rules (query/reserved-field rejection), JSON parser, shared seed ceiling + tx-power bounds/validation + query-integer validation. |
+| `ChronosWeb.ApiParams` | Endpoint-wide `/api/*` request rules (query/reserved-field rejection), JSON parser, shared seed ceiling + tx-power bounds/validation + link-budget validation + query-integer validation. |
 | `ChronosWeb.TelemetryPlug` | Emits `[:chronos, :api, :request]` start/stop events (duration, method, path, status) for `/api/*` requests; halt-safe. |
 | `ChronosWeb.ErrorHTML` | HTML error pages (`404`, `405`, `406`, `413`, `500`, and fallback) for browser requests. |
 | `ChronosWeb.ErrorJSON` | Uniform `{"error": message}` JSON error rendering. |
@@ -107,13 +107,20 @@ tick are UI-local state.
 | Diffraction | `Chronos.Channel.Diffraction` | `kind: :diffraction` around a blocking wall |
 | Transmission | `Chronos.Channel.Transmission` | `kind: :transmission` through a blocking wall |
 
-- Free-space amplitude is `1 / distance`, normalized so a one-metre path has
-  unit gain. The `:tx_power` opt (integer `0..30` dBm, default `10`) is the
-  transmit-power term of the link budget: every path gain is multiplied by
+- Free-space amplitude is `1 / distance` in the default `:normalized`
+  link-budget mode, normalized so a one-metre path has unit gain. The opt-in
+  `:link_budget` `:physical` mode replaces it with the Friis amplitude
+  `(λ / (4πd)) * sqrt(Gt * Gr)`, where `Gt = 10^(tx_gain_dbi / 10)` and
+  `Gr = 10^(rx_gain_dbi / 10)` (`:tx_gain_dbi` / `:rx_gain_dbi` default `0`,
+  negative allowed). The normalized default keeps every existing render
+  bit-identical (see [Link budget](../README.md#link-budget)). The `:tx_power`
+  opt (integer `0..30` dBm, default `10`) is the transmit-power term of the
+  link budget: every path gain is multiplied by
   `10 ** ((tx_power - 10) / 20)`, and the default calibrates the one-metre
-  unit-gain normalization, so default renders are unchanged. It is still not a
-  fully calibrated FSPL budget (no antenna gains or wavelength term; a
-  calibrated free-space reference is −40.05 dB at 1 m / 2.4 GHz).
+  unit-gain normalization. It composes multiplicatively with the physical
+  antenna terms; a calibrated free-space reference is −40.05 dB at 1 m /
+  2.4 GHz. The physical mode is still relative, not an absolute dBm budget
+  (no noise figure or absolute-power reference; #69).
 - A wall blocks the LOS path when the segment intersects its polygon. A point
   on the polygon boundary counts as inside the polygon, so a bounce or a
   transmission that lands exactly on an edge is a hit.
@@ -155,8 +162,16 @@ tick are UI-local state.
   range through `ChronosWeb.ApiParams` (`validate_tx_power/1` for the
   `POST /api/simulate` JSON body; `parse_query_integer/5` with
   `default_tx_power/0` and `tx_power_range/0` for the export query strings).
-- Still missing: a frequency-selective channel, a fully calibrated FSPL link
-  budget (antenna gains and the wavelength term), and height-aware 3D
+- **Opts note — link budget:** `:link_budget` is `:normalized` (default) or
+  `:physical`, validated by `Physics.validate_opts!/1` alongside
+  `:tx_gain_dbi` / `:rx_gain_dbi` (finite, magnitude ≤ 1000 dBi, negative
+  allowed). Physical mode is applied in `Physics.path_gain/3` before packing,
+  so the NIF and the reference renderer keep parity without changes. Metrics
+  report `link_budget_mode`, `fspl_db` (free-space path loss at the first
+  transmitter-receiver separation), `tx_gain_dbi`, and `rx_gain_dbi`; the CSV
+  metrics columns deliberately stay unchanged (versioning them is #73).
+- Still missing: a frequency-selective channel, an absolute-power link
+  budget (noise figure and a dBm reference, #69), and height-aware 3D
   rendering.
 
 ## DSP contract
@@ -199,7 +214,9 @@ call `Native.nif_loaded/0`, rescuing `:nif_not_loaded` and
   `/api/*` requests and reserved `_`-prefixed fields, and runs before
   `Plug.MethodOverride`. The optional `tx_power` body field (integer 0..30
   dBm, default 10) is validated by `ApiParams.validate_tx_power/1` and scales
-  the rendered signal power. Errors render through `ChronosWeb.ErrorJSON`
+  the rendered signal power; the optional `link_budget` body field
+  (`normalized` default, `physical`) is validated by
+  `ApiParams.validate_link_budget/1`. Errors render through `ChronosWeb.ErrorJSON`
   (`{"error": message}`) with JSON as the default fallback format; HTML error
   pages are kept for browsers.
 - `GET /api/export/{metrics,history,samples}` are read-only CSV endpoints in the
@@ -252,6 +269,9 @@ changing the event contract.
   `World` and `Channel` support multiple nodes.
 - The page renders a height-aware top-down projection: Z affects geometry, path
   delays, and node/wall height cues, but the layout stays planar (ADR 0002).
+- The physical link-budget mode is relative: the one-metre normalization is
+  calibrated to the 10 dBm default, so its output is not an absolute dBm
+  reference. Antenna gains are read-only at 0 dBi in the UI until #70.
 - The physics-depth roadmap is locked in
   [design/physics-depth.md](design/physics-depth.md) (ADR 0003) and lands in
   slices #61–#65; this page describes the code as it exists on `master`.

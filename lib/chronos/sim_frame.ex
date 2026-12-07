@@ -12,6 +12,8 @@ defmodule Chronos.SimFrame do
   """
 
   alias Chronos.Channel
+  alias Chronos.Channel.Physics
+  alias Chronos.Geometry
   alias Chronos.Metrics
   alias Chronos.Material
   alias Chronos.Modem
@@ -52,14 +54,22 @@ defmodule Chronos.SimFrame do
     * `:noise_power` - complex noise power (default `0.01`)
     * `:tx_power` - transmit power in dBm, integer `0..30` (default `10`);
       scales the rendered signal, not the noise
+    * `:link_budget` - `:normalized` (default) or `:physical`; selects the
+      channel's free-space amplitude mode
+    * `:tx_gain_dbi` / `:rx_gain_dbi` - antenna gains in dBi (default `0`),
+      applied by `:physical` mode
     * `:bounds` - fixed viewport bounds; derived from the world when absent
+
+  Metrics carry the link-budget readout alongside the rendered values:
+  `link_budget_mode` (string), `fspl_db` (free-space path loss at the
+  first transmitter-receiver separation), and `tx_gain_dbi` / `rx_gain_dbi`.
   """
   @spec from_world(World.t(), keyword()) :: frame()
   def from_world(%World{} = world, opts) do
     tick = Keyword.fetch!(opts, :tick)
     bounds = Keyword.get_lazy(opts, :bounds, fn -> Scene.bounds(world) end)
 
-    {metrics, dsp} = metrics_and_dsp(world, opts)
+    {metrics, dsp, render_opts} = metrics_and_dsp_with_opts(world, opts)
 
     %{
       tick: tick,
@@ -69,7 +79,7 @@ defmodule Chronos.SimFrame do
         world.nodes |> Map.values() |> Enum.sort_by(&to_string(&1.id)) |> Enum.map(&encode_node/1),
       walls:
         world.walls |> Map.values() |> Enum.sort_by(&to_string(&1.id)) |> Enum.map(&encode_wall/1),
-      paths: build_paths(world),
+      paths: build_paths(world, render_opts),
       metrics: metrics,
       dsp: dsp
     }
@@ -80,14 +90,19 @@ defmodule Chronos.SimFrame do
 
   Skips scene encoding and the display-path pass, so JSON API responses do not
   pay for geometry they never return. Takes the same options as `from_world/2`:
-  `:tick` is required; `:seed`, `:sample_rate`, `:noise_power`, and `:tx_power`
-  are optional.
+  `:tick` is required; `:seed`, `:sample_rate`, `:noise_power`, `:tx_power`,
+  `:link_budget`, `:tx_gain_dbi`, and `:rx_gain_dbi` are optional.
   """
   @spec metrics_and_dsp(World.t(), keyword()) :: {map(), map()}
   def metrics_and_dsp(%World{} = world, opts) do
+    {metrics, dsp, _render_opts} = metrics_and_dsp_with_opts(world, opts)
+    {metrics, dsp}
+  end
+
+  defp metrics_and_dsp_with_opts(world, opts) do
     case render_metrics(world, opts) do
-      {:empty, metrics} -> {metrics, empty_dsp()}
-      {:ok, metrics, samples} -> {metrics, build_dsp(samples)}
+      {:empty, metrics, render_opts} -> {metrics, empty_dsp(), render_opts}
+      {:ok, metrics, samples, render_opts} -> {metrics, build_dsp(samples), render_opts}
     end
   end
 
@@ -96,13 +111,14 @@ defmodule Chronos.SimFrame do
   snapshot. The CSV export endpoints emit metrics rows and never return
   constellation/waveform/spectrum data, so they avoid the spectrum transform.
   Takes the same options as `from_world/2`: `:tick` is required; `:seed`,
-  `:sample_rate`, `:noise_power`, and `:tx_power` are optional.
+  `:sample_rate`, `:noise_power`, `:tx_power`, `:link_budget`, `:tx_gain_dbi`,
+  and `:rx_gain_dbi` are optional.
   """
   @spec metrics(World.t(), keyword()) :: map()
   def metrics(%World{} = world, opts) do
     case render_metrics(world, opts) do
-      {:empty, metrics} -> metrics
-      {:ok, metrics, _samples} -> metrics
+      {:empty, metrics, _render_opts} -> metrics
+      {:ok, metrics, _samples, _render_opts} -> metrics
     end
   end
 
@@ -112,52 +128,87 @@ defmodule Chronos.SimFrame do
     sample_rate = Keyword.get(opts, :sample_rate, @default_sample_rate)
     noise_power = Keyword.get(opts, :noise_power, @default_noise_power)
     tx_power = Keyword.get(opts, :tx_power, @default_tx_power)
-    build_metrics(world, seed + tick, sample_rate, noise_power, tx_power)
+
+    render_opts = [
+      sample_rate: sample_rate,
+      noise_power: noise_power,
+      seed: seed + tick,
+      tx_power: tx_power,
+      link_budget: Keyword.get(opts, :link_budget, :normalized),
+      tx_gain_dbi: Keyword.get(opts, :tx_gain_dbi, 0.0),
+      rx_gain_dbi: Keyword.get(opts, :rx_gain_dbi, 0.0)
+    ]
+
+    build_metrics(world, render_opts)
   end
 
   # The dashboard draws the same paths the DSP renders, so the display paths
   # come straight from the channel model instead of a second copy of the
   # geometry code.
-  defp build_paths(world) do
+  defp build_paths(world, opts) do
+    channel_opts = Keyword.put(opts, :max_paths, @display_path_limit)
+
     world
     |> nodes_of_type(:rx)
     |> Enum.flat_map(fn rx ->
-      case Channel.paths_for_rx(world, rx.id, max_paths: @display_path_limit) do
+      case Channel.paths_for_rx(world, rx.id, channel_opts) do
         {:ok, paths} -> Enum.map(paths, &encode_path/1)
         {:error, :unknown_rx} -> []
       end
     end)
   end
 
-  defp build_metrics(world, seed, sample_rate, noise_power, tx_power) do
+  defp build_metrics(world, opts) do
+    # Fail loudly and uniformly on invalid channel opts before the readout
+    # math touches them (the path models validate too, but the link metrics
+    # run first).
+    opts = Physics.validate_opts!(opts)
+    link = link_metrics(world, opts)
+
     case nodes_of_type(world, :rx) do
       [] ->
-        {:empty, empty_metrics()}
+        {:empty, Map.merge(empty_metrics(), link), opts}
 
       [rx | _] ->
         {bits, tx_block} = default_tx_block(@bit_count)
 
-        sim_opts = [
-          sample_rate: sample_rate,
-          noise_power: noise_power,
-          seed: seed,
-          tx_power: tx_power
-        ]
-
-        rx_map = Sim.render(world, tx_block, sim_opts)
+        rx_map = Sim.render(world, tx_block, opts)
         rx_block = Map.get(rx_map, rx.id, <<>>)
         samples = Packing.unpack_complex!(rx_block)
         rx_bits = Modem.qpsk_demodulate(samples)
-        paths = Channel.paths_for_rx!(world, rx.id, sim_opts)
+        paths = Channel.paths_for_rx!(world, rx.id, opts)
 
-        metrics = %{
-          ber: Modem.ber(bits, rx_bits),
-          path_count: length(paths),
-          received_power: Metrics.received_power(samples),
-          rx_id: to_string(rx.id)
-        }
+        metrics =
+          Map.merge(link, %{
+            ber: Modem.ber(bits, rx_bits),
+            path_count: length(paths),
+            received_power: Metrics.received_power(samples),
+            rx_id: to_string(rx.id)
+          })
 
-        {:ok, metrics, samples}
+        {:ok, metrics, samples, opts}
+    end
+  end
+
+  # Link-budget readout for the metrics map: the active mode, the
+  # free-space path loss at the first transmitter-receiver separation, and
+  # the antenna gains (read-only until the #70 sliders). The mode is a
+  # string so the frame stays JSON-safe and matches the API values.
+  defp link_metrics(world, opts) do
+    %{
+      link_budget_mode: opts |> Physics.link_budget_mode() |> to_string(),
+      fspl_db: reference_fspl_db(world, opts),
+      tx_gain_dbi: Physics.tx_gain_dbi(opts) * 1.0,
+      rx_gain_dbi: Physics.rx_gain_dbi(opts) * 1.0
+    }
+  end
+
+  defp reference_fspl_db(world, opts) do
+    with [tx | _] <- nodes_of_type(world, :tx),
+         [rx | _] <- nodes_of_type(world, :rx) do
+      Physics.fspl_db(Geometry.distance(tx.pos, rx.pos), opts)
+    else
+      _ -> 0.0
     end
   end
 

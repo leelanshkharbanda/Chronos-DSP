@@ -30,6 +30,11 @@ defmodule Chronos.Channel do
       calibrates the one-metre unit-gain normalization and leaves gains
       unchanged. Applied Elixir-side before packing, so the NIF and the
       reference renderer see identical scaled paths.
+    * `:link_budget` - `:normalized` (default) keeps the one-metre unit-gain
+      amplitude `1 / d`; `:physical` uses the Friis amplitude
+      `(λ / (4πd)) * sqrt(Gt * Gr)`.
+    * `:tx_gain_dbi` / `:rx_gain_dbi` - antenna gains in dBi (default `0`),
+      finite and allowed negative; they apply only in `:physical` mode.
 
   Paths are returned strongest first, so the cap keeps the paths that
   contribute the most energy.

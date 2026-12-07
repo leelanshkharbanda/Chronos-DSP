@@ -31,7 +31,10 @@ defmodule ChronosWeb.SimulationController do
   those ranges return a `400` response with a JSON error. `tx_power` is an
   optional integer from `0` through `30` dBm (default `10`), validated by
   `ChronosWeb.ApiParams.validate_tx_power/1`; it scales the rendered signal
-  power while leaving the noise floor unchanged.
+  power while leaving the noise floor unchanged. `link_budget` is an optional
+  `normalized` (default) or `physical` string, validated by
+  `ChronosWeb.ApiParams.validate_link_budget/1`; it selects the Friis
+  wavelength and antenna-gain terms.
 
   Top-level request-body fields whose names start with `_` are reserved and
   return `400` with `{"error":"reserved field"}`. This deliberately rejects
@@ -68,7 +71,8 @@ defmodule ChronosWeb.SimulationController do
         seed: options.seed,
         sample_rate: options.sample_rate,
         noise_power: options.noise_power,
-        tx_power: options.tx_power
+        tx_power: options.tx_power,
+        link_budget: options.link_budget
       )
 
     json(conn, %{
@@ -114,7 +118,8 @@ defmodule ChronosWeb.SimulationController do
          {:ok, seed} <- validate_seed(params),
          {:ok, sample_rate} <- validate_sample_rate(params),
          {:ok, noise_power} <- validate_noise_power(params),
-         {:ok, tx_power} <- validate_tx_power(params) do
+         {:ok, tx_power} <- validate_tx_power(params),
+         {:ok, link_budget} <- validate_link_budget(params) do
       {:ok,
        %{
          tick: tick,
@@ -122,7 +127,8 @@ defmodule ChronosWeb.SimulationController do
          seed: seed,
          sample_rate: sample_rate,
          noise_power: noise_power,
-         tx_power: tx_power
+         tx_power: tx_power,
+         link_budget: link_budget
        }}
     end
   end
@@ -185,6 +191,12 @@ defmodule ChronosWeb.SimulationController do
 
   defp validate_tx_power(params) do
     ApiParams.validate_tx_power(Map.get(params, "tx_power", @default_tx_power))
+  end
+
+  defp validate_link_budget(params) do
+    ApiParams.validate_link_budget(
+      Map.get(params, "link_budget", ApiParams.default_link_budget())
+    )
   end
 
   defp bad_request(conn, message) do

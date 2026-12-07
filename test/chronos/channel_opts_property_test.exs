@@ -32,6 +32,9 @@ defmodule Chronos.ChannelOptsPropertyTest do
           f <- StreamData.float(min: 1.0, max: 1.0e15),
           gain <- StreamData.float(min: -1.0e100, max: 1.0e100),
           tx_power <- StreamData.integer(0..30),
+          link_budget <- StreamData.member_of([:normalized, :physical]),
+          tx_gain_dbi <- StreamData.float(min: -150.0, max: 150.0),
+          rx_gain_dbi <- StreamData.float(min: -150.0, max: 150.0),
           max_paths <- StreamData.integer(1..1000),
           max_bounces <- StreamData.integer(1..8),
           max_candidates <- StreamData.integer(1..1000),
@@ -42,6 +45,9 @@ defmodule Chronos.ChannelOptsPropertyTest do
         carrier_freq_hz: f,
         global_gain: gain,
         tx_power: tx_power,
+        link_budget: link_budget,
+        tx_gain_dbi: tx_gain_dbi,
+        rx_gain_dbi: rx_gain_dbi,
         max_paths: max_paths,
         max_bounces: max_bounces,
         max_candidates: max_candidates,
@@ -60,6 +66,9 @@ defmodule Chronos.ChannelOptsPropertyTest do
     optional = [
       :global_gain,
       :tx_power,
+      :link_budget,
+      :tx_gain_dbi,
+      :rx_gain_dbi,
       :max_paths,
       :max_bounces,
       :max_candidates,
@@ -210,6 +219,25 @@ defmodule Chronos.ChannelOptsPropertyTest do
           ) do
       assert_raise ArgumentError, ~r/:tx_power/, fn ->
         Physics.validate_opts!(tx_power: tx_power)
+      end
+    end
+  end
+
+  property "unknown link_budget modes and out-of-range antenna gains raise" do
+    check all(
+            mode <- StreamData.member_of([:bogus, :normalised, "physical", nil, 1, true]),
+            gain <- StreamData.member_of([150.5, -150.5, 1.0e308, -1.0e308, "3", nil, :foo])
+          ) do
+      assert_raise ArgumentError, ~r/:link_budget/, fn ->
+        Physics.validate_opts!(link_budget: mode)
+      end
+
+      assert_raise ArgumentError, ~r/tx_gain_dbi/, fn ->
+        Physics.validate_opts!(tx_gain_dbi: gain)
+      end
+
+      assert_raise ArgumentError, ~r/rx_gain_dbi/, fn ->
+        Physics.validate_opts!(rx_gain_dbi: gain)
       end
     end
   end
