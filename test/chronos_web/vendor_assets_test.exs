@@ -10,7 +10,8 @@ defmodule ChronosWeb.VendorAssetsTest do
   @vendor "priv/static/vendor"
 
   test "vendored three.js r185 files are present and non-empty" do
-    for file <- ~w(three.module.min.js three.core.min.js OrbitControls.js THREE-LICENSE.txt) do
+    for file <-
+          ~w(three.module.min.js three.core.min.js OrbitControls.js ViewHelper.js CSS2DRenderer.js THREE-LICENSE.txt) do
       path = Path.join(@vendor, file)
       assert File.exists?(path), "missing vendored asset #{path}"
       assert File.stat!(path).size > 0
@@ -42,6 +43,11 @@ defmodule ChronosWeb.VendorAssetsTest do
           {"OrbitControls.js",
            "https://unpkg.com/three@0.185.0/examples/jsm/controls/OrbitControls.js",
            "faabb4e8dfd9235ee4a9fd7c9a3d75f90f1689dbd4944bd6fd32117dacec5f93"},
+          {"ViewHelper.js", "https://unpkg.com/three@0.185.0/examples/jsm/helpers/ViewHelper.js",
+           "3572685243e0e532c09bb7498d5802459ddabf2d8ef41450f4013e78faba1ddf"},
+          {"CSS2DRenderer.js",
+           "https://unpkg.com/three@0.185.0/examples/jsm/renderers/CSS2DRenderer.js",
+           "dc5f4c5075a3a330b7e679da943343dd86a0f2d745422194b5287e48d7204197"},
           {"THREE-LICENSE.txt", "https://unpkg.com/three@0.185.0/LICENSE",
            "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc"}
         ] do
@@ -55,6 +61,8 @@ defmodule ChronosWeb.VendorAssetsTest do
           {"three.module.min.js", 365_552},
           {"three.core.min.js", 385_390},
           {"OrbitControls.js", 40_504},
+          {"ViewHelper.js", 12_826},
+          {"CSS2DRenderer.js", 7_384},
           {"THREE-LICENSE.txt", 1_081}
         ] do
       assert File.stat!(Path.join(@vendor, file)).size == size

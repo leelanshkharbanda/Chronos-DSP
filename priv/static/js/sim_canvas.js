@@ -1,0 +1,1020 @@
+"use strict";
+
+import { COLORS, clamp, formatNumber, niceStep } from "./shared.js";
+
+// Drag editing constants matching Chronos.SceneEdit server-side.
+const HIT_RADIUS_PX = 12;
+const DRAG_BOUNDS_MARGIN = 0.25;
+const MIN_WALL_EDGE = 0.1;
+const Z_VISUAL_RANGE = 5;
+
+export function dist2(ax, ay, bx, by) {
+  const dx = ax - bx;
+  const dy = ay - by;
+  return dx * dx + dy * dy;
+}
+
+export function pointSegmentDistance(px, py, ax, ay, bx, by) {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const len2 = abx * abx + aby * aby;
+  const t = len2 > 0 ? clamp(((px - ax) * abx + (py - ay) * aby) / len2, 0, 1) : 0;
+  return Math.sqrt(dist2(px, py, ax + abx * t, ay + aby * t));
+}
+
+export function snapValue(value, step) {
+  return Math.round(value / step) * step;
+}
+
+function mixHex(hexA, hexB, t) {
+  const a = parseInt(hexA.slice(1), 16);
+  const b = parseInt(hexB.slice(1), 16);
+  const channel = (shift) => {
+    const from = (a >> shift) & 0xff;
+    const to = (b >> shift) & 0xff;
+    return Math.round(from + (to - from) * t);
+  };
+  return `rgb(${channel(16)}, ${channel(8)}, ${channel(0)})`;
+}
+
+export function heightColor(base, z) {
+  const t = clamp(z / Z_VISUAL_RANGE, -1, 1);
+  return t >= 0 ? mixHex(base, "#ffffff", t * 0.55) : mixHex(base, COLORS.background, -t * 0.55);
+}
+
+export function nodeRadius(z) {
+  return clamp(6 + z * 0.8, 3, 10);
+}
+
+export function meanZ(vertices) {
+  const list = vertices || [];
+  if (!list.length) return 0;
+  return list.reduce((sum, v) => sum + (Number(v[2]) || 0), 0) / list.length;
+}
+
+export function zRange(frame) {
+  let minZ = 0;
+  let maxZ = 0;
+  if (!frame) return { minZ, maxZ };
+  (frame.nodes || []).forEach((node) => {
+    if (!node.pos) return;
+    const z = Number(node.pos[2]) || 0;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  });
+  (frame.walls || []).forEach((wall) => {
+    (wall.vertices || []).forEach((v) => {
+      const z = Number(v[2]) || 0;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    });
+  });
+  return { minZ, maxZ };
+}
+
+// Isometric view (#71): a standard 2:1 isometric projection of the floor
+// plane with the z axis as a vertical screen offset. Exact algebraic inverse
+// on the z = 0 floor plane:
+//   u = x - y, v = x + y, x = (u + v) / 2, y = (v - u) / 2
+export function isoProject(x, y, z, cx, cy, scale) {
+  return [cx + (x - y) * scale, cy + ((x + y) * scale) / 2 - z * scale];
+}
+
+export function isoUnproject(px, py, cx, cy, scale) {
+  const u = (px - cx) / scale;
+  const v = (2 * (py - cy)) / scale;
+  return [(u + v) / 2, (v - u) / 2];
+}
+
+export function centroidDepth(points) {
+  const list = points || [];
+  if (!list.length) return 0;
+  const sum = list.reduce(
+    (total, point) =>
+      total + (Number(point[0]) || 0) + (Number(point[1]) || 0) + (Number(point[2]) || 0),
+    0
+  );
+  return sum / list.length;
+}
+
+const ISO_KIND_ORDER = { wall: 0, path: 1, node: 2 };
+
+export function compareIsoItems(a, b) {
+  if (a.depth !== b.depth) return a.depth - b.depth;
+  if (a.kind !== b.kind) return ISO_KIND_ORDER[a.kind] - ISO_KIND_ORDER[b.kind];
+  if (a.id !== b.id) return a.id < b.id ? -1 : 1;
+  return a.index - b.index;
+}
+
+function clampAxis(value, lo, hi) {
+  return lo > hi ? 0 : clamp(value, lo, hi);
+}
+
+function guardWallVertex(x, y, vertices, index) {
+  const count = vertices.length;
+  if (count < 2) return [x, y];
+  const neighbours = [(index - 1 + count) % count, (index + 1) % count];
+  neighbours.forEach((neighbour) => {
+    const ax = vertices[neighbour][0];
+    const ay = vertices[neighbour][1];
+    let dx = x - ax;
+    let dy = y - ay;
+    let distance = Math.hypot(dx, dy);
+    if (distance < MIN_WALL_EDGE) {
+      if (distance < 1e-9) {
+        dx = 1;
+        dy = 0;
+        distance = 1;
+      }
+      x = ax + (dx / distance) * MIN_WALL_EDGE;
+      y = ay + (dy / distance) * MIN_WALL_EDGE;
+    }
+  });
+  return [x, y];
+}
+
+// Nudges stacked wall labels vertically so touching corners stay readable.
+function placeLabelCoords(placed, x, y, width, height) {
+  let candidateY = y;
+  for (let step = 0; step < 6; step += 1) {
+    const box = { left: x - 2, right: x + width + 2, top: candidateY - height, bottom: candidateY + 2 };
+    const overlaps = placed.some(
+      (other) =>
+        !(box.right < other.left || box.left > other.right || box.bottom < other.top || box.top > other.bottom)
+    );
+    if (!overlaps) {
+      placed.push(box);
+      return [x, candidateY];
+    }
+    candidateY -= height + 2;
+  }
+  const fallback = { left: x - 2, right: x + width + 2, top: candidateY - height, bottom: candidateY + 2 };
+  placed.push(fallback);
+  return [x, candidateY];
+}
+
+function annotateStatisticalPaths(paths) {
+  const statistical = paths.filter((p) => p.kind === "statistical");
+  const total = statistical.length;
+  if (total === 0) return paths.map((path) => ({ path, statIndex: -1, statTotal: 0 }));
+  let seen = 0;
+  return paths.map((path) => {
+    if (path.kind !== "statistical") return { path, statIndex: -1, statTotal: 0 };
+    const statIndex = seen;
+    seen += 1;
+    return { path, statIndex, statTotal: total };
+  });
+}
+
+export const SimCanvas = {
+  mounted() {
+    this.canvas = this.el.querySelector("canvas");
+    this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
+    this.frame = null;
+    this.raf = null;
+    this.width = 1;
+    this.height = 1;
+    this.dpr = 1;
+    this.view = null;
+    this.drag = null;
+    this.hover = null;
+    this.hoverKey = "";
+    this.dragPointer = null;
+    this.placedLabels = [];
+    this.snap = this.el.dataset.snap === "true";
+    this.isometric = this.el.dataset.view === "isometric";
+
+    this.scheduleDraw = this.scheduleDraw.bind(this);
+    this.onResize = this.onResize.bind(this);
+    this.onPointerDown = this.onPointerDown.bind(this);
+    this.onPointerMove = this.onPointerMove.bind(this);
+    this.onPointerUp = this.onPointerUp.bind(this);
+    this.onPointerCancel = this.onPointerCancel.bind(this);
+    this.onPointerLeave = this.onPointerLeave.bind(this);
+    this.onLostPointerCapture = this.onLostPointerCapture.bind(this);
+    this.onWindowBlur = this.onWindowBlur.bind(this);
+    this.onKeyDown = this.onKeyDown.bind(this);
+    this.observer = new ResizeObserver(this.onResize);
+    this.observer.observe(this.el);
+
+    this.handleEvent("sim_frame", (frame) => {
+      this.frame = frame;
+      this.scheduleDraw();
+    });
+
+    this.handleEvent("snap_state", ({ enabled }) => {
+      this.snap = Boolean(enabled);
+    });
+
+    this.handleEvent("view_mode", ({ mode }) => {
+      this.isometric = mode === "isometric";
+      this.drag = null;
+      this.hover = null;
+      this.updateCanvasLabel();
+      this.scheduleDraw();
+    });
+
+    if (this.canvas) {
+      this.canvas.addEventListener("pointerdown", this.onPointerDown);
+      this.canvas.addEventListener("pointermove", this.onPointerMove);
+      this.canvas.addEventListener("pointerup", this.onPointerUp);
+      this.canvas.addEventListener("pointercancel", this.onPointerCancel);
+      this.canvas.addEventListener("pointerleave", this.onPointerLeave);
+      this.canvas.addEventListener("lostpointercapture", this.onLostPointerCapture);
+    }
+    window.addEventListener("blur", this.onWindowBlur);
+    window.addEventListener("keydown", this.onKeyDown);
+
+    this.onResize();
+  },
+
+  updateCanvasLabel() {
+    if (!this.canvas) return;
+    this.canvas.setAttribute(
+      "aria-label",
+      this.isometric
+        ? "Isometric view of the simulated scene"
+        : "Top-down view of the simulated scene"
+    );
+  },
+
+  onResize() {
+    if (!this.canvas) return;
+    const dpr = clamp(window.devicePixelRatio || 1, 1, 2.5);
+    const width = Math.max(1, Math.round(this.el.clientWidth));
+    const height = Math.max(1, Math.round(this.el.clientHeight));
+    if (width === this.width && height === this.height && dpr === this.dpr) {
+      this.scheduleDraw();
+      return;
+    }
+    this.width = width;
+    this.height = height;
+    this.dpr = dpr;
+    this.canvas.width = Math.round(width * dpr);
+    this.canvas.height = Math.round(height * dpr);
+    this.scheduleDraw();
+  },
+
+  scheduleDraw() {
+    if (this.raf) return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = null;
+      this.draw();
+    });
+  },
+
+  draw() {
+    const ctx = this.ctx;
+    if (!ctx || !this.canvas || this.canvas.offsetParent === null) return;
+
+    const { width: w, height: h, dpr } = this;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = COLORS.background;
+    ctx.fillRect(0, 0, w, h);
+
+    const frame = this.frame;
+    if (!frame) {
+      this.view = null;
+      this.drawPlaceholder(ctx, w, h, "Waiting for the first simulation frame…");
+      return;
+    }
+
+    this.placedLabels = [];
+    const view = this.computeView(frame, w, h);
+    this.view = view;
+
+    let nodes = frame.nodes || [];
+    let walls = frame.walls || [];
+    const preview = this.drag && this.drag.preview;
+    if (preview) {
+      if (preview.kind === "node") {
+        nodes = nodes.map((node) =>
+          node.id === preview.id ? { ...node, pos: [preview.pos[0], preview.pos[1], node.pos[2]] } : node
+        );
+      } else {
+        walls = walls.map((wall) =>
+          wall.id === preview.id ? { ...wall, vertices: preview.vertices } : wall
+        );
+      }
+    }
+
+    const rawPaths = frame.paths || [];
+    this.drawGrid(ctx, { w, h, ...view });
+    if (view.isometric) {
+      this.drawIsoScene(ctx, { nodes, walls, paths: rawPaths }, view.project);
+    } else {
+      this.drawWalls(ctx, walls, view.project);
+      this.drawPaths(ctx, rawPaths, view.project);
+      this.drawNodes(ctx, nodes, view.project);
+    }
+
+    const statCount = rawPaths.filter((p) => p.kind === "statistical").length;
+    if (statCount > 0) this.drawTdlBadge(ctx, statCount);
+
+    if (this.hover) this.drawHover(ctx, view);
+    if (this.drag && this.drag.preview) this.drawDragCue(ctx);
+    this.drawScaleBar(ctx, { w, h, ...view });
+  },
+
+  drawTdlBadge(ctx, tapCount) {
+    const label = `Statistical TDL · ${tapCount} taps (fanned)`;
+    ctx.save();
+    ctx.font = "600 10px ui-monospace, SFMono-Regular, monospace";
+    const width = ctx.measureText(label).width;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.4)";
+    ctx.lineWidth = 1;
+    ctx.fillRect(14, 12, width + 14, 22);
+    ctx.strokeRect(14, 12, width + 14, 22);
+    ctx.fillStyle = "#bae6fd";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, 21, 23);
+    ctx.restore();
+  },
+
+  computeView(frame, w, h) {
+    const bounds = frame.bounds || { min: [-5, -5], max: [5, 5] };
+    const minX = Number(bounds.min[0]);
+    const minY = Number(bounds.min[1]);
+    const maxX = Number(bounds.max[0]);
+    const maxY = Number(bounds.max[1]);
+    const spanX = Math.max(maxX - minX, 1e-6);
+    const spanY = Math.max(maxY - minY, 1e-6);
+    const pad = Math.min(32, Math.max(16, Math.min(w, h) * 0.05));
+    const midX = (minX + maxX) / 2;
+    const midY = (minY + maxY) / 2;
+
+    if (this.isometric) {
+      const { minZ, maxZ } = zRange(frame);
+      const span = Math.max(spanX + spanY, 1e-6);
+      const isoHeight = Math.max(span / 2 + (maxZ - minZ), 1e-6);
+      const scale = Math.max(Math.min((w - pad * 2) / span, (h - pad * 2) / isoHeight), 1e-6);
+      const cx = w / 2;
+      const cy = h / 2 + ((maxZ + minZ) * scale) / 2;
+
+      const project = ([x, y, z]) =>
+        isoProject(Number(x) - midX, Number(y) - midY, Number(z) || 0, cx, cy, scale);
+      const unproject = (px, py) => {
+        const [dx, dy] = isoUnproject(px, py, cx, cy, scale);
+        return [midX + dx, midY + dy];
+      };
+      const gridStep = niceStep(Math.max(spanX, spanY), scale, 56);
+
+      return { bounds, minX, minY, maxX, maxY, scale, project, unproject, gridStep, isometric: true };
+    }
+
+    const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanY);
+    const originX = (w - spanX * scale) / 2;
+    const originY = (h - spanY * scale) / 2;
+
+    const project = ([x, y]) => [
+      originX + (Number(x) - minX) * scale,
+      h - originY - (Number(y) - minY) * scale
+    ];
+    const unproject = (px, py) => [
+      minX + (px - originX) / scale,
+      minY + (h - originY - py) / scale
+    ];
+    const gridStep = niceStep(Math.max(spanX, spanY), scale, 56);
+
+    return { bounds, minX, minY, maxX, maxY, scale, project, unproject, gridStep, isometric: false };
+  },
+
+  drawPlaceholder(ctx, w, h, message) {
+    ctx.fillStyle = COLORS.muted;
+    ctx.font = "500 13px ui-sans-serif, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(message, w / 2, h / 2);
+  },
+
+  drawGrid(ctx, { w, h, minX, minY, maxX, maxY, scale, project, gridStep, isometric }) {
+    const step = gridStep > 0 ? gridStep : niceStep(Math.max(maxX - minX, maxY - minY), scale, 56);
+    const startX = Math.ceil(minX / step) * step;
+    const startY = Math.ceil(minY / step) * step;
+
+    const strokeVertical = (x) => {
+      const [ax, ay] = isometric ? project([x, minY]) : [project([x, minY])[0], 0];
+      const [bx, by] = isometric ? project([x, maxY]) : [project([x, maxY])[0], h];
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+    };
+    const strokeHorizontal = (y) => {
+      const [ax, ay] = isometric ? project([minX, y]) : [0, project([minX, y])[1]];
+      const [bx, by] = isometric ? project([maxX, y]) : [w, project([maxX, y])[1]];
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+    };
+
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = COLORS.grid;
+    for (let x = startX; x <= maxX + step * 0.001; x += step) strokeVertical(x);
+    for (let y = startY; y <= maxY + step * 0.001; y += step) strokeHorizontal(y);
+
+    ctx.strokeStyle = COLORS.gridStrong;
+    if (minX <= 0 && maxX >= 0) strokeVertical(0);
+    if (minY <= 0 && maxY >= 0) strokeHorizontal(0);
+    ctx.restore();
+  },
+
+  drawWalls(ctx, walls, project) {
+    walls.forEach((wall) => this.drawWall(ctx, wall, project));
+  },
+
+  drawWall(ctx, wall, project) {
+    const vertices = (wall.vertices || []).map(project);
+    if (vertices.length < 2) return;
+
+    ctx.save();
+    ctx.shadowColor = "rgba(148, 163, 184, 0.35)";
+    ctx.shadowBlur = 8;
+
+    ctx.beginPath();
+    ctx.moveTo(vertices[0][0], vertices[0][1]);
+    vertices.slice(1).forEach(([x, y]) => ctx.lineTo(x, y));
+    ctx.closePath();
+    ctx.fillStyle = COLORS.wallFill;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = COLORS.wallStroke;
+    ctx.stroke();
+
+    const loss = wall.loss_db ?? wall.attenuation_db;
+    const material = wall.material ? `${wall.material} ` : "";
+    const lossText = loss != null ? `${loss} dB · ` : "";
+    const zText = `z ${formatNumber(meanZ(wall.vertices))} m`;
+    const labelText = `${material}${lossText}${zText}`;
+
+    ctx.font = "500 10px ui-monospace, SFMono-Regular, monospace";
+    const textWidth = ctx.measureText(labelText).width;
+    const [anchorX, anchorY] = vertices[0];
+    const [lx, ly] = placeLabelCoords(this.placedLabels || [], anchorX + 4, anchorY - 6, textWidth, 12);
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(11, 15, 20, 0.72)";
+    ctx.fillRect(lx - 3, ly - 10, textWidth + 6, 13);
+    ctx.fillStyle = COLORS.text;
+    ctx.textAlign = "left";
+    ctx.fillText(labelText, lx, ly);
+    ctx.restore();
+  },
+
+  drawPaths(ctx, paths, project) {
+    annotateStatisticalPaths(paths).forEach(({ path, statIndex, statTotal }) =>
+      this.drawPath(ctx, path, project, statIndex, statTotal)
+    );
+  },
+
+  drawPath(ctx, path, project, statIndex = -1, statTotal = 0) {
+    const points = (path.points || []).map(project);
+    if (points.length < 2) return;
+
+    const isReflection = path.kind === "reflection";
+    const isDiffraction = path.kind === "diffraction";
+    const isTransmission = path.kind === "transmission";
+    const isStatistical = path.kind === "statistical";
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+
+    if (isStatistical && statTotal > 1) {
+      const [ax, ay] = points[0];
+      const [bx, by] = points[points.length - 1];
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len = Math.max(Math.hypot(dx, dy), 1);
+      const nx = -dy / len;
+      const ny = dx / len;
+      const spread = (statIndex - (statTotal - 1) / 2) * Math.min(24, Math.max(10, len * 0.08));
+      ctx.moveTo(ax, ay);
+      ctx.quadraticCurveTo((ax + bx) / 2 + nx * spread, (ay + by) / 2 + ny * spread, bx, by);
+    } else {
+      ctx.moveTo(points[0][0], points[0][1]);
+      points.slice(1).forEach(([x, y]) => ctx.lineTo(x, y));
+    }
+
+    if (isReflection) {
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = COLORS.reflection;
+      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = 0.85;
+    } else if (isDiffraction) {
+      ctx.setLineDash([8, 3]);
+      ctx.strokeStyle = COLORS.diffraction;
+      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = 0.85;
+    } else if (isTransmission) {
+      ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = COLORS.transmission;
+      ctx.lineWidth = 1.6;
+      ctx.globalAlpha = 0.9;
+    } else if (isStatistical) {
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = COLORS.statistical;
+      ctx.lineWidth = statIndex === 0 ? 2.0 : 1.3;
+      ctx.globalAlpha = statIndex === 0 ? 0.95 : 0.65;
+    } else {
+      ctx.setLineDash([]);
+      ctx.strokeStyle = COLORS.los;
+      ctx.lineWidth = 1.8;
+      ctx.globalAlpha = 0.95;
+    }
+
+    ctx.stroke();
+    ctx.restore();
+  },
+
+  drawNodes(ctx, nodes, project) {
+    nodes.forEach((node) => this.drawNode(ctx, node, project));
+  },
+
+  drawNode(ctx, node, project) {
+    if (!node.pos) return;
+    const [x, y] = project(node.pos);
+    const z = Number(node.pos[2]) || 0;
+    const base = node.type === "tx" ? COLORS.tx : node.type === "rx" ? COLORS.rx : COLORS.text;
+    const color = heightColor(base, z);
+    const radius = nodeRadius(z);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, radius + 3, 0, Math.PI * 2);
+    ctx.fillStyle = `${base}22`;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = COLORS.background;
+    ctx.stroke();
+
+    ctx.font = "600 11px ui-monospace, SFMono-Regular, monospace";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const zLabel = `z ${formatNumber(z)} m`;
+    const labelWidth = Math.max(ctx.measureText(node.id).width, ctx.measureText(zLabel).width);
+    const [lx, ly] = placeLabelCoords(
+      this.placedLabels || [],
+      x + radius + 7,
+      y + 6,
+      labelWidth,
+      24
+    );
+    ctx.fillStyle = COLORS.text;
+    ctx.fillText(node.id, lx, ly - 6);
+    ctx.fillStyle = COLORS.muted;
+    ctx.font = "500 9px ui-monospace, SFMono-Regular, monospace";
+    ctx.fillText(zLabel, lx, ly + 6);
+    ctx.restore();
+  },
+
+  drawIsoScene(ctx, { nodes, walls, paths }, project) {
+    const items = [];
+
+    walls.forEach((wall, index) => {
+      items.push({
+        kind: "wall",
+        id: String(wall.id ?? ""),
+        index,
+        depth: centroidDepth(wall.vertices),
+        element: wall
+      });
+    });
+
+    annotateStatisticalPaths(paths).forEach(({ path, statIndex, statTotal }, index) => {
+      items.push({
+        kind: "path",
+        id: String(path.kind ?? "path"),
+        index,
+        depth: centroidDepth(path.points),
+        element: path,
+        statIndex,
+        statTotal
+      });
+    });
+
+    nodes.forEach((node, index) => {
+      if (!node.pos) return;
+      items.push({
+        kind: "node",
+        id: String(node.id ?? ""),
+        index,
+        depth: centroidDepth([node.pos]),
+        element: node
+      });
+    });
+
+    items.sort(compareIsoItems);
+
+    items.forEach((item) => {
+      if (item.kind === "wall") this.drawWall(ctx, item.element, project);
+      else if (item.kind === "path")
+        this.drawPath(ctx, item.element, project, item.statIndex, item.statTotal);
+      else this.drawNode(ctx, item.element, project);
+    });
+  },
+
+  drawHover(ctx, view) {
+    const hit = this.hover;
+    const frame = this.frame;
+    if (!hit || !frame) return;
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(34, 211, 238, 0.85)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+
+    if (hit.kind === "node") {
+      const node = (frame.nodes || []).find((item) => item.id === hit.id);
+      if (node && node.pos) {
+        const [x, y] = view.project(node.pos);
+        ctx.beginPath();
+        ctx.arc(x, y, nodeRadius(Number(node.pos[2]) || 0) + 6, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (hit.kind === "wall_vertex") {
+      const wall = (frame.walls || []).find((item) => item.id === hit.id);
+      const vertex = wall && wall.vertices ? wall.vertices[hit.index] : null;
+      if (vertex) {
+        const [x, y] = view.project(vertex);
+        ctx.beginPath();
+        ctx.arc(x, y, 9, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (hit.kind === "wall") {
+      const wall = (frame.walls || []).find((item) => item.id === hit.id);
+      const points = wall ? (wall.vertices || []).map(view.project) : [];
+      if (points.length > 1) {
+        ctx.beginPath();
+        ctx.moveTo(points[0][0], points[0][1]);
+        points.slice(1).forEach(([x, y]) => ctx.lineTo(x, y));
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  },
+
+  drawDragCue(ctx) {
+    const pointer = this.dragPointer;
+    const preview = this.drag && this.drag.preview;
+    if (!pointer || !preview) return;
+    const [px, py] = pointer;
+
+    let world = null;
+    if (preview.kind === "node") {
+      world = preview.pos;
+    } else if (preview.kind === "wall_vertex") {
+      world = preview.vertices[preview.index];
+    } else if (preview.vertices && preview.vertices.length) {
+      const count = preview.vertices.length;
+      world = [
+        preview.vertices.reduce((sum, vertex) => sum + vertex[0], 0) / count,
+        preview.vertices.reduce((sum, vertex) => sum + vertex[1], 0) / count
+      ];
+    }
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(226, 232, 240, 0.7)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(px - 10, py);
+    ctx.lineTo(px + 10, py);
+    ctx.moveTo(px, py - 10);
+    ctx.lineTo(px, py + 10);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (world) {
+      const label = `${formatNumber(world[0])}, ${formatNumber(world[1])} m`;
+      ctx.font = "600 10px ui-monospace, SFMono-Regular, monospace";
+      const width = ctx.measureText(label).width;
+      const lx = px + 14;
+      const ly = py - 14;
+      ctx.fillStyle = "rgba(11, 15, 20, 0.88)";
+      ctx.fillRect(lx - 4, ly - 10, width + 8, 14);
+      ctx.fillStyle = COLORS.text;
+      ctx.fillText(label, lx, ly);
+    }
+    ctx.restore();
+  },
+
+  drawScaleBar(ctx, { w, h, scale, minX, minY, maxX, maxY, isometric }) {
+    const step = niceStep(Math.max(maxX - minX, maxY - minY), scale, 64);
+    const length = (isometric ? step * Math.SQRT2 : step) * scale;
+    const x = 18;
+    const y = h - 20;
+
+    ctx.save();
+    ctx.strokeStyle = COLORS.text;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + length, y);
+    ctx.moveTo(x, y - 4);
+    ctx.lineTo(x, y + 4);
+    ctx.moveTo(x + length, y - 4);
+    ctx.lineTo(x + length, y + 4);
+    ctx.stroke();
+
+    ctx.fillStyle = COLORS.text;
+    ctx.font = "500 10px ui-monospace, SFMono-Regular, monospace";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(`${formatNumber(step)} m`, x, y - 7);
+    ctx.restore();
+  },
+
+  pointerPos(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    return [event.clientX - rect.left, event.clientY - rect.top];
+  },
+
+  hitTest(px, py) {
+    const view = this.view;
+    const frame = this.frame;
+    if (!view || !frame) return null;
+    const radius2 = HIT_RADIUS_PX * HIT_RADIUS_PX;
+
+    let best = null;
+    let bestD2 = radius2;
+    (frame.nodes || []).forEach((node) => {
+      if (!node.pos) return;
+      const [x, y] = view.project(node.pos);
+      const d2 = dist2(px, py, x, y);
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        best = { kind: "node", id: node.id };
+      }
+    });
+    if (best) return best;
+
+    best = null;
+    bestD2 = radius2;
+    (frame.walls || []).forEach((wall) => {
+      (wall.vertices || []).forEach((vertex, index) => {
+        const [x, y] = view.project(vertex);
+        const d2 = dist2(px, py, x, y);
+        if (d2 <= bestD2) {
+          bestD2 = d2;
+          best = { kind: "wall_vertex", id: wall.id, index };
+        }
+      });
+    });
+    if (best) return best;
+
+    let bestDistance = HIT_RADIUS_PX;
+    (frame.walls || []).forEach((wall) => {
+      const points = (wall.vertices || []).map(view.project);
+      if (points.length < 2) return;
+      for (let i = 0; i < points.length; i += 1) {
+        const a = points[i];
+        const b = points[(i + 1) % points.length];
+        const distance = pointSegmentDistance(px, py, a[0], a[1], b[0], b[1]);
+        if (distance <= bestDistance) {
+          bestDistance = distance;
+          best = { kind: "wall", id: wall.id };
+        }
+      }
+    });
+    return best;
+  },
+
+  onPointerDown(event) {
+    if (event.pointerType !== "mouse" || event.button !== 0) return;
+    if (!this.frame || !this.view || this.drag) return;
+    const [px, py] = this.pointerPos(event);
+    const target = this.hitTest(px, py);
+    if (!target) return;
+
+    const [wx, wy] = this.view.unproject(px, py);
+    const drag = { target, preview: null, pointerId: event.pointerId };
+
+    if (target.kind === "node") {
+      const node = (this.frame.nodes || []).find((n) => n.id === target.id);
+      if (!node || !node.pos) return;
+      drag.offset = [node.pos[0] - wx, node.pos[1] - wy];
+    } else {
+      const wall = (this.frame.walls || []).find((w) => w.id === target.id);
+      if (!wall || !wall.vertices || wall.vertices.length < 2) return;
+      drag.wall = wall;
+      if (target.kind === "wall_vertex") {
+        const vertex = wall.vertices[target.index];
+        drag.offset = [vertex[0] - wx, vertex[1] - wy];
+      } else {
+        drag.startWorld = [wx, wy];
+        drag.startXY = wall.vertices.map((v) => [v[0], v[1]]);
+      }
+    }
+
+    this.drag = drag;
+    this.dragPointer = [px, py];
+    try {
+      this.canvas.setPointerCapture(event.pointerId);
+    } catch (_error) {
+      // Synthetic pointers may not hold capture.
+    }
+    this.canvas.style.cursor = "grabbing";
+    event.preventDefault();
+  },
+
+  onPointerMove(event) {
+    const [px, py] = this.pointerPos(event);
+
+    if (!this.drag) {
+      if (this.canvas && event.pointerType === "mouse") {
+        const hit = this.hitTest(px, py);
+        const key = hit ? `${hit.kind}:${hit.id}:${hit.index ?? ""}` : "";
+        this.canvas.style.cursor = hit ? "grab" : "";
+        if (key !== this.hoverKey) {
+          this.hoverKey = key;
+          this.hover = hit;
+          this.scheduleDraw();
+        }
+      }
+      return;
+    }
+
+    if (event.pointerId !== this.drag.pointerId) return;
+    this.dragPointer = [px, py];
+    const view = this.view;
+    if (!view) return;
+    const [wx, wy] = view.unproject(px, py);
+    const { target } = this.drag;
+    const bounds = view.bounds;
+    const snap = this.snap && view.gridStep > 0 ? view.gridStep : null;
+    let preview = null;
+
+    if (target.kind === "node") {
+      let x = wx + this.drag.offset[0];
+      let y = wy + this.drag.offset[1];
+      if (snap) {
+        x = snapValue(x, snap);
+        y = snapValue(y, snap);
+      }
+      preview = {
+        kind: "node",
+        id: target.id,
+        pos: [
+          clamp(x, bounds.min[0] - DRAG_BOUNDS_MARGIN, bounds.max[0] + DRAG_BOUNDS_MARGIN),
+          clamp(y, bounds.min[1] - DRAG_BOUNDS_MARGIN, bounds.max[1] + DRAG_BOUNDS_MARGIN)
+        ]
+      };
+    } else if (target.kind === "wall_vertex") {
+      let x = wx + this.drag.offset[0];
+      let y = wy + this.drag.offset[1];
+      if (snap) {
+        x = snapValue(x, snap);
+        y = snapValue(y, snap);
+      }
+      x = clamp(x, bounds.min[0] - DRAG_BOUNDS_MARGIN, bounds.max[0] + DRAG_BOUNDS_MARGIN);
+      y = clamp(y, bounds.min[1] - DRAG_BOUNDS_MARGIN, bounds.max[1] + DRAG_BOUNDS_MARGIN);
+      [x, y] = guardWallVertex(x, y, this.drag.wall.vertices, target.index);
+      preview = {
+        kind: "wall_vertex",
+        id: target.id,
+        index: target.index,
+        vertices: this.drag.wall.vertices.map((v, i) => (i === target.index ? [x, y, v[2]] : v))
+      };
+    } else {
+      let dx = wx - this.drag.startWorld[0];
+      let dy = wy - this.drag.startWorld[1];
+      if (snap) {
+        dx = snapValue(dx, snap);
+        dy = snapValue(dy, snap);
+      }
+      const startXY = this.drag.startXY;
+      dx = clampAxis(
+        dx,
+        Math.max(...startXY.map((v) => bounds.min[0] - DRAG_BOUNDS_MARGIN - v[0])),
+        Math.min(...startXY.map((v) => bounds.max[0] + DRAG_BOUNDS_MARGIN - v[0]))
+      );
+      dy = clampAxis(
+        dy,
+        Math.max(...startXY.map((v) => bounds.min[1] - DRAG_BOUNDS_MARGIN - v[1])),
+        Math.min(...startXY.map((v) => bounds.max[1] + DRAG_BOUNDS_MARGIN - v[1]))
+      );
+      preview = {
+        kind: "wall",
+        id: target.id,
+        vertices: this.drag.wall.vertices.map((v, i) => [startXY[i][0] + dx, startXY[i][1] + dy, v[2]])
+      };
+    }
+
+    this.drag.preview = preview;
+    this.scheduleDraw();
+  },
+
+  onPointerUp(event) {
+    if (!this.drag || event.pointerId !== this.drag.pointerId || event.button !== 0) return;
+    const { preview } = this.drag;
+
+    if (preview) {
+      const payload =
+        preview.kind === "node"
+          ? { kind: "node", id: preview.id, pos: preview.pos }
+          : preview.kind === "wall_vertex"
+            ? {
+                kind: "wall_vertex",
+                id: preview.id,
+                index: preview.index,
+                pos: [preview.vertices[preview.index][0], preview.vertices[preview.index][1]]
+              }
+            : {
+                kind: "wall",
+                id: preview.id,
+                vertices: preview.vertices.map((v) => [v[0], v[1]])
+              };
+      if (this.snap && this.view && this.view.gridStep > 0) {
+        payload.grid_step = this.view.gridStep;
+      }
+      this.pushEvent("commit_geometry", payload);
+    }
+
+    this.endDrag(event.pointerId);
+  },
+
+  onPointerCancel(event) {
+    if (this.drag && event.pointerId === this.drag.pointerId) this.cancelDrag();
+  },
+
+  onLostPointerCapture(event) {
+    if (this.drag && event.pointerId === this.drag.pointerId) this.cancelDrag();
+  },
+
+  onWindowBlur() {
+    if (this.drag) this.cancelDrag();
+  },
+
+  onPointerLeave() {
+    if (!this.hover && this.hoverKey === "") return;
+    this.hover = null;
+    this.hoverKey = "";
+    this.scheduleDraw();
+  },
+
+  onKeyDown(event) {
+    if (event.key !== "Escape" || !this.drag) return;
+    event.preventDefault();
+    this.cancelDrag();
+  },
+
+  cancelDrag() {
+    const pointerId = this.drag ? this.drag.pointerId : null;
+    this.drag = null;
+    this.dragPointer = null;
+    this.releasePointer(pointerId);
+    this.scheduleDraw();
+  },
+
+  endDrag(pointerId) {
+    this.drag = null;
+    this.dragPointer = null;
+    this.releasePointer(pointerId);
+    this.scheduleDraw();
+  },
+
+  releasePointer(pointerId) {
+    if (!this.canvas) return;
+    try {
+      if (pointerId != null && this.canvas.hasPointerCapture(pointerId)) {
+        this.canvas.releasePointerCapture(pointerId);
+      }
+    } catch (_error) {
+      // Already released.
+    }
+    this.canvas.style.cursor = "";
+  },
+
+  destroyed() {
+    if (this.canvas) {
+      this.canvas.removeEventListener("pointerdown", this.onPointerDown);
+      this.canvas.removeEventListener("pointermove", this.onPointerMove);
+      this.canvas.removeEventListener("pointerup", this.onPointerUp);
+      this.canvas.removeEventListener("pointercancel", this.onPointerCancel);
+      this.canvas.removeEventListener("pointerleave", this.onPointerLeave);
+      this.canvas.removeEventListener("lostpointercapture", this.onLostPointerCapture);
+    }
+    window.removeEventListener("blur", this.onWindowBlur);
+    window.removeEventListener("keydown", this.onKeyDown);
+    if (this.observer) this.observer.disconnect();
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.observer = null;
+    this.raf = null;
+    this.drag = null;
+    this.hover = null;
+  }
+};

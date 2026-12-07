@@ -35,7 +35,7 @@ defmodule ChronosWeb.Layouts do
         <script src="/phoenix/phoenix.js"></script>
         <script src="/live/phoenix_live_view.js"></script>
         <script src="/assets/vendor/echarts.min.js"></script>
-        <script src="/assets/app.js"></script>
+        <script type="module" src="/assets/app.js"></script>
       </body>
     </html>
     """

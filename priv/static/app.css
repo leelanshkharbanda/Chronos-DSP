@@ -184,10 +184,17 @@ button:focus-visible {
 .workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(350px, 0.85fr);
+  grid-template-columns: minmax(0, 1.45fr) minmax(350px, 0.85fr);
   gap: 16px;
-  align-items: stretch;
+  align-items: start;
   min-height: 0;
+}
+
+.workspace-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
 
 .panel {
@@ -203,7 +210,6 @@ button:focus-visible {
   flex-direction: column;
   gap: 12px;
   padding: 16px;
-  min-height: min(78vh, 860px);
   position: relative;
 }
 
@@ -266,8 +272,8 @@ button:focus-visible {
 
 .scene-canvas {
   position: relative;
-  flex: 1;
-  min-height: 380px;
+  height: clamp(380px, 52vh, 560px);
+  min-height: 360px;
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
@@ -285,12 +291,66 @@ button:focus-visible {
    the Canvas 2D view keeps the stage. */
 .scene-3d {
   position: relative;
-  flex: 1;
-  min-height: 380px;
+  height: clamp(380px, 52vh, 560px);
+  min-height: 360px;
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
   background: var(--bg);
+}
+
+.scene-3d-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.scene-3d-label {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(11, 15, 20, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  transform: translate(-50%, -100%);
+}
+
+.scene-3d-label.is-tx {
+  color: var(--cyan);
+  border-color: rgba(34, 211, 238, 0.4);
+}
+
+.scene-3d-label.is-rx {
+  color: var(--orange);
+  border-color: rgba(251, 146, 60, 0.4);
+}
+
+.scene-3d-label.is-wall {
+  color: var(--muted);
+}
+
+.scene-3d-hud {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  margin: 0;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(11, 15, 20, 0.78);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.scene-3d-hud[hidden] {
+  display: none;
 }
 
 .scene-3d[hidden] {
@@ -481,19 +541,19 @@ button:focus-visible {
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px;
 }
 
 .stat {
-  padding: 11px 13px;
+  padding: 10px 11px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--panel-2);
   min-width: 0;
 }
 
-.stat span {
+.stat > span:first-child {
   display: block;
   color: var(--muted);
   font-size: var(--text-caption);
@@ -506,7 +566,7 @@ button:focus-visible {
   display: block;
   margin-top: 5px;
   font-family: var(--font-mono);
-  font-size: var(--text-metric);
+  font-size: clamp(15px, 1.35vw, 18px);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
@@ -924,6 +984,10 @@ button:focus-visible {
   min-width: 0;
 }
 
+.chart-card-wide {
+  grid-column: 1 / -1;
+}
+
 .chart-card figcaption {
   margin: 0 0 2px 2px;
   color: var(--muted);
@@ -954,12 +1018,8 @@ button:focus-visible {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .scene-panel {
-    min-height: min(64vh, 700px);
-  }
-
   .stats {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -980,12 +1040,13 @@ button:focus-visible {
   }
 
   .scene-panel {
-    min-height: 56vh;
     padding: 12px;
   }
 
-  .scene-canvas {
-    min-height: 300px;
+  .scene-canvas,
+  .scene-3d {
+    height: clamp(280px, 44vh, 380px);
+    min-height: 280px;
   }
 
   .scene-3d.is-fallback {
