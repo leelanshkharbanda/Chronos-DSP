@@ -10,7 +10,8 @@ defmodule Chronos.Channel.Path do
       accumulated over the propagation delay (plus `pi` per reflection);
       see `Chronos.Channel.Physics.path_phase/2`;
     * `kind` - which model produced the path (`:los`, `:reflection`,
-      `:transmission`, or `:diffraction`);
+      `:transmission`, `:diffraction`, or `:statistical` for a
+      tapped-delay-line tap);
     * `bounces` - how many reflections the path underwent;
     * `points` - the polyline the signal follows, including the transmitter and
       receiver positions;
@@ -33,7 +34,7 @@ defmodule Chronos.Channel.Path do
     interactions: []
   ]
 
-  @type kind :: :los | :reflection | :transmission | :diffraction
+  @type kind :: :los | :reflection | :transmission | :diffraction | :statistical
   @type vec3 :: {float(), float(), float()}
   @type interaction ::
           {:reflection, term()}
