@@ -85,7 +85,18 @@ defmodule Chronos.ChannelOptsTest do
       [max_bounces: :foo],
       [max_candidates: 0],
       [extra_transmission_loss_db: -1.0],
-      [extra_transmission_loss_db: 1.0e308]
+      [extra_transmission_loss_db: 1.0e308],
+      [diffraction_model: :bogus],
+      [diffraction_model: "utd"],
+      [diffraction_model: nil],
+      [polarization: :circular],
+      [polarization: nil],
+      [relative_permittivity: 0.99],
+      [relative_permittivity: 1.0e7],
+      [relative_permittivity: "5.3"],
+      [conductivity_s_per_m: -0.01],
+      [conductivity_s_per_m: 1.0e7],
+      [conductivity_s_per_m: :copper]
     ]
   end
 
@@ -108,7 +119,11 @@ defmodule Chronos.ChannelOptsTest do
       max_bounces: 2,
       link_budget: :physical,
       tx_gain_dbi: -3.0,
-      rx_gain_dbi: 6.0
+      rx_gain_dbi: 6.0,
+      diffraction_model: :utd,
+      polarization: :average,
+      relative_permittivity: 5.3,
+      conductivity_s_per_m: 0.01
     ]
 
     assert is_list(Channel.paths_for_rx!(world(), :rx, opts))

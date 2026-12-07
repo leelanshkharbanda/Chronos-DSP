@@ -70,10 +70,13 @@ a deterministic pure-Elixir reference implementation otherwise.
 Physics scope: the channel covers line-of-sight, multi-order reflections
 (default up to two bounces), knife-edge diffraction, wall transmission, and a
 material catalogue with per-material reflection, transmission, and diffraction
-losses. Diffraction is the ITU-R P.526-style single knife-edge model, not full
-UTD. An opt-in statistical TDL mode replaces geometric multipath with the
-ITU-R M.1225 reference profiles (Indoor A is the built-in scenario), plus an
-explicitly illustrative delay-scaling control. The sample rate is a render
+losses. Diffraction is the ITU-R P.526-style knife-edge model by default; an
+opt-in UTD model (`diffraction_model: :utd`, P.526 §6) carries the complex
+wedge field with illustrative polarization and material options, and never
+replaces the default silently. An opt-in statistical TDL mode replaces
+geometric multipath with the ITU-R M.1225 reference profiles (Indoor A is the
+built-in scenario), plus an explicitly illustrative delay-scaling control. The
+sample rate is a render
 option from 1 kHz to 100 MHz (default 48 kHz): at 48 kHz the geometric channel
 is flat (`T_s >> sigma_tau`), and the high-rate mode (>= 10 MHz) is what
 resolves path delays into real taps, so geometric frequency selectivity can be
