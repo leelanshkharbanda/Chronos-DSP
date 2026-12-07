@@ -144,13 +144,14 @@ defmodule Chronos.Channel.DiffractionTest do
                     1.0e-12
   end
 
-  test "a degenerate inward direction falls back to zero height" do
+  test "non-convex step edge resolves its local inward normal instead of falling back to grazing" do
     opts = [carrier_freq_hz: 2.4e9]
-    # The vertex centroid (y = 1, z = 0) lies on the line of the two vertical
-    # edges at y = 1, so their inward direction is the zero vector. The
-    # documented fallback is h = 0 (grazing), deterministically.
+    # The vertex centroid (y = 1, z = 0) lies on the line of the two step
+    # edges at y = 1, but local inward-normal testing keeps the true positive
+    # obstruction height on that edge instead of falling back to h = 0. The
+    # closest outer edge at {0.0, 0.0, -1.0} wins.
     wall = %World.Wall{
-      id: :degenerate_inward,
+      id: :non_convex_step,
       vertices: [
         {0.0, -1.0, -1.0},
         {0.0, 1.0, -1.0},
@@ -165,15 +166,58 @@ defmodule Chronos.Channel.DiffractionTest do
     }
 
     assert [path] = Diffraction.paths(tx_node(), rx_node(), [wall], opts)
-    assert Enum.at(path.points, 1) == {0.0, 1.0, -0.5}
+    assert Enum.at(path.points, 1) == {0.0, 0.0, -1.0}
+  end
 
-    assert_in_delta path.gain,
-                    Physics.path_gain(
-                      Physics.path_length(path.points),
-                      Diffraction.knife_edge_loss_db(0.0),
-                      opts
-                    ),
-                    1.0e-12
+  test "zero-length duplicate-vertex edges and near-TX subnormal edges do not beat outer edges or crash" do
+    opts = [carrier_freq_hz: 2.4e9]
+
+    dup_wall = %{
+      blocking_wall()
+      | id: :dup_wall,
+        vertices: [{0.0, -1.5, -1.5} | blocking_wall().vertices]
+    }
+
+    assert [dup_path] = Diffraction.paths(tx_node(), rx_node(), [dup_wall], opts)
+    [clean_path] = Diffraction.paths(tx_node(), rx_node(), [blocking_wall()], opts)
+    assert_in_delta dup_path.gain, clean_path.gain, 1.0e-12
+
+    near_tx_wall = %World.Wall{
+      id: :near_tx,
+      vertices: [
+        {-5.0, -1.0, 1.0e-200},
+        {-5.0, 1.0, 1.0e-200},
+        {-5.0, 1.0, 2.0},
+        {-5.0, -1.0, 2.0}
+      ],
+      normal: {1.0, 0.0, 0.0}
+    }
+
+    assert is_list(Diffraction.paths(tx_node(), rx_node(), [near_tx_wall], opts))
+  end
+
+  test "oblique 45-degree wall uses perpendicular obstruction height without cos foreshortening" do
+    opts = [carrier_freq_hz: 2.4e9]
+    # 45-degree wall x + y = 0 with vertical edges z = ±0.5, x in [-2, 2].
+    tilted = %World.Wall{
+      id: :tilted_wall,
+      vertices: [
+        {-2.0, 2.0, -0.5},
+        {2.0, -2.0, -0.5},
+        {2.0, -2.0, 0.5},
+        {-2.0, 2.0, 0.5}
+      ],
+      normal: {1.0, 1.0, 0.0}
+    }
+
+    assert [path] = Diffraction.paths(tx_node(), rx_node(), [tilted], opts)
+    edge_point = Enum.at(path.points, 1)
+    assert edge_point == {0.0, 0.0, -0.5}
+    d1 = Geometry.distance(@tx_pos, edge_point)
+    d2 = Geometry.distance(edge_point, @rx_pos)
+    v = 0.5 * :math.sqrt(2.0 / Physics.wavelength(opts) * (1.0 / d1 + 1.0 / d2))
+    expected_gain = Physics.path_gain(d1 + d2, Diffraction.knife_edge_loss_db(v), opts)
+    assert_in_delta path.gain, expected_gain, 1.0e-12
   end
 
   test "blocking walls are independent paths, never a combined one, with no material loss" do

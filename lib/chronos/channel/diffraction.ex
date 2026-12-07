@@ -9,18 +9,17 @@ defmodule Chronos.Channel.Diffraction do
 
   ## Signed obstruction height
 
-  The obstruction height `h` is the height of the selected edge point `E`
-  above the straight TX-RX line, and is **negative when `E` lies below that
-  line** (P.526 Eq. 26 defines `h` this way). With `P` the closest point on the
-  infinite line, `ê = (E - P) / ||E - P||`, and `ŵ` the unit direction from `E`
-  into the wall interior perpendicular to the edge (the vertex centroid minus
-  `E`, projected off the edge direction, normalized):
+  The obstruction height `h` is the perpendicular distance `||E - P||` from the
+  selected edge point `E` to the straight TX-RX line, signed positive when `E`
+  protrudes into the blocking side and **negative when `E` lies on the clear
+  side** (P.526 Eq. 26 defines `h` this way). With `P` the closest point on the
+  infinite line, `ê = (E - P) / ||E - P||`, and `ŵ` the local inward unit
+  normal of that edge in the wall plane:
 
-      h = -||E - P|| * dot(ê, ŵ)
+      h = -sign(dot(ê, ŵ)) * ||E - P||
 
-  This is exact for a convex polygon. An edge point exactly on the line has
-  `h = 0` and is kept (grazing), not skipped. If `ŵ` is degenerate because the
-  centroid lies on the edge's line, `h` deterministically falls back to `0`.
+  An edge point exactly on the line has `h = 0` and is kept (grazing), not
+  skipped. Zero-length edges (duplicate consecutive vertices) are skipped.
 
   ## Loss function
 
@@ -86,10 +85,11 @@ defmodule Chronos.Channel.Diffraction do
     opts = Physics.validate_opts!(opts)
 
     with true <- Keyword.get(opts, :diffraction, true) != false,
-         {:ok, direction} <- line_direction(tx_pos, rx_pos),
-         {:ok, wavelength} <- positive_wavelength(opts),
-         {:ok, speed_of_light} <- positive_speed_of_light(opts),
-         max_paths <- max_paths(opts) do
+         {:ok, direction} <- line_direction(tx_pos, rx_pos) do
+      wavelength = Physics.wavelength(opts)
+      speed_of_light = Physics.speed_of_light(opts)
+      max_paths = Keyword.get(opts, :max_paths, @default_max_paths)
+
       walls
       |> blocking_walls(tx_pos, rx_pos)
       |> Enum.map(
@@ -138,28 +138,22 @@ defmodule Chronos.Channel.Diffraction do
          wavelength,
          speed_of_light
        ) do
-    # Legs are validated against every wall, including the blocking wall
-    # itself: a leg may touch the wall at the diffraction edge (endpoint
-    # contact, which `World.segment_blocked_by?/4` allows) but must not pass
-    # through its interior. For a planar wall a leg ending on the wall plane
-    # can only contact it at that endpoint, so this is defense in depth.
-    ignored_ids = MapSet.new()
     centroid = vertex_centroid(vertices)
 
     candidates =
       vertices
       |> Geometry.polygon_edges()
-      |> Enum.map(&edge_candidate(&1, tx_pos, direction, centroid))
-      |> Enum.filter(fn {edge_point, _height, _distance} ->
-        edge_point != tx_pos and edge_point != rx_pos
+      |> Enum.flat_map(fn edge ->
+        case edge_candidate(edge, tx_pos, rx_pos, direction, wall, centroid) do
+          nil -> []
+          candidate -> [candidate]
+        end
       end)
-      |> Enum.filter(fn {edge_point, _height, _distance} ->
-        not segment_occluded_by_others?(tx_pos, edge_point, walls, ignored_ids) and
-          not segment_occluded_by_others?(edge_point, rx_pos, walls, ignored_ids)
+      |> Enum.filter(fn {edge_point, _height, _distance_tx, _distance_rx} ->
+        not World.segment_blocked_by?(tx_pos, edge_point, walls, []) and
+          not World.segment_blocked_by?(edge_point, rx_pos, walls, [])
       end)
-      |> Enum.map(fn {edge_point, height, distance_to_tx} ->
-        distance_to_rx = Geometry.distance(edge_point, rx_pos)
-
+      |> Enum.map(fn {edge_point, height, distance_to_tx, distance_to_rx} ->
         fresnel_parameter =
           height *
             :math.sqrt(2.0 / wavelength * (1.0 / distance_to_tx + 1.0 / distance_to_rx))
@@ -199,53 +193,98 @@ defmodule Chronos.Channel.Diffraction do
     end
   end
 
+  @min_terminal_distance 1.0e-9
+
   # Returns the point on an edge closest to the infinite direct line, its
-  # signed obstruction height, and its distance to the transmitter.
-  defp edge_candidate({a, b}, tx_pos, direction, centroid) do
+  # signed obstruction height, and its distances to the terminals, skipping
+  # zero-length edges and edges touching/underflowing either terminal.
+  defp edge_candidate({a, b}, tx_pos, rx_pos, direction, wall, centroid) do
     edge_vector = Geometry.sub(b, a)
-    perpendicular_edge = perpendicular_component(edge_vector, direction)
-    perpendicular_to_tx = perpendicular_component(Geometry.sub(a, tx_pos), direction)
-    edge_length_squared = Geometry.dot(perpendicular_edge, perpendicular_edge)
 
-    parameter =
-      if edge_length_squared == 0.0 do
-        0.0
-      else
-        (-Geometry.dot(perpendicular_to_tx, perpendicular_edge) / edge_length_squared)
-        |> clamp(0.0, 1.0)
+    with {:ok, edge_hat} <- Geometry.normalize(edge_vector) do
+      perpendicular_edge = perpendicular_component(edge_vector, direction)
+      perpendicular_to_tx = perpendicular_component(Geometry.sub(a, tx_pos), direction)
+      edge_length_squared = Geometry.dot(perpendicular_edge, perpendicular_edge)
+
+      parameter =
+        if edge_length_squared == 0.0 do
+          0.0
+        else
+          (-Geometry.dot(perpendicular_to_tx, perpendicular_edge) / edge_length_squared)
+          |> clamp(0.0, 1.0)
+        end
+
+      edge_point = Geometry.add(a, Geometry.scale(edge_vector, parameter))
+      distance_to_tx = Geometry.distance(tx_pos, edge_point)
+      distance_to_rx = Geometry.distance(edge_point, rx_pos)
+
+      if distance_to_tx > @min_terminal_distance and distance_to_rx > @min_terminal_distance do
+        line_point = closest_point_on_infinite_line(edge_point, tx_pos, direction)
+
+        height =
+          signed_obstruction_height(edge_point, line_point, a, b, edge_hat, wall, centroid)
+
+        {edge_point, height, distance_to_tx, distance_to_rx}
       end
-
-    edge_point = Geometry.add(a, Geometry.scale(edge_vector, parameter))
-    line_point = closest_point_on_infinite_line(edge_point, tx_pos, direction)
-    height = signed_obstruction_height(edge_point, line_point, edge_vector, centroid)
-
-    {edge_point, height, Geometry.distance(tx_pos, edge_point)}
+    else
+      {:error, :zero_vector} -> nil
+    end
   end
 
-  # ITU-R P.526 Eq. 26 signed obstruction height: positive when the edge
-  # protrudes above the TX-RX line (the wall interior points back toward the
-  # line), negative when the edge is on the clearance side below it.
-  #
-  #   h = -||E - P|| * dot(e_hat, w_hat)
-  #
-  # with P the closest point on the infinite line, e_hat = (E - P)/||E - P||,
-  # and w_hat the unit direction from E into the wall interior, perpendicular
-  # to the edge. Deterministic fallbacks: an edge point exactly on the line
-  # has h = 0 (grazing is kept, not skipped), and a degenerate w_hat (the
-  # centroid lies on the edge's line, or the edge is zero length) also gives
-  # h = 0.
-  defp signed_obstruction_height(edge_point, line_point, edge_vector, centroid) do
+  defp signed_obstruction_height(edge_point, line_point, a, b, edge_hat, wall, centroid) do
     offset = Geometry.sub(edge_point, line_point)
     distance = Geometry.norm(offset)
 
     with true <- distance > 0.0,
          {:ok, e_hat} <- Geometry.normalize(offset),
-         {:ok, edge_hat} <- Geometry.normalize(edge_vector),
-         inward = perpendicular_component(Geometry.sub(centroid, edge_point), edge_hat),
-         {:ok, w_hat} <- Geometry.normalize(inward) do
-      -distance * Geometry.dot(e_hat, w_hat)
+         {:ok, w_hat} <- inward_edge_normal(a, b, edge_point, edge_hat, wall, centroid) do
+      dot = Geometry.dot(e_hat, w_hat)
+
+      cond do
+        dot > 1.0e-12 -> -distance
+        dot < -1.0e-12 -> distance
+        true -> 0.0
+      end
     else
       _ -> 0.0
+    end
+  end
+
+  # Local inward unit normal in the wall plane, perpendicular to `edge_hat`.
+  # Disambiguates the two perpendicular directions via strict polygon interior
+  # testing so non-convex walls and edges collinear with the centroid resolve
+  # accurately, falling back to the centroid only for sub-epsilon edges.
+  defp inward_edge_normal(a, b, edge_point, edge_hat, wall, centroid) do
+    with {:ok, wall_normal} <- Geometry.normalize(wall.normal),
+         {:ok, perp} <- Geometry.normalize(Geometry.cross(edge_hat, wall_normal)) do
+      mid = Geometry.scale(Geometry.add(a, b), 0.5)
+      probe = min(Geometry.distance(a, b) * 0.1, 1.0e-4)
+
+      cond do
+        probe > 0.0 and
+            Geometry.point_strictly_inside_polygon?(
+              Geometry.add(mid, Geometry.scale(perp, probe)),
+              wall.vertices,
+              wall_normal
+            ) ->
+          {:ok, perp}
+
+        probe > 0.0 and
+            Geometry.point_strictly_inside_polygon?(
+              Geometry.add(mid, Geometry.scale(perp, -probe)),
+              wall.vertices,
+              wall_normal
+            ) ->
+          {:ok, Geometry.scale(perp, -1.0)}
+
+        true ->
+          Geometry.normalize(
+            perpendicular_component(Geometry.sub(centroid, edge_point), edge_hat)
+          )
+      end
+    else
+      _ ->
+        Geometry.normalize(perpendicular_component(Geometry.sub(centroid, edge_point), edge_hat))
     end
   end
 
@@ -322,17 +361,9 @@ defmodule Chronos.Channel.Diffraction do
     6.9 + 20.0 * :math.log10(argument)
   end
 
-  defp segment_occluded_by_others?(a, b, walls, ignored_ids) do
-    World.segment_blocked_by?(a, b, walls, MapSet.to_list(ignored_ids))
-  end
-
   defp closest_point_on_infinite_line(point, tx_pos, direction) do
     projection = Geometry.dot(Geometry.sub(point, tx_pos), direction)
-    extent = max(abs(projection), 1.0) + 1.0
-    segment_start = Geometry.sub(tx_pos, Geometry.scale(direction, extent))
-    segment_end = Geometry.add(tx_pos, Geometry.scale(direction, extent))
-
-    Geometry.closest_point_on_segment(point, {segment_start, segment_end})
+    Geometry.add(tx_pos, Geometry.scale(direction, projection))
   end
 
   defp perpendicular_component(vector, direction) do
@@ -344,33 +375,6 @@ defmodule Chronos.Channel.Diffraction do
     case Geometry.normalize(Geometry.sub(rx_pos, tx_pos)) do
       {:ok, direction} -> {:ok, direction}
       {:error, :zero_vector} -> :error
-    end
-  end
-
-  defp positive_wavelength(opts) do
-    wavelength = Physics.wavelength(opts)
-
-    if Physics.finite_positive?(wavelength) do
-      {:ok, wavelength}
-    else
-      :error
-    end
-  end
-
-  defp positive_speed_of_light(opts) do
-    speed_of_light = Physics.speed_of_light(opts)
-
-    if Physics.finite_positive?(speed_of_light) do
-      {:ok, speed_of_light}
-    else
-      :error
-    end
-  end
-
-  defp max_paths(opts) do
-    case Keyword.get(opts, :max_paths, @default_max_paths) do
-      max_paths when is_integer(max_paths) and max_paths > 0 -> max_paths
-      _ -> 0
     end
   end
 
