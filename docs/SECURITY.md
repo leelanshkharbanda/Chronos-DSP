@@ -65,9 +65,22 @@ Compose use only and must not be committed.
   (0.0-1.0) even when called outside the UI.
 - Binary payloads are length-checked by `Chronos.Packing` and the NIF
   (`BadArg` on malformed complex/path blocks).
-- Each browser can start one session per connected LiveView. There is no
-  global admission control; if you expose the app publicly, add a reverse-proxy
-  connection/rate limit.
+- Request bodies are capped at 1 MB and query strings at 8 KiB by
+  `Plug.Parsers`; Cowboy's request-line/header limits and Ranch's
+  `max_connections` (2 048, shared by HTTP and WebSocket) bound transport
+  abuse. See [the API hardening design](design/api-hardening.md).
+- `/api/*` is rate limited per client IP and globally (Hammer on ETS, 429 +
+  `Retry-After`); WebSocket connects have their own connect brake. Budgets
+  are documented in the design lock and are runtime configuration.
+- Per-IP limits are only meaningful behind a proxy if `CLIENT_IP_SOURCE`
+  matches the deployment (`fly` or `render`) so `remote_ip` is rewritten
+  from trusted forwarding headers. **Never enable forwarded-header trust
+  when the app is directly reachable**: clients can spoof their address.
+  See [DEPLOYMENT.md](DEPLOYMENT.md).
+- Each LiveView or `/api/socket/websocket` connection can own one
+  simulation session; sessions stop when their owner exits. The Ranch
+  connection cap is the global admission bound, and `/api/socket` sessions
+  are additionally connect-rate-limited.
 
 ## Reporting
 

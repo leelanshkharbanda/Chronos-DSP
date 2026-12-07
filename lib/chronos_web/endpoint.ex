@@ -13,6 +13,15 @@ defmodule ChronosWeb.Endpoint do
     websocket: [connect_info: [session: {__MODULE__, :runtime_session_options, []}]]
   )
 
+  socket("/api/socket", ChronosWeb.ApiSocket,
+    websocket: [
+      connect_info: [:peer_data, :x_headers],
+      max_frame_size: 65_536,
+      timeout: 60_000,
+      error_handler: {ChronosWeb.ApiSocket, :handle_error, []}
+    ]
+  )
+
   plug(Plug.Static,
     at: "/",
     from: :chronos,
@@ -45,10 +54,14 @@ defmodule ChronosWeb.Endpoint do
   plug(Plug.RequestId)
   plug(Plug.Telemetry, event_prefix: [:phoenix, :endpoint])
   plug(ChronosWeb.TelemetryPlug)
+  plug(ChronosWeb.ClientIp)
+  plug(ChronosWeb.RateLimitPlug)
 
   plug(Plug.Parsers,
     parsers: [:urlencoded, :multipart, ChronosWeb.ApiParams.JSONParser],
     pass: ["*/*"],
+    length: 1_000_000,
+    query_string_length: 8_192,
     json_decoder: Phoenix.json_library()
   )
 

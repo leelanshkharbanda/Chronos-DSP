@@ -39,6 +39,8 @@ defmodule Chronos.MixProject do
       {:phoenix_html, "~> 3.3"},
       {:plug_cowboy, "~> 2.6"},
       {:jason, "~> 1.4"},
+      {:hammer, "~> 7.5"},
+      {:remote_ip, "~> 1.3"},
       {:telemetry, "~> 1.0"},
       {:floki, ">= 0.30.0", only: :test},
       {:stream_data, "~> 1.1", only: :test},
