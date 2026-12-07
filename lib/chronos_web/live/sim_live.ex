@@ -11,6 +11,7 @@ defmodule ChronosWeb.SimLive do
 
   require Logger
 
+  alias Chronos.Channel.StatisticalTDL
   alias Chronos.DSP
   alias Chronos.Material
   alias Chronos.PanelEdit
@@ -53,7 +54,11 @@ defmodule ChronosWeb.SimLive do
   def mount(_params, _session, socket) do
     scenario = Scenario.default_id()
     link_budget = ApiParams.default_link_budget()
-    frame = build_frame(scenario, @default_noise_power, @default_tx_power, link_budget)
+    delay_scale = StatisticalTDL.default_delay_scale()
+    profile = Scenario.statistical_profile()
+
+    frame =
+      build_frame(scenario, @default_noise_power, @default_tx_power, link_budget, delay_scale)
 
     socket =
       assign(socket,
@@ -67,6 +72,10 @@ defmodule ChronosWeb.SimLive do
         tx_power: @default_tx_power,
         link_budget: link_budget,
         link_budget_modes: ApiParams.link_budget_modes(),
+        delay_scale: delay_scale,
+        delay_scale_range: ApiParams.delay_scale_range(),
+        tdl_profile: profile,
+        tdl_rms_delay_spread_ns: StatisticalTDL.rms_delay_spread_ns(profile),
         materials: Material.list(),
         panel: panel_view(frame, @default_tx_power),
         running: false,
@@ -103,7 +112,8 @@ defmodule ChronosWeb.SimLive do
              @default_speed_ms,
              @default_noise_power,
              @default_tx_power,
-             link_budget
+             link_budget,
+             delay_scale
            ) do
         {:ok, pid} ->
           ref = Process.monitor(pid)
@@ -345,6 +355,24 @@ defmodule ChronosWeb.SimLive do
       {:noreply, assign(socket, link_budget: mode)}
     else
       _ -> {:noreply, socket}
+    end
+  end
+
+  # Statistical TDL delay scale (#65): a render option on the statistical
+  # scenario, validated server-side against the shared range. The scaling is
+  # illustrative time scaling, not a calibration. Invalid values (or the event
+  # outside the statistical scenario) leave the current scale untouched.
+  def handle_event("delay_scale", %{"value" => value}, socket) when is_binary(value) do
+    if socket.assigns.scenario == "statistical_tdl" do
+      with {scale, ""} <- Float.parse(value),
+           {:ok, scale} <- ApiParams.validate_delay_scale(scale) do
+        if socket.assigns.sim, do: SimServer.set_delay_scale(socket.assigns.sim, scale)
+        {:noreply, assign(socket, delay_scale: scale)}
+      else
+        _ -> {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
     end
   end
 
@@ -602,6 +630,10 @@ defmodule ChronosWeb.SimLive do
                     CSV re-simulates the scenario at 0.1 s/tick with the live seed
                     and TX power; noise and sample rate are fixed by the export API.
                   </p>
+                  <p :if={@scenario == "statistical_tdl"} class="export-note">
+                    Export uses the default delay scale (1.0); the delay-scale
+                    control is not an export parameter in this slice.
+                  </p>
                 </div>
               </div>
               <button
@@ -691,6 +723,30 @@ defmodule ChronosWeb.SimLive do
                   <%= scenario.name %>
                 </button>
               </div>
+            </div>
+
+            <div :if={@scenario == "statistical_tdl"} class="control-group tdl-controls">
+              <label class="control-label" for="delay-scale">Delay scale</label>
+              <form class="slider-row" onsubmit="return false;">
+                <input
+                  type="number"
+                  id="delay-scale"
+                  name="value"
+                  min={format_scale(elem(@delay_scale_range, 0))}
+                  max={format_scale(elem(@delay_scale_range, 1))}
+                  step="0.1"
+                  value={format_scale(@delay_scale)}
+                  phx-change="delay_scale"
+                  phx-debounce="150"
+                />
+                <span class="slider-value">×<%= format_scale(@delay_scale) %></span>
+              </form>
+              <p id="tdl-readout" class="muted tdl-readout">
+                <%= tdl_profile_label(@tdl_profile) %> profile · rms delay spread <%= format_ns(
+                  @tdl_rms_delay_spread_ns * @delay_scale
+                ) %> ns
+              </p>
+              <p class="muted tdl-note">Illustrative time scaling - not a calibration.</p>
             </div>
 
             <div class="control-group">
@@ -962,21 +1018,24 @@ defmodule ChronosWeb.SimLive do
     """
   end
 
-  defp build_frame(scenario, noise_power, tx_power, link_budget) do
+  defp build_frame(scenario, noise_power, tx_power, link_budget, delay_scale) do
     scenario
     |> Scenario.world()
     |> SimFrame.from_world(
-      tick: 0,
-      seed: @seed,
-      bounds: Scenario.bounds(scenario),
-      sample_rate: 48_000.0,
-      noise_power: noise_power,
-      tx_power: tx_power,
-      link_budget: link_budget
+      [
+        tick: 0,
+        seed: @seed,
+        bounds: Scenario.bounds(scenario),
+        sample_rate: 48_000.0,
+        noise_power: noise_power,
+        tx_power: tx_power,
+        link_budget: link_budget,
+        delay_scale: delay_scale
+      ] ++ Scenario.channel_opts(scenario)
     )
   end
 
-  defp start_sim(scenario, speed_ms, noise_power, tx_power, link_budget) do
+  defp start_sim(scenario, speed_ms, noise_power, tx_power, link_budget, delay_scale) do
     SimSupervisor.start_sim(
       scenario: scenario,
       seed: @seed,
@@ -984,6 +1043,7 @@ defmodule ChronosWeb.SimLive do
       noise_power: noise_power,
       tx_power: tx_power,
       link_budget: link_budget,
+      delay_scale: delay_scale,
       owner: self()
     )
   end
@@ -1075,7 +1135,8 @@ defmodule ChronosWeb.SimLive do
         scenario_id,
         socket.assigns.noise_power,
         socket.assigns.tx_power,
-        socket.assigns.link_budget
+        socket.assigns.link_budget,
+        socket.assigns.delay_scale
       )
 
     socket
@@ -1377,7 +1438,8 @@ defmodule ChronosWeb.SimLive do
            socket.assigns.speed_ms,
            socket.assigns.noise_power,
            socket.assigns.tx_power,
-           socket.assigns.link_budget
+           socket.assigns.link_budget,
+           socket.assigns.delay_scale
          ) do
       {:ok, pid} ->
         ref = Process.monitor(pid)
@@ -1442,6 +1504,23 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp format_gain(_value), do: "—"
+
+  defp format_scale(value) when is_number(value) do
+    :erlang.float_to_binary(value * 1.0, [:compact, decimals: 3])
+  end
+
+  defp format_scale(_value), do: "1.0"
+
+  defp format_ns(value) when is_number(value) do
+    :erlang.float_to_binary(value * 1.0, decimals: 1)
+  end
+
+  defp tdl_profile_label(profile) do
+    profile
+    |> to_string()
+    |> String.split("_")
+    |> Enum.map_join(" ", &String.capitalize/1)
+  end
 
   defp link_budget_label(:normalized), do: "Normalized (1/d)"
   defp link_budget_label(:physical), do: "Physical (Friis)"

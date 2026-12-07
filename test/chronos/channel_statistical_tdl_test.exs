@@ -165,6 +165,8 @@ defmodule Chronos.Channel.StatisticalTDLTest do
         [channel_model: nil],
         [delay_scale: 0.0],
         [delay_scale: -1.0],
+        [delay_scale: 0.05],
+        [delay_scale: 1000.1],
         [delay_scale: "1.0"],
         [delay_scale: nil],
         [channel_model: {:statistical, :indoor_a}, seed: -1],
@@ -178,13 +180,24 @@ defmodule Chronos.Channel.StatisticalTDLTest do
     end
 
     test "a finite positive delay_scale is accepted" do
-      assert {:ok, paths} =
-               Channel.paths_for_rx(world(), :rx1,
-                 channel_model: {:statistical, :indoor_a},
-                 delay_scale: 0.5
-               )
+      assert StatisticalTDL.default_delay_scale() == 1.0
+      assert StatisticalTDL.delay_scale_range() == {0.1, 1000.0}
 
-      assert paths != []
+      for scale <- [0.1, 0.5, 1.0, 4.0, 1000.0] do
+        assert StatisticalTDL.valid_delay_scale?(scale)
+
+        assert {:ok, paths} =
+                 Channel.paths_for_rx(world(), :rx1,
+                   channel_model: {:statistical, :indoor_a},
+                   delay_scale: scale
+                 )
+
+        assert paths != []
+      end
+
+      for scale <- [0.0, -1.0, 0.099, 1000.001, "1.0", nil] do
+        refute StatisticalTDL.valid_delay_scale?(scale)
+      end
     end
 
     test "the statistical builder rejects the geometric mode" do

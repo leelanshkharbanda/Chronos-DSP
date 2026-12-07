@@ -115,6 +115,37 @@ defmodule ChronosWeb.ApiParams do
   end
 
   @doc """
+  The accepted statistical-TDL delay-scale range, `{0.1, 1000.0}`, matching
+  `Chronos.Channel.StatisticalTDL.delay_scale_range/0`. Shared by the
+  simulation controller and the LiveView delay-scale input.
+  """
+  @spec delay_scale_range() :: {float(), float()}
+  def delay_scale_range, do: Chronos.Channel.StatisticalTDL.delay_scale_range()
+
+  @doc """
+  The default statistical-TDL delay scale, `1.0` (the tabulated M.1225
+  delays), matching `Chronos.Channel.StatisticalTDL.default_delay_scale/0`.
+  """
+  @spec default_delay_scale() :: float()
+  def default_delay_scale, do: Chronos.Channel.StatisticalTDL.default_delay_scale()
+
+  @doc """
+  Validates a `delay_scale` value from a JSON body or a LiveView form: a finite
+  number in `delay_scale_range/0`. Anything else is rejected uniformly (never
+  defaulted). The scaling is illustrative time scaling, not a calibration.
+  Returns `{:ok, float}` or `{:error, message}`.
+  """
+  @spec validate_delay_scale(term()) :: {:ok, float()} | {:error, String.t()}
+  def validate_delay_scale(value) do
+    if Chronos.Channel.StatisticalTDL.valid_delay_scale?(value) do
+      {:ok, value * 1.0}
+    else
+      {minimum, maximum} = delay_scale_range()
+      {:error, "delay_scale must be a number between #{inspect(minimum)} and #{inspect(maximum)}"}
+    end
+  end
+
+  @doc """
   The per-wall attenuation-override bounds in dB (`0..40`) for the editing
   panel (#35), matching the interactive-editing design lock. Mirrored by
   `Chronos.PanelEdit.attenuation_range/0`.

@@ -58,6 +58,11 @@ defmodule Chronos.SimFrame do
       channel's free-space amplitude mode
     * `:tx_gain_dbi` / `:rx_gain_dbi` - antenna gains in dBi (default `0`),
       applied by `:physical` mode
+    * `:channel_model` - `:geometric` (default) or
+      `{:statistical, profile}`; selects the ITU-R M.1225 TDL channel
+    * `:delay_scale` - multiplier on the statistical profile's excess tap
+      delays (default `1.0`, accepted range `0.1..1000.0`); illustrative time
+      scaling, not a calibration
     * `:bounds` - fixed viewport bounds; derived from the world when absent
 
   Metrics carry the link-budget readout alongside the rendered values:
@@ -129,22 +134,24 @@ defmodule Chronos.SimFrame do
     noise_power = Keyword.get(opts, :noise_power, @default_noise_power)
     tx_power = Keyword.get(opts, :tx_power, @default_tx_power)
 
-    render_opts = [
-      sample_rate: sample_rate,
-      noise_power: noise_power,
-      seed: seed + tick,
-      tx_power: tx_power,
-      link_budget: Keyword.get(opts, :link_budget, :normalized),
-      tx_gain_dbi: Keyword.get(opts, :tx_gain_dbi, 0.0),
-      rx_gain_dbi: Keyword.get(opts, :rx_gain_dbi, 0.0)
-    ]
+    render_opts =
+      [
+        sample_rate: sample_rate,
+        noise_power: noise_power,
+        seed: seed + tick,
+        tx_power: tx_power,
+        link_budget: Keyword.get(opts, :link_budget, :normalized),
+        tx_gain_dbi: Keyword.get(opts, :tx_gain_dbi, 0.0),
+        rx_gain_dbi: Keyword.get(opts, :rx_gain_dbi, 0.0)
+      ] ++ Keyword.take(opts, [:channel_model, :delay_scale])
 
     build_metrics(world, render_opts)
   end
 
   # The dashboard draws the same paths the DSP renders, so the display paths
   # come straight from the channel model instead of a second copy of the
-  # geometry code.
+  # geometry code. Channel options (statistical TDL and its delay scale)
+  # travel with the frame via render_opts so the canvas matches the rendered signal.
   defp build_paths(world, opts) do
     channel_opts = Keyword.put(opts, :max_paths, @display_path_limit)
 

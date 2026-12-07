@@ -65,8 +65,68 @@ defmodule ChronosWeb.SimulationControllerTest do
     open_field = conn |> post_json(%{tick: 0, scenario: "open_field"}) |> decode_payload()
     orbit = conn |> post_json(%{tick: 0, scenario: "orbit"}) |> decode_payload()
 
+    statistical =
+      conn |> post_json(%{tick: 0, scenario: "statistical_tdl"}) |> decode_payload()
+
     assert open_field["metrics"]["path_count"] == 1
     assert orbit["metrics"]["path_count"] >= 2
+    # Indoor A has six taps.
+    assert statistical["metrics"]["path_count"] == 6
+  end
+
+  test "the delay_scale default matches explicit 1.0 exactly", %{conn: conn} do
+    request = %{tick: 2, scenario: "statistical_tdl", seed: 42, noise_power: 0.05}
+    default = conn |> post_json(request) |> decode_payload()
+    explicit = conn |> post_json(Map.put(request, :delay_scale, 1.0)) |> decode_payload()
+
+    assert default == explicit
+  end
+
+  test "delay_scale is deterministic and changes the rendered DSP", %{conn: conn} do
+    request = %{
+      tick: 2,
+      scenario: "statistical_tdl",
+      seed: 42,
+      noise_power: 0.0,
+      delay_scale: 100.0
+    }
+
+    first = conn |> post_json(request) |> decode_payload()
+    second = conn |> post_json(request) |> decode_payload()
+    base = conn |> post_json(Map.delete(request, :delay_scale)) |> decode_payload()
+
+    assert first == second
+    assert first["metrics"]["path_count"] == base["metrics"]["path_count"]
+    refute first["dsp"] == base["dsp"]
+  end
+
+  test "delay_scale boundary values are accepted", %{conn: conn} do
+    for delay_scale <- [0.1, 1000.0] do
+      conn = post_json(conn, %{tick: 0, scenario: "statistical_tdl", delay_scale: delay_scale})
+
+      assert conn.status == 200
+    end
+  end
+
+  test "invalid delay_scale values return a uniform bad request error", %{conn: conn} do
+    for delay_scale <- [0, 0.05, 1000.1, -1, "1.0", nil, true] do
+      conn =
+        post_json(conn, %{tick: 0, scenario: "statistical_tdl", delay_scale: delay_scale})
+
+      assert conn.status == 400
+
+      assert %{"error" => "delay_scale must be a number between 0.1 and 1000.0"} =
+               Jason.decode!(conn.resp_body)
+    end
+  end
+
+  test "delay_scale is rejected outside the statistical scenario", %{conn: conn} do
+    conn = post_json(conn, %{tick: 0, scenario: "orbit", delay_scale: 2.0})
+
+    assert conn.status == 400
+
+    assert %{"error" => "delay_scale is only supported by the statistical_tdl scenario"} =
+             Jason.decode!(conn.resp_body)
   end
 
   test "advancing the tick changes simulation time", %{conn: conn} do

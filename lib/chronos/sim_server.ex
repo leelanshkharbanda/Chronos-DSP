@@ -9,6 +9,7 @@ defmodule Chronos.SimServer do
   use GenServer
   require Logger
 
+  alias Chronos.Channel.StatisticalTDL
   alias Chronos.Scenario
   alias Chronos.Scene
   alias Chronos.SimFrame
@@ -67,6 +68,19 @@ defmodule Chronos.SimServer do
   def set_link_budget(pid, mode),
     do: GenServer.call(pid, {:set_link_budget, mode}, @call_timeout)
 
+  @doc """
+  Changes the statistical TDL delay scale.
+
+  A render option like `link_budget`: it multiplies the profile's excess tap
+  delays without touching the world, and survives `reset/1` and
+  `set_scenario/2`. Values outside `Chronos.Channel.StatisticalTDL.delay_scale_range/0`
+  (or non-numbers) are rejected with `{:error, :invalid_value}`. The scaling is
+  illustrative, not a calibration.
+  """
+  @spec set_delay_scale(pid(), number()) :: :ok | {:error, :invalid_value}
+  def set_delay_scale(pid, delay_scale),
+    do: GenServer.call(pid, {:set_delay_scale, delay_scale}, @call_timeout)
+
   @doc "Switches to a built-in scenario and resets the tick counter."
   @spec set_scenario(pid(), Scenario.id()) :: :ok
   def set_scenario(pid, scenario),
@@ -117,6 +131,7 @@ defmodule Chronos.SimServer do
       noise_power: clamp(Keyword.get(opts, :noise_power, @default_noise_power), 0.0, 1.0),
       tx_power: clamp(Keyword.get(opts, :tx_power, @default_tx_power), 0, 30),
       link_budget: normalize_link_budget(Keyword.get(opts, :link_budget, @default_link_budget)),
+      delay_scale: normalize_delay_scale(Keyword.get(opts, :delay_scale)),
       sample_rate: Keyword.get(opts, :sample_rate, @default_sample_rate),
       owner: Keyword.get(opts, :owner),
       started_at: System.monotonic_time()
@@ -218,6 +233,18 @@ defmodule Chronos.SimServer do
     {:reply, {:error, :invalid_value}, state}
   end
 
+  def handle_call({:set_delay_scale, value}, _from, state) when is_number(value) do
+    if StatisticalTDL.valid_delay_scale?(value) do
+      {:reply, :ok, %{state | delay_scale: value * 1.0}}
+    else
+      {:reply, {:error, :invalid_value}, state}
+    end
+  end
+
+  def handle_call({:set_delay_scale, _value}, _from, state) do
+    {:reply, {:error, :invalid_value}, state}
+  end
+
   def handle_call({:set_scenario, scenario}, _from, state) do
     scenario = normalize_scenario(scenario)
     world = Scenario.world(scenario)
@@ -246,14 +273,18 @@ defmodule Chronos.SimServer do
 
   defp render_frame(state) do
     frame =
-      SimFrame.from_world(state.world,
-        tick: state.tick,
-        seed: state.seed,
-        bounds: state.bounds,
-        sample_rate: state.sample_rate,
-        noise_power: state.noise_power,
-        tx_power: state.tx_power,
-        link_budget: state.link_budget
+      SimFrame.from_world(
+        state.world,
+        [
+          tick: state.tick,
+          seed: state.seed,
+          bounds: state.bounds,
+          sample_rate: state.sample_rate,
+          noise_power: state.noise_power,
+          tx_power: state.tx_power,
+          link_budget: state.link_budget,
+          delay_scale: state.delay_scale
+        ] ++ Scenario.channel_opts(state.scenario)
       )
 
     {:ok, frame}
@@ -288,4 +319,12 @@ defmodule Chronos.SimServer do
 
   defp normalize_link_budget(mode) when mode in @link_budget_modes, do: mode
   defp normalize_link_budget(_mode), do: @default_link_budget
+
+  defp normalize_delay_scale(value) do
+    if StatisticalTDL.valid_delay_scale?(value) do
+      value * 1.0
+    else
+      StatisticalTDL.default_delay_scale()
+    end
+  end
 end

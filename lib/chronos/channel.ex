@@ -39,8 +39,9 @@ defmodule Chronos.Channel do
       above; `{:statistical, profile}` replaces it with the ITU-R M.1225
       taps of `Chronos.Channel.StatisticalTDL` for each TX-RX pair. Walls do
       not affect the statistical taps.
-    * `:delay_scale` - finite positive multiplier on the statistical
-      profile's excess tap delays (default `1.0`).
+    * `:delay_scale` - multiplier on the statistical profile's excess tap
+      delays (default `1.0`, accepted range `0.1..1000.0`); illustrative time
+      scaling, not a calibration.
     * `:seed` - seed for the statistical tap draws (default `1`). The DSP
       noise stream is separate and is not consumed by the tap draws.
 

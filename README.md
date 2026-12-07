@@ -36,8 +36,10 @@ a deterministic pure-Elixir reference implementation otherwise.
   vanilla JS), plus vendored ECharts panels for constellation, waveform,
   spectrum, and BER history. No PixiJS, no CDN, no frontend build step.
 - **Controls**: play/pause, single step, reset, speed (0.5x/1x/2x/5x), noise
-  (off/low/medium/high), scenario switching (`orbit`, `open_field`), and a
-  link-budget select (`normalized` default, `physical`).
+  (off/low/medium/high), scenario switching (`orbit`, `open_field`,
+  `statistical_tdl`), a link-budget select (`normalized` default, `physical`),
+  and (on the statistical scenario) an illustrative delay-scale input with a
+  read-only profile/rms-delay-spread readout.
 - **Supervised sessions**: every browser connection owns a `Chronos.SimServer`
   under `Chronos.SimSupervisor`; sessions are `:temporary`, monitor their owner,
   clamp tick interval to 20-2000 ms and noise power to 0.0-1.0, and stop on
@@ -61,12 +63,16 @@ Physics scope: the channel covers line-of-sight, multi-order reflections
 (default up to two bounces), knife-edge diffraction, wall transmission, and a
 material catalogue with per-material reflection, transmission, and diffraction
 losses. Diffraction is the ITU-R P.526-style single knife-edge model, not full
-UTD. The default link budget is normalized (`1/d`, unit gain at one metre); an
-opt-in `physical` mode applies the Friis wavelength and antenna-gain terms (see
+UTD. An opt-in statistical TDL mode replaces geometric multipath with the
+ITU-R M.1225 reference profiles (Indoor A is the built-in scenario), plus an
+explicitly illustrative delay-scaling control: at the default 48 kHz the
+geometric channel is flat, and the statistical mode exists to teach frequency
+selectivity without claiming a calibrated measurement. The default link budget
+is normalized (`1/d`, unit gain at one metre); an opt-in `physical` mode
+applies the Friis wavelength and antenna-gain terms (see
 [Link budget](#link-budget)). The material losses are illustrative rather than
-calibrated measurements, and there is no frequency-selective channel and no 3D
-height-aware rendering yet. The signal chain is QPSK over a complex baseband
-block; there is no OFDM or FEC.
+calibrated measurements, and there is no 3D height-aware rendering yet. The
+signal chain is QPSK over a complex baseband block; there is no OFDM or FEC.
 
 ## Architecture
 
@@ -78,7 +84,7 @@ Browser
           ▼
 ChronosWeb.SimLive ──owns──► Chronos.SimSupervisor (DynamicSupervisor)
           │                        └── Chronos.SimServer (one per session)
-          │                               ├── Chronos.Scenario (orbit | open_field)
+          │                               ├── Chronos.Scenario (orbit | open_field | statistical_tdl)
           │                               ├── Chronos.SimFrame
           │                               │     ├── Chronos.Channel + Geometry (paths)
           │                               │     └── Chronos.Sim
@@ -133,12 +139,18 @@ overrides). The body must be `application/json` and at most 8 MB.
 | Field | Type | Range | Default |
 | --- | --- | --- | --- |
 | `tick` | integer | 0–1,000,000 | required |
-| `scenario` | string | `orbit`, `open_field` | `orbit` |
+| `scenario` | string | `orbit`, `open_field`, `statistical_tdl` | `orbit` |
 | `seed` | integer | 0–4,294,967,295 | `1` |
 | `sample_rate` | number | 1,000–1,000,000 | `48000` |
 | `noise_power` | number | 0–1 | `0.01` |
 | `tx_power` | integer | 0–30 dBm | `10` |
 | `link_budget` | string | `normalized`, `physical` | `normalized` |
+| `delay_scale` | number | 0.1–1000 | `1.0` |
+
+`delay_scale` applies only to `statistical_tdl` (it is rejected for the
+geometric scenarios). It multiplies the M.1225 profile's excess tap delays and
+is **illustrative time scaling - not a calibration**: it does not claim the
+profile was measured at the scaled bandwidth.
 
 ```bash
 curl -s localhost:4000/api/simulate \
@@ -188,13 +200,15 @@ returns 406. There is no authentication or rate limiting yet.
 | `GET /api/export/history` | one row per sampled tick | `from`/`to` 0–100000 (defaults 0/100), `step` ≥ 1 (default 1), ≤ 1000 rows, `seed`, `scenario`, `tx_power` |
 | `GET /api/export/samples` | first receiver's complex samples | `ticks`, `seed`, `scenario`, `limit` 1–512 (default 128), `tx_power` |
 
-`scenario` is `orbit` (default) or `open_field`; `seed` is 0–4294967295;
-`tx_power` is an integer 0–30 dBm (default 10) that scales the rendered signal
-power while the noise floor stays unchanged. Each
-tick advances the scenario by 0.1 s. History steps the world incrementally from
-`from`, so its cost is bounded by `to` rather than re-simulating from zero per
-row. Metrics CSV columns are `tick,time_s,rx_id,path_count,received_power,ber`;
-samples CSV columns are `index,re,im`.
+`scenario` is `orbit` (default), `open_field`, or `statistical_tdl`; `seed` is
+0–4294967295; `tx_power` is an integer 0–30 dBm (default 10) that scales the
+rendered signal power while the noise floor stays unchanged. `statistical_tdl`
+uses the default delay scale (`1.0`) on export: `delay_scale` is not an export
+query parameter in this slice. Each tick advances the scenario by 0.1 s.
+History steps the world incrementally from `from`, so its cost is bounded by
+`to` rather than re-simulating from zero per row. Metrics CSV columns are
+`tick,time_s,rx_id,path_count,received_power,ber`; samples CSV columns are
+`index,re,im`.
 
 ```bash
 curl -s 'localhost:4000/api/export/history?from=0&to=50&step=5&scenario=orbit' \
@@ -319,6 +333,7 @@ force SSL, and does not require secrets.
 | --- | --- | --- |
 | `orbit` (default) | Orbit + corner walls | Receiver circles a transmitter in front of two walls; LOS, reflections, path loss, and Doppler all change each tick. |
 | `open_field` | Open field | Same orbit without walls; clean line-of-sight baseline. |
+| `statistical_tdl` | Statistical TDL (Indoor A) | Same orbit with the ITU-R M.1225 Indoor A statistical TDL channel instead of geometric multipath; the delay-scale input stretches the profile's excess delays for demonstration. Illustrative time scaling - not a calibration. |
 
 ## Project layout
 

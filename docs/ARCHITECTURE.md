@@ -24,7 +24,7 @@ dashboard renders a top-down XY view.
 | `Chronos.Channel.Diffraction` | ITU-R P.526-style knife-edge paths around blocking-wall edges. |
 | `Chronos.Channel.Transmission` | One transmission path per blocked segment, summing crossed-wall transmission losses. |
 | `Chronos.Material` | Illustrative 11-material catalogue: reflection, transmission, and diffraction losses in dB. |
-| `Chronos.Scenario` | Built-in `orbit` / `open_field` worlds, viewport bounds, and per-tick kinematics. |
+| `Chronos.Scenario` | Built-in `orbit` / `open_field` / `statistical_tdl` worlds, viewport bounds, per-tick kinematics, and the channel options a scenario implies. |
 | `Chronos.Packing` | Little-endian binary format for complex blocks (8 bytes/sample) and paths (24 bytes/path). |
 | `Chronos.DSP` | NIF entry point, artifact presence/magic validation, one-time fallback warning, and fail-fast in production. |
 | `Chronos.DSP.Native` | Rustler declarations: `nif_loaded/0`, `render_rx_block/5`. |
