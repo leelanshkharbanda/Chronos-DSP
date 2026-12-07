@@ -743,11 +743,71 @@ defmodule ChronosWeb.SimLiveTest do
       assert body =~ "centroidDepth"
       assert body =~ "compareIsoItems"
       assert body =~ "drawIsoScene"
-      assert body =~ "drawIsoGrid"
-      # Inverse of the floor mapping: u = x - y, v = x + y,
-      # x = (u + v) / 2, y = (v - u) / 2.
-      assert body =~ "(u + v) / 2"
-      assert body =~ "(v - u) / 2"
+
+      if node = System.find_executable("node") do
+        script = ~S"""
+        const fs = require("fs");
+        const vm = require("vm");
+        const code = fs.readFileSync("priv/static/app.js", "utf8");
+        const drawOrder = [];
+        const ctx = {
+          save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+          fill() {}, stroke() {}, arc() {}, fillText() {}, setLineDash() {}, clearRect() {},
+          setTransform() {}, measureText() { return { width: 10 }; }
+        };
+        const canvas = {
+          width: 0, height: 0, style: {},
+          getContext() { return ctx; },
+          getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 400 }; },
+          addEventListener() {}, setAttribute() {}
+        };
+        const sandbox = {
+          window: { liveHooks: null, addEventListener() {}, removeEventListener() {}, devicePixelRatio: 1 },
+          document: { querySelector() { return null; }, getElementById() { return null; } },
+          ResizeObserver: class { observe() {} disconnect() {} },
+          requestAnimationFrame: () => 1,
+          cancelAnimationFrame: () => {},
+          console
+        };
+        vm.runInNewContext(code, sandbox);
+        const SimCanvas = sandbox.window.liveHooks.SimCanvas;
+        const hook = Object.create(SimCanvas);
+        hook.el = { clientWidth: 800, clientHeight: 400, dataset: { view: "isometric", snap: "false" }, querySelector: () => canvas };
+        hook.handleEvent = () => {};
+        hook.pushEvent = () => {};
+        hook.drawWall = (_c, wall) => drawOrder.push(`wall:${wall.id}`);
+        hook.drawPath = (_c, path) => drawOrder.push(`path:${path.kind}`);
+        hook.drawNode = (_c, node) => drawOrder.push(`node:${node.id}`);
+        hook.mounted();
+        hook.frame = {
+          bounds: { min: [-5, -5], max: [5, 5] },
+          nodes: [
+            { id: "rx_back", type: "rx", pos: [-3.2, -3.2, 0] },
+            { id: "tx_front", type: "tx", pos: [4, 4, 4] }
+          ],
+          walls: [
+            { id: "wall_mid", vertices: [[-1, -1, 0], [0, 0, 0], [0, 0, 1], [-1, -1, 1]] },
+            { id: "wall_front", vertices: [[1.5, 1.5, 0], [2.5, 2.5, 0], [2.5, 2.5, 1], [1.5, 1.5, 1]] }
+          ],
+          paths: [{ kind: "los", points: [[-3.2, -3.2, 0], [4, 4, 4]] }]
+        };
+        const view = hook.computeView(hook.frame.bounds, 800, 400);
+        const [sx, sy] = view.project([1.25, -2.5, 0]);
+        const [ux, uy] = view.unproject(sx, sy);
+        if (Math.hypot(ux - 1.25, uy + 2.5) > 1e-12) throw new Error(`roundtrip failed: ${ux},${uy}`);
+        const [, topY] = view.project([-5, -5, 4]);
+        const [, botY] = view.project([5, 5, 0]);
+        if (topY < 0 || botY > 400) throw new Error(`z clipping: topY=${topY}, botY=${botY}`);
+        hook.drawIsoScene(ctx, hook.frame, view.project);
+        const expected = ["node:rx_back", "wall:wall_mid", "path:los", "wall:wall_front", "node:tx_front"];
+        if (JSON.stringify(drawOrder) !== JSON.stringify(expected)) {
+          throw new Error(`bad drawOrder: ${JSON.stringify(drawOrder)} !== ${JSON.stringify(expected)}`);
+        }
+        """
+
+        {out, status} = System.cmd(node, ["-e", script], stderr_to_stdout: true)
+        assert status == 0, "Node isometric verification failed:\n#{out}"
+      end
     end
   end
 

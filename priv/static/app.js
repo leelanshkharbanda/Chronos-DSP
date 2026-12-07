@@ -89,6 +89,26 @@
     return list.reduce((sum, v) => sum + (Number(v[2]) || 0), 0) / list.length;
   }
 
+  function zRange(frame) {
+    let minZ = 0;
+    let maxZ = 0;
+    if (!frame) return { minZ, maxZ };
+    (frame.nodes || []).forEach((node) => {
+      if (!node.pos) return;
+      const z = Number(node.pos[2]) || 0;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    });
+    (frame.walls || []).forEach((wall) => {
+      (wall.vertices || []).forEach((v) => {
+        const z = Number(v[2]) || 0;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      });
+    });
+    return { minZ, maxZ };
+  }
+
   // Isometric view (#71): a standard 2:1 isometric projection of the floor
   // plane with the z axis as a vertical screen offset. No dependency.
   //
@@ -205,6 +225,8 @@
 
       this.handleEvent("view_mode", ({ mode }) => {
         this.isometric = mode === "isometric";
+        this.drag = null;
+        this.hover = null;
         this.updateCanvasLabel();
         this.scheduleDraw();
       });
@@ -327,16 +349,17 @@
       const midY = (minY + maxY) / 2;
 
       if (this.isometric) {
-        // The floor rectangle projects to a diamond of width
-        // (spanX + spanY) * s and height half of that; fit it with the same
-        // padding as the top-down view.
+        // Fit both the z = 0 floor diamond (height span / 2) and any elevated
+        // or recessed geometry (minZ..maxZ) inside the padded viewport.
+        const { minZ, maxZ } = zRange(this.frame);
         const span = Math.max(spanX + spanY, 1e-6);
+        const isoHeight = Math.max(span / 2 + (maxZ - minZ), 1e-6);
         const scale = Math.max(
-          Math.min((w - pad * 2) / span, (2 * (h - pad * 2)) / span),
+          Math.min((w - pad * 2) / span, (h - pad * 2) / isoHeight),
           1e-6
         );
         const cx = w / 2;
-        const cy = h / 2;
+        const cy = h / 2 + ((maxZ + minZ) * scale) / 2;
 
         const project = ([x, y, z]) =>
           isoProject(Number(x) - midX, Number(y) - midY, Number(z) || 0, cx, cy, scale);
@@ -401,127 +424,54 @@
     },
 
     drawGrid(ctx, { w, h, minX, minY, maxX, maxY, scale, project, gridStep, isometric }) {
-      if (isometric) {
-        this.drawIsoGrid(ctx, { minX, minY, maxX, maxY, project, gridStep });
-        return;
-      }
-
-      const step = niceStep(Math.max(maxX - minX, maxY - minY), scale, 56);
+      const step =
+        gridStep > 0 ? gridStep : niceStep(Math.max(maxX - minX, maxY - minY), scale, 56);
       const startX = Math.ceil(minX / step) * step;
       const startY = Math.ceil(minY / step) * step;
+
+      const strokeVertical = (x) => {
+        const [ax, ay] = isometric ? project([x, minY]) : [project([x, minY])[0], 0];
+        const [bx, by] = isometric ? project([x, maxY]) : [ax, h];
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+      };
+
+      const strokeHorizontal = (y) => {
+        const [ax, ay] = isometric ? project([minX, y]) : [0, project([minX, y])[1]];
+        const [bx, by] = isometric ? project([maxX, y]) : [w, ay];
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+      };
 
       ctx.save();
       ctx.lineWidth = 1;
       ctx.strokeStyle = COLORS.grid;
 
-      for (let x = startX; x <= maxX + step * 0.001; x += step) {
-        const [px] = project([x, minY]);
-        ctx.beginPath();
-        ctx.moveTo(px, 0);
-        ctx.lineTo(px, h);
-        ctx.stroke();
-      }
-
-      for (let y = startY; y <= maxY + step * 0.001; y += step) {
-        const [, py] = project([minX, y]);
-        ctx.beginPath();
-        ctx.moveTo(0, py);
-        ctx.lineTo(w, py);
-        ctx.stroke();
-      }
+      for (let x = startX; x <= maxX + step * 0.001; x += step) strokeVertical(x);
+      for (let y = startY; y <= maxY + step * 0.001; y += step) strokeHorizontal(y);
 
       // Axis lines at the world origin when it is visible.
       ctx.strokeStyle = COLORS.gridStrong;
-      if (minX <= 0 && maxX >= 0) {
-        const [px] = project([0, minY]);
-        ctx.beginPath();
-        ctx.moveTo(px, 0);
-        ctx.lineTo(px, h);
-        ctx.stroke();
-      }
-      if (minY <= 0 && maxY >= 0) {
-        const [, py] = project([minX, 0]);
-        ctx.beginPath();
-        ctx.moveTo(0, py);
-        ctx.lineTo(w, py);
-        ctx.stroke();
-      }
-      ctx.restore();
-    },
-
-    // Isometric floor grid: constant-x / constant-y world lines drawn as
-    // projected segments so they follow the diamond instead of staying
-    // axis-aligned on screen.
-    drawIsoGrid(ctx, { minX, minY, maxX, maxY, project, gridStep }) {
-      const step = gridStep > 0 ? gridStep : niceStep(Math.max(maxX - minX, maxY - minY), 1, 56);
-      const startX = Math.ceil(minX / step) * step;
-      const startY = Math.ceil(minY / step) * step;
-
-      ctx.save();
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = COLORS.grid;
-
-      for (let x = startX; x <= maxX + step * 0.001; x += step) {
-        const [ax, ay] = project([x, minY]);
-        const [bx, by] = project([x, maxY]);
-        ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.lineTo(bx, by);
-        ctx.stroke();
-      }
-
-      for (let y = startY; y <= maxY + step * 0.001; y += step) {
-        const [ax, ay] = project([minX, y]);
-        const [bx, by] = project([maxX, y]);
-        ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.lineTo(bx, by);
-        ctx.stroke();
-      }
-
-      // Axis lines at the world origin when it is visible.
-      ctx.strokeStyle = COLORS.gridStrong;
-      if (minX <= 0 && maxX >= 0) {
-        const [ax, ay] = project([0, minY]);
-        const [bx, by] = project([0, maxY]);
-        ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.lineTo(bx, by);
-        ctx.stroke();
-      }
-      if (minY <= 0 && maxY >= 0) {
-        const [ax, ay] = project([minX, 0]);
-        const [bx, by] = project([maxX, 0]);
-        ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.lineTo(bx, by);
-        ctx.stroke();
-      }
+      if (minX <= 0 && maxX >= 0) strokeVertical(0);
+      if (minY <= 0 && maxY >= 0) strokeHorizontal(0);
       ctx.restore();
     },
 
     drawWalls(ctx, walls, project) {
-      ctx.save();
-      ctx.shadowColor = "rgba(148, 163, 184, 0.35)";
-      ctx.shadowBlur = 8;
-
-      walls.forEach((wall) => this.drawWallBody(ctx, wall, project));
-
-      ctx.restore();
+      walls.forEach((wall) => this.drawWall(ctx, wall, project));
     },
 
-    // One wall for the depth-sorted isometric pass (#71).
     drawWall(ctx, wall, project) {
-      ctx.save();
-      ctx.shadowColor = "rgba(148, 163, 184, 0.35)";
-      ctx.shadowBlur = 8;
-      this.drawWallBody(ctx, wall, project);
-      ctx.restore();
-    },
-
-    drawWallBody(ctx, wall, project) {
       const vertices = (wall.vertices || []).map(project);
       if (vertices.length < 2) return;
+
+      ctx.save();
+      ctx.shadowColor = "rgba(148, 163, 184, 0.35)";
+      ctx.shadowBlur = 8;
 
       ctx.beginPath();
       ctx.moveTo(vertices[0][0], vertices[0][1]);
@@ -534,45 +484,33 @@
       ctx.stroke();
 
       const loss = wall.loss_db ?? wall.attenuation_db;
-      if (vertices.length >= 2) {
-        const [x, y] = vertices[0];
-        const material = wall.material ? `${wall.material} ` : "";
-        const lossText = loss != null ? `${loss} dB · ` : "";
-        // Wall labels carry material, effective reflection loss, and the
-        // wall's reference height (mean vertex z) — height-aware 2D (#35).
-        const zText = `z ${formatNumber(meanZ(wall.vertices))} m`;
-        ctx.fillStyle = COLORS.muted;
-        ctx.font = "500 10px ui-monospace, SFMono-Regular, monospace";
-        ctx.fillText(`${material}${lossText}${zText}`, x + 4, y - 6);
-      }
+      const [x, y] = vertices[0];
+      const material = wall.material ? `${wall.material} ` : "";
+      const lossText = loss != null ? `${loss} dB · ` : "";
+      // Wall labels carry material, effective reflection loss, and the
+      // wall's reference height (mean vertex z) — height-aware 2D (#35).
+      const zText = `z ${formatNumber(meanZ(wall.vertices))} m`;
+      ctx.fillStyle = COLORS.muted;
+      ctx.font = "500 10px ui-monospace, SFMono-Regular, monospace";
+      ctx.fillText(`${material}${lossText}${zText}`, x + 4, y - 6);
+      ctx.restore();
     },
 
     drawPaths(ctx, paths, project) {
-      ctx.save();
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-
-      paths.forEach((path) => this.drawPathBody(ctx, path, project));
-
-      ctx.restore();
+      paths.forEach((path) => this.drawPath(ctx, path, project));
     },
 
-    // One path for the depth-sorted isometric pass (#71).
     drawPath(ctx, path, project) {
-      ctx.save();
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      this.drawPathBody(ctx, path, project);
-      ctx.restore();
-    },
-
-    drawPathBody(ctx, path, project) {
       const points = (path.points || []).map(project);
       if (points.length < 2) return;
 
       const isReflection = path.kind === "reflection";
       const isDiffraction = path.kind === "diffraction";
       const isTransmission = path.kind === "transmission";
+
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       ctx.beginPath();
       ctx.moveTo(points[0][0], points[0][1]);
       points.slice(1).forEach(([x, y]) => ctx.lineTo(x, y));
@@ -600,26 +538,14 @@
       }
 
       ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.globalAlpha = 1;
+      ctx.restore();
     },
 
     drawNodes(ctx, nodes, project) {
-      ctx.save();
-
-      nodes.forEach((node) => this.drawNodeBody(ctx, node, project));
-
-      ctx.restore();
+      nodes.forEach((node) => this.drawNode(ctx, node, project));
     },
 
-    // One node for the depth-sorted isometric pass (#71).
     drawNode(ctx, node, project) {
-      ctx.save();
-      this.drawNodeBody(ctx, node, project);
-      ctx.restore();
-    },
-
-    drawNodeBody(ctx, node, project) {
       if (!node.pos) return;
       const [x, y] = project(node.pos);
       const z = Number(node.pos[2]) || 0;
@@ -628,6 +554,7 @@
       const color = heightColor(base, z);
       const radius = nodeRadius(z);
 
+      ctx.save();
       ctx.beginPath();
       ctx.arc(x, y, radius + 3, 0, Math.PI * 2);
       ctx.fillStyle = `${base}22`;
@@ -649,6 +576,7 @@
       ctx.fillStyle = COLORS.muted;
       ctx.font = "500 9px ui-monospace, SFMono-Regular, monospace";
       ctx.fillText(`z ${formatNumber(z)} m`, x + radius + 7, y + 12);
+      ctx.restore();
     },
 
     // Isometric painter's-algorithm pass (#71): one flat list of walls,
@@ -684,7 +612,7 @@
           kind: "node",
           id: String(node.id ?? ""),
           index,
-          depth: centroidDepth(node.pos),
+          depth: centroidDepth([node.pos]),
           element: node
         });
       });
@@ -698,9 +626,9 @@
       });
     },
 
-    drawScaleBar(ctx, { w, h, scale, minX, minY, maxX, maxY }) {
+    drawScaleBar(ctx, { w, h, scale, minX, minY, maxX, maxY, isometric }) {
       const step = niceStep(Math.max(maxX - minX, maxY - minY), scale, 64);
-      const length = step * scale;
+      const length = (isometric ? step * Math.SQRT2 : step) * scale;
       const x = 18;
       const y = h - 20;
 

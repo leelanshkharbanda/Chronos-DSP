@@ -599,7 +599,7 @@ defmodule ChronosWeb.SimLive do
               >
                 Snap grid
               </button>
-              <div class="segmented view-toggle" role="group" aria-label="Canvas view">
+              <div class="segmented" role="group" aria-label="Canvas view">
                 <button
                   class={["segment", @view_mode == "top_down" && "is-active"]}
                   phx-click="view_mode"
