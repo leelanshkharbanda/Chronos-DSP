@@ -149,6 +149,23 @@ defmodule Chronos.SceneStoreTest do
     assert ["alpha", "zebra"] = Enum.map(SceneStore.list(), & &1["name"])
   end
 
+  test "list stays correct across repeated reads, out-of-band changes, and writes", %{dir: dir} do
+    assert :ok = SceneStore.save(valid_scene("alpha"))
+    assert ["alpha"] = Enum.map(SceneStore.list(), & &1["name"])
+    # Repeated reads are served from the cache but return the same list.
+    assert ["alpha"] = Enum.map(SceneStore.list(), & &1["name"])
+
+    # An out-of-band add changes the directory entry names.
+    File.write!(Path.join(dir, "beta.json"), Jason.encode!(valid_scene("beta")))
+    assert ["alpha", "beta"] = Enum.map(SceneStore.list(), & &1["name"])
+
+    # Writes through the store invalidate explicitly.
+    assert :ok = SceneStore.save(valid_scene("gamma"))
+    assert ["alpha", "beta", "gamma"] = Enum.map(SceneStore.list(), & &1["name"])
+    assert :ok = SceneStore.delete("alpha")
+    assert ["beta", "gamma"] = Enum.map(SceneStore.list(), & &1["name"])
+  end
+
   test "scene_to_world builds matching nodes and walls" do
     scene =
       valid_scene()

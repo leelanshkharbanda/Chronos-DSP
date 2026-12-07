@@ -28,8 +28,11 @@ defmodule Chronos.SceneStore do
   directory (Application env `:chronos`, `:scene_dir`; `SCENE_DIR` at runtime;
   default `priv/scenes` under the app root). The default lives inside the
   release, so scenes are lost on redeploy unless `SCENE_DIR` points at a
-  persistent volume. `list/0` re-reads and re-validates every file (O(N),
-  bounded by the 100-scene cap); caching is a performance-track follow-up.
+  persistent volume. `list/0` caches its result in `:persistent_term`, keyed by
+  the directory's modification time, and every write through this module
+  invalidates the entry; a directory changed out of band (rename, add,
+  delete) is picked up on the next call, while an in-place edit of an existing
+  file is not observed until the directory changes again.
   """
 
   alias Chronos.Material
@@ -75,16 +78,55 @@ defmodule Chronos.SceneStore do
   def list do
     dir = scene_dir()
 
-    dir
-    |> scene_names()
-    |> Enum.flat_map(fn name ->
-      case get(name) do
-        {:ok, scene} -> [scene]
-        _error -> []
-      end
-    end)
-    |> Enum.sort_by(&Map.get(&1, "name", ""))
+    case dir_fingerprint(dir) do
+      {:ok, fingerprint} ->
+        key = list_cache_key(dir)
+
+        case :persistent_term.get(key, :miss) do
+          {^fingerprint, scenes} -> scenes
+          _miss -> load_and_cache(key, dir, fingerprint)
+        end
+
+      :error ->
+        []
+    end
   end
+
+  # The cached list is keyed by the directory fingerprint (mtime + entry
+  # names): every create/save/delete in this module changes it (temp file +
+  # rename, or unlink) and also erases the entry explicitly, so a write in the
+  # same mtime second cannot be missed. Out-of-band adds, deletes, and renames
+  # change the entry names; an in-place edit of an existing file is only
+  # observed once the directory changes. :persistent_term reads are copy-free
+  # and writes are rare (only on a miss).
+  defp load_and_cache(key, dir, fingerprint) do
+    scenes =
+      dir
+      |> scene_names()
+      |> Enum.flat_map(fn name ->
+        case read_scene(scene_path(dir, name)) do
+          {:ok, scene} -> [scene]
+          _error -> []
+        end
+      end)
+      |> Enum.sort_by(&Map.get(&1, "name", ""))
+
+    :persistent_term.put(key, {fingerprint, scenes})
+    scenes
+  end
+
+  defp dir_fingerprint(dir) do
+    with {:ok, %File.Stat{mtime: mtime}} <- File.stat(dir, time: :posix),
+         {:ok, entries} <- File.ls(dir) do
+      {:ok, {mtime, Enum.sort(entries)}}
+    else
+      _error -> :error
+    end
+  end
+
+  defp list_cache_key(dir), do: {__MODULE__, :list_cache, dir}
+
+  defp invalidate_list_cache(dir), do: :persistent_term.erase(list_cache_key(dir))
 
   @doc """
   Loads a scene by name.
@@ -114,7 +156,9 @@ defmodule Chronos.SceneStore do
           | {:error, :invalid_scene | :invalid_name | :name_taken | File.posix()}
   def create(scene) do
     with {:ok, dir, name, body} <- prepare_scene(scene) do
-      with_dir_lock(dir, fn -> create_scene(dir, name, body) end)
+      result = with_dir_lock(dir, fn -> create_scene(dir, name, body) end)
+      invalidate_list_cache(dir)
+      result
     end
   end
 
@@ -129,13 +173,17 @@ defmodule Chronos.SceneStore do
   @spec save(scene()) :: :ok | {:error, :invalid_scene | :invalid_name | File.posix()}
   def save(scene) do
     with {:ok, dir, name, body} <- prepare_scene(scene) do
-      with_dir_lock(dir, fn ->
-        cleanup_orphans(dir)
+      result =
+        with_dir_lock(dir, fn ->
+          cleanup_orphans(dir)
 
-        with :ok <- make_room(dir, name, byte_size(body)) do
-          write_json(dir, name, body)
-        end
-      end)
+          with :ok <- make_room(dir, name, byte_size(body)) do
+            write_json(dir, name, body)
+          end
+        end)
+
+      invalidate_list_cache(dir)
+      result
     end
   end
 
@@ -166,13 +214,17 @@ defmodule Chronos.SceneStore do
   def delete(name) do
     with :ok <- validate_name(name),
          dir = scene_dir() do
-      with_dir_lock(dir, fn ->
-        case File.rm(scene_path(dir, name)) do
-          :ok -> :ok
-          {:error, :enoent} -> {:error, :not_found}
-          {:error, reason} -> {:error, reason}
-        end
-      end)
+      result =
+        with_dir_lock(dir, fn ->
+          case File.rm(scene_path(dir, name)) do
+            :ok -> :ok
+            {:error, :enoent} -> {:error, :not_found}
+            {:error, reason} -> {:error, reason}
+          end
+        end)
+
+      invalidate_list_cache(dir)
+      result
     end
   end
 
@@ -429,10 +481,7 @@ defmodule Chronos.SceneStore do
       {:ok, body} ->
         case Jason.decode(body) do
           {:ok, scene} ->
-            case validate(scene) do
-              :ok -> {:ok, scene}
-              {:error, :invalid_scene} -> {:error, :not_found}
-            end
+            if structurally_valid_scene?(scene), do: {:ok, scene}, else: {:error, :not_found}
 
           {:error, _reason} ->
             {:error, :not_found}
@@ -456,6 +505,16 @@ defmodule Chronos.SceneStore do
   defp scene_name(_scene), do: {:error, :invalid_scene}
 
   defp valid_scene?(scene) when is_map(scene) do
+    structurally_valid_scene?(scene) and json_encodable?(scene)
+  end
+
+  defp valid_scene?(_scene), do: false
+
+  # Stored scenes come from Jason.decode, so every term is JSON-encodable by
+  # construction: the read path only needs the structural schema. The write
+  # path keeps the strict validate/1, which also proves the scene can be
+  # encoded before it is written.
+  defp structurally_valid_scene?(scene) when is_map(scene) do
     name = Map.get(scene, "name")
     nodes = Map.get(scene, "nodes")
     walls = Map.get(scene, "walls")
@@ -467,11 +526,10 @@ defmodule Chronos.SceneStore do
       unique_ids?(nodes) and
       is_list(walls) and length(walls) <= @max_scene_items and
       Enum.all?(walls, &valid_wall?/1) and
-      unique_ids?(walls) and
-      json_encodable?(scene)
+      unique_ids?(walls)
   end
 
-  defp valid_scene?(_scene), do: false
+  defp structurally_valid_scene?(_scene), do: false
 
   defp valid_description?(nil), do: true
 

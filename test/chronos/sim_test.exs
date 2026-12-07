@@ -125,4 +125,19 @@ defmodule Chronos.SimTest do
     # ...while at 48 kHz every path rounds to the same sample.
     assert distinct_taps.(48_000.0) == 1
   end
+
+  test "render/4 reuses supplied paths instead of recomputing them" do
+    world = Chronos.Scenario.world("orbit")
+    tx_bin = Packing.pack_complex([{1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}])
+
+    world
+    |> World.nodes_by_type(:rx)
+    |> Enum.each(fn rx ->
+      opts = [sample_rate: 48_000.0, noise_power: 0.01, seed: 3, max_paths: 64]
+      paths = Chronos.Channel.paths_for_rx!(world, rx.id, opts)
+
+      assert Sim.render(world, tx_bin, opts, %{rx.id => paths}) ==
+               Sim.render(world, tx_bin, opts)
+    end)
+  end
 end
