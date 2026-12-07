@@ -6,6 +6,9 @@ defmodule ChronosWeb.ExportControllerTest do
   alias Chronos.SimFrame
 
   @samples_header "index,re,im"
+  @metrics_header "tick,time_s,rx_id,path_count,received_power,ber"
+  @metrics_v2_header @metrics_header <>
+                       ",link_budget_mode,fspl_db,tx_gain_dbi,rx_gain_dbi"
 
   test "metrics endpoint returns the full expected CSV body", %{conn: conn} do
     conn =
@@ -23,6 +26,77 @@ defmodule ChronosWeb.ExportControllerTest do
            ]
 
     assert conn.resp_body == expected_metrics_csv("open_field", 7, 3)
+  end
+
+  test "version defaults to 1 and version=1 is byte-identical", %{conn: conn} do
+    params = %{"scenario" => "open_field", "seed" => "7", "ticks" => "3"}
+
+    default = get(conn, "/api/export/metrics", params)
+    explicit = get(conn, "/api/export/metrics", Map.put(params, "version", "1"))
+
+    assert default.status == 200
+    assert explicit.status == 200
+    assert explicit.resp_body == default.resp_body
+    assert hd(String.split(default.resp_body, "\n")) == @metrics_header
+  end
+
+  test "version=2 appends link-budget columns matching SimFrame metrics", %{conn: conn} do
+    params = %{"scenario" => "open_field", "seed" => "7", "ticks" => "3"}
+
+    v1 = get(conn, "/api/export/metrics", params)
+    v2 = get(conn, "/api/export/metrics", Map.put(params, "version", "2"))
+
+    assert v2.status == 200
+    [_v1_header, v1_row] = String.split(v1.resp_body, "\n", trim: true)
+    [v2_header, v2_row] = String.split(v2.resp_body, "\n", trim: true)
+
+    assert v2_header == @metrics_v2_header
+    assert String.starts_with?(v2_row, v1_row <> ",")
+
+    appended =
+      v2_row
+      |> String.replace_prefix(v1_row <> ",", "")
+      |> String.split(",")
+
+    assert appended == expected_link_fields("open_field", 7, 3)
+  end
+
+  test "history version=2 keeps the legacy prefix on every row", %{conn: conn} do
+    params = %{
+      "scenario" => "open_field",
+      "seed" => "7",
+      "from" => "0",
+      "to" => "6",
+      "step" => "2"
+    }
+
+    v1 = get(conn, "/api/export/history", params)
+    v2 = get(conn, "/api/export/history", Map.put(params, "version", "2"))
+
+    assert v2.status == 200
+    v1_rows = String.split(v1.resp_body, "\n", trim: true)
+    v2_rows = String.split(v2.resp_body, "\n", trim: true)
+
+    assert hd(v2_rows) == @metrics_v2_header
+    assert length(v2_rows) == length(v1_rows)
+    assert length(v2_rows) - 1 == 4
+
+    for {v1_row, v2_row} <- Enum.zip(tl(v1_rows), tl(v2_rows)) do
+      assert String.starts_with?(v2_row, v1_row <> ",")
+    end
+  end
+
+  test "invalid version returns a JSON error on metrics and history", %{conn: conn} do
+    for path <- ["/api/export/metrics", "/api/export/history"],
+        version <- ["0", "3", "abc", "1.5"] do
+      response = get(conn, path, %{"version" => version})
+
+      assert response.status == 400
+      assert ["application/json" <> _] = get_resp_header(response, "content-type")
+      assert %{"error" => error} = Jason.decode!(response.resp_body)
+      assert error =~ "version"
+      assert error =~ "1 and 2"
+    end
   end
 
   test "statistical_tdl exports use the default delay scale", %{conn: conn} do
@@ -406,11 +480,62 @@ defmodule ChronosWeb.ExportControllerTest do
     time_s
   end
 
+  test "version=2 forwards link_budget and antenna gains on metrics, history, and samples", %{
+    conn: conn
+  } do
+    params = %{
+      "scenario" => "open_field",
+      "seed" => "7",
+      "ticks" => "3",
+      "link_budget" => "physical",
+      "tx_gain_dbi" => "6.0",
+      "rx_gain_dbi" => "-3.0",
+      "version" => "2"
+    }
+
+    resp = get(conn, "/api/export/metrics", params)
+    assert resp.status == 200
+    assert resp.resp_body =~ ",physical,"
+    assert resp.resp_body =~ ",6.000000,-3.000000\n"
+
+    bad = get(conn, "/api/export/metrics", Map.put(params, "link_budget", "bogus"))
+    assert bad.status == 400
+    bad_gain = get(conn, "/api/export/samples", Map.put(params, "tx_gain_dbi", "999"))
+    assert bad_gain.status == 400
+  end
+
+  defp stepped_sim_world(scenario, ticks) do
+    Enum.reduce(1..ticks//1, Scenario.world(scenario), fn _tick, current ->
+      Scenario.step(current, scenario, 0.1)
+    end)
+  end
+
+  defp expected_link_fields(scenario, seed, ticks) do
+    world = stepped_sim_world(scenario, ticks)
+
+    metrics =
+      SimFrame.metrics(
+        world,
+        [
+          tick: ticks,
+          seed: seed,
+          sample_rate: 48_000.0,
+          noise_power: 0.01
+        ] ++ Scenario.channel_opts(scenario)
+      )
+
+    [
+      metrics.link_budget_mode,
+      format_metric(metrics.fspl_db),
+      format_metric(metrics.tx_gain_dbi),
+      format_metric(metrics.rx_gain_dbi)
+    ]
+  end
+
+  defp format_metric(value), do: :erlang.float_to_binary(value * 1.0, decimals: 6)
+
   defp expected_metrics_csv(scenario, seed, ticks) do
-    world =
-      Enum.reduce(1..ticks, Scenario.world(scenario), fn _tick, current ->
-        Scenario.step(current, scenario, 0.1)
-      end)
+    world = stepped_sim_world(scenario, ticks)
 
     frame =
       SimFrame.from_world(

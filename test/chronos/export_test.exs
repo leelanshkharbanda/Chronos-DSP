@@ -3,6 +3,10 @@ defmodule Chronos.ExportTest do
 
   alias Chronos.Export
 
+  @metrics_header "tick,time_s,rx_id,path_count,received_power,ber"
+  @metrics_v2_header @metrics_header <>
+                       ",link_budget_mode,fspl_db,tx_gain_dbi,rx_gain_dbi"
+
   test "metrics CSV starts with the exact header" do
     assert Export.metrics_csv([]) ==
              "tick,time_s,rx_id,path_count,received_power,ber\n"
@@ -41,6 +45,77 @@ defmodule Chronos.ExportTest do
     assert quote =~ ~s(,"rx""one",)
   end
 
+  test "metrics CSV version 1 is byte-identical to the default" do
+    metric = %{
+      tick: 7,
+      time_s: 1.25,
+      rx_id: "rx1",
+      path_count: 3,
+      received_power: -12.5,
+      ber: 0.000001234567
+    }
+
+    assert Export.metrics_csv([metric], 1) == Export.metrics_csv([metric])
+  end
+
+  test "metrics CSV version 2 appends the link-budget header" do
+    assert Export.metrics_csv([], 2) == @metrics_v2_header <> "\n"
+  end
+
+  test "metrics CSV version 2 appends link-budget values to each row" do
+    metric = %{
+      tick: 7,
+      time_s: 1.25,
+      rx_id: "rx1",
+      path_count: 3,
+      received_power: -12.5,
+      ber: 0.000001234567,
+      link_budget_mode: "physical",
+      fspl_db: 81.5,
+      tx_gain_dbi: 2.0,
+      rx_gain_dbi: -1.5
+    }
+
+    assert Export.metrics_csv([metric], 2) ==
+             @metrics_v2_header <>
+               "\n7.000000,1.250000,rx1,3.000000,-12.500000,0.000001234567," <>
+               "physical,81.500000,2.000000,-1.500000\n"
+  end
+
+  test "metrics CSV version 2 defaults missing link-budget fields" do
+    assert Export.metrics_csv([%{path_count: 2}], 2) ==
+             @metrics_v2_header <>
+               "\n0.000000,0.000000,,2.000000,0.000000,0.000000000000," <>
+               ",0.000000,0.000000,0.000000\n"
+  end
+
+  test "metrics CSV version 2 keeps the version 1 row as a positional prefix" do
+    metric = %{
+      tick: 1,
+      time_s: 0.1,
+      rx_id: "rx1",
+      path_count: 1,
+      received_power: 0.5,
+      ber: 0.25,
+      link_budget_mode: "normalized",
+      fspl_db: 60.0,
+      tx_gain_dbi: 0.0,
+      rx_gain_dbi: 0.0
+    }
+
+    [v1_header, v1_row] = String.split(Export.metrics_csv([metric]), "\n", trim: true)
+    [v2_header, v2_row] = String.split(Export.metrics_csv([metric], 2), "\n", trim: true)
+
+    assert v2_header == v1_header <> ",link_budget_mode,fspl_db,tx_gain_dbi,rx_gain_dbi"
+    assert String.starts_with?(v2_row, v1_row <> ",")
+  end
+
+  test "metrics CSV rejects an unsupported version" do
+    assert_raise ArgumentError, ~r/unsupported metrics CSV version: 3/, fn ->
+      Export.metrics_csv([], 3)
+    end
+  end
+
   test "samples CSV contains the exact header and one formatted row" do
     assert Export.samples_csv([{1.5, -2.25}]) ==
              "index,re,im\n" <>
@@ -70,10 +145,14 @@ defmodule Chronos.ExportTest do
     assert Export.metrics_csv([%{received_power: -12.5}]) =~ "-12.500000"
   end
 
-  test "escape_field quotes only fields that need it" do
+  test "escape_field quotes and neutralizes formulas across strings, atoms, and lists" do
     assert Export.escape_field("plain") == "plain"
     assert Export.escape_field("one,two") == ~s("one,two")
     assert Export.escape_field(~s(say "hi")) == ~s("say ""hi""")
     assert Export.escape_field(nil) == ""
+    assert Export.escape_field(:"=cmd") == "'=cmd"
+    assert Export.escape_field(:"foo,bar") == ~s("foo,bar")
+    assert Export.escape_field(~c"+1+1") == "'+1+1"
+    assert Export.escape_field(-1.5) == "-1.5"
   end
 end

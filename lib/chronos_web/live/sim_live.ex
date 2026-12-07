@@ -1216,7 +1216,10 @@ defmodule ChronosWeb.SimLive do
       "scenario" => assigns.scenario,
       "seed" => @seed,
       "tx_power" => assigns.tx_power,
-      "sample_rate" => assigns.sample_rate
+      "sample_rate" => sample_rate_value(assigns.sample_rate),
+      "link_budget" => assigns.link_budget,
+      "tx_gain_dbi" => assigns.tx_gain_dbi,
+      "rx_gain_dbi" => assigns.rx_gain_dbi
     }
 
     tick = assigns.frame.tick
@@ -1225,14 +1228,18 @@ defmodule ChronosWeb.SimLive do
       %{
         label: "Metrics (current tick)",
         file: "metrics.csv",
-        href: "/api/export/metrics?" <> URI.encode_query(Map.merge(base, %{"ticks" => tick}))
+        href:
+          "/api/export/metrics?" <>
+            URI.encode_query(Map.merge(base, %{"ticks" => tick, "version" => 2}))
       },
       %{
         label: "History (ticks 0–100)",
         file: "history.csv",
         href:
           "/api/export/history?" <>
-            URI.encode_query(Map.merge(base, %{"from" => 0, "to" => 100, "step" => 1}))
+            URI.encode_query(
+              Map.merge(base, %{"from" => 0, "to" => 100, "step" => 1, "version" => 2})
+            )
       },
       %{
         label: "Samples (current tick)",

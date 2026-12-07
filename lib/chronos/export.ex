@@ -3,43 +3,83 @@ defmodule Chronos.Export do
   CSV export helpers for simulation results.
   """
 
-  @metrics_header "tick,time_s,rx_id,path_count,received_power,ber"
+  @metrics_header_v1 "tick,time_s,rx_id,path_count,received_power,ber"
+  @metrics_header_v2 @metrics_header_v1 <>
+                       ",link_budget_mode,fspl_db,tx_gain_dbi,rx_gain_dbi"
+  @metrics_versions [1, 2]
   @samples_header "index,re,im"
 
   @doc """
   Formats simulation metric maps as CSV.
 
+  `version` selects the column contract. Version `1` (the default) is the
+  legacy column set, byte-identical to the original export. Version `2`
+  appends the link-budget columns
+  `link_budget_mode,fspl_db,tx_gain_dbi,rx_gain_dbi` after the legacy ones,
+  so a consumer can still read the version 1 prefix positionally. Unknown
+  versions raise `ArgumentError`.
+
   Rows are emitted in input order. Missing ticks and times default to zero,
-  and a missing receiver id is emitted as an empty field.
+  a missing receiver id is emitted as an empty field, and missing link-budget
+  fields default to an empty mode and zero decibels.
   """
-  @spec metrics_csv(list(map())) :: String.t()
-  def metrics_csv(metrics) when is_list(metrics) do
+  @spec metrics_csv(list(map()), 1 | 2) :: String.t()
+  def metrics_csv(metrics, version \\ 1) when is_list(metrics) do
+    header = metrics_header(version)
+
     rows =
       Enum.map(metrics, fn metric ->
-        tick = metric_value(metric, :tick, 0)
-        time_s = metric_value(metric, :time_s, 0.0)
-        rx_id = metric_value(metric, :rx_id, nil)
-        path_count = metric_value(metric, :path_count, 0)
-        received_power = metric_value(metric, :received_power, 0.0)
-        ber = metric_value(metric, :ber, 0.0)
-
-        [
-          format_number(tick, 6),
-          ",",
-          format_number(time_s, 6),
-          ",",
-          escape_field(rx_id),
-          ",",
-          format_number(path_count, 6),
-          ",",
-          format_number(received_power, 6),
-          ",",
-          format_number(ber, 12),
-          "\n"
-        ]
+        [metrics_row(metric), version_fields(metric, version), "\n"]
       end)
 
-    IO.iodata_to_binary([@metrics_header, "\n", rows])
+    IO.iodata_to_binary([header, "\n", rows])
+  end
+
+  defp metrics_header(1), do: @metrics_header_v1
+  defp metrics_header(2), do: @metrics_header_v2
+
+  defp metrics_header(version) do
+    raise ArgumentError,
+          "unsupported metrics CSV version: #{inspect(version)}; expected one of " <>
+            Enum.join(@metrics_versions, ", ")
+  end
+
+  defp metrics_row(metric) do
+    tick = metric_value(metric, :tick, 0)
+    time_s = metric_value(metric, :time_s, 0.0)
+    rx_id = metric_value(metric, :rx_id, nil)
+    path_count = metric_value(metric, :path_count, 0)
+    received_power = metric_value(metric, :received_power, 0.0)
+    ber = metric_value(metric, :ber, 0.0)
+
+    [
+      format_number(tick, 6),
+      ",",
+      format_number(time_s, 6),
+      ",",
+      escape_field(rx_id),
+      ",",
+      format_number(path_count, 6),
+      ",",
+      format_number(received_power, 6),
+      ",",
+      format_number(ber, 12)
+    ]
+  end
+
+  defp version_fields(_metric, 1), do: []
+
+  defp version_fields(metric, 2) do
+    [
+      ",",
+      escape_field(metric_value(metric, :link_budget_mode, nil)),
+      ",",
+      format_number(metric_value(metric, :fspl_db, 0.0), 6),
+      ",",
+      format_number(metric_value(metric, :tx_gain_dbi, 0.0), 6),
+      ",",
+      format_number(metric_value(metric, :rx_gain_dbi, 0.0), 6)
+    ]
   end
 
   @doc """
@@ -89,15 +129,21 @@ defmodule Chronos.Export do
     end
   end
 
-  def escape_field(value) when is_number(value) or is_atom(value), do: to_string(value)
+  def escape_field(value) when is_number(value), do: to_string(value)
+  def escape_field(value) when is_atom(value), do: value |> Atom.to_string() |> escape_field()
 
   def escape_field(value) when is_list(value) do
-    List.to_string(value)
-  rescue
-    ArgumentError -> inspect(value)
+    text =
+      try do
+        List.to_string(value)
+      rescue
+        ArgumentError -> inspect(value)
+      end
+
+    escape_field(text)
   end
 
-  def escape_field(value), do: inspect(value)
+  def escape_field(value), do: value |> inspect() |> escape_field()
 
   defp neutralize_formula(<<first, _::binary>> = value)
        when first in [?=, ?+, ?-, ?@, ?\t, ?\r],

@@ -264,9 +264,9 @@ returns 406. There is no authentication or rate limiting yet.
 
 | Endpoint | Returns | Key parameters |
 | --- | --- | --- |
-| `GET /api/export/metrics` | one metrics row | `ticks` 0–100000 (default 0), `seed`, `scenario`, `tx_power`, `sample_rate` |
-| `GET /api/export/history` | one row per sampled tick | `from`/`to` 0–100000 (defaults 0/100), `step` ≥ 1 (default 1), ≤ 1000 rows, `seed`, `scenario`, `tx_power`, `sample_rate` |
-| `GET /api/export/samples` | first receiver's complex samples | `ticks`, `seed`, `scenario`, `limit` 1–512 (default 128), `tx_power`, `sample_rate` |
+| `GET /api/export/metrics` | one metrics row | `ticks` 0–100000 (default 0), `seed`, `scenario`, `tx_power`, `sample_rate`, `link_budget`, `tx_gain_dbi`, `rx_gain_dbi`, `version` |
+| `GET /api/export/history` | one row per sampled tick | `from`/`to` 0–100000 (defaults 0/100), `step` ≥ 1 (default 1), ≤ 1000 rows, `seed`, `scenario`, `tx_power`, `sample_rate`, `link_budget`, `tx_gain_dbi`, `rx_gain_dbi`, `version` |
+| `GET /api/export/samples` | first receiver's complex samples | `ticks`, `seed`, `scenario`, `limit` 1–512 (default 128), `tx_power`, `sample_rate`, `link_budget`, `tx_gain_dbi`, `rx_gain_dbi` |
 
 `scenario` is `orbit` (default), `open_field`, or `statistical_tdl`; `seed` is
 0–4294967295; `tx_power` is an integer 0–30 dBm (default 10) that scales the
@@ -276,17 +276,34 @@ rendered signal power while the noise floor stays unchanged; `sample_rate` is
 uses the default delay scale (`1.0`) on export: `delay_scale` is not an export
 query parameter in this slice. Each tick advances the scenario by 0.1 s.
 History steps the world incrementally from `from`, so its cost is bounded by
-`to` rather than re-simulating from zero per row. Metrics CSV columns are
-`tick,time_s,rx_id,path_count,received_power,ber`; samples CSV columns are
-`index,re,im`.
+`to` rather than re-simulating from zero per row.
+
+Metrics and history CSV share a versioned column contract, selected by the
+`version` query parameter:
+
+| `version` | Columns |
+| --- | --- |
+| `1` (default) | `tick,time_s,rx_id,path_count,received_power,ber` |
+| `2` | the version 1 columns followed by `link_budget_mode,fspl_db,tx_gain_dbi,rx_gain_dbi` |
+
+Omitting `version` is the same as `version=1`, so existing consumers keep the
+legacy columns byte-identically. Version 2 appends the link-budget readout
+that `Chronos.SimFrame.metrics/2` reports for the same request (the active
+mode, the free-space path loss at the first transmitter-receiver separation,
+and the antenna gains in dBi) after the legacy columns, so a v2 consumer can
+still read the v1 prefix positionally. The absolute-mode dBm fields
+(`received_power_dbm`, `noise_power_dbm`, `snr_db`) are not part of version 2
+and remain available in the JSON API response. Any other `version` value
+returns 400. Samples CSV columns are always `index,re,im`.
 
 ```bash
 curl -s 'localhost:4000/api/export/history?from=0&to=50&step=5&scenario=orbit' \
   -H 'accept: text/csv'
 ```
 
-Scene-snapshot export and a UI export button are planned follow-ups (they pair
-with the scene store and interactive-editing tracks).
+The dashboard Export menu links to these endpoints with `version=2` and the active
+`link_budget`, `tx_gain_dbi`, `rx_gain_dbi`, and `sample_rate`. Scene-snapshot
+export for custom-edited worlds remains a planned follow-up.
 
 ## Named scenes
 
