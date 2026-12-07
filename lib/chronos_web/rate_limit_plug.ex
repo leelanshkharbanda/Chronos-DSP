@@ -22,6 +22,7 @@ defmodule ChronosWeb.RateLimitPlug do
 
   @behaviour Plug
 
+  alias ChronosWeb.ApiParams
   alias ChronosWeb.ClientIp
 
   @defaults %{
@@ -130,17 +131,11 @@ defmodule ChronosWeb.RateLimitPlug do
   end
 
   defp classify(path_info) do
-    case decode_path_info(path_info) do
+    case ApiParams.decode_path_info(path_info) do
       ["api", "simulate" | _] -> "simulate"
       ["api", "export" | _] -> "export"
       ["api", "scenes" | _] -> "scenes"
       _ -> "api"
     end
-  end
-
-  defp decode_path_info(path_info) do
-    Enum.map(path_info, &URI.decode/1)
-  rescue
-    ArgumentError -> path_info
   end
 end

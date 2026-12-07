@@ -20,20 +20,66 @@ defmodule ChronosWeb.ApiParams do
     end
   end
 
-  defp decode_path_info(path_info) do
+  # URI-decodes each path segment; the rate-limit classifier shares it.
+  @spec decode_path_info([String.t()]) :: [String.t()]
+  def decode_path_info(path_info) do
     Enum.map(path_info, &URI.decode/1)
   rescue
     ArgumentError -> path_info
   end
 
   @max_seed 4_294_967_295
+
+  @doc """
+  Validates a `scenario` parameter against `Chronos.Scenario.ids/0`,
+  defaulting to `default`. Returns `{:ok, id}` or `{:error, message}`.
+
+  Shared by the JSON API, the WebSocket API and the export endpoints so the
+  whitelist and message cannot drift apart.
+  """
+  @spec validate_scenario(map(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def validate_scenario(params, default) do
+    ids = Chronos.Scenario.ids()
+    scenario = Map.get(params, "scenario", default)
+
+    if scenario in ids,
+      do: {:ok, scenario},
+      else: {:error, "scenario must be one of: #{Enum.join(ids, ", ")}"}
+  end
+
+  @doc """
+  Validates a `seed` parameter (default `1`) as an unsigned 32-bit integer.
+  Returns `{:ok, seed}` or `{:error, message}`.
+  """
+  @spec validate_seed(map(), non_neg_integer()) :: {:ok, non_neg_integer()} | {:error, String.t()}
+  def validate_seed(params, default) do
+    case Map.get(params, "seed", default) do
+      seed when is_integer(seed) and seed >= 0 and seed <= @max_seed ->
+        {:ok, seed}
+
+      seed when is_integer(seed) and seed > @max_seed ->
+        {:error, "seed must be between 0 and #{@max_seed}"}
+
+      _other ->
+        {:error, "seed must be a non-negative integer"}
+    end
+  end
+
+  @doc """
+  Validates a `noise_power` parameter (default `0.01`) in `0.0..1.0`.
+  Returns `{:ok, value}` or `{:error, message}`.
+  """
+  @spec validate_noise_power(map(), number()) :: {:ok, number()} | {:error, String.t()}
+  def validate_noise_power(params, default) do
+    case Map.get(params, "noise_power", default) do
+      value when is_number(value) and value >= 0.0 and value <= 1.0 -> {:ok, value}
+      _other -> {:error, "noise_power must be a number between 0.0 and 1.0"}
+    end
+  end
+
   @default_tx_power 10
   @min_tx_power 0
   @max_tx_power 30
-  @min_attenuation 0.0
-  @max_attenuation 40.0
-  @min_z -5.0
-  @max_z 5.0
 
   @doc """
   The unsigned 32-bit ceiling for API noise seeds. `Chronos.SimFrame` mixes the
@@ -190,20 +236,12 @@ defmodule ChronosWeb.ApiParams do
   @bandwidth_range Chronos.Channel.Physics.bandwidth_range()
   @cable_loss_range Chronos.Channel.Physics.cable_loss_range()
 
-  @doc """
-  The absolute-power receiver bounds: noise figure `{0.0, 100.0}` dB,
-  bandwidth `{1.0, 1.0e12}` Hz, and cable loss `{0.0, 1000.0}` dB, matching
-  `Chronos.Channel.Physics.validate_opts!/1`. Shared by the simulation
-  controller and the LiveView.
-  """
   @spec noise_figure_range() :: {float(), float()}
   def noise_figure_range, do: @noise_figure_range
 
-  @doc "The bandwidth bounds in Hz, `{1.0, 1.0e12}`."
   @spec bandwidth_range() :: {float(), float()}
   def bandwidth_range, do: @bandwidth_range
 
-  @doc "The cable-loss bounds in dB, `{0.0, 1000.0}`."
   @spec cable_loss_range() :: {float(), float()}
   def cable_loss_range, do: @cable_loss_range
 
@@ -282,7 +320,7 @@ defmodule ChronosWeb.ApiParams do
   `Chronos.PanelEdit.attenuation_range/0`.
   """
   @spec attenuation_range() :: {float(), float()}
-  def attenuation_range, do: {@min_attenuation, @max_attenuation}
+  def attenuation_range, do: Chronos.PanelEdit.attenuation_range()
 
   @doc """
   Validates a per-wall attenuation override: a finite number in `0..40` dB.
@@ -310,7 +348,7 @@ defmodule ChronosWeb.ApiParams do
   by `Chronos.PanelEdit.z_range/0`.
   """
   @spec z_range() :: {float(), float()}
-  def z_range, do: {@min_z, @max_z}
+  def z_range, do: Chronos.PanelEdit.z_range()
 
   @doc """
   Validates a z-height edit: a finite number in `-5..+5` m. Form values arrive

@@ -3,6 +3,8 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
   # are shared state.
   use ChronosWeb.ConnCase, async: false
 
+  import ChronosWeb.LiveViewHelpers
+
   alias Chronos.SceneStore
 
   setup do
@@ -467,8 +469,6 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
 
   # -- Helpers ---------------------------------------------------------------
 
-  defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
-
   defp drag_tx1(view, pos) do
     render_click(view, "commit_geometry", %{"kind" => "node", "id" => "tx1", "pos" => pos})
     assert_push_event(view, "sim_frame", %{nodes: _})
@@ -480,16 +480,6 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
     render_click(view, "toggle")
     render_click(view, "reset")
     drain_frames(view)
-  end
-
-  defp drain_frames(view) do
-    %{proxy: {ref, _topic, _pid}} = view
-
-    receive do
-      {^ref, {:push_event, "sim_frame", _payload}} -> drain_frames(view)
-    after
-      0 -> :ok
-    end
   end
 
   # The three menu hrefs keyed by endpoint, parsed out of the rendered HTML.

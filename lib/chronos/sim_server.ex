@@ -10,11 +10,13 @@ defmodule Chronos.SimServer do
   require Logger
 
   alias Chronos.Channel.Physics
+  import Chronos.Geometry, only: [clamp: 3]
   alias Chronos.Channel.StatisticalTDL
   alias Chronos.SampleRate
   alias Chronos.Scenario
   alias Chronos.Scene
   alias Chronos.SimFrame
+
   alias Chronos.World
 
   @default_tick_ms 100
@@ -391,8 +393,6 @@ defmodule Chronos.SimServer do
 
     %{state | tick: state.tick + 1, world: world}
   end
-
-  defp clamp(value, lower, upper), do: value |> max(lower) |> min(upper)
 
   defp normalize_scenario(scenario) do
     id = to_string(scenario)

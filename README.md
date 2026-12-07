@@ -292,7 +292,8 @@ the CSV export query strings, and the dashboard select: a finite number from
 Three read-only, CSV-only endpoints (`Accept: text/csv`) export simulation
 results. Parameters come from the query string; errors use the same
 `{"error": message}` JSON shape as the JSON API, and a JSON `Accept` header
-returns 406. There is no authentication or rate limiting yet.
+returns 406. There is no authentication; the `/api/*` rate limits described
+above also apply to these export endpoints.
 
 | Endpoint | Returns | Key parameters |
 | --- | --- | --- |

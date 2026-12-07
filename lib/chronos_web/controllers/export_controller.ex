@@ -260,12 +260,7 @@ defmodule ChronosWeb.ExportController do
     ApiParams.parse_query_integer(params, "version", 1, 1, 2)
   end
 
-  defp parse_scenario(params) do
-    case Map.get(params, "scenario", "orbit") do
-      scenario when scenario in @scenario_ids -> {:ok, scenario}
-      _ -> {:error, "invalid scenario: expected one of #{Enum.join(@scenario_ids, ", ")}"}
-    end
-  end
+  defp parse_scenario(params), do: ApiParams.validate_scenario(params, "orbit")
 
   defp metric_row(world, tick, seed, scenario, channel_opts) do
     metrics =

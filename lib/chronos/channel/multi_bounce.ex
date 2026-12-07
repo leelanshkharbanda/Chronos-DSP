@@ -272,12 +272,9 @@ defmodule Chronos.Channel.MultiBounce do
         # Last leg: pk -> rx, touches wall k (leaving)
         [Enum.at(walls, wall_count - 1).id]
 
-      leg_idx > 0 and leg_idx < wall_count ->
+      true ->
         # Middle leg: pi -> p_{i+1}, touches wall i (leaving) and wall i+1 (entering)
         [Enum.at(walls, leg_idx - 1).id, Enum.at(walls, leg_idx).id]
-
-      true ->
-        []
     end
   end
 

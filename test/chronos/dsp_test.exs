@@ -5,20 +5,7 @@ defmodule Chronos.DSPTest do
   alias Chronos.Packing
 
   setup do
-    prev_require_nif = Application.get_env(:chronos, :require_nif, false)
-    prev_nif_override = Application.get_env(:chronos, :nif_loaded_override)
-
-    on_exit(fn ->
-      Application.put_env(:chronos, :require_nif, prev_require_nif)
-
-      if is_nil(prev_nif_override) do
-        Application.delete_env(:chronos, :nif_loaded_override)
-      else
-        Application.put_env(:chronos, :nif_loaded_override, prev_nif_override)
-      end
-    end)
-
-    :ok
+    Chronos.TestHelpers.restore_nif_env_on_exit()
   end
 
   test "render_rx_block falls back to reference when nif missing" do

@@ -689,16 +689,17 @@ defmodule ChronosWeb.SimComponents do
   defp view_canvas_label("three_d"), do: "3D view of the simulated scene"
   defp view_canvas_label(_mode), do: "Top-down view of the simulated scene"
 
-  defp format_z(value) when is_number(value),
-    do: :erlang.float_to_binary(value * 1.0, decimals: 1)
+  defp format_float(value, decimals, _fallback) when is_number(value) do
+    :erlang.float_to_binary(value * 1.0, decimals: decimals)
+  end
 
-  defp format_z(_value), do: "0.0"
+  defp format_float(_value, _decimals, fallback), do: fallback
 
-  defp format_ber(value) when is_number(value), do: :erlang.float_to_binary(value, decimals: 4)
-  defp format_ber(_value), do: "—"
+  defp format_z(value), do: format_float(value, 1, "0.0")
 
-  defp format_power(value) when is_number(value), do: :erlang.float_to_binary(value, decimals: 4)
-  defp format_power(_value), do: "—"
+  defp format_ber(value), do: format_float(value, 4, "—")
+
+  defp format_power(value), do: format_float(value, 4, "—")
 
   defp rx_power_value(%{link_budget_mode: "absolute"} = metrics) do
     format_db(Map.get(metrics, :received_power_dbm))
@@ -722,23 +723,16 @@ defmodule ChronosWeb.SimComponents do
   defp linear_to_db(value) when is_number(value) and value > 0, do: 10 * :math.log10(value)
   defp linear_to_db(_value), do: nil
 
-  defp format_db(value) when is_number(value),
-    do: :erlang.float_to_binary(value * 1.0, decimals: 2)
+  defp format_db(value), do: format_float(value, 2, "—")
 
-  defp format_db(_value), do: "—"
-
-  defp format_gain(value) when is_number(value),
-    do: :erlang.float_to_binary(value * 1.0, decimals: 1)
-
-  defp format_gain(_value), do: "—"
+  defp format_gain(value), do: format_float(value, 1, "—")
 
   defp format_scale(value) when is_number(value),
     do: :erlang.float_to_binary(value * 1.0, [:compact, decimals: 3])
 
   defp format_scale(_value), do: "1.0"
 
-  defp format_ns(value) when is_number(value),
-    do: :erlang.float_to_binary(value * 1.0, decimals: 1)
+  defp format_ns(value), do: format_float(value, 1, "—")
 
   defp tdl_profile_label(profile) do
     profile

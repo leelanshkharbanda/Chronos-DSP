@@ -18,9 +18,7 @@ defmodule Chronos.TelemetryTest do
   ]
 
   setup do
-    handler_id = Chronos.TelemetryCapture.attach(@events)
-    on_exit(fn -> Chronos.TelemetryCapture.detach(handler_id) end)
-    :ok
+    Chronos.TelemetryCapture.attach_on_exit(@events)
   end
 
   defp one_rx_world do

@@ -10,15 +10,7 @@ defmodule ChronosWeb.RateLimitTest do
   alias ChronosWeb.RateLimitPlug
 
   setup do
-    original = Application.get_env(:chronos, :rate_limit)
-    RateLimit.reset()
-
-    on_exit(fn ->
-      Application.put_env(:chronos, :rate_limit, original)
-      RateLimit.reset()
-    end)
-
-    :ok
+    Chronos.TestHelpers.reset_rate_limit_on_exit()
   end
 
   defp put_limits(overrides) do

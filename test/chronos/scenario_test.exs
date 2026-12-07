@@ -1,6 +1,8 @@
 defmodule Chronos.ScenarioTest do
   use ExUnit.Case, async: true
 
+  import Chronos.TestHelpers, only: [assert_position_in_bounds: 2]
+
   alias Chronos.Scenario
   alias Chronos.World
 
@@ -189,17 +191,12 @@ defmodule Chronos.ScenarioTest do
 
   defp assert_within_bounds(%World{} = world, bounds) do
     for node <- Map.values(world.nodes) do
-      assert_in_bounds(node.pos, bounds)
+      assert_position_in_bounds(node.pos, bounds)
     end
 
     for wall <- Map.values(world.walls), vertex <- wall.vertices do
-      assert_in_bounds(vertex, bounds)
+      assert_position_in_bounds(vertex, bounds)
     end
-  end
-
-  defp assert_in_bounds({x, y, _z}, %{min: {min_x, min_y}, max: {max_x, max_y}}) do
-    assert x >= min_x and x <= max_x
-    assert y >= min_y and y <= max_y
   end
 
   defp add({ax, ay, az}, {bx, by, bz}), do: {ax + bx, ay + by, az + bz}

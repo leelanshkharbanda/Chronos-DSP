@@ -21,7 +21,7 @@ dashboard renders a top-down XY view.
 | `Chronos.Channel.Physics` | Shared propagation conventions: free-space gain (normalized or physical Friis), dB conversion, transmit-power gain (`:tx_power`), link-budget mode (`:link_budget`), antenna gains (`:tx_gain_dbi`/`:rx_gain_dbi`), the absolute-power terms (`:noise_figure_db`, `:bandwidth_hz`, `:cable_loss_db`) with `noise_power_dbm/1`, `received_power_dbm/2,3`, `aggregate_power_dbm/1`, and `snr_db/2`, path length, Doppler, static carrier phase, finite guards, and `validate_opts!/1`. |
 | `Chronos.Channel.Path` | Path struct: delay/gain/Doppler/phase plus kind, bounce order, polyline, and interactions. |
 | `Chronos.Channel.MultiBounce` | Image-source reflections over distinct-wall sequences up to `:max_bounces`, deduplicated before the cap. |
-| `Chronos.Channel.Diffraction` | ITU-R P.526-style knife-edge paths around blocking-wall edges. |
+| `Chronos.Channel.Diffraction` | ITU-R P.526 knife-edge paths (default) and opt-in UTD paths around blocking-wall edges. |
 | `Chronos.Channel.Transmission` | One transmission path per blocked segment, summing crossed-wall transmission losses. |
 | `Chronos.Material` | Illustrative 11-material catalogue: reflection, transmission, and diffraction losses in dB. |
 | `Chronos.Scenario` | Built-in `orbit` / `open_field` / `statistical_tdl` worlds, viewport bounds, per-tick kinematics, and the channel options a scenario implies. |
@@ -46,7 +46,7 @@ dashboard renders a top-down XY view.
 | `Chronos.Config` | Production environment helpers: fail-closed `FORCE_SSL` resolution, scheme normalization, and port parsing for `config/runtime.exs`. |
 | `Chronos.Config.UrlPort` | Optional `PHX_URL_PORT` normalizer (warns and falls back to `443` or `PORT` on invalid input). |
 | `Chronos.Telemetry` | Idempotent `:telemetry` handler attachment; logs Chronos events via stdlib Logger with structured metadata (no JSON-formatter dependency). |
-| `ChronosWeb.SimLive` | LiveView that starts/stops a session and pushes frames to two hooks. |
+| `ChronosWeb.SimLive` | LiveView that starts/stops a session and pushes frames to the client hooks (`SimCanvas`, `ThreeScene`, and `DspCharts` subscribe to `sim_frame`; `UndoKeys` binds undo). |
 | `ChronosWeb.HealthController` | `/healthz` and `/readyz`. |
 | `ChronosWeb.SimulationController` | `POST /api/simulate`: stateless JSON metrics + DSP snapshot. |
 | `ChronosWeb.ExportController` | `GET /api/export/{metrics,history,samples}`: CSV-only export. |
@@ -91,14 +91,16 @@ tick are UI-local state.
    - demodulates the first receiver's samples and computes BER, path count, and
      mean received power;
    - builds a DSP snapshot (128 constellation points, 128 waveform samples,
-     64-bin naive DFT magnitude).
+     64-bin radix-2 FFT magnitude; the exact naive DFT is kept for
+     non-power-of-two lengths).
 4. `Sim.render/3` asks `Channel.paths_for_rx!/3` for each receiver, packs paths,
    and calls `Chronos.DSP.render_rx_block/5`.
 5. `Chronos.DSP` uses the NIF when loaded; otherwise it falls back to
    `Reference` outside production and raises when `:require_nif` is true.
-6. `SimLive` assigns the frame and pushes it as the `sim_frame` event. The
-   `SimCanvas` hook draws it with Canvas 2D; `DspCharts` updates ECharts and
-   keeps a 120-point BER history.
+6. `SimLive` assigns the frame and pushes it as the `sim_frame` event.
+   `SimCanvas` draws it with Canvas 2D, `ThreeScene` renders the opt-in 3D
+   view, `DspCharts` updates ECharts and keeps a 120-point BER history, and
+   `UndoKeys` maps Ctrl/Cmd+Z to the undo event.
 
 ## Channel model
 
@@ -180,10 +182,13 @@ tick are UI-local state.
   (free-space path loss at the first transmitter-receiver separation),
   `tx_gain_dbi`, and `rx_gain_dbi`; `:absolute` additionally reports
   `received_power_dbm`, `noise_power_dbm`, `snr_db`, and the per-path
-  `path_received_power_dbm` / `path_snr_db`. The CSV metrics columns
-  deliberately stay unchanged (versioning them is #73).
-- Still missing: a frequency-selective channel and height-aware 3D
-  rendering.
+  `path_received_power_dbm` / `path_snr_db`. The CSV metrics columns are
+  versioned (#73): `version=1` (default) keeps the legacy columns and
+  `version=2` appends the link-budget ones.
+- Frequency selectivity is available through the statistical TDL profiles and
+  the high-sample-rate mode (see [physics-depth.md](design/physics-depth.md)).
+  The opt-in `ThreeScene` hook renders the world in full 3D (#72); editing
+  stays on the height-aware 2D projection (ADR 0002).
 
 ## DSP contract
 
@@ -291,12 +296,15 @@ changing the event contract.
   Antenna gains are editable in `-10..30` dBi from the dashboard sliders
   (disabled in `normalized` mode) and the JSON API.
 - The physics-depth roadmap is locked in
-  [design/physics-depth.md](design/physics-depth.md) (ADR 0003) and lands in
-  slices #61–#65; this page describes the code as it exists on `master`.
+  [design/physics-depth.md](design/physics-depth.md) (ADR 0003) and its slices
+  (#61–#73, #75) have landed; this page describes the code as it exists in the
+  repository.
 - Per-connection live sessions are in-memory only. Named scenes persist as
   ephemeral files (capped, lost on redeploy without a `SCENE_DIR` volume); there
   is no authentication or multi-user collaboration.
-- CSV export is CPU-bound and anonymous, with no rate limiting yet. Metrics and
+- CSV export is CPU-bound and anonymous, but it sits under the same `/api/*`
+  per-IP and global rate limits as the rest of the API (see
+  [api-hardening.md](design/api-hardening.md)). Metrics and
   samples re-simulate from t=0 per request (the orbit kinematics are not
   expressible as one big step without changing the floating-point trajectory);
   samples renders all receivers and keeps the first. History steps incrementally

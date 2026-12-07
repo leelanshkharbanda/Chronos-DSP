@@ -1,14 +1,14 @@
 # Browser UI Architecture
 
-The dashboard is a Phoenix LiveView page with three client hooks. It has no
+The dashboard is a Phoenix LiveView page with four client hooks. It has no
 Node build step, no bundler, and no CDN dependencies.
 
 ## Assets
 
 Served by `ChronosWeb.Endpoint` from the application's `priv/static`:
 
-- `/assets/app.js`: `SimCanvas`, `DspCharts`, and `UndoKeys` hooks plus
-  LiveSocket setup.
+- `/assets/app.js`: `SimCanvas`, `ThreeScene`, `DspCharts`, and `UndoKeys`
+  hooks plus LiveSocket setup.
 - `/assets/app.css`: layout, palette, controls, and chart cards.
 - `/assets/vendor/echarts.min.js`: vendored ECharts build (Apache-2.0; see
   `priv/static/vendor/ECHARTS-LICENSE.txt` and `README.md`).
@@ -24,7 +24,9 @@ a CDN; v0.2.0 replaced the scene renderer with Canvas 2D and vendored ECharts.
 1. `ChronosWeb.SimLive` owns a supervised `Chronos.SimServer`.
 2. On each tick it calls `SimServer.next_frame/1` and pushes the returned
    `Chronos.SimFrame` with `push_event("sim_frame", frame)`.
-3. Both hooks subscribe to `sim_frame`; each keeps its own latest frame.
+3. `SimCanvas`, `ThreeScene`, and `DspCharts` subscribe to `sim_frame`; each
+   keeps its own latest frame. `UndoKeys` consumes no frames; it binds the
+   keyboard undo shortcut.
 
 A frame contains:
 
@@ -70,6 +72,23 @@ A frame contains:
 - Disposes charts and disconnects the observer on hook teardown.
 - If ECharts fails to load, each chart container shows "Chart library failed to
   load." rather than leaving a blank panel.
+
+## ThreeScene
+
+- Opt-in "3D" view mode (`view_mode` event). The hook is a viewer only:
+  editing stays on the Canvas 2D path (ADR 0002).
+- Lazily imports the vendored three.js r185 modules and `OrbitControls.js`
+  through the same-origin import map. A failed import is not cached, so a later
+  activation retries.
+- Gates on WebGL2 (three.js has been WebGL2-only since r163); without it the
+  hook falls back to the Canvas 2D view with a visible note and pushes the
+  previous view mode back to the server.
+- Renders the frame with real z height: floor grid, extruded wall quads, TX/RX
+  spheres with floor stems, and paths with the same colour semantics as the 2D
+  view; `OrbitControls` provides rotate/zoom/pan.
+- Reuses geometries and materials between frames and disposes replaced
+  buffers; `destroyed/0` disposes the renderer, geometries, materials, and
+  controls.
 
 ## Controls
 

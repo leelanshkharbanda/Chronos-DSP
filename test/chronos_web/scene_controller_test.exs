@@ -1,6 +1,8 @@
 defmodule ChronosWeb.SceneControllerTest do
   use ChronosWeb.ConnCase, async: false
 
+  import Chronos.TestHelpers, only: [restore_application_env: 3]
+
   setup do
     dir =
       Path.join(
@@ -209,13 +211,5 @@ defmodule ChronosWeb.SceneControllerTest do
       ],
       "walls" => []
     }
-  end
-
-  defp restore_application_env(app, key, {:ok, value}) do
-    Application.put_env(app, key, value)
-  end
-
-  defp restore_application_env(app, key, :error) do
-    Application.delete_env(app, key)
   end
 end
