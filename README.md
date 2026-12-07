@@ -38,9 +38,11 @@ a deterministic pure-Elixir reference implementation otherwise.
 - **Controls**: play/pause, single step, reset, speed (0.5x/1x/2x/5x), noise
   (off/low/medium/high), scenario switching (`orbit`, `open_field`,
   `statistical_tdl`), a sample-rate select (48 kHz default, 10 MHz, 100 MHz),
-  a link-budget select (`normalized` default, `physical`, `absolute`), and (on the
-  statistical scenario) an illustrative delay-scale input with a read-only
-  profile/rms-delay-spread readout.
+  a link-budget select (`normalized` default, `physical`, `absolute`), TX/RX
+  antenna-gain sliders (-10..30 dBi, step 0.5, disabled in `normalized` mode
+  where the gains have no effect), and (on the statistical scenario) an
+  illustrative delay-scale input with a read-only profile/rms-delay-spread
+  readout.
 - **Supervised sessions**: every browser connection owns a `Chronos.SimServer`
   under `Chronos.SimSupervisor`; sessions are `:temporary`, monitor their owner,
   clamp tick interval to 20-2000 ms and noise power to 0.0-1.0, and stop on
@@ -150,6 +152,8 @@ overrides). The body must be `application/json` and at most 8 MB.
 | `noise_power` | number | 0–1 | `0.01` |
 | `tx_power` | integer | 0–30 dBm | `10` |
 | `link_budget` | string | `normalized`, `physical`, `absolute` | `normalized` |
+| `tx_gain_dbi` | number | -10–30 dBi | `0` |
+| `rx_gain_dbi` | number | -10–30 dBi | `0` |
 | `noise_figure_db` | number | 0–100 dB | `5` |
 | `bandwidth_hz` | number | 1–1e12 Hz | `sample_rate` |
 | `cable_loss_db` | number | 0–1000 dB | `2` |
@@ -187,8 +191,10 @@ The link budget has three modes, selected by `:link_budget` (channel opt),
 - `physical` uses the Friis amplitude
   `(λ / (4πd)) * sqrt(Gt * Gr)`, where `Gt = 10^(tx_gain_dbi / 10)` and
   `Gr = 10^(rx_gain_dbi / 10)`. `:tx_gain_dbi` and `:rx_gain_dbi` default to
-  `0` and may be negative; they are read-only in the UI until the antenna
-  slider work (#70).
+  `0` and may be negative; the dashboard sliders and the JSON API accept
+  `-10..30` dBi (0.5 dBi steps in the UI). The sliders are disabled in
+  `normalized` mode, where the gains have no effect; their values are kept
+  across mode switches, reset, and scenario changes.
 - `absolute` uses the same Friis spreading as `physical` and adds the
   dBm readout: received power, thermal noise, and SNR (below).
 

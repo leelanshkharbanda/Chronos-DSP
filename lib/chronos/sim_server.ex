@@ -9,6 +9,7 @@ defmodule Chronos.SimServer do
   use GenServer
   require Logger
 
+  alias Chronos.Channel.Physics
   alias Chronos.Channel.StatisticalTDL
   alias Chronos.SampleRate
   alias Chronos.Scenario
@@ -22,6 +23,7 @@ defmodule Chronos.SimServer do
   @default_tx_power 10
   @default_link_budget Chronos.Channel.Physics.default_link_budget()
   @link_budget_modes Chronos.Channel.Physics.link_budget_modes()
+  @antenna_gain_keys [:tx_gain_dbi, :rx_gain_dbi]
   @default_sample_rate SampleRate.default()
   @call_timeout 10_000
 
@@ -31,6 +33,10 @@ defmodule Chronos.SimServer do
   @doc "Renders the next frame and advances the simulation by one tick."
   @spec next_frame(pid()) :: {:ok, SimFrame.frame()} | {:error, term()}
   def next_frame(pid), do: GenServer.call(pid, :next_frame, @call_timeout)
+
+  @doc "Renders the current frame without advancing the simulation clock."
+  @spec current_frame(pid()) :: {:ok, SimFrame.frame()} | {:error, term()}
+  def current_frame(pid), do: GenServer.call(pid, :current_frame, @call_timeout)
 
   @doc "Resets the world and tick counter."
   @spec reset(pid()) :: :ok
@@ -57,6 +63,30 @@ defmodule Chronos.SimServer do
   @spec set_tx_power(pid(), integer()) :: :ok | {:error, :invalid_value}
   def set_tx_power(pid, tx_power),
     do: GenServer.call(pid, {:set_tx_power, tx_power}, @call_timeout)
+
+  @doc """
+  Changes the transmit antenna gain in dBi (clamped to
+  `Chronos.Channel.Physics.antenna_gain_range/0`, `-10..30`).
+
+  A render option like `link_budget`: it feeds the Friis `Gt` term without
+  touching the world, and survives `reset/1` and `set_scenario/2`. Non-numbers
+  and non-finite values are rejected with `{:error, :invalid_value}`.
+  """
+  @spec set_tx_gain_dbi(pid(), number()) :: :ok | {:error, :invalid_value}
+  def set_tx_gain_dbi(pid, gain),
+    do: GenServer.call(pid, {:set_antenna_gain, :tx_gain_dbi, gain}, @call_timeout)
+
+  @doc """
+  Changes the receive antenna gain in dBi (clamped to
+  `Chronos.Channel.Physics.antenna_gain_range/0`, `-10..30`).
+
+  The receive counterpart to `set_tx_gain_dbi/2`: it feeds the Friis `Gr`
+  term, survives `reset/1` and `set_scenario/2`, and rejects non-numbers and
+  non-finite values with `{:error, :invalid_value}`.
+  """
+  @spec set_rx_gain_dbi(pid(), number()) :: :ok | {:error, :invalid_value}
+  def set_rx_gain_dbi(pid, gain),
+    do: GenServer.call(pid, {:set_antenna_gain, :rx_gain_dbi, gain}, @call_timeout)
 
   @doc """
   Changes the link-budget mode (`:normalized`, `:physical`, or `:absolute`).
@@ -147,6 +177,8 @@ defmodule Chronos.SimServer do
       noise_power: clamp(Keyword.get(opts, :noise_power, @default_noise_power), 0.0, 1.0),
       tx_power: clamp(Keyword.get(opts, :tx_power, @default_tx_power), 0, 30),
       link_budget: normalize_link_budget(Keyword.get(opts, :link_budget, @default_link_budget)),
+      tx_gain_dbi: normalize_antenna_gain(Keyword.get(opts, :tx_gain_dbi)),
+      rx_gain_dbi: normalize_antenna_gain(Keyword.get(opts, :rx_gain_dbi)),
       delay_scale: normalize_delay_scale(Keyword.get(opts, :delay_scale)),
       sample_rate: normalize_sample_rate(Keyword.get(opts, :sample_rate)),
       owner: Keyword.get(opts, :owner),
@@ -187,6 +219,10 @@ defmodule Chronos.SimServer do
       {:error, reason} ->
         {:reply, {:error, reason}, state}
     end
+  end
+
+  def handle_call(:current_frame, _from, state) do
+    {:reply, render_frame(state), state}
   end
 
   def handle_call(:reset, _from, state) do
@@ -246,6 +282,22 @@ defmodule Chronos.SimServer do
   end
 
   def handle_call({:set_link_budget, _value}, _from, state) do
+    {:reply, {:error, :invalid_value}, state}
+  end
+
+  def handle_call({:set_antenna_gain, key, value}, _from, state)
+      when key in @antenna_gain_keys do
+    if is_number(value) and Physics.finite?(value) do
+      {minimum, maximum} = Physics.antenna_gain_range()
+      clamped = clamp(value * 1.0, minimum, maximum)
+      canonical = if clamped == 0.0, do: 0.0, else: clamped
+      {:reply, :ok, Map.put(state, key, canonical)}
+    else
+      {:reply, {:error, :invalid_value}, state}
+    end
+  end
+
+  def handle_call({:set_antenna_gain, _key, _value}, _from, state) do
     {:reply, {:error, :invalid_value}, state}
   end
 
@@ -311,6 +363,8 @@ defmodule Chronos.SimServer do
           noise_power: state.noise_power,
           tx_power: state.tx_power,
           link_budget: state.link_budget,
+          tx_gain_dbi: state.tx_gain_dbi,
+          rx_gain_dbi: state.rx_gain_dbi,
           delay_scale: state.delay_scale
         ] ++ Scenario.channel_opts(state.scenario)
       )
@@ -347,6 +401,19 @@ defmodule Chronos.SimServer do
 
   defp normalize_link_budget(mode) when mode in @link_budget_modes, do: mode
   defp normalize_link_budget(_mode), do: @default_link_budget
+
+  # Like the other render options, an invalid start option falls back to the
+  # default (0 dBi); runtime changes go through set_*_gain_dbi/2, which reject
+  # them. Valid values are clamped to the shared interactive range.
+  defp normalize_antenna_gain(value) do
+    if is_number(value) and Physics.finite?(value) do
+      {minimum, maximum} = Physics.antenna_gain_range()
+      clamped = clamp(value * 1.0, minimum, maximum)
+      if clamped == 0.0, do: 0.0, else: clamped
+    else
+      Physics.default_antenna_gain_dbi()
+    end
+  end
 
   defp normalize_delay_scale(value) do
     if StatisticalTDL.valid_delay_scale?(value) do

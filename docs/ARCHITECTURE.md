@@ -282,7 +282,8 @@ changing the event contract.
   calibrated to the 10 dBm default, so its output is not an absolute dBm
   reference. The `absolute` mode adds the dBm/noise/SNR readout, but its
   M.1225 Table 6 template defaults are illustrative, not calibration.
-  Antenna gains are read-only at 0 dBi in the UI until #70.
+  Antenna gains are editable in `-10..30` dBi from the dashboard sliders
+  (disabled in `normalized` mode) and the JSON API.
 - The physics-depth roadmap is locked in
   [design/physics-depth.md](design/physics-depth.md) (ADR 0003) and lands in
   slices #61–#65; this page describes the code as it exists on `master`.

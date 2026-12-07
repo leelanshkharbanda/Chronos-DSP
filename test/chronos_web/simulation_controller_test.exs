@@ -362,6 +362,74 @@ defmodule ChronosWeb.SimulationControllerTest do
     end
   end
 
+  test "the antenna-gain default matches explicit 0 dBi exactly", %{conn: conn} do
+    request = %{
+      tick: 2,
+      scenario: "open_field",
+      seed: 42,
+      noise_power: 0.0,
+      link_budget: "physical"
+    }
+
+    default = conn |> post_json(request) |> decode_payload()
+
+    explicit =
+      conn
+      |> post_json(Map.merge(request, %{tx_gain_dbi: 0, rx_gain_dbi: 0}))
+      |> decode_payload()
+
+    assert default["metrics"] == explicit["metrics"]
+    assert default["dsp"] == explicit["dsp"]
+  end
+
+  test "antenna-gain boundary values -10 and 30 are accepted", %{conn: conn} do
+    for {field, value} <- [
+          {"tx_gain_dbi", -10},
+          {"tx_gain_dbi", 30},
+          {"rx_gain_dbi", -10},
+          {"rx_gain_dbi", 30}
+        ] do
+      conn = post_json(conn, Map.put(%{tick: 0, link_budget: "physical"}, field, value))
+
+      assert conn.status == 200
+      payload = Jason.decode!(conn.resp_body)
+      assert payload["metrics"][field] == value * 1.0
+    end
+  end
+
+  test "antenna gains scale received power in physical mode", %{conn: conn} do
+    base = %{tick: 0, scenario: "open_field", noise_power: 0.0, link_budget: "physical"}
+    reference = conn |> post_json(base) |> decode_payload()
+
+    boosted =
+      conn
+      |> post_json(Map.merge(base, %{tx_gain_dbi: 10, rx_gain_dbi: 10}))
+      |> decode_payload()
+
+    # +10 dBi at each end is +20 dB of antenna gain, i.e. 100x signal power.
+    rp = reference["metrics"]["received_power"]
+    assert_in_delta boosted["metrics"]["received_power"], rp * 100.0, rp * 1.0e-3
+    assert boosted["metrics"]["tx_gain_dbi"] == 10.0
+    assert boosted["metrics"]["rx_gain_dbi"] == 10.0
+  end
+
+  test "invalid antenna gains return a bad request error", %{conn: conn} do
+    for {field, value} <- [
+          {"tx_gain_dbi", -10.1},
+          {"tx_gain_dbi", 30.1},
+          {"tx_gain_dbi", "10"},
+          {"rx_gain_dbi", -10.1},
+          {"rx_gain_dbi", 30.1},
+          {"rx_gain_dbi", nil}
+        ] do
+      conn = post_json(conn, Map.put(%{tick: 0}, field, value))
+
+      assert conn.status == 400
+      assert %{"error" => error} = Jason.decode!(conn.resp_body)
+      assert error =~ field
+    end
+  end
+
   test "malformed JSON returns a bad request error", %{conn: conn} do
     conn = post_json(conn, "{not valid json")
 

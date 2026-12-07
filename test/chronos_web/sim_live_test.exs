@@ -229,7 +229,7 @@ defmodule ChronosWeb.SimLiveTest do
 
     assert view |> has_element?("#link-budget option[value='normalized'][selected]")
     assert view |> has_element?("#link-budget option[value='physical']")
-    assert view |> has_element?(".link-budget-readout", "TX 0.0 dBi · RX 0.0 dBi (read-only)")
+    assert view |> has_element?(".link-budget-readout", "TX 0.0 dBi · RX 0.0 dBi")
 
     render_change(view, "link_budget", %{"value" => "physical"})
     assert view |> has_element?("#link-budget option[value='physical'][selected]")
@@ -917,6 +917,133 @@ defmodule ChronosWeb.SimLiveTest do
         {out, status} = System.cmd(node, ["-e", script], stderr_to_stdout: true)
         assert status == 0, "Node isometric verification failed:\n#{out}"
       end
+    end
+  end
+
+  describe "antenna gain sliders (#70)" do
+    test "render within the shared range and are disabled in normalized mode", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      for id <- ~w(tx-gain rx-gain) do
+        assert view
+               |> has_element?(
+                 "##{id}[type='range'][min='-10.0'][max='30.0'][step='0.5'][disabled]"
+               )
+      end
+
+      assert view |> has_element?("#tx-gain[phx-change='set_tx_gain']")
+      assert view |> has_element?("#rx-gain[phx-change='set_rx_gain']")
+      assert view |> has_element?(".antenna-gain-note", "disabled in normalized mode")
+
+      # Server also ignores gain changes while disabled in normalized mode.
+      render_change(view, "set_tx_gain", %{"value" => "10"})
+      assert assigns(view).tx_gain_dbi == 0.0
+
+      render_change(view, "link_budget", %{"value" => "physical"})
+      refute view |> has_element?("#tx-gain[disabled]")
+      refute view |> has_element?("#rx-gain[disabled]")
+    end
+
+    test "tx gain slider updates the assign, readout and frame metrics without advancing paused tick",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      # Noise off so received_power is the pure (tiny) physical-mode signal.
+      render_click(view, "noise", %{"value" => "0.0"})
+      render_change(view, "link_budget", %{"value" => "physical"})
+
+      render_click(view, "step")
+
+      assert_push_event(view, "sim_frame", %{
+        metrics: %{received_power: base, tx_gain_dbi: tx_gain}
+      })
+
+      assert tx_gain == 0.0
+
+      html = render_change(view, "set_tx_gain", %{"value" => "10"})
+      assert assigns(view).tx_gain_dbi == 10.0
+      assert html =~ "TX 10.0 dBi"
+      assert view |> has_element?("#tx-gain[value='10.0']")
+
+      assert_push_event(view, "sim_frame", %{
+        metrics: %{received_power: boosted, tx_gain_dbi: 10.0}
+      })
+
+      assert boosted > base * 3
+
+      paused_tick = assigns(view).frame.tick
+      render_change(view, "set_tx_gain", %{"value" => "20"})
+      assert assigns(view).frame.tick == paused_tick
+
+      assert_push_event(view, "sim_frame", %{
+        metrics: %{received_power: boosted_20, tx_gain_dbi: 20.0}
+      })
+
+      assert_in_delta boosted_20 / boosted, 10.0, 1.0e-5
+    end
+
+    test "rx gain slider updates the assign, readout and frame metrics", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      render_click(view, "noise", %{"value" => "0.0"})
+      render_change(view, "link_budget", %{"value" => "physical"})
+
+      render_click(view, "step")
+
+      assert_push_event(view, "sim_frame", %{
+        metrics: %{received_power: base, rx_gain_dbi: rx_gain}
+      })
+
+      assert rx_gain == 0.0
+
+      html = render_change(view, "set_rx_gain", %{"value" => "10"})
+      assert assigns(view).rx_gain_dbi == 10.0
+      assert html =~ "RX 10.0 dBi"
+      assert view |> has_element?("#rx-gain[value='10.0']")
+
+      assert_push_event(view, "sim_frame", %{
+        metrics: %{received_power: boosted, rx_gain_dbi: 10.0}
+      })
+
+      assert boosted > base * 3
+    end
+
+    test "invalid gain values are rejected server-side", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      render_change(view, "link_budget", %{"value" => "physical"})
+      render_change(view, "set_tx_gain", %{"value" => "10"})
+      render_change(view, "set_rx_gain", %{"value" => "-5"})
+      drain_frames(view)
+
+      for invalid <- ["-10.1", "30.1", "abc", ""] do
+        assert render_change(view, "set_tx_gain", %{"value" => invalid}) =~ "TX 10.0 dBi"
+        assert assigns(view).tx_gain_dbi == 10.0
+
+        assert render_change(view, "set_rx_gain", %{"value" => invalid}) =~ "RX -5.0 dBi"
+        assert assigns(view).rx_gain_dbi == -5.0
+      end
+
+      refute_receive {_, {:push_event, "sim_frame", _}}, 50
+    end
+
+    test "gain values survive a link-budget mode switch", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      render_change(view, "link_budget", %{"value" => "physical"})
+      render_change(view, "set_tx_gain", %{"value" => "12.5"})
+      drain_frames(view)
+      assert assigns(view).tx_gain_dbi == 12.5
+
+      render_change(view, "link_budget", %{"value" => "normalized"})
+      assert view |> has_element?("#tx-gain[disabled][value='12.5']")
+      assert assigns(view).tx_gain_dbi == 12.5
+
+      render_change(view, "link_budget", %{"value" => "absolute"})
+      refute view |> has_element?("#tx-gain[disabled]")
+      assert view |> has_element?("#tx-gain[value='12.5']")
     end
   end
 

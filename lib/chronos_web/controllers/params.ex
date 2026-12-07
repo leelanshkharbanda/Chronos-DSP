@@ -155,6 +155,37 @@ defmodule ChronosWeb.ApiParams do
     "link_budget must be one of: #{Enum.map_join(@link_budget_modes, ", ", &Atom.to_string/1)}"
   end
 
+  @doc """
+  The antenna-gain range in dBi, `{-10.0, 30.0}`, matching
+  `Chronos.Channel.Physics.antenna_gain_range/0`. Shared by the simulation
+  controller, the LiveView sliders (step `0.5`), and `Chronos.SimServer`.
+  """
+  @spec antenna_gain_range() :: {float(), float()}
+  def antenna_gain_range, do: Chronos.Channel.Physics.antenna_gain_range()
+
+  @doc """
+  The default antenna gain in dBi, `0.0`, matching
+  `Chronos.Channel.Physics.default_antenna_gain_dbi/0`.
+  """
+  @spec default_antenna_gain() :: float()
+  def default_antenna_gain, do: Chronos.Channel.Physics.default_antenna_gain_dbi()
+
+  @doc """
+  Validates a `tx_gain_dbi` value: a finite number in `antenna_gain_range/0`.
+  Returns `{:ok, float}` or `{:error, message}`.
+  """
+  @spec validate_tx_gain(term()) :: {:ok, float()} | {:error, String.t()}
+  def validate_tx_gain(value),
+    do: validate_number_in_range(value, antenna_gain_range(), "tx_gain_dbi", "dBi")
+
+  @doc """
+  Validates an `rx_gain_dbi` value: a finite number in `antenna_gain_range/0`.
+  Returns `{:ok, float}` or `{:error, message}`.
+  """
+  @spec validate_rx_gain(term()) :: {:ok, float()} | {:error, String.t()}
+  def validate_rx_gain(value),
+    do: validate_number_in_range(value, antenna_gain_range(), "rx_gain_dbi", "dBi")
+
   @noise_figure_range Chronos.Channel.Physics.noise_figure_range()
   @bandwidth_range Chronos.Channel.Physics.bandwidth_range()
   @cable_loss_range Chronos.Channel.Physics.cable_loss_range()
@@ -206,7 +237,8 @@ defmodule ChronosWeb.ApiParams do
   defp validate_number_in_range(value, {minimum, maximum}, key, unit) do
     if is_number(value) and Chronos.Channel.Physics.finite?(value) and
          value >= minimum and value <= maximum do
-      {:ok, value * 1.0}
+      canonical = if value == 0.0, do: 0.0, else: value * 1.0
+      {:ok, canonical}
     else
       {:error,
        "#{key} must be a number between #{format_bound(minimum)} and #{format_bound(maximum)} #{unit}"}
