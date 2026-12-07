@@ -78,24 +78,41 @@ does not apply it.
 
 ### 1.4 Edges and multiple walls
 
-Each blocking wall yields **one** diffraction path using its least-loss edge;
-ties break by polygon vertex order. Multiple blocking walls yield independent
-per-wall paths, which the DSP sums like any other paths.
+> Superseded by #75: this section originally locked independent per-wall
+> paths. The model now combines edges and walls as described below; the
+> council correction (parallel vs series) still governs.
 
-Do **not** combine blocking walls with a parallel power sum. The P.526 §5.1
-finite-width-screen result (`Jav = J - 10log10(N)` for `N` equal parallel
-edges) applies to the edges of one screen, where their contributions add;
-blocking walls in series are successive obstacles and must not reduce loss.
-Applying the parallel formula across walls would make three blockers cost
-9.15 dB against one blocker's 13.93 dB. Chronos treats walls as independent
-alternative paths, which is an approximation, and defers both the finite-screen
-edge summation and a multiple-knife-edge series model (Deygout and the other
-ITU-R P.526 §4.3 methods) to #75.
+Each blocking wall is a **finite screen**. Every edge of the wall that
+survives the edge filter (occlusion, endpoints, signed height) has its own
+Fresnel parameter and exact loss, and the edges combine by the P.526 §5.1
+scalar power sum:
+
+```
+J_wall = -10 log10( sum_i 10^(-J_i / 10) )
+```
+
+which for `N` equal edges is `J - 10log10(N)`. Coherent summation is not
+available in a scalar-gain model: it would need a phase per edge that the
+knife-edge approximation does not carry. The least-loss edge is the wall's
+representative geometry; ties break by polygon vertex order.
+
+Blocking walls **in series** are combined with the Deygout multiple-knife-edge
+method of §4.3, never with the §5.1 power sum. The dominant wall (largest
+main-edge `v`; ties by wall id, then vertex order) gets its finite-screen loss
+from the true terminal distances, then the TX-to-edge and edge-to-RX sub-paths
+are solved recursively for the remaining walls and the losses add in dB. This
+yields **one** diffraction path per TX-RX pair, with one interaction per wall
+in path order, so the DSP cannot double count independent per-wall paths. A
+single blocking wall still yields one path.
+
+Do **not** apply the parallel power sum across walls: three blockers would
+cost 9.15 dB against one blocker's 13.93 dB, reducing loss as obstacles are
+added. The series model increases loss instead.
 
 > Council review correction (2026-11-25): the grilling answer originally called
 > for one combined path across blocking walls. That applied a parallel
-> finite-screen formula to series obstacles and was physically wrong; this
-> design keeps independent per-wall paths and defers multi-edge models.
+> finite-screen formula to series obstacles and was physically wrong; #61 kept
+> independent per-wall paths until #75 added the series model.
 
 ### 1.5 Occlusion
 
@@ -245,7 +262,6 @@ vendored three.js r185 escape hatch (WebGL2-gated, Canvas 2D fallback) from
 | Item | Why not now | Ticket |
 | --- | --- | --- |
 | True UTD diffraction (P.526 §6) | Needs complex path fields and polarization; knife-edge covers the teaching case | #66 |
-| Multiple-edge models (finite-screen §5.1 summation; P.526 §4.3 series methods) | Series obstacles need a multiple-knife-edge method, not a parallel power sum; slices keep one edge per wall | #75 |
 | Exact Fresnel Eq. 30 and negative-v focusing gain | Eq. 31 is within 0.123 dB; the clamp is the P.526 engineering choice | #67 |
 | High-sample-rate mode (>= 10 MHz) | 48 kHz is honestly flat; statistical mode teaches selectivity instead | #68 |
 | Absolute-power link budget (−174 dBm/Hz + noise figure) | Follows the Friis terms and the material reconciliation | #69 |

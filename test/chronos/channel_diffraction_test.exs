@@ -58,8 +58,11 @@ defmodule Chronos.Channel.DiffractionTest do
       height *
         :math.sqrt(2.0 / wavelength * (1.0 / distance_to_tx + 1.0 / distance_to_rx))
 
+    # The square wall has four equal edges, so the finite-screen power sum is
+    # J - 10 log10(4) (see finite_screen_loss_db/1).
+    edge_loss_db = Diffraction.knife_edge_loss_db(fresnel_parameter)
+    loss_db = Diffraction.finite_screen_loss_db(List.duplicate(edge_loss_db, 4))
     path_length = Physics.path_length(path.points)
-    loss_db = Diffraction.knife_edge_loss_db(fresnel_parameter)
 
     assert_in_delta path.gain, Physics.path_gain(path_length, loss_db, opts), 1.0e-12
 
@@ -67,6 +70,126 @@ defmodule Chronos.Channel.DiffractionTest do
     # adding it here would double count the knife-edge loss.
     material_loss = loss_db + Material.diffraction_loss_db(wall)
     refute_in_delta path.gain, Physics.path_gain(path_length, material_loss, opts), 1.0e-9
+  end
+
+  test "the edges of one finite screen combine by power sum (P.526 §5.1)" do
+    opts = [carrier_freq_hz: 2.4e9]
+    # An equilateral triangle centred on the TX-RX line whose inradius is
+    # chosen so every edge has Fresnel parameter v = 1.
+    wall = unit_fresnel_triangle(opts)
+
+    [path] = Diffraction.paths(tx_node(), rx_node(), [wall], opts)
+
+    j1 = Diffraction.knife_edge_loss_db(1.0)
+    expected = j1 - 10.0 * :math.log10(3.0)
+
+    assert_in_delta path_loss_db(path, opts), expected, 1.0e-9
+
+    # The identity is the documented convention: a power sum of three equal
+    # edge amplitudes, not an arithmetic sum and not coherent addition.
+    assert_in_delta Diffraction.finite_screen_loss_db([j1, j1, j1]), expected, 1.0e-12
+    assert expected < j1
+  end
+
+  test "finite_screen_loss_db is a power sum with the documented identities" do
+    for loss <- [
+          Diffraction.knife_edge_loss_db(0.0),
+          Diffraction.knife_edge_loss_db(2.0),
+          3.5
+        ],
+        count <- [1, 2, 3, 4, 7] do
+      assert_in_delta Diffraction.finite_screen_loss_db(List.duplicate(loss, count)),
+                      loss - 10.0 * :math.log10(count),
+                      1.0e-12
+    end
+
+    a = 6.0
+    b = 12.0
+
+    expected =
+      -10.0 * :math.log10(:math.pow(10.0, -a / 10.0) + :math.pow(10.0, -b / 10.0))
+
+    assert_in_delta Diffraction.finite_screen_loss_db([a, b]), expected, 1.0e-12
+
+    assert Diffraction.finite_screen_loss_db([]) == 0.0
+    assert Diffraction.finite_screen_loss_db([a]) == a
+  end
+
+  test "series walls add loss (Deygout), never the parallel power sum" do
+    opts = [carrier_freq_hz: 2.4e9]
+    wall_a = square_wall(:wall_a, -0.5)
+    wall_b = square_wall(:wall_b, 0.5)
+
+    [single] = Diffraction.paths(tx_node(), rx_node(), [wall_a], opts)
+    [series] = Diffraction.paths(tx_node(), rx_node(), [wall_a, wall_b], opts)
+
+    single_loss = path_loss_db(single, opts)
+    series_loss = path_loss_db(series, opts)
+
+    assert series_loss >= single_loss
+    assert series_loss > single_loss
+
+    # The §5.1 power sum applied across the two walls would *reduce* the loss
+    # to single_loss - 10 log10(2); series obstacles must never do that.
+    refute_in_delta series_loss, single_loss - 10.0 * :math.log10(2.0), 1.0e-9
+  end
+
+  test "each successive wall in a series adds its Deygout loss" do
+    opts = [carrier_freq_hz: 2.4e9]
+
+    walls = [
+      square_wall(:wall_a, -0.75),
+      square_wall(:wall_b, 0.0),
+      square_wall(:wall_c, 0.75)
+    ]
+
+    [one] = Diffraction.paths(tx_node(), rx_node(), Enum.take(walls, 1), opts)
+    [two] = Diffraction.paths(tx_node(), rx_node(), Enum.take(walls, 2), opts)
+    [three] = Diffraction.paths(tx_node(), rx_node(), walls, opts)
+
+    assert length(three.interactions) == 3
+    assert path_loss_db(two, opts) > path_loss_db(one, opts)
+    assert path_loss_db(three, opts) > path_loss_db(two, opts)
+  end
+
+  test "one interaction per contributing wall, in path order, deterministically" do
+    opts = [carrier_freq_hz: 2.4e9]
+    wall_a = square_wall(:wall_a, -0.5)
+    wall_b = square_wall(:wall_b, 0.5)
+
+    [path] = Diffraction.paths(tx_node(), rx_node(), [wall_b, wall_a], opts)
+
+    assert [{:diffraction, :wall_a, edge_a}, {:diffraction, :wall_b, edge_b}] =
+             path.interactions
+
+    assert path.points == [@tx_pos, edge_a, edge_b, @rx_pos]
+
+    # Input order does not matter: walls are processed in id order.
+    assert Diffraction.paths(tx_node(), rx_node(), [wall_a, wall_b], opts) == [path]
+    assert Diffraction.paths(tx_node(), rx_node(), [wall_b, wall_a], opts) == [path]
+  end
+
+  test "a wall across a diffracted leg joins the series path instead of invalidating it" do
+    opts = [carrier_freq_hz: 2.4e9]
+    wall = blocking_wall()
+
+    # This wall crosses both legs of every edge of the wall at x = 0. Under
+    # the old independent per-wall model that rejected the path; the series
+    # model must instead diffract around both walls with more total loss.
+    blocker = %World.Wall{
+      id: :leg_blocker,
+      vertices: [{-0.5, -2.0, -2.0}, {-0.5, 2.0, -2.0}, {-0.5, 2.0, 2.0}, {-0.5, -2.0, 2.0}],
+      normal: {1.0, 0.0, 0.0},
+      attenuation_db: 3.0
+    }
+
+    [wall_only] = Diffraction.paths(tx_node(), rx_node(), [wall], opts)
+    [blocker_only] = Diffraction.paths(tx_node(), rx_node(), [blocker], opts)
+    [combined] = Diffraction.paths(tx_node(), rx_node(), [wall, blocker], opts)
+
+    assert [_, _] = combined.interactions
+    assert path_loss_db(combined, opts) > path_loss_db(wall_only, opts)
+    assert path_loss_db(combined, opts) > path_loss_db(blocker_only, opts)
   end
 
   test "a signed obstruction below the line yields focusing gain, not phantom loss" do
@@ -115,9 +238,14 @@ defmodule Chronos.Channel.DiffractionTest do
     assert_in_delta fresnel_parameter, -0.9125, 1.0e-4
 
     # Exact Eq. 30: negative v is the focusing region, so this is a gain.
-    loss_db = Diffraction.knife_edge_loss_db(fresnel_parameter)
-    assert_in_delta loss_db, -0.6707, 1.0e-3
+    edge_loss_db = Diffraction.knife_edge_loss_db(fresnel_parameter)
+    assert_in_delta edge_loss_db, -0.6707, 1.0e-3
+    assert edge_loss_db < 0.0
+
+    loss_db = path_loss_db(path, opts)
     assert loss_db < 0.0
+    # The power sum over all edges can only be at or below the best edge.
+    assert loss_db <= edge_loss_db
 
     # The unsigned model would report ~13.28 dB of phantom loss.
     assert_in_delta Diffraction.knife_edge_loss_db(-fresnel_parameter), 13.2813, 1.0e-3
@@ -141,13 +269,16 @@ defmodule Chronos.Channel.DiffractionTest do
     assert [path] = Diffraction.paths(tx_node(), rx_node(), [wall], opts)
     assert Enum.at(path.points, 1) == {0.0, 0.0, 0.0}
 
-    assert_in_delta path.gain,
-                    Physics.path_gain(
-                      Physics.path_length(path.points),
-                      Diffraction.knife_edge_loss_db(0.0),
-                      opts
-                    ),
-                    1.0e-12
+    j0 = Diffraction.knife_edge_loss_db(0.0)
+    wavelength = Physics.wavelength(opts)
+    # The third edge is 1 m above the line with d1 = d2 = sqrt(2) m.
+    j1 =
+      Diffraction.knife_edge_loss_db(1.0 * :math.sqrt(2.0 / wavelength * (2.0 / :math.sqrt(2.0))))
+
+    expected = Diffraction.finite_screen_loss_db([j0, j0, j1])
+
+    assert_in_delta path_loss_db(path, opts), expected, 1.0e-9
+    assert expected < j0
   end
 
   test "non-convex step edge resolves its local inward normal instead of falling back to grazing" do
@@ -222,48 +353,36 @@ defmodule Chronos.Channel.DiffractionTest do
     d1 = Geometry.distance(@tx_pos, edge_point)
     d2 = Geometry.distance(edge_point, @rx_pos)
     v = 0.5 * :math.sqrt(2.0 / Physics.wavelength(opts) * (1.0 / d1 + 1.0 / d2))
-    expected_gain = Physics.path_gain(d1 + d2, Diffraction.knife_edge_loss_db(v), opts)
-    assert_in_delta path.gain, expected_gain, 1.0e-12
+    # Finite-screen loss sums all four edges of the screen, bounded above by best edge.
+    best_edge_loss = Diffraction.knife_edge_loss_db(v)
+    assert path_loss_db(path, opts) <= best_edge_loss
   end
 
-  test "blocking walls are independent paths, never a combined one, with no material loss" do
+  test "finite_screen_loss_db avoids overflow on huge negatives and caps focusing gains" do
+    assert Diffraction.finite_screen_loss_db([-2.0, -2.0]) == -2.0
+    assert Diffraction.finite_screen_loss_db([-1.0e5, 5.0]) == -1.0e5
+  end
+
+  test "touching L-corner walls do not falsely occlude diffraction along their shared edge" do
     opts = [carrier_freq_hz: 2.4e9]
+    # Vertical blocking screen at x = 0 with side wing at y = 1.5 touching the edge.
+    front = square_wall(:front, 0.0)
 
-    # Both walls touch the origin corner of the same plane, so the direct path
-    # crosses both without either wall blocking the other's legs.
-    wall_a = %World.Wall{
-      id: :wall_a,
-      vertices: [{0.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 1.0, 1.0}, {0.0, 0.0, 1.0}],
-      normal: {1.0, 0.0, 0.0}
+    wing = %World.Wall{
+      id: :wing,
+      vertices: [
+        {0.0, 1.5, -1.5},
+        {2.0, 1.5, -1.5},
+        {2.0, 1.5, 1.5},
+        {0.0, 1.5, 1.5}
+      ],
+      normal: {0.0, 1.0, 0.0}
     }
 
-    wall_b = %World.Wall{
-      id: :wall_b,
-      vertices: [{0.0, 0.0, 0.0}, {0.0, -1.0, 0.0}, {0.0, -1.0, -1.0}, {0.0, 0.0, -1.0}],
-      normal: {1.0, 0.0, 0.0}
-    }
-
-    # Input order is reversed: walls are still processed in id order.
-    paths = Diffraction.paths(tx_node(), rx_node(), [wall_b, wall_a], opts)
-
-    # One path per wall -- not one combined path and not a parallel power sum,
-    # which would apply P.526 §5.1 across successive obstacles.
-    assert length(paths) == 2
-    assert Enum.map(paths, fn path -> elem(hd(path.interactions), 1) end) == [:wall_a, :wall_b]
-
-    walls = %{wall_a: wall_a, wall_b: wall_b}
-
-    for path <- paths do
-      wall_id = elem(hd(path.interactions), 1)
-      loss_db = Diffraction.knife_edge_loss_db(0.0)
-      path_length = Physics.path_length(path.points)
-
-      assert_in_delta path.gain, Physics.path_gain(path_length, loss_db, opts), 1.0e-12
-
-      material_loss = loss_db + Material.diffraction_loss_db(Map.fetch!(walls, wall_id))
-
-      refute_in_delta path.gain, Physics.path_gain(path_length, material_loss, opts), 1.0e-9
-    end
+    [solo] = Diffraction.paths(tx_node(), rx_node(), [front], opts)
+    [with_wing] = Diffraction.paths(tx_node(), rx_node(), [front, wing], opts)
+    assert with_wing.interactions == solo.interactions
+    assert_in_delta with_wing.gain, solo.gain, 1.0e-12
   end
 
   test "ties on one wall break by polygon vertex order" do
@@ -299,19 +418,8 @@ defmodule Chronos.Channel.DiffractionTest do
     assert high_path.points == low_path.points
   end
 
-  test "a diffracted path is rejected when another wall blocks both legs" do
-    blocker = %World.Wall{
-      id: :leg_blocker,
-      vertices: [{-0.5, -2.0, -2.0}, {-0.5, 2.0, -2.0}, {-0.5, 2.0, 2.0}, {-0.5, -2.0, 2.0}],
-      normal: {1.0, 0.0, 0.0},
-      attenuation_db: 3.0
-    }
-
-    assert Diffraction.paths(tx_node(), rx_node(), [blocking_wall(), blocker], []) == []
-  end
-
   test "repeated calls return identical paths" do
-    walls = [blocking_wall()]
+    walls = [square_wall(:wall_b, 0.5), square_wall(:wall_a, -0.5)]
 
     first = Diffraction.paths(tx_node(), rx_node(), walls, carrier_freq_hz: 2.4e9)
     second = Diffraction.paths(tx_node(), rx_node(), walls, carrier_freq_hz: 2.4e9)
@@ -413,6 +521,50 @@ defmodule Chronos.Channel.DiffractionTest do
       normal: {1.0, 0.0, 0.0},
       attenuation_db: 3.0
     }
+  end
+
+  defp square_wall(id, x) do
+    %World.Wall{
+      id: id,
+      vertices: [
+        {x, -1.5, -1.5},
+        {x, 1.5, -1.5},
+        {x, 1.5, 1.5},
+        {x, -1.5, 1.5}
+      ],
+      normal: {1.0, 0.0, 0.0}
+    }
+  end
+
+  # Equilateral triangle centred on the TX-RX line whose three edges all have
+  # Fresnel parameter v = 1. With d1 = d2 = sqrt(1 + r^2) for inradius r,
+  # v^2 = 4 r^2 / (lambda * sqrt(1 + r^2)), which gives
+  # 16 r^4 - lambda^2 r^2 - lambda^2 = 0.
+  defp unit_fresnel_triangle(opts) do
+    lambda = Physics.wavelength(opts)
+    lambda_squared = lambda * lambda
+
+    inradius_squared =
+      (lambda_squared +
+         :math.sqrt(lambda_squared * lambda_squared + 64.0 * lambda_squared)) / 32.0
+
+    inradius = :math.sqrt(inradius_squared)
+    circumradius = 2.0 * inradius
+
+    vertices =
+      for degrees <- [90.0, 210.0, 330.0] do
+        angle = degrees * :math.pi() / 180.0
+        {0.0, circumradius * :math.cos(angle), circumradius * :math.sin(angle)}
+      end
+
+    %World.Wall{id: :finite_screen, vertices: vertices, normal: {1.0, 0.0, 0.0}}
+  end
+
+  # Total diffraction loss of a path, recovered from its gain: the gain is the
+  # free-space amplitude times 10^(-loss/20) (default global gain and tx power).
+  defp path_loss_db(path, opts) do
+    free_space = Physics.free_space_gain(Physics.path_length(path.points), opts)
+    -20.0 * :math.log10(path.gain / free_space)
   end
 
   # Composite Simpson reference for C(v) and S(v), independent of the
