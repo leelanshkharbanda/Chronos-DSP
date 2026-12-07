@@ -38,7 +38,7 @@ defmodule Chronos.DSPParityTest do
 
   test "zero noise keeps a single-sample impulse at unit gain" do
     tx_bin = Packing.pack_complex([{1.0, 0.0}])
-    paths_bin = Packing.pack_paths([%{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0}])
+    paths_bin = Packing.pack_paths([%{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0, phase: 0.0}])
 
     assert [{1.0, 0.0}] ==
              tx_bin
@@ -91,14 +91,17 @@ defmodule Chronos.DSPParityTest do
 
   test "non-finite tx and path fields are rejected by both backends" do
     tx_bin = Packing.pack_complex([{1.0, 0.0}, {2.0, 0.0}])
-    ok_paths = Packing.pack_paths([%{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0}])
+    ok_paths = Packing.pack_paths([%{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0, phase: 0.0}])
 
-    # NaN/Inf in delay_s, gain, or doppler_hz: well-sized payloads that the
-    # byte decoders accept but both renderers reject.
+    # NaN/Inf in delay_s, gain, doppler_hz, or phase: well-sized 24-byte
+    # payloads that the byte decoders accept but both renderers reject.
     bad_paths = [
-      <<0x7FF8_0000_0000_0000::64-little, 1.0::float-32-little, 0.0::float-32-little>>,
-      <<0.0::64-little, 0x7F80_0000::32-little, 0.0::float-32-little>>,
-      <<0.0::64-little, 1.0::float-32-little, 0xFF80_0000::32-little>>
+      <<0x7FF8_0000_0000_0000::64-little, 1.0::float-32-little, 0.0::float-32-little,
+        0.0::float-64-little>>,
+      <<0.0::64-little, 0x7F80_0000::32-little, 0.0::float-32-little, 0.0::float-64-little>>,
+      <<0.0::64-little, 1.0::float-32-little, 0xFF80_0000::32-little, 0.0::float-64-little>>,
+      <<0.0::64-little, 1.0::float-32-little, 0.0::float-32-little,
+        0x7FF8_0000_0000_0000::64-little>>
     ]
 
     for paths_bin <- bad_paths do
@@ -199,9 +202,9 @@ defmodule Chronos.DSPParityTest do
       end
 
     paths = [
-      %{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0},
-      %{delay_s: 1.0 / @sample_rate, gain: 0.5, doppler_hz: 120.0},
-      %{delay_s: 3.0 / @sample_rate, gain: -0.25, doppler_hz: -40.0}
+      %{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0, phase: 0.0},
+      %{delay_s: 1.0 / @sample_rate, gain: 0.5, doppler_hz: 120.0, phase: 0.7},
+      %{delay_s: 3.0 / @sample_rate, gain: -0.25, doppler_hz: -40.0, phase: -2.5}
     ]
 
     {Packing.pack_complex(tx), Packing.pack_paths(paths)}

@@ -29,8 +29,9 @@ defmodule Chronos.DSP.Reference do
   @doc """
   Renders `tx` samples through `paths`, adding complex Gaussian noise.
 
-  A path is a map with `:delay_s`, `:gain`, and `:doppler_hz`. Delays are
-  linearly interpolated between samples.
+  A path is a map with `:delay_s`, `:gain`, `:doppler_hz`, and `:phase`. Delays
+  are linearly interpolated between samples; each path is rotated by
+  `2*pi*doppler_hz*t + phase`.
   """
   @spec render_samples(list({float(), float()}), list(map()), float(), float(), non_neg_integer()) ::
           list({float(), float()})
@@ -49,10 +50,15 @@ defmodule Chronos.DSP.Reference do
           t = n / sample_rate
 
           {re, im} =
-            Enum.reduce(paths, {0.0, 0.0}, fn %{delay_s: d, gain: g, doppler_hz: fd},
+            Enum.reduce(paths, {0.0, 0.0}, fn %{
+                                                delay_s: d,
+                                                gain: g,
+                                                doppler_hz: fd,
+                                                phase: p
+                                              },
                                               {acc_re, acc_im} ->
               x = delayed_sample_tuple(tx_tuple, n, d * sample_rate, last)
-              phase = 2.0 * :math.pi() * fd * t
+              phase = 2.0 * :math.pi() * fd * t + p
               {pr, pi} = rotate(x, phase)
               {acc_re + pr * g, acc_im + pi * g}
             end)

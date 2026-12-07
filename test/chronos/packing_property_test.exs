@@ -108,20 +108,43 @@ defmodule Chronos.PackingPropertyTest do
   end
 
   property "unpack_paths never crashes on well-sized arbitrary bytes (decoder fuzz)" do
-    check all(bin <- sized_binary(16, 8)) do
-      count = div(byte_size(bin), 16)
+    check all(bin <- sized_binary(24, 8)) do
+      count = div(byte_size(bin), 24)
 
       case Packing.unpack_paths(bin) do
         {:ok, paths} ->
           assert length(paths) == count
 
           assert Enum.all?(paths, fn path ->
-                   is_float(path.delay_s) and is_float(path.gain) and is_float(path.doppler_hz)
+                   is_float(path.delay_s) and is_float(path.gain) and is_float(path.doppler_hz) and
+                     is_float(path.phase)
                  end)
 
         {:error, :invalid_binary} ->
           :ok
       end
+    end
+  end
+
+  property "non-finite float64 phase words are rejected, not crashed" do
+    non_finite =
+      StreamData.member_of([
+        <<0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF8, 0x7F>>,
+        <<0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF0, 0x7F>>,
+        <<0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF0, 0xFF>>
+      ])
+
+    check all(
+            prefix <- sized_binary(24, 4),
+            word <- non_finite,
+            suffix <- sized_binary(24, 4)
+          ) do
+      bin =
+        prefix <>
+          <<0.0::float-64-little, 1.0::float-32-little, 0.0::float-32-little>> <> word <> suffix
+
+      assert {:error, :invalid_binary} = Packing.unpack_paths(bin)
+      assert_raise ArgumentError, fn -> Packing.unpack_paths!(bin) end
     end
   end
 
@@ -131,23 +154,25 @@ defmodule Chronos.PackingPropertyTest do
               StreamData.list_of(
                 StreamData.map(
                   StreamData.tuple(
-                    {StreamData.float(min: 0.0, max: 1.0), finite_f32(), finite_f32()}
+                    {StreamData.float(min: 0.0, max: 1.0), finite_f32(), finite_f32(),
+                     StreamData.float(min: -10.0, max: 10.0)}
                   ),
-                  fn {delay, gain, doppler} ->
-                    %{delay_s: delay, gain: gain, doppler_hz: doppler}
+                  fn {delay, gain, doppler, phase} ->
+                    %{delay_s: delay, gain: gain, doppler_hz: doppler, phase: phase}
                   end
                 ),
                 max_length: 16
               )
           ) do
       bin = Packing.pack_paths(paths)
-      assert byte_size(bin) == 16 * length(paths)
+      assert byte_size(bin) == 24 * length(paths)
       assert {:ok, back} = Packing.unpack_paths(bin)
       assert length(back) == length(paths)
 
       for {path, got} <- Enum.zip(paths, back) do
-        # delay_s is float64 on the wire and survives exactly; gain/Doppler
-        # were generated float32-representable, so they survive exactly too.
+        # delay_s and phase are float64 on the wire and survive exactly;
+        # gain/Doppler were generated float32-representable, so they survive
+        # exactly too.
         assert got == path
       end
     end

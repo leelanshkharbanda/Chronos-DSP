@@ -60,6 +60,8 @@ defmodule Chronos.Channel.Transmission do
      * `gain` = `Physics.path_gain(total_length, loss_db, opts)`
      * `doppler_hz` = `Physics.doppler_hz(points, tx.vel, rx.vel,
        Physics.wavelength(opts))`
+     * `phase` = `Physics.path_phase(delay_s, opts)` (transmission adds no
+       extra phase beyond the delay phase)
   """
   @spec paths(
           World.Node.t(),
@@ -124,15 +126,19 @@ defmodule Chronos.Channel.Transmission do
     delay_s = total_length / Physics.speed_of_light(opts)
     gain = Physics.path_gain(total_length, loss_db, opts)
     doppler_hz = Physics.doppler_hz(points, tx_vel, rx_vel, Physics.wavelength(opts))
+    phase = Physics.path_phase(delay_s, opts)
 
-    # Never emit a non-finite path: delay/gain/doppler feed the float32 binary
-    # packing and the NIF, where NaN/inf would corrupt the render.
+    # Never emit a non-finite path: delay/gain/doppler/phase feed the
+    # float32/float64 binary packing and the NIF, where NaN/inf would corrupt
+    # the render.
     if Physics.finite_positive?(total_length) and Physics.finite?(loss_db) and
-         Physics.finite?(delay_s) and Physics.finite?(gain) and Physics.finite?(doppler_hz) do
+         Physics.finite?(delay_s) and Physics.finite?(gain) and Physics.finite?(doppler_hz) and
+         Physics.finite?(phase) do
       %Path{
         delay_s: delay_s,
         gain: gain,
         doppler_hz: doppler_hz,
+        phase: phase,
         kind: :transmission,
         bounces: 0,
         points: points,

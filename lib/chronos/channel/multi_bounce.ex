@@ -310,9 +310,15 @@ defmodule Chronos.Channel.MultiBounce do
       gain = Physics.path_gain(total_length, loss_db, opts)
       doppler_hz = Physics.doppler_hz(points, tx.vel, rx.vel, Physics.wavelength(opts))
 
-      # Guard every packed field: delay/gain/doppler feed the float32/float64
-      # binary packing and the NIF.
-      if Physics.finite?(delay_s) and Physics.finite?(gain) and Physics.finite?(doppler_hz) do
+      phase =
+        Physics.wrap_phase(
+          Physics.path_phase(delay_s, opts) + Physics.reflection_phase(length(walls))
+        )
+
+      # Guard every packed field: delay/gain/doppler/phase feed the
+      # float32/float64 binary packing and the NIF.
+      if Physics.finite?(delay_s) and Physics.finite?(gain) and Physics.finite?(doppler_hz) and
+           Physics.finite?(phase) do
         interactions =
           Enum.map(walls, fn wall -> {:reflection, wall.id} end)
 
@@ -320,6 +326,7 @@ defmodule Chronos.Channel.MultiBounce do
           delay_s: delay_s,
           gain: gain,
           doppler_hz: doppler_hz,
+          phase: phase,
           kind: :reflection,
           bounces: length(walls),
           points: points,

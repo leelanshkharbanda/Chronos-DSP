@@ -12,13 +12,35 @@ defmodule Chronos.PackingTest do
 
   test "pack/unpack paths roundtrip" do
     paths = [
-      %{delay_s: 0.001, gain: 0.5, doppler_hz: 10.0},
-      %{delay_s: 0.002, gain: 1.25, doppler_hz: -25.0}
+      %{delay_s: 0.001, gain: 0.5, doppler_hz: 10.0, phase: 0.25},
+      %{delay_s: 0.002, gain: 1.25, doppler_hz: -25.0, phase: -3.0}
     ]
 
     bin = Packing.pack_paths(paths)
+    assert byte_size(bin) == 24 * length(paths)
     assert {:ok, paths} == Packing.unpack_paths(bin)
     assert paths == Packing.unpack_paths!(bin)
+  end
+
+  test "path records use the documented 24-byte layout" do
+    path = %{delay_s: 0.5, gain: 0.25, doppler_hz: -2.0, phase: 1.5}
+
+    expected =
+      <<0.5::float-64-little, 0.25::float-32-little, -2.0::float-32-little, 1.5::float-64-little>>
+
+    assert Packing.pack_paths([path]) == expected
+    assert {:ok, [path]} == Packing.unpack_paths(expected)
+  end
+
+  test "unpack_paths rejects non-finite phase bit patterns" do
+    for phase_bits <- [0x7FF8_0000_0000_0000, 0x7FF0_0000_0000_0000, 0xFFF0_0000_0000_0000] do
+      bin =
+        <<0.0::float-64-little, 1.0::float-32-little, 0.0::float-32-little,
+          phase_bits::64-little>>
+
+      assert {:error, :invalid_binary} = Packing.unpack_paths(bin)
+      assert_raise ArgumentError, fn -> Packing.unpack_paths!(bin) end
+    end
   end
 
   test "unpack_complex returns tagged error on malformed payload" do
@@ -26,8 +48,11 @@ defmodule Chronos.PackingTest do
     assert_raise ArgumentError, fn -> Packing.unpack_complex!(<<1, 2, 3>>) end
   end
 
-  test "unpack_paths returns tagged error on malformed payload" do
+  test "unpack_paths returns tagged error on malformed or 16-byte v1 payload" do
     assert {:error, :invalid_binary} = Packing.unpack_paths(<<1, 2, 3>>)
     assert_raise ArgumentError, fn -> Packing.unpack_paths!(<<1, 2, 3>>) end
+
+    v1_path = <<0.0::float-64-little, 1.0::float-32-little, 0.0::float-32-little>>
+    assert {:error, :invalid_binary} = Packing.unpack_paths(v1_path)
   end
 end
