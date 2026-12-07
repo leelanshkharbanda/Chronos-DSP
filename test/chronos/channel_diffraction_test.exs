@@ -69,7 +69,7 @@ defmodule Chronos.Channel.DiffractionTest do
     refute_in_delta path.gain, Physics.path_gain(path_length, material_loss, opts), 1.0e-9
   end
 
-  test "a signed obstruction below the line yields zero loss, not phantom loss" do
+  test "a signed obstruction below the line yields focusing gain, not phantom loss" do
     opts = [carrier_freq_hz: 2.4e9]
     # The selected edge point is (0, -0.5, 0.1): 0.5 m below the TX-RX line.
     # The x offsets are chosen so d1 = d2 = 10 m exactly.
@@ -103,21 +103,27 @@ defmodule Chronos.Channel.DiffractionTest do
     assert_in_delta distance_to_tx, 10.0, 1.0e-9
     assert_in_delta distance_to_rx, 10.0, 1.0e-9
 
+    # Exact perpendicular distance from edge_point (0, -0.5, 0.1) to the TX-RX x-axis
+    # is sqrt(0.5^2 + 0.1^2) = sqrt(0.26), signed negative (below the line).
     fresnel_parameter =
-      -0.5 *
+      -:math.sqrt(0.26) *
         :math.sqrt(
           2.0 / Physics.wavelength(opts) *
             (1.0 / distance_to_tx + 1.0 / distance_to_rx)
         )
 
-    assert_in_delta fresnel_parameter, -0.8947, 1.0e-4
-    assert Diffraction.knife_edge_loss_db(fresnel_parameter) == 0.0
+    assert_in_delta fresnel_parameter, -0.9125, 1.0e-4
 
-    # The unsigned model would report ~13.23 dB of phantom loss.
-    assert_in_delta Diffraction.knife_edge_loss_db(-fresnel_parameter), 13.2281, 0.05
+    # Exact Eq. 30: negative v is the focusing region, so this is a gain.
+    loss_db = Diffraction.knife_edge_loss_db(fresnel_parameter)
+    assert_in_delta loss_db, -0.6707, 1.0e-3
+    assert loss_db < 0.0
+
+    # The unsigned model would report ~13.28 dB of phantom loss.
+    assert_in_delta Diffraction.knife_edge_loss_db(-fresnel_parameter), 13.2813, 1.0e-3
 
     assert_in_delta path.gain,
-                    Physics.path_gain(Physics.path_length(path.points), 0.0, opts),
+                    Physics.path_gain(Physics.path_length(path.points), loss_db, opts),
                     1.0e-12
   end
 
@@ -125,7 +131,7 @@ defmodule Chronos.Channel.DiffractionTest do
     opts = [carrier_freq_hz: 2.4e9]
     # The direct line passes through the first triangle vertex, so two edges
     # have their closest point exactly on the line (h = 0). They must not be
-    # skipped: grazing costs J(0) = 6.03 dB.
+    # skipped: grazing costs J(0) = 6.0206 dB.
     wall = %World.Wall{
       id: :grazing_wall,
       vertices: [{0.0, 0.0, 0.0}, {0.0, 1.0, -1.0}, {0.0, 1.0, 1.0}],
@@ -348,6 +354,45 @@ defmodule Chronos.Channel.DiffractionTest do
     end
   end
 
+  test "negative clearance is the focusing region, not a clamp" do
+    # Exact P.526 Eq. 30 has no clamp: J(-1) is a gain, and J(-5) ripples
+    # near 0 dB instead of being forced to exactly zero.
+    assert_in_delta Diffraction.knife_edge_loss_db(-1.0), -1.0010, 1.0e-3
+    assert_in_delta Diffraction.knife_edge_loss_db(-5.0), -0.2729, 1.0e-3
+    refute Diffraction.knife_edge_loss_db(-1.0) == 0.0
+  end
+
+  test "exact knife edge loss matches the ITU-R P.526 Eq. 30 reference values" do
+    # Canonical exact Fresnel-integral values, including negative-v focusing.
+    assert_in_delta Diffraction.knife_edge_loss_db(0.0), 6.0206, 1.0e-3
+    assert_in_delta Diffraction.knife_edge_loss_db(1.0), 13.8641, 1.0e-3
+    assert_in_delta Diffraction.knife_edge_loss_db(2.0), 19.0910, 1.0e-3
+    assert_in_delta Diffraction.knife_edge_loss_db(-1.0), -1.0010, 1.0e-3
+    assert_in_delta Diffraction.knife_edge_loss_db(-1.2), -1.3661, 1.0e-3
+  end
+
+  test "Fresnel integrals match an independent composite Simpson reference" do
+    # v in [0, 6] on a 0.1 grid against composite Simpson with a fine grid,
+    # computed here rather than by the implementation under test.
+    for step <- 0..60 do
+      v = step / 10.0
+      {c, s} = Diffraction.fresnel_integrals(v)
+      {reference_c, reference_s} = simpson_fresnel(v)
+
+      assert_in_delta c, reference_c, 3.0e-9
+      assert_in_delta s, reference_s, 3.0e-9
+    end
+  end
+
+  test "knife edge loss is finite for every finite input" do
+    for v <- [0.0, 1.0e-300, -1.0e-300, 1.0e4, -1.0e4, 1.0e200, -1.0e200, 1.7e308, -1.7e308] do
+      loss = Diffraction.knife_edge_loss_db(v)
+      assert is_float(loss)
+      # NaN is the only float that is not equal to itself.
+      assert loss == loss
+    end
+  end
+
   defp tx_node do
     %World.Node{id: :tx, type: :tx, pos: @tx_pos, vel: @zero_vel}
   end
@@ -370,22 +415,26 @@ defmodule Chronos.Channel.DiffractionTest do
     }
   end
 
-  test "knife edge loss is negligible for negative clearance" do
-    # ITU-R P.526: below v = -0.78 the obstruction is well clear of the direct
-    # path (negative clearance) and the diffraction loss is clamped to zero.
-    assert Diffraction.knife_edge_loss_db(-1.0) == 0.0
-    assert Diffraction.knife_edge_loss_db(-5.0) == 0.0
-  end
+  # Composite Simpson reference for C(v) and S(v), independent of the
+  # implementation under test.
+  defp simpson_fresnel(v, intervals \\ 20_000) do
+    if v == 0.0 do
+      {0.0, 0.0}
+    else
+      {sign, magnitude} = if v < 0.0, do: {-1.0, -v}, else: {1.0, v}
+      h = magnitude / intervals
 
-  test "knife edge loss matches the ITU-R P.526 reference values" do
-    # P.526 Eq. 31 canonical values. Exact Eq. 30 gives 6.0206 / 13.8641 /
-    # 19.0910 dB; the approximation gap is accepted (within 0.123 dB).
-    assert_in_diffraction_loss(Diffraction.knife_edge_loss_db(0.0), 6.0329, 0.05)
-    assert_in_diffraction_loss(Diffraction.knife_edge_loss_db(1.0), 13.9257, 0.05)
-    assert_in_diffraction_loss(Diffraction.knife_edge_loss_db(2.0), 19.0429, 0.05)
-  end
+      {sum_c, sum_s} =
+        Enum.reduce(0..intervals, {0.0, 0.0}, fn k, {sum_c, sum_s} ->
+          t = k * h
+          weight = if k == 0 or k == intervals, do: 1, else: if(rem(k, 2) == 1, do: 4, else: 2)
+          argument = 0.5 * :math.pi() * t * t
 
-  defp assert_in_diffraction_loss(actual, expected, tolerance) do
-    assert abs(actual - expected) <= tolerance
+          {sum_c + weight * :math.cos(argument), sum_s + weight * :math.sin(argument)}
+        end)
+
+      factor = sign * h / 3.0
+      {factor * sum_c, factor * sum_s}
+    end
   end
 end
