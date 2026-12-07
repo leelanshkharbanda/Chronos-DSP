@@ -2,6 +2,11 @@ use rustler::{BigInt, Binary, Env, Error, OwnedBinary};
 
 rustler::init!("Elixir.Chronos.DSP.Native");
 
+// Mirrors `Chronos.SampleRate.range/0`: the NIF is callable directly, so it
+// rejects the same rates the Elixir entry points do (1 kHz to 100 MHz).
+const MIN_SAMPLE_RATE_HZ: f64 = 1_000.0;
+const MAX_SAMPLE_RATE_HZ: f64 = 100_000_000.0;
+
 #[derive(Clone, Copy)]
 struct Complex {
     re: f32,
@@ -59,9 +64,7 @@ fn render_rx_block<'a>(
 ) -> Result<Binary<'a>, Error> {
     let seed = normalize_seed(&seed)?;
 
-    if !sample_rate.is_finite() || sample_rate <= 0.0 {
-        return Err(Error::BadArg);
-    }
+    validate_sample_rate(sample_rate)?;
 
     if !noise_power.is_finite() || noise_power < 0.0 {
         return Err(Error::BadArg);
@@ -86,6 +89,15 @@ fn normalize_seed(seed: &BigInt) -> Result<u64, Error> {
     // reference masks it to 64 bits. Do the same here so both backends
     // produce identical output for seeds outside u64.
     Ok((seed & BigInt::from(u64::MAX)).try_into().unwrap_or(0))
+}
+
+fn validate_sample_rate(sample_rate: f64) -> Result<(), Error> {
+    if !sample_rate.is_finite() || !(MIN_SAMPLE_RATE_HZ..=MAX_SAMPLE_RATE_HZ).contains(&sample_rate)
+    {
+        return Err(Error::BadArg);
+    }
+
+    Ok(())
 }
 
 // The byte decoders stay total so the fuzz tests can feed them any bit
@@ -339,6 +351,20 @@ mod tests {
         assert_eq!(normalize_seed(&huge).ok(), Some(42));
 
         assert!(normalize_seed(&BigInt::from(-1i8)).is_err());
+    }
+
+    #[test]
+    fn validate_sample_rate_matches_the_elixir_range() {
+        assert!(validate_sample_rate(1_000.0).is_ok());
+        assert!(validate_sample_rate(48_000.0).is_ok());
+        assert!(validate_sample_rate(100_000_000.0).is_ok());
+
+        for invalid in [0.0, -1.0, 999.9, 100_000_000.1, f64::NAN, f64::INFINITY] {
+            assert!(
+                validate_sample_rate(invalid).is_err(),
+                "{invalid} must be rejected"
+            );
+        }
     }
 
     #[test]

@@ -315,6 +315,33 @@ defmodule ChronosWeb.SimLiveTest do
     assert view |> has_element?("#tdl-readout", "46.3 ns")
   end
 
+  test "sample rate control defaults to 48 kHz and switches presets", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    assert view |> has_element?("#sample-rate[phx-change='sample_rate']")
+    assert view |> has_element?("#sample-rate option[value='48000.0'][selected]")
+    assert view |> has_element?(".sample-rate-note")
+
+    for rate <- ["10000000.0", "100000000.0"] do
+      render_change(view, "sample_rate", %{"value" => rate})
+      assert view |> has_element?("#sample-rate option[value='#{rate}'][selected]")
+      assert assigns(view).sample_rate == String.to_float(rate)
+    end
+
+    # Invalid values are rejected uniformly: the selection does not move.
+    for invalid <- ["0", "100000001", "abc", ""] do
+      render_change(view, "sample_rate", %{"value" => invalid})
+      assert view |> has_element?("#sample-rate option[value='100000000.0'][selected]")
+    end
+
+    # Stepping at 100 MHz pushes a rendered frame and preserves sample_rate in export URLs.
+    render_click(view, "step")
+    assert_push_event(view, "sim_frame", %{metrics: %{path_count: _}})
+    render_click(view, "toggle_export_menu")
+    assert view |> has_element?(".export-menu a[href*='sample_rate=']")
+  end
+
   describe "canvas drag editing (#34)" do
     test "renders the snap toggle, default off", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
@@ -868,6 +895,8 @@ defmodule ChronosWeb.SimLiveTest do
       end
     end
   end
+
+  defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
 
   defp pause_and_drain(view) do
     render_click(view, "toggle")

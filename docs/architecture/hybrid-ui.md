@@ -171,15 +171,15 @@ CSV menu (slice 5, issue #37) are implemented.
 - Export CSV (#37): an "Export CSV" button in the control bar (next to
   Reset) opens a server-rendered menu of metrics / history / samples links
   to the existing `/api/export/{metrics,history,samples}` endpoints,
-  carrying the live `scenario`, `seed` (7), `tx_power`, and the current
-  `ticks` (history uses `from=0&to=100&step=1`; samples `limit=128`). The
+  carrying the live `scenario`, `seed` (7), `tx_power`, `sample_rate`, and the
+  current `ticks` (history uses `from=0&to=100&step=1`; samples `limit=128`). The
   endpoints are SCENARIO-based — they re-simulate the built-in scenario
   from tick 0 at 0.1 s/tick — so an edited custom world cannot be expressed
   through them: while the session world is custom (`custom_world` assign,
   mirroring `SimServer`), the menu shows a warning that export reflects the
-  built-in scenario, not the edits. Noise power (0.01) and sample rate
-  (48 kHz) are fixed by the export API, not query parameters; the menu
-  notes this. No new backend work.
+  built-in scenario, not the edits. Noise power (0.01) is fixed by the export
+  API; the sample rate is carried from the live setting as a query parameter;
+  the menu notes this. No new backend work.
 
 ## Styling
 

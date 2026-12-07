@@ -5,7 +5,8 @@ defmodule ChronosWeb.ExportController do
   All three endpoints are CSV-only (`Accept: text/csv`); they take their
   parameters from the query string and reject reserved `_`-prefixed fields via
   `ChronosWeb.ApiParams.RequestPlug`. Integer query parameters are validated by
-  `ChronosWeb.ApiParams.parse_query_integer/5` and errors use the same uniform
+  `ChronosWeb.ApiParams.parse_query_integer/5`, and `sample_rate` by
+  `ChronosWeb.ApiParams.parse_query_float/5`; errors use the same uniform
   `{"error": message}` JSON shape as the rest of the JSON API.
   """
 
@@ -19,7 +20,6 @@ defmodule ChronosWeb.ExportController do
   alias Chronos.World
   alias ChronosWeb.ApiParams
 
-  @sample_rate 48_000.0
   @noise_power 0.01
   @default_tx_power ApiParams.default_tx_power()
   @step_seconds 0.1
@@ -41,19 +41,22 @@ defmodule ChronosWeb.ExportController do
   `seed + ticks` safely within the native DSP renderer's unsigned 64-bit
   seed range. The optional `scenario` is one of `#{Enum.join(@scenario_ids, "`, `")}`
   (`orbit` the default). The optional `tx_power` is an integer between 0 and 30
-  dBm (default #{@default_tx_power}); it scales the rendered signal power.
+  dBm (default #{@default_tx_power}); it scales the rendered signal power. The
+  optional `sample_rate` is a finite number from 1 kHz through 100 MHz
+  (default 48 kHz): 48 kHz is flat for indoor multipath, while high rates
+  resolve path delays into distinct taps at proportionally more NIF work.
   `statistical_tdl` uses the default delay scale (`1.0`): `delay_scale` is not
   an export query parameter in this slice, so exports always use the
   tabulated M.1225 delays.
   """
   @spec metrics(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def metrics(conn, params) do
-    with {:ok, ticks, seed, scenario, tx_power} <- parse_common_params(params) do
+    with {:ok, ticks, seed, scenario, tx_power, sample_rate} <- parse_common_params(params) do
       world = stepped_world(scenario, ticks)
 
       send_csv(
         conn,
-        Export.metrics_csv([metric_row(world, ticks, seed, tx_power, scenario)]),
+        Export.metrics_csv([metric_row(world, ticks, seed, tx_power, scenario, sample_rate)]),
         "metrics.csv"
       )
     else
@@ -68,13 +71,14 @@ defmodule ChronosWeb.ExportController do
   100) with `to >= from`; `step` (1..#{@max_ticks}, default 1) selects every
   nth tick. At most #{@max_history_rows} rows are emitted. The world is stepped
   incrementally from `from`, so the cost is bounded by `to` rather than
-  re-simulating from zero for every row. `seed`, `scenario`, and `tx_power`
-  match the single-frame endpoints.
+  re-simulating from zero for every row. `seed`, `scenario`, `tx_power`, and
+  `sample_rate` match the single-frame endpoints.
   """
   @spec history(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def history(conn, params) do
-    with {:ok, from, to, step, seed, scenario, tx_power} <- parse_history_params(params) do
-      rows = history_rows(scenario, from, to, step, seed, tx_power)
+    with {:ok, from, to, step, seed, scenario, tx_power, sample_rate} <-
+           parse_history_params(params) do
+      rows = history_rows(scenario, from, to, step, seed, tx_power, sample_rate)
       send_csv(conn, Export.metrics_csv(rows), "history.csv")
     else
       {:error, message} -> send_error(conn, message)
@@ -92,13 +96,14 @@ defmodule ChronosWeb.ExportController do
   The `seed` query parameter must be between 0 and #{@max_seed}. This keeps
   the native DSP renderer's seed within its unsigned 64-bit range. The
   optional `scenario` is one of the built-in ids (`orbit` default), `limit`
-  must be between 1 and 512, and `tx_power` is an integer between 0 and 30
-  dBm (default #{@default_tx_power}). As with the metrics endpoints,
+  must be between 1 and 512, `tx_power` is an integer between 0 and 30
+  dBm (default #{@default_tx_power}), and `sample_rate` is a finite number
+  from 1 kHz through 100 MHz (default 48 kHz). As with the metrics endpoints,
   `statistical_tdl` exports use the default delay scale.
   """
   @spec samples(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def samples(conn, params) do
-    with {:ok, ticks, seed, scenario, tx_power} <- parse_common_params(params),
+    with {:ok, ticks, seed, scenario, tx_power, sample_rate} <- parse_common_params(params),
          {:ok, limit} <- parse_limit(params) do
       world = stepped_world(scenario, ticks)
       rx = first_receiver(world)
@@ -110,7 +115,7 @@ defmodule ChronosWeb.ExportController do
         |> Sim.render(
           tx_block,
           [
-            sample_rate: @sample_rate,
+            sample_rate: sample_rate,
             noise_power: @noise_power,
             seed: seed,
             tx_power: tx_power
@@ -136,8 +141,9 @@ defmodule ChronosWeb.ExportController do
          {:ok, seed} <- ApiParams.parse_query_integer(params, "seed", 1, 0, @max_seed),
          {:ok, scenario} <- parse_scenario(params),
          {:ok, tx_power} <-
-           ApiParams.parse_query_integer(params, "tx_power", @default_tx_power, min_tx, max_tx) do
-      {:ok, ticks, seed, scenario, tx_power}
+           ApiParams.parse_query_integer(params, "tx_power", @default_tx_power, min_tx, max_tx),
+         {:ok, sample_rate} <- parse_sample_rate(params) do
+      {:ok, ticks, seed, scenario, tx_power, sample_rate}
     end
   end
 
@@ -151,9 +157,22 @@ defmodule ChronosWeb.ExportController do
          {:ok, scenario} <- parse_scenario(params),
          {:ok, tx_power} <-
            ApiParams.parse_query_integer(params, "tx_power", @default_tx_power, min_tx, max_tx),
+         {:ok, sample_rate} <- parse_sample_rate(params),
          :ok <- validate_history_range(from, to, step) do
-      {:ok, from, to, step, seed, scenario, tx_power}
+      {:ok, from, to, step, seed, scenario, tx_power, sample_rate}
     end
+  end
+
+  defp parse_sample_rate(params) do
+    {minimum, maximum} = ApiParams.sample_rate_range()
+
+    ApiParams.parse_query_float(
+      params,
+      "sample_rate",
+      ApiParams.default_sample_rate(),
+      minimum,
+      maximum
+    )
   end
 
   defp validate_history_range(from, to, _step) when to < from do
@@ -182,14 +201,14 @@ defmodule ChronosWeb.ExportController do
     end
   end
 
-  defp metric_row(world, tick, seed, tx_power, scenario) do
+  defp metric_row(world, tick, seed, tx_power, scenario, sample_rate) do
     metrics =
       SimFrame.metrics(
         world,
         [
           tick: tick,
           seed: seed,
-          sample_rate: @sample_rate,
+          sample_rate: sample_rate,
           noise_power: @noise_power,
           tx_power: tx_power
         ] ++ Scenario.channel_opts(scenario)
@@ -198,17 +217,34 @@ defmodule ChronosWeb.ExportController do
     Map.merge(metrics, %{tick: tick, time_s: world.time_s})
   end
 
-  defp history_rows(scenario, from, to, step, seed, tx_power) do
+  defp history_rows(scenario, from, to, step, seed, tx_power, sample_rate) do
     world = stepped_world(scenario, from)
     ticks = Enum.to_list(from..to//step)
-    opts = %{scenario: scenario, step: step, seed: seed, tx_power: tx_power}
+
+    opts = %{
+      scenario: scenario,
+      step: step,
+      seed: seed,
+      tx_power: tx_power,
+      sample_rate: sample_rate
+    }
+
     collect_history(ticks, world, opts, [])
   end
 
   defp collect_history([], _world, _opts, acc), do: Enum.reverse(acc)
 
   defp collect_history([tick | rest], world, opts, acc) do
-    row = metric_row(world, tick, opts.seed, opts.tx_power, opts.scenario)
+    row =
+      metric_row(
+        world,
+        tick,
+        opts.seed,
+        opts.tx_power,
+        opts.scenario,
+        opts.sample_rate
+      )
+
     next_world = if rest == [], do: world, else: step_ticks(world, opts.scenario, opts.step)
     collect_history(rest, next_world, opts, [row | acc])
   end

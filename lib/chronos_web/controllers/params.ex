@@ -78,6 +78,47 @@ defmodule ChronosWeb.ApiParams do
     end
   end
 
+  @doc """
+  The supported sample-rate range in Hz, `{1_000.0, 100_000_000.0}`,
+  matching `Chronos.SampleRate.range/0`. Shared by the simulation controller,
+  CSV export endpoints and the LiveView sample-rate control.
+  """
+  @spec sample_rate_range() :: {float(), float()}
+  def sample_rate_range, do: Chronos.SampleRate.range()
+
+  @doc """
+  The default sample rate, 48 kHz, matching `Chronos.SampleRate.default/0`.
+  """
+  @spec default_sample_rate() :: float()
+  def default_sample_rate, do: Chronos.SampleRate.default()
+
+  @doc """
+  The dashboard sample-rate presets (48 kHz, 10 MHz, 100 MHz), matching
+  `Chronos.SampleRate.presets/0`.
+  """
+  @spec sample_rate_presets() :: [float()]
+  def sample_rate_presets, do: Chronos.SampleRate.presets()
+
+  @doc """
+  Validates a `sample_rate` value from a JSON body or a LiveView form: a finite
+  number in `sample_rate_range/0`. Anything else is rejected uniformly (never
+  defaulted). Returns `{:ok, float}` or `{:error, message}`.
+  """
+  @spec validate_sample_rate(term()) :: {:ok, float()} | {:error, String.t()}
+  def validate_sample_rate(value) do
+    if Chronos.SampleRate.valid?(value) do
+      {:ok, value * 1.0}
+    else
+      {:error, sample_rate_message()}
+    end
+  end
+
+  defp sample_rate_message do
+    {minimum, maximum} = sample_rate_range()
+
+    "sample_rate must be a number between #{format_bound(minimum)} and #{format_bound(maximum)}"
+  end
+
   @link_budget_modes Chronos.Channel.Physics.link_budget_modes()
 
   @doc """
@@ -245,6 +286,41 @@ defmodule ChronosWeb.ApiParams do
   defp invalid_integer_message(key, minimum, maximum) do
     "invalid #{key}: expected an integer between #{minimum} and #{maximum}"
   end
+
+  @doc """
+  Parses an optional float query parameter within `[minimum, maximum]`.
+
+  Query parameters arrive as strings (GET endpoints), so this
+  full-consumption `Float.parse/1` guard is the query-string counterpart to
+  the JSON-body number guards. Returns `{:ok, value}` (the default when
+  absent) or `{:error, message}`.
+  """
+  @spec parse_query_float(map(), String.t(), float(), float(), float()) ::
+          {:ok, float()} | {:error, String.t()}
+  def parse_query_float(params, key, default, minimum, maximum) do
+    case Map.get(params, key) do
+      nil ->
+        {:ok, default}
+
+      value when is_binary(value) ->
+        case Float.parse(value) do
+          {number, ""} when number >= minimum and number <= maximum ->
+            {:ok, number}
+
+          _ ->
+            {:error, invalid_number_message(key, minimum, maximum)}
+        end
+
+      _ ->
+        {:error, invalid_number_message(key, minimum, maximum)}
+    end
+  end
+
+  defp invalid_number_message(key, minimum, maximum) do
+    "invalid #{key}: expected a number between #{format_bound(minimum)} and #{format_bound(maximum)}"
+  end
+
+  defp format_bound(value), do: :erlang.float_to_binary(value * 1.0, decimals: 1)
 end
 
 defmodule ChronosWeb.ApiParams.JSONParser do

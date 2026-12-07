@@ -204,12 +204,25 @@ defmodule ChronosWeb.SimulationControllerTest do
   end
 
   test "out-of-range sample rate returns a bad request error", %{conn: conn} do
-    for sample_rate <- [999.0, 1_000_001.0, "48000"] do
+    for sample_rate <- [999.0, 100_000_001.0, "48000", nil] do
       conn = post_json(conn, %{tick: 0, sample_rate: sample_rate})
 
       assert conn.status == 400
-      assert %{"error" => error} = Jason.decode!(conn.resp_body)
-      assert is_binary(error)
+
+      assert %{"error" => "sample_rate must be a number between 1000.0 and 100000000.0"} =
+               Jason.decode!(conn.resp_body)
+    end
+  end
+
+  test "high-rate sample rates are accepted and change the rendered DSP", %{conn: conn} do
+    base = %{tick: 0, scenario: "statistical_tdl", seed: 7, noise_power: 0.0}
+    slow = conn |> post_json(Map.put(base, :sample_rate, 48_000)) |> decode_payload()
+
+    for rate <- [10_000_000, 100_000_000] do
+      fast = conn |> post_json(Map.put(base, :sample_rate, rate)) |> decode_payload()
+
+      assert fast["metrics"]["path_count"] == slow["metrics"]["path_count"]
+      refute fast["dsp"] == slow["dsp"]
     end
   end
 

@@ -55,10 +55,18 @@ defmodule ChronosWeb.SimLive do
     scenario = Scenario.default_id()
     link_budget = ApiParams.default_link_budget()
     delay_scale = StatisticalTDL.default_delay_scale()
+    sample_rate = ApiParams.default_sample_rate()
     profile = Scenario.statistical_profile()
 
     frame =
-      build_frame(scenario, @default_noise_power, @default_tx_power, link_budget, delay_scale)
+      build_frame(
+        scenario,
+        @default_noise_power,
+        @default_tx_power,
+        link_budget,
+        delay_scale,
+        sample_rate
+      )
 
     socket =
       assign(socket,
@@ -72,6 +80,8 @@ defmodule ChronosWeb.SimLive do
         tx_power: @default_tx_power,
         link_budget: link_budget,
         link_budget_modes: ApiParams.link_budget_modes(),
+        sample_rate: sample_rate,
+        sample_rates: ApiParams.sample_rate_presets(),
         delay_scale: delay_scale,
         delay_scale_range: ApiParams.delay_scale_range(),
         tdl_profile: profile,
@@ -113,7 +123,8 @@ defmodule ChronosWeb.SimLive do
              @default_noise_power,
              @default_tx_power,
              link_budget,
-             delay_scale
+             delay_scale,
+             sample_rate
            ) do
         {:ok, pid} ->
           ref = Process.monitor(pid)
@@ -353,6 +364,21 @@ defmodule ChronosWeb.SimLive do
     with {:ok, mode} <- ApiParams.validate_link_budget(value) do
       if socket.assigns.sim, do: SimServer.set_link_budget(socket.assigns.sim, mode)
       {:noreply, assign(socket, link_budget: mode)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  # Sample rate (#68): a render option, validated server-side against the
+  # shared range. Invalid values are rejected uniformly and leave the
+  # selection untouched. Higher rates resolve multipath delays into distinct
+  # taps, but a fixed-length block then covers a shorter time span and the NIF
+  # does proportionally more work per second of signal.
+  def handle_event("sample_rate", %{"value" => value}, socket) when is_binary(value) do
+    with {rate, ""} <- Float.parse(value),
+         {:ok, rate} <- ApiParams.validate_sample_rate(rate) do
+      if socket.assigns.sim, do: SimServer.set_sample_rate(socket.assigns.sim, rate)
+      {:noreply, assign(socket, sample_rate: rate)}
     else
       _ -> {:noreply, socket}
     end
@@ -627,8 +653,8 @@ defmodule ChronosWeb.SimLive do
                     <%= scenario_name(@scenario) %> scenario, not your edits.
                   </p>
                   <p class="export-note">
-                    CSV re-simulates the scenario at 0.1 s/tick with the live seed
-                    and TX power; noise and sample rate are fixed by the export API.
+                    CSV re-simulates the scenario at 0.1 s/tick with the live seed,
+                    TX power and sample rate; noise is fixed by the export API (0.01).
                   </p>
                   <p :if={@scenario == "statistical_tdl"} class="export-note">
                     Export uses the default delay scale (1.0); the delay-scale
@@ -748,6 +774,24 @@ defmodule ChronosWeb.SimLive do
               </p>
               <p class="muted tdl-note">Illustrative time scaling - not a calibration.</p>
             </div>
+
+            <form class="control-group" onsubmit="return false;">
+              <label class="control-label" for="sample-rate">Sample rate</label>
+              <select id="sample-rate" name="value" phx-change="sample_rate">
+                <option
+                  :for={rate <- @sample_rates}
+                  value={sample_rate_value(rate)}
+                  selected={@sample_rate == rate}
+                >
+                  <%= sample_rate_label(rate) %>
+                </option>
+              </select>
+              <p class="muted sample-rate-note">
+                48 kHz is flat for indoor multipath (T_s &gt;&gt; delay spread);
+                10/100 MHz resolve taps into distinct samples. Higher rates shorten
+                each block's time span and cost more NIF work per second.
+              </p>
+            </form>
 
             <div class="control-group">
               <label class="control-label" for="link-budget">Link budget</label>
@@ -1018,7 +1062,7 @@ defmodule ChronosWeb.SimLive do
     """
   end
 
-  defp build_frame(scenario, noise_power, tx_power, link_budget, delay_scale) do
+  defp build_frame(scenario, noise_power, tx_power, link_budget, delay_scale, sample_rate) do
     scenario
     |> Scenario.world()
     |> SimFrame.from_world(
@@ -1026,7 +1070,7 @@ defmodule ChronosWeb.SimLive do
         tick: 0,
         seed: @seed,
         bounds: Scenario.bounds(scenario),
-        sample_rate: 48_000.0,
+        sample_rate: sample_rate,
         noise_power: noise_power,
         tx_power: tx_power,
         link_budget: link_budget,
@@ -1035,7 +1079,15 @@ defmodule ChronosWeb.SimLive do
     )
   end
 
-  defp start_sim(scenario, speed_ms, noise_power, tx_power, link_budget, delay_scale) do
+  defp start_sim(
+         scenario,
+         speed_ms,
+         noise_power,
+         tx_power,
+         link_budget,
+         delay_scale,
+         sample_rate
+       ) do
     SimSupervisor.start_sim(
       scenario: scenario,
       seed: @seed,
@@ -1044,6 +1096,7 @@ defmodule ChronosWeb.SimLive do
       tx_power: tx_power,
       link_budget: link_budget,
       delay_scale: delay_scale,
+      sample_rate: sample_rate,
       owner: self()
     )
   end
@@ -1090,11 +1143,17 @@ defmodule ChronosWeb.SimLive do
   # Export CSV menu links (#37). The existing /api/export endpoints are
   # SCENARIO-based: they re-simulate the built-in scenario from tick 0 at
   # 0.1 s/tick, so an edited custom world cannot be expressed through them.
-  # The links carry the live scenario/seed/tx_power and the current tick; the
-  # menu warns when the world is custom and notes the API's fixed noise power
-  # (0.01) and sample rate (48 kHz) — neither is an export query parameter.
+  # The links carry the live scenario/seed/tx_power/sample_rate and the current
+  # tick; the menu warns when the world is custom and notes the API's fixed
+  # noise power (0.01) and that sample rate follows the live setting.
   defp export_links(assigns) do
-    base = %{"scenario" => assigns.scenario, "seed" => @seed, "tx_power" => assigns.tx_power}
+    base = %{
+      "scenario" => assigns.scenario,
+      "seed" => @seed,
+      "tx_power" => assigns.tx_power,
+      "sample_rate" => assigns.sample_rate
+    }
+
     tick = assigns.frame.tick
 
     [
@@ -1136,7 +1195,8 @@ defmodule ChronosWeb.SimLive do
         socket.assigns.noise_power,
         socket.assigns.tx_power,
         socket.assigns.link_budget,
-        socket.assigns.delay_scale
+        socket.assigns.delay_scale,
+        socket.assigns.sample_rate
       )
 
     socket
@@ -1439,7 +1499,8 @@ defmodule ChronosWeb.SimLive do
            socket.assigns.noise_power,
            socket.assigns.tx_power,
            socket.assigns.link_budget,
-           socket.assigns.delay_scale
+           socket.assigns.delay_scale,
+           socket.assigns.sample_rate
          ) do
       {:ok, pid} ->
         ref = Process.monitor(pid)
@@ -1525,6 +1586,15 @@ defmodule ChronosWeb.SimLive do
   defp link_budget_label(:normalized), do: "Normalized (1/d)"
   defp link_budget_label(:physical), do: "Physical (Friis)"
   defp link_budget_label(mode), do: to_string(mode)
+
+  defp sample_rate_label(48_000.0), do: "48 kHz (default)"
+  defp sample_rate_label(10_000_000.0), do: "10 MHz (high rate)"
+  defp sample_rate_label(100_000_000.0), do: "100 MHz (high rate)"
+
+  # Readable, exact option values: "48000.0" instead of HEEx's "4.8e4".
+  defp sample_rate_value(rate) when is_number(rate) do
+    :erlang.float_to_binary(rate * 1.0, [:compact, decimals: 6])
+  end
 
   defp speed_label(ms) do
     Enum.find_value(@speeds, "#{ms} ms", fn speed -> if speed.ms == ms, do: speed.label end)

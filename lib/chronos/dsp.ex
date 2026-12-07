@@ -12,6 +12,7 @@ defmodule Chronos.DSP do
 
   alias Chronos.DSP.Native
   alias Chronos.DSP.Reference
+  alias Chronos.SampleRate
 
   @missing_nif_warning_key {__MODULE__, :missing_nif_warning_emitted}
 
@@ -48,11 +49,15 @@ defmodule Chronos.DSP do
   @doc """
   Renders a complex baseband block for one receiver.
 
-  Falls back to the reference implementation when allowed; raises when the NIF
-  is required but unavailable.
+  `sample_rate` is validated against `Chronos.SampleRate.range/0` (1 kHz to
+  100 MHz) before dispatch, so the NIF and the reference reject invalid rates
+  with the same `ArgumentError`. Falls back to the reference implementation
+  when allowed; raises when the NIF is required but unavailable.
   """
   @spec render_rx_block(binary(), binary(), float(), float(), non_neg_integer()) :: binary()
   def render_rx_block(tx_block, paths_block, sample_rate, noise_power, seed) do
+    sample_rate = SampleRate.validate!(sample_rate)
+
     if nif_loaded?() do
       try do
         Native.render_rx_block(tx_block, paths_block, sample_rate, noise_power, seed)

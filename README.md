@@ -37,9 +37,10 @@ a deterministic pure-Elixir reference implementation otherwise.
   spectrum, and BER history. No PixiJS, no CDN, no frontend build step.
 - **Controls**: play/pause, single step, reset, speed (0.5x/1x/2x/5x), noise
   (off/low/medium/high), scenario switching (`orbit`, `open_field`,
-  `statistical_tdl`), a link-budget select (`normalized` default, `physical`),
-  and (on the statistical scenario) an illustrative delay-scale input with a
-  read-only profile/rms-delay-spread readout.
+  `statistical_tdl`), a sample-rate select (48 kHz default, 10 MHz, 100 MHz),
+  a link-budget select (`normalized` default, `physical`), and (on the
+  statistical scenario) an illustrative delay-scale input with a read-only
+  profile/rms-delay-spread readout.
 - **Supervised sessions**: every browser connection owns a `Chronos.SimServer`
   under `Chronos.SimSupervisor`; sessions are `:temporary`, monitor their owner,
   clamp tick interval to 20-2000 ms and noise power to 0.0-1.0, and stop on
@@ -65,9 +66,13 @@ material catalogue with per-material reflection, transmission, and diffraction
 losses. Diffraction is the ITU-R P.526-style single knife-edge model, not full
 UTD. An opt-in statistical TDL mode replaces geometric multipath with the
 ITU-R M.1225 reference profiles (Indoor A is the built-in scenario), plus an
-explicitly illustrative delay-scaling control: at the default 48 kHz the
-geometric channel is flat, and the statistical mode exists to teach frequency
-selectivity without claiming a calibrated measurement. The default link budget
+explicitly illustrative delay-scaling control. The sample rate is a render
+option from 1 kHz to 100 MHz (default 48 kHz): at 48 kHz the geometric channel
+is flat (`T_s >> sigma_tau`), and the high-rate mode (>= 10 MHz) is what
+resolves path delays into real taps, so geometric frequency selectivity can be
+demonstrated rather than only statistical profiles. The statistical mode
+remains a reference-profile demonstration without claiming a calibrated
+measurement. The default link budget
 is normalized (`1/d`, unit gain at one metre); an opt-in `physical` mode
 applies the Friis wavelength and antenna-gain terms (see
 [Link budget](#link-budget)). The material losses are illustrative rather than
@@ -141,7 +146,7 @@ overrides). The body must be `application/json` and at most 8 MB.
 | `tick` | integer | 0–1,000,000 | required |
 | `scenario` | string | `orbit`, `open_field`, `statistical_tdl` | `orbit` |
 | `seed` | integer | 0–4,294,967,295 | `1` |
-| `sample_rate` | number | 1,000–1,000,000 | `48000` |
+| `sample_rate` | number | 1,000–100,000,000 | `48000` |
 | `noise_power` | number | 0–1 | `0.01` |
 | `tx_power` | integer | 0–30 dBm | `10` |
 | `link_budget` | string | `normalized`, `physical` | `normalized` |
@@ -150,7 +155,8 @@ overrides). The body must be `application/json` and at most 8 MB.
 `delay_scale` applies only to `statistical_tdl` (it is rejected for the
 geometric scenarios). It multiplies the M.1225 profile's excess tap delays and
 is **illustrative time scaling - not a calibration**: it does not claim the
-profile was measured at the scaled bandwidth.
+profile was measured at the scaled bandwidth. `sample_rate` is a render
+option from 1 kHz to 100 MHz (default 48 kHz); see [Sample rate](#sample-rate).
 
 ```bash
 curl -s localhost:4000/api/simulate \
@@ -187,6 +193,26 @@ at 1 / 2 / 10 / 100 m (+6.0206 dB per distance doubling). The textbook link
 are analytic checks, not measurement calibration, and the normalized default
 is not an absolute-power reference.
 
+## Sample rate
+
+`sample_rate` is a render option shared by the channel/DSP calls, the JSON API,
+the CSV export query strings, and the dashboard select: a finite number from
+1 kHz to 100 MHz, default 48 kHz (`Chronos.SampleRate`). The sample period is
+`T_s = 1 / sample_rate`.
+
+- At 48 kHz `T_s` is 20.8 µs, far longer than any indoor excess delay (the
+  largest M.1225 tap is 2510 ns), so every path lands on the same sample and
+  the geometric channel is flat. That is physically correct, not a bug.
+- At 10 MHz (`T_s = 100 ns`) the delays become comparable to the sample
+  period, and at 100 MHz (`T_s = 10 ns`) they resolve into distinct taps:
+  Indoor A bins to 0, 5, 11, 17, 29, 31. The same seed and world therefore
+  show selectivity at high rate and none at 48 kHz.
+- The cost is honest: a fixed-length block covers a shorter time span at a
+  higher rate, and rendering the same span costs proportionally more samples.
+  The NIF is the hot path. The range is a demonstration limit, not a
+  calibration claim. Path delays are packed as `f64`, so 10 ns tap spacing
+  survives the DSP wire format.
+
 ## CSV export
 
 Three read-only, CSV-only endpoints (`Accept: text/csv`) export simulation
@@ -196,13 +222,15 @@ returns 406. There is no authentication or rate limiting yet.
 
 | Endpoint | Returns | Key parameters |
 | --- | --- | --- |
-| `GET /api/export/metrics` | one metrics row | `ticks` 0–100000 (default 0), `seed`, `scenario`, `tx_power` |
-| `GET /api/export/history` | one row per sampled tick | `from`/`to` 0–100000 (defaults 0/100), `step` ≥ 1 (default 1), ≤ 1000 rows, `seed`, `scenario`, `tx_power` |
-| `GET /api/export/samples` | first receiver's complex samples | `ticks`, `seed`, `scenario`, `limit` 1–512 (default 128), `tx_power` |
+| `GET /api/export/metrics` | one metrics row | `ticks` 0–100000 (default 0), `seed`, `scenario`, `tx_power`, `sample_rate` |
+| `GET /api/export/history` | one row per sampled tick | `from`/`to` 0–100000 (defaults 0/100), `step` ≥ 1 (default 1), ≤ 1000 rows, `seed`, `scenario`, `tx_power`, `sample_rate` |
+| `GET /api/export/samples` | first receiver's complex samples | `ticks`, `seed`, `scenario`, `limit` 1–512 (default 128), `tx_power`, `sample_rate` |
 
 `scenario` is `orbit` (default), `open_field`, or `statistical_tdl`; `seed` is
 0–4294967295; `tx_power` is an integer 0–30 dBm (default 10) that scales the
-rendered signal power while the noise floor stays unchanged. `statistical_tdl`
+rendered signal power while the noise floor stays unchanged; `sample_rate` is
+1000–100000000 Hz (default 48000), so high-rate exports resolve tap delays.
+`statistical_tdl`
 uses the default delay scale (`1.0`) on export: `delay_scale` is not an export
 query parameter in this slice. Each tick advances the scenario by 0.1 s.
 History steps the world incrementally from `from`, so its cost is bounded by
@@ -254,7 +282,7 @@ bin/profile                               # throughput profile script
 bin/smoke --local                         # release smoke test (no docker)
 ```
 
-The Elixir suite includes StreamData property tests; the Rust crate has 6 unit
+The Elixir suite includes StreamData property tests; the Rust crate has 8 unit
 tests. The Elixir suite includes channel/scenario geometry, the
 material catalogue and multi-bounce/diffraction/transmission models, uniform
 option validation, DSP reference and NIF parity, packing, modem, scene bounds,
@@ -345,7 +373,7 @@ lib/chronos/              channel + path models, material catalogue, geometry,
 lib/chronos_web/          endpoint, router, health controller, API controllers
                           (simulate/export/scenes), LiveView, layout,
                           API telemetry plug
-native/chronos_dsp/       Rust crate (rustler NIF, 6 unit tests)
+native/chronos_dsp/       Rust crate (rustler NIF, 8 unit tests)
 priv/static/              app.js (LiveView hooks), app.css, vendored ECharts
 config/                   compile-time and runtime configuration
 test/                     ExUnit suites for channel, DSP, geometry, modem,

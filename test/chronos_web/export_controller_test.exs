@@ -49,6 +49,46 @@ defmodule ChronosWeb.ExportControllerTest do
     assert length(String.split(samples.resp_body, "\n", trim: true)) == 9
   end
 
+  test "high-rate sample_rate is accepted by every export endpoint", %{conn: conn} do
+    for path <- ["/api/export/metrics", "/api/export/history", "/api/export/samples"] do
+      response = get(conn, path, %{"sample_rate" => "100000000"})
+      assert response.status == 200
+      assert ["text/csv; charset=utf-8"] = get_resp_header(response, "content-type")
+    end
+  end
+
+  test "sample_rate changes the exported samples", %{conn: conn} do
+    export = fn sample_rate ->
+      conn
+      |> put_req_header("accept", "text/csv")
+      |> get("/api/export/samples", %{
+        "scenario" => "statistical_tdl",
+        "seed" => "7",
+        "limit" => "8",
+        "sample_rate" => sample_rate
+      })
+      |> Map.fetch!(:resp_body)
+    end
+
+    # Same seed and scenario: only the tap resolution changes.
+    assert export.("48000") != export.("100000000")
+  end
+
+  test "invalid sample_rate returns a JSON error on every export endpoint", %{conn: conn} do
+    for path <- ["/api/export/metrics", "/api/export/history", "/api/export/samples"],
+        sample_rate <- ["0", "-1", "999", "100000001", "abc"] do
+      response =
+        conn
+        |> put_req_header("accept", "text/csv")
+        |> get(path, %{"sample_rate" => sample_rate})
+
+      assert response.status == 400
+      assert ["application/json" <> _] = get_resp_header(response, "content-type")
+      assert %{"error" => error} = Jason.decode!(response.resp_body)
+      assert error =~ "sample_rate"
+    end
+  end
+
   test "samples endpoint returns the requested rows with an exact first row", %{conn: conn} do
     conn =
       conn

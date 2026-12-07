@@ -9,7 +9,7 @@ defmodule Chronos.DSPReferenceTest do
     tx_bin = Packing.pack_complex(tx)
     paths_bin = Packing.pack_paths([%{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0, phase: 0.0}])
 
-    rx_bin = Reference.render_rx_block(tx_bin, paths_bin, 1.0, 0.0, 1)
+    rx_bin = Reference.render_rx_block(tx_bin, paths_bin, 48_000.0, 0.0, 1)
     assert tx == Packing.unpack_complex!(rx_bin)
   end
 
@@ -25,7 +25,11 @@ defmodule Chronos.DSPReferenceTest do
     assert_in_delta im, 1.0, 1.0e-6
   end
 
-  test "render_samples handles empty input" do
-    assert [] == Reference.render_samples([], [], 1.0, 0.0, 1)
+  test "render_samples handles empty input and validates sample_rate" do
+    assert [] == Reference.render_samples([], [], 48_000.0, 0.0, 1)
+
+    assert_raise ArgumentError, fn ->
+      Reference.render_samples([], [], 1.0, 0.0, 1)
+    end
   end
 end
