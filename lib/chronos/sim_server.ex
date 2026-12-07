@@ -59,13 +59,14 @@ defmodule Chronos.SimServer do
     do: GenServer.call(pid, {:set_tx_power, tx_power}, @call_timeout)
 
   @doc """
-  Changes the link-budget mode (`:normalized` or `:physical`).
+  Changes the link-budget mode (`:normalized`, `:physical`, or `:absolute`).
 
   A render option like `tx_power`: it selects the channel's Friis terms
   without touching the world, and survives `reset/1` and `set_scenario/2`.
   Any other value is rejected with `{:error, :invalid_value}`.
   """
-  @spec set_link_budget(pid(), :normalized | :physical) :: :ok | {:error, :invalid_value}
+  @spec set_link_budget(pid(), :normalized | :physical | :absolute) ::
+          :ok | {:error, :invalid_value}
   def set_link_budget(pid, mode),
     do: GenServer.call(pid, {:set_link_budget, mode}, @call_timeout)
 

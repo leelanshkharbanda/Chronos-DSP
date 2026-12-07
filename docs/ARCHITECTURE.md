@@ -18,7 +18,7 @@ dashboard renders a top-down XY view.
 | `Chronos.World` | Immutable-by-replacement world state: `Node` (`:tx`/`:rx`) and planar `Wall` structs, lookup, kinematic `step/2`, and `to_scene/3` serialization. |
 | `Chronos.Geometry` | Vector, plane, reflection, polygon containment, and segment/polygon intersection math. |
 | `Chronos.Channel` | Orchestrates the four path models (LOS, reflections, diffraction, transmission) per receiver; occlusion tests; strongest-first path cap across all transmitters; shared-option validation. |
-| `Chronos.Channel.Physics` | Shared propagation conventions: free-space gain (normalized or physical Friis), dB conversion, transmit-power gain (`:tx_power`), link-budget mode (`:link_budget`), antenna gains (`:tx_gain_dbi`/`:rx_gain_dbi`), path length, Doppler, static carrier phase, finite guards, and `validate_opts!/1`. |
+| `Chronos.Channel.Physics` | Shared propagation conventions: free-space gain (normalized or physical Friis), dB conversion, transmit-power gain (`:tx_power`), link-budget mode (`:link_budget`), antenna gains (`:tx_gain_dbi`/`:rx_gain_dbi`), the absolute-power terms (`:noise_figure_db`, `:bandwidth_hz`, `:cable_loss_db`) with `noise_power_dbm/1`, `received_power_dbm/2,3`, `aggregate_power_dbm/1`, and `snr_db/2`, path length, Doppler, static carrier phase, finite guards, and `validate_opts!/1`. |
 | `Chronos.Channel.Path` | Path struct: delay/gain/Doppler/phase plus kind, bounce order, polyline, and interactions. |
 | `Chronos.Channel.MultiBounce` | Image-source reflections over distinct-wall sequences up to `:max_bounces`, deduplicated before the cap. |
 | `Chronos.Channel.Diffraction` | ITU-R P.526-style knife-edge paths around blocking-wall edges. |
@@ -119,8 +119,10 @@ tick are UI-local state.
   `10 ** ((tx_power - 10) / 20)`, and the default calibrates the one-metre
   unit-gain normalization. It composes multiplicatively with the physical
   antenna terms; a calibrated free-space reference is −40.05 dB at 1 m /
-  2.4 GHz. The physical mode is still relative, not an absolute dBm budget
-  (no noise figure or absolute-power reference; #69).
+  2.4 GHz. The physical mode is still relative, not an absolute dBm budget;
+  the opt-in `:absolute` mode uses the same Friis spreading and adds the dBm
+  readout (`Pr = Pt + Gt + Gr - FSPL - cable loss`, thermal noise
+  `-174 dBm/Hz + 10 log10(B) + NF`, and per-path/aggregate SNR).
 - A wall blocks the LOS path when the segment intersects its polygon. A point
   on the polygon boundary counts as inside the polygon, so a bounce or a
   transmission that lands exactly on an edge is a hit.
@@ -162,16 +164,20 @@ tick are UI-local state.
   range through `ChronosWeb.ApiParams` (`validate_tx_power/1` for the
   `POST /api/simulate` JSON body; `parse_query_integer/5` with
   `default_tx_power/0` and `tx_power_range/0` for the export query strings).
-- **Opts note — link budget:** `:link_budget` is `:normalized` (default) or
-  `:physical`, validated by `Physics.validate_opts!/1` alongside
-  `:tx_gain_dbi` / `:rx_gain_dbi` (finite, magnitude ≤ 1000 dBi, negative
-  allowed). Physical mode is applied in `Physics.path_gain/3` before packing,
-  so the NIF and the reference renderer keep parity without changes. Metrics
-  report `link_budget_mode`, `fspl_db` (free-space path loss at the first
-  transmitter-receiver separation), `tx_gain_dbi`, and `rx_gain_dbi`; the CSV
-  metrics columns deliberately stay unchanged (versioning them is #73).
-- Still missing: a frequency-selective channel, an absolute-power link
-  budget (noise figure and a dBm reference, #69), and height-aware 3D
+- **Opts note — link budget:** `:link_budget` is `:normalized` (default),
+  `:physical`, or `:absolute`, validated by `Physics.validate_opts!/1`
+  alongside `:tx_gain_dbi` / `:rx_gain_dbi` (finite, magnitude ≤ 1000 dBi,
+  negative allowed) and the absolute-power opts `:noise_figure_db`
+  (0..100 dB), `:bandwidth_hz` (1..1e12 Hz, default `:sample_rate`), and
+  `:cable_loss_db` (0..1000 dB). Physical/absolute mode is applied in
+  `Physics.path_gain/3` before packing, so the NIF and the reference renderer
+  keep parity without changes. Metrics report `link_budget_mode`, `fspl_db`
+  (free-space path loss at the first transmitter-receiver separation),
+  `tx_gain_dbi`, and `rx_gain_dbi`; `:absolute` additionally reports
+  `received_power_dbm`, `noise_power_dbm`, `snr_db`, and the per-path
+  `path_received_power_dbm` / `path_snr_db`. The CSV metrics columns
+  deliberately stay unchanged (versioning them is #73).
+- Still missing: a frequency-selective channel and height-aware 3D
   rendering.
 
 ## DSP contract
@@ -215,8 +221,11 @@ call `Native.nif_loaded/0`, rescuing `:nif_not_loaded` and
   `Plug.MethodOverride`. The optional `tx_power` body field (integer 0..30
   dBm, default 10) is validated by `ApiParams.validate_tx_power/1` and scales
   the rendered signal power; the optional `link_budget` body field
-  (`normalized` default, `physical`) is validated by
-  `ApiParams.validate_link_budget/1`. Errors render through `ChronosWeb.ErrorJSON`
+  (`normalized` default, `physical`, `absolute`) is validated by
+  `ApiParams.validate_link_budget/1`, and the absolute-power fields
+  `noise_figure_db`, `bandwidth_hz` (default: the sample rate), and
+  `cable_loss_db` by `validate_noise_figure/1`, `validate_bandwidth/1`, and
+  `validate_cable_loss/1`. Errors render through `ChronosWeb.ErrorJSON`
   (`{"error": message}`) with JSON as the default fallback format; HTML error
   pages are kept for browsers.
 - `GET /api/export/{metrics,history,samples}` are read-only CSV endpoints in the
@@ -271,7 +280,9 @@ changing the event contract.
   delays, and node/wall height cues, but the layout stays planar (ADR 0002).
 - The physical link-budget mode is relative: the one-metre normalization is
   calibrated to the 10 dBm default, so its output is not an absolute dBm
-  reference. Antenna gains are read-only at 0 dBi in the UI until #70.
+  reference. The `absolute` mode adds the dBm/noise/SNR readout, but its
+  M.1225 Table 6 template defaults are illustrative, not calibration.
+  Antenna gains are read-only at 0 dBi in the UI until #70.
 - The physics-depth roadmap is locked in
   [design/physics-depth.md](design/physics-depth.md) (ADR 0003) and lands in
   slices #61–#65; this page describes the code as it exists on `master`.

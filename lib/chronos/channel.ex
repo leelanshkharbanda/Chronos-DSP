@@ -32,9 +32,14 @@ defmodule Chronos.Channel do
       reference renderer see identical scaled paths.
     * `:link_budget` - `:normalized` (default) keeps the one-metre unit-gain
       amplitude `1 / d`; `:physical` uses the Friis amplitude
-      `(λ / (4πd)) * sqrt(Gt * Gr)`.
+      `(λ / (4πd)) * sqrt(Gt * Gr)`; `:absolute` uses the same Friis scaling
+      and adds dBm received/noise power and SNR metrics (`Chronos.SimFrame`).
     * `:tx_gain_dbi` / `:rx_gain_dbi` - antenna gains in dBi (default `0`),
-      finite and allowed negative; they apply only in `:physical` mode.
+      finite and allowed negative; they apply in `:physical` and `:absolute` modes.
+    * `:noise_figure_db` - receiver noise figure in dB (`0..100`, default `5.0`).
+    * `:bandwidth_hz` - receiver noise bandwidth in Hz (`1.0..1.0e12`,
+      default: `:sample_rate`).
+    * `:cable_loss_db` - receiver cable/feed loss in dB (`0..1000`, default `2.0`).
     * `:channel_model` - `:geometric` (default) keeps the geometric multipath
       above; `{:statistical, profile}` replaces it with the ITU-R M.1225
       taps of `Chronos.Channel.StatisticalTDL` for each TX-RX pair. Walls do

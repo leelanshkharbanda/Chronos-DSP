@@ -57,10 +57,15 @@ defmodule Chronos.SimFrame do
     * `:noise_power` - complex noise power (default `0.01`)
     * `:tx_power` - transmit power in dBm, integer `0..30` (default `10`);
       scales the rendered signal, not the noise
-    * `:link_budget` - `:normalized` (default) or `:physical`; selects the
-      channel's free-space amplitude mode
+    * `:link_budget` - `:normalized` (default), `:physical`, or `:absolute`;
+      selects the channel's free-space amplitude mode. `:absolute` uses the
+      physical Friis spreading and adds the dBm readout
     * `:tx_gain_dbi` / `:rx_gain_dbi` - antenna gains in dBi (default `0`),
-      applied by `:physical` mode
+      applied by `:physical` and `:absolute` modes
+    * `:noise_figure_db` - receiver noise figure in dB (default `5.0`),
+      `:bandwidth_hz` - noise bandwidth in Hz (default: `:sample_rate`), and
+      `:cable_loss_db` - cable loss in dB (default `2.0`); the absolute-mode
+      noise and received-power terms
     * `:channel_model` - `:geometric` (default) or
       `{:statistical, profile}`; selects the ITU-R M.1225 TDL channel
     * `:delay_scale` - multiplier on the statistical profile's excess tap
@@ -71,6 +76,9 @@ defmodule Chronos.SimFrame do
   Metrics carry the link-budget readout alongside the rendered values:
   `link_budget_mode` (string), `fspl_db` (free-space path loss at the
   first transmitter-receiver separation), and `tx_gain_dbi` / `rx_gain_dbi`.
+  In `:absolute` mode they also carry `received_power_dbm` (aggregate),
+  `noise_power_dbm`, `snr_db`, and the per-path lists
+  `path_received_power_dbm` / `path_snr_db`.
   """
   @spec from_world(World.t(), keyword()) :: frame()
   def from_world(%World{} = world, opts) do
@@ -99,7 +107,8 @@ defmodule Chronos.SimFrame do
   Skips scene encoding and the display-path pass, so JSON API responses do not
   pay for geometry they never return. Takes the same options as `from_world/2`:
   `:tick` is required; `:seed`, `:sample_rate`, `:noise_power`, `:tx_power`,
-  `:link_budget`, `:tx_gain_dbi`, and `:rx_gain_dbi` are optional.
+  `:link_budget`, `:tx_gain_dbi`, `:rx_gain_dbi`, `:noise_figure_db`,
+  `:bandwidth_hz`, and `:cable_loss_db` are optional.
   """
   @spec metrics_and_dsp(World.t(), keyword()) :: {map(), map()}
   def metrics_and_dsp(%World{} = world, opts) do
@@ -120,7 +129,8 @@ defmodule Chronos.SimFrame do
   constellation/waveform/spectrum data, so they avoid the spectrum transform.
   Takes the same options as `from_world/2`: `:tick` is required; `:seed`,
   `:sample_rate`, `:noise_power`, `:tx_power`, `:link_budget`, `:tx_gain_dbi`,
-  and `:rx_gain_dbi` are optional.
+  `:rx_gain_dbi`, `:noise_figure_db`, `:bandwidth_hz`, and `:cable_loss_db`
+  are optional.
   """
   @spec metrics(World.t(), keyword()) :: map()
   def metrics(%World{} = world, opts) do
@@ -151,7 +161,14 @@ defmodule Chronos.SimFrame do
         link_budget: Keyword.get(opts, :link_budget, :normalized),
         tx_gain_dbi: Keyword.get(opts, :tx_gain_dbi, 0.0),
         rx_gain_dbi: Keyword.get(opts, :rx_gain_dbi, 0.0)
-      ] ++ Keyword.take(opts, [:channel_model, :delay_scale])
+      ] ++
+        Keyword.take(opts, [
+          :channel_model,
+          :delay_scale,
+          :noise_figure_db,
+          :bandwidth_hz,
+          :cable_loss_db
+        ])
 
     build_metrics(world, render_opts)
   end
@@ -182,7 +199,8 @@ defmodule Chronos.SimFrame do
 
     case nodes_of_type(world, :rx) do
       [] ->
-        {:empty, Map.merge(empty_metrics(), link), opts}
+        {:empty, empty_metrics() |> Map.merge(link) |> Map.merge(absolute_metrics([], opts)),
+         opts}
 
       [rx | _] ->
         {bits, tx_block} = default_tx_block(@bit_count)
@@ -194,14 +212,44 @@ defmodule Chronos.SimFrame do
         paths = Channel.paths_for_rx!(world, rx.id, opts)
 
         metrics =
-          Map.merge(link, %{
+          link
+          |> Map.merge(%{
             ber: Modem.ber(bits, rx_bits),
             path_count: length(paths),
             received_power: Metrics.received_power(samples),
             rx_id: to_string(rx.id)
           })
+          |> Map.merge(absolute_metrics(paths, opts))
 
         {:ok, metrics, samples, opts}
+    end
+  end
+
+  # Absolute-power readout (#69): only the :absolute mode adds these fields, so
+  # the normalized default and :physical metrics maps stay unchanged. Per-path
+  # powers come from each path's amplitude gain (which already carries the
+  # Friis spreading, antenna gains, transmit power, and material losses); the
+  # aggregate is the mW sum converted back to dBm.
+  defp absolute_metrics(paths, opts) do
+    if Physics.link_budget_mode(opts) == :absolute do
+      noise_dbm = Physics.noise_power_dbm(opts)
+
+      powers =
+        paths
+        |> Enum.map(&Physics.path_power_dbm(&1.gain, opts))
+        |> Enum.reject(&is_nil/1)
+
+      aggregate_dbm = Physics.aggregate_power_dbm(powers)
+
+      %{
+        received_power_dbm: aggregate_dbm,
+        noise_power_dbm: noise_dbm,
+        snr_db: Physics.snr_db(aggregate_dbm, opts),
+        path_received_power_dbm: powers,
+        path_snr_db: Enum.map(powers, &(&1 - noise_dbm))
+      }
+    else
+      %{}
     end
   end
 

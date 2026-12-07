@@ -9,7 +9,9 @@ defmodule Chronos.Channel.Physics do
     * free-space amplitude decays as `1 / distance`, normalized at one metre,
       in the default `:normalized` link-budget mode. The opt-in `:physical`
       mode uses the Friis amplitude `(λ / (4πd)) * sqrt(Gt * Gr)` with
-      `Gt = 10^(tx_gain_dbi / 10)` and `Gr = 10^(rx_gain_dbi / 10)`;
+      `Gt = 10^(tx_gain_dbi / 10)` and `Gr = 10^(rx_gain_dbi / 10)`; the
+      `:absolute` mode uses the same Friis spreading and adds the dBm readout
+      (`noise_power_dbm/1`, `received_power_dbm/2`, `snr_db/2`);
     * material losses are decibels and are converted with `db_to_linear/1`;
     * transmit power (`:tx_power`, integer dBm) scales every path gain as a
       relative dB offset from the default, which calibrates the one-metre
@@ -30,6 +32,7 @@ defmodule Chronos.Channel.Physics do
   """
 
   alias Chronos.Geometry
+  alias Chronos.SampleRate
 
   @default_speed_of_light 299_792_458.0
   @default_carrier_freq_hz 2.4e9
@@ -40,8 +43,38 @@ defmodule Chronos.Channel.Physics do
   # Caps 10^((tx + rx) / 20) <= 1.0e15 so packed f32 path gains stay finite
   # across tx_power 0..30 dBm and sub-metre distances.
   @max_antenna_gain_dbi 150.0
-  @link_budget_modes [:normalized, :physical]
+  @link_budget_modes [:normalized, :physical, :absolute]
   @default_link_budget :normalized
+
+  # Absolute-power terms (issue #69). The defaults follow the ITU-R M.1225
+  # Table 6 template (5 dB receiver noise figure, 2 dB cable loss); they are
+  # illustrative starting points, not measurement calibration.
+  @thermal_noise_dbm_per_hz -174.0
+  @default_noise_figure_db 5.0
+  @max_noise_figure_db 100.0
+  @default_cable_loss_db 2.0
+  @max_cable_loss_db 1000.0
+  @max_bandwidth_hz 1.0e12
+
+  @doc "Receiver noise-figure range in dB, `{0.0, 100.0}`."
+  @spec noise_figure_range() :: {float(), float()}
+  def noise_figure_range, do: {0.0, @max_noise_figure_db}
+
+  @doc "Receiver bandwidth range in Hz, `{1.0, 1.0e12}`."
+  @spec bandwidth_range() :: {float(), float()}
+  def bandwidth_range, do: {1.0, @max_bandwidth_hz}
+
+  @doc "Receiver cable-loss range in dB, `{0.0, 1000.0}`."
+  @spec cable_loss_range() :: {float(), float()}
+  def cable_loss_range, do: {0.0, @max_cable_loss_db}
+
+  @doc "Default receiver noise figure in dB (`5.0`)."
+  @spec default_noise_figure_db() :: float()
+  def default_noise_figure_db, do: @default_noise_figure_db
+
+  @doc "Default receiver cable loss in dB (`2.0`)."
+  @spec default_cable_loss_db() :: float()
+  def default_cable_loss_db, do: @default_cable_loss_db
 
   @type vec3 :: Geometry.vec3()
   @type opts :: keyword()
@@ -117,8 +150,8 @@ defmodule Chronos.Channel.Physics do
   @spec db_to_linear(number()) :: float()
   def db_to_linear(db), do: :math.pow(10.0, db / 20.0)
 
-  @doc "The supported link-budget modes, `[:normalized, :physical]`."
-  @spec link_budget_modes() :: [:normalized | :physical]
+  @doc "The supported link-budget modes, `[:normalized, :physical, :absolute]`."
+  @spec link_budget_modes() :: [:normalized | :physical | :absolute]
   def link_budget_modes, do: @link_budget_modes
 
   @doc "The default link-budget mode, `:normalized`."
@@ -130,8 +163,10 @@ defmodule Chronos.Channel.Physics do
 
   `:normalized` keeps the historical one-metre unit-gain amplitude `1 / d`.
   `:physical` applies the Friis amplitude `(λ / (4πd)) * sqrt(Gt * Gr)`.
+  `:absolute` applies the same Friis spreading and enables the absolute-power
+  readout in dBm (`noise_power_dbm/1`, `received_power_dbm/2`, `snr_db/2`).
   """
-  @spec link_budget_mode(opts()) :: :normalized | :physical
+  @spec link_budget_mode(opts()) :: :normalized | :physical | :absolute
   def link_budget_mode(opts), do: Keyword.get(opts, :link_budget, @default_link_budget)
 
   @doc "Transmit antenna gain in dBi (default `0.0`)."
@@ -154,6 +189,126 @@ defmodule Chronos.Channel.Physics do
   end
 
   @doc """
+  Receiver noise figure in dB (default `5.0`, the ITU-R M.1225 Table 6
+  template value; illustrative, not a calibration).
+  """
+  @spec noise_figure_db(opts()) :: number()
+  def noise_figure_db(opts), do: Keyword.get(opts, :noise_figure_db, @default_noise_figure_db)
+
+  @doc """
+  Receiver bandwidth in hertz, `:bandwidth_hz` (default: `:sample_rate`, or
+  `Chronos.SampleRate.default/0` when neither is given).
+  """
+  @spec bandwidth_hz(opts()) :: number()
+  def bandwidth_hz(opts) do
+    Keyword.get(opts, :bandwidth_hz, Keyword.get(opts, :sample_rate, SampleRate.default()))
+  end
+
+  @doc """
+  Cable/feed-line loss in dB (default `2.0`, the ITU-R M.1225 Table 6 template
+  value; illustrative, not a calibration). Applied as a loss to the received
+  power.
+  """
+  @spec cable_loss_db(opts()) :: number()
+  def cable_loss_db(opts), do: Keyword.get(opts, :cable_loss_db, @default_cable_loss_db)
+
+  @doc """
+  Thermal noise power in dBm, `-174 + 10 log10(B_hz) + NF`.
+
+  `-174 dBm/Hz` is the room-temperature (290 K) thermal noise floor,
+  `B_hz` is `bandwidth_hz/1`, and `NF` is `noise_figure_db/1`.
+  """
+  @spec noise_power_dbm(opts()) :: float()
+  def noise_power_dbm(opts) do
+    @thermal_noise_dbm_per_hz + 10.0 * :math.log10(bandwidth_hz(opts)) + noise_figure_db(opts)
+  end
+
+  @doc """
+  Received power in dBm for a free-space path,
+  `Pt + Gt + Gr - FSPL - cable_loss`, with no extra path loss.
+
+  See `received_power_dbm/3` for the variant that also subtracts a path loss.
+  """
+  @spec received_power_dbm(number(), opts()) :: float()
+  def received_power_dbm(distance, opts), do: received_power_dbm(distance, 0.0, opts)
+
+  @doc """
+  Received power in dBm for a path with an extra `loss_db`:
+  `Pt + Gt + Gr - FSPL(distance) - loss_db - cable_loss`.
+
+  The cable loss is `cable_loss_db/1`; `Pt` is `tx_power_dbm/1`, and the
+  antenna gains are `tx_gain_dbi/1` / `rx_gain_dbi/1`.
+  """
+  @spec received_power_dbm(number(), number(), opts()) :: float()
+  def received_power_dbm(distance, loss_db, opts)
+      when is_number(distance) and is_number(loss_db) do
+    tx_power_dbm(opts) + tx_gain_dbi(opts) + rx_gain_dbi(opts) - fspl_db(distance, opts) -
+      loss_db - cable_loss_db(opts)
+  end
+
+  @doc """
+  Received power in dBm for one path amplitude gain, calibrated to the
+  model's 10 dBm default transmit power.
+
+  Every path gain is `free_space_gain * loss * tx_gain * global_gain`, so
+  inverting the calibration gives
+  `10 + 20 log10(|gain| / |global_gain|) - cable_loss`. This is the per-path
+  value behind `Chronos.SimFrame`'s absolute readout; it includes the path's
+  material/diffraction loss because those are already in `gain`. Returns
+  `nil` for a zero gain or a zero global gain.
+  """
+  @spec path_power_dbm(number(), opts()) :: float() | nil
+  def path_power_dbm(gain, opts) when is_number(gain) and gain != 0.0 do
+    global = abs(global_gain(opts))
+
+    if finite_positive?(global) do
+      @default_tx_power_dbm +
+        20.0 * (:math.log10(abs(gain)) - :math.log10(global)) -
+        cable_loss_db(opts)
+    end
+  end
+
+  def path_power_dbm(_gain, _opts), do: nil
+
+  @doc """
+  Sums powers given in dBm by converting each to mW, adding, and converting
+  back to dBm. Two equal paths are `10 log10(2) = 3.0103 dB` above one.
+
+  Returns `nil` for an empty list (or a list of `nil`s): no paths means no
+  received power, which is not `0 dBm`.
+  """
+  @spec aggregate_power_dbm([number() | nil]) :: float() | nil
+  def aggregate_power_dbm(powers) when is_list(powers) do
+    powers
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] ->
+        nil
+
+      non_nil ->
+        max_p = Enum.max(non_nil) * 1.0
+
+        total =
+          Enum.reduce(non_nil, 0.0, fn dbm, acc ->
+            acc + :math.pow(10.0, (dbm - max_p) / 10.0)
+          end)
+
+        max_p + 10.0 * :math.log10(total)
+    end
+  end
+
+  @doc """
+  Signal-to-noise ratio in dB, `received_power_dbm - noise_power_dbm`.
+
+  Returns `nil` when the received power is `nil` (no paths).
+  """
+  @spec snr_db(number() | nil, opts()) :: float() | nil
+  def snr_db(nil, _opts), do: nil
+
+  def snr_db(received_dbm, opts) when is_number(received_dbm),
+    do: received_dbm - noise_power_dbm(opts)
+
+  @doc """
   Free-space path loss in dB, `20 log10(4πd / λ)`.
 
   The spreading loss for a straight-line separation of `distance` metres at
@@ -171,14 +326,14 @@ defmodule Chronos.Channel.Physics do
   Free-space amplitude at `distance`.
 
   In the default `:normalized` mode this is `1 / distance`, unit gain at one
-  metre. In `:physical` mode it is the Friis amplitude
+  metre. In `:physical` (and `:absolute`) mode it is the Friis amplitude
   `(λ / (4πd)) * sqrt(Gt * Gr)`. A non-positive distance keeps the historical
   unit gain.
   """
   @spec free_space_gain(float(), opts()) :: float()
   def free_space_gain(distance, opts) when is_number(distance) and distance > 0.0 do
     case link_budget_mode(opts) do
-      :physical ->
+      mode when mode in [:physical, :absolute] ->
         wavelength(opts) / (4.0 * :math.pi() * distance) * antenna_gain(opts)
 
       :normalized ->
@@ -290,9 +445,11 @@ defmodule Chronos.Channel.Physics do
   Checked: `:speed_of_light` (1.0..1.0e12 m/s) and `:carrier_freq_hz`
   (1.0..1.0e15 Hz), with a finite positive wavelength; `:global_gain` (finite,
   magnitude <= 1.0e100); `:tx_power` (integer, 0..30 dBm when present);
-  `:link_budget` (`:normalized` or `:physical` when present);
+  `:link_budget` (`:normalized`, `:physical`, or `:absolute` when present);
   `:tx_gain_dbi` and `:rx_gain_dbi` (finite numbers, magnitude <= 150 dBi when
-  present; negative dBi is allowed); `:max_paths`, `:max_bounces`, and
+  present; negative dBi is allowed); `:noise_figure_db` (finite, 0..100 dB),
+  `:bandwidth_hz` (finite, 1.0..1.0e12 Hz; defaults to `:sample_rate`), and
+  `:cable_loss_db` (finite, 0..1000 dB); `:max_paths`, `:max_bounces`, and
   `:max_candidates` (positive integers when present); and
   `:extra_transmission_loss_db` (finite, 0..1.0e6 dB when present). The
   magnitude bounds keep downstream float arithmetic from overflowing into
@@ -350,7 +507,7 @@ defmodule Chronos.Channel.Physics do
 
       {:ok, mode} ->
         raise ArgumentError,
-              ":link_budget must be :normalized or :physical, got: #{inspect(mode)}"
+              ":link_budget must be one of :normalized, :physical, :absolute, got: #{inspect(mode)}"
 
       :error ->
         :ok
@@ -387,6 +544,37 @@ defmodule Chronos.Channel.Physics do
         unless finite?(value) and value >= 0.0 and value <= 1.0e6 do
           raise ArgumentError,
                 ":extra_transmission_loss_db must be finite and in 0..1.0e6 dB, got: #{inspect(value)}"
+        end
+
+      :error ->
+        :ok
+    end
+
+    case Keyword.fetch(opts, :noise_figure_db) do
+      {:ok, value} ->
+        unless finite?(value) and value >= 0.0 and value <= @max_noise_figure_db do
+          raise ArgumentError,
+                ":noise_figure_db must be finite and in 0..#{@max_noise_figure_db} dB, got: #{inspect(value)}"
+        end
+
+      :error ->
+        :ok
+    end
+
+    # The effective bandwidth includes the :sample_rate fallback, so an
+    # invalid sample rate cannot slip through as a bandwidth default.
+    bandwidth = bandwidth_hz(opts)
+
+    unless finite_positive?(bandwidth) and bandwidth >= 1.0 and bandwidth <= @max_bandwidth_hz do
+      raise ArgumentError,
+            ":bandwidth_hz must be finite and in 1.0..1.0e12 Hz, got: #{inspect(bandwidth)}"
+    end
+
+    case Keyword.fetch(opts, :cable_loss_db) do
+      {:ok, value} ->
+        unless finite?(value) and value >= 0.0 and value <= @max_cable_loss_db do
+          raise ArgumentError,
+                ":cable_loss_db must be finite and in 0..#{@max_cable_loss_db} dB, got: #{inspect(value)}"
         end
 
       :error ->
