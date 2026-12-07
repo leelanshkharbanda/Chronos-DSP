@@ -122,8 +122,11 @@ defmodule Chronos.SimFrame do
 
   defp do_metrics_and_dsp(world, opts, cache) do
     case render_metrics(world, opts, cache) do
-      {:empty, metrics, render_opts, cache} -> {metrics, empty_dsp(), render_opts, cache}
-      {:ok, metrics, samples, render_opts, cache} -> {metrics, build_dsp(samples), render_opts, cache}
+      {:empty, metrics, render_opts, cache} ->
+        {metrics, empty_dsp(), render_opts, cache}
+
+      {:ok, metrics, samples, render_opts, cache} ->
+        {metrics, build_dsp(samples), render_opts, cache}
     end
   end
 
@@ -221,7 +224,6 @@ defmodule Chronos.SimFrame do
 
     case nodes_of_type(world, :rx) do
       [] ->
-        {:empty, empty_metrics() |> Map.merge(link) |> Map.merge(absolute_metrics([], opts)),
         {:empty, empty_metrics() |> Map.merge(link) |> Map.merge(absolute_metrics([], opts)),
          opts, cache}
 
