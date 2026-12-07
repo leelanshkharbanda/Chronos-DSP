@@ -236,6 +236,15 @@ defmodule ChronosWeb.ApiParams do
   @bandwidth_range Chronos.Channel.Physics.bandwidth_range()
   @cable_loss_range Chronos.Channel.Physics.cable_loss_range()
 
+  @spec noise_figure_range() :: {float(), float()}
+  def noise_figure_range, do: @noise_figure_range
+
+  @spec bandwidth_range() :: {float(), float()}
+  def bandwidth_range, do: @bandwidth_range
+
+  @spec cable_loss_range() :: {float(), float()}
+  def cable_loss_range, do: @cable_loss_range
+
   @doc """
   Validates a `noise_figure_db` value: a finite number in `0..100` dB.
   Returns `{:ok, float}` or `{:error, message}`.
