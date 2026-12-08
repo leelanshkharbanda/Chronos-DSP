@@ -10,7 +10,8 @@ defmodule Chronos.MixProject do
       elixirc_paths: elixirc_paths(Mix.env()),
       releases: releases(),
       deps: deps(),
-      test_coverage: [tool: ExCoveralls]
+      test_coverage: [tool: ExCoveralls],
+      aliases: aliases()
     ]
   end
 
@@ -47,6 +48,21 @@ defmodule Chronos.MixProject do
       {:excoveralls, "~> 0.18", only: :test}
     ]
   end
+
+  # `mix tokens` regenerates the UI palette surfaces from scripts/tokens.json
+  # (see scripts/gen_tokens.exs); `mix tokens.check` fails on drift. Both run
+  # without booting the app so they work while a dev server is up.
+  defp aliases do
+    [
+      tokens: &tokens/1,
+      "tokens.check": &tokens_check/1
+    ]
+  end
+
+  defp tokens(_args), do: Mix.Task.run("run", ["--no-start", "scripts/gen_tokens.exs"])
+
+  defp tokens_check(_args),
+    do: Mix.Task.run("run", ["--no-start", "scripts/gen_tokens.exs", "--check"])
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]
   defp elixirc_paths(_), do: ["lib"]
