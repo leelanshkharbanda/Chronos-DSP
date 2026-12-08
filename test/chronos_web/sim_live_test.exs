@@ -7,6 +7,7 @@ defmodule ChronosWeb.SimLiveTest do
 
   alias Chronos.DSP
   alias Chronos.Scenario
+  alias Chronos.SimServer
 
   test "pushes an initial frame with scene geometry and metrics", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
@@ -242,6 +243,7 @@ defmodule ChronosWeb.SimLiveTest do
 
     render_change(view, "link_budget", %{"value" => "physical"})
     assert view |> has_element?("#link-budget option[value='physical'][selected]")
+    drain_frames(view)
 
     # Invalid values are rejected uniformly: the selection does not move.
     for invalid <- ["bogus", "", "Normalized"] do
@@ -381,6 +383,8 @@ defmodule ChronosWeb.SimLiveTest do
       assert view |> has_element?("#sample-rate option[value='#{rate}'][selected]")
       assert assigns(view).sample_rate == String.to_float(rate)
     end
+
+    drain_frames(view)
 
     # Invalid values are rejected uniformly: the selection does not move.
     for invalid <- ["0", "100000001", "abc", ""] do
@@ -607,6 +611,7 @@ defmodule ChronosWeb.SimLiveTest do
 
       html = render_change(view, "set_tx_power", %{"value" => "20"})
       assert html =~ "20 dBm"
+      drain_frames(view)
 
       render_click(view, "step")
       assert_push_event(view, "sim_frame", %{metrics: %{received_power: boosted}})
@@ -991,6 +996,7 @@ defmodule ChronosWeb.SimLiveTest do
       # Noise off so received_power is the pure (tiny) physical-mode signal.
       render_click(view, "noise", %{"value" => "0.0"})
       render_change(view, "link_budget", %{"value" => "physical"})
+      drain_frames(view)
 
       render_click(view, "step")
 
@@ -1027,6 +1033,7 @@ defmodule ChronosWeb.SimLiveTest do
       pause_and_drain(view)
       render_click(view, "noise", %{"value" => "0.0"})
       render_change(view, "link_budget", %{"value" => "physical"})
+      drain_frames(view)
 
       render_click(view, "step")
 
@@ -1083,6 +1090,138 @@ defmodule ChronosWeb.SimLiveTest do
       render_change(view, "link_budget", %{"value" => "absolute"})
       refute view |> has_element?("#tx-gain[disabled]")
       assert view |> has_element?("#tx-gain[value='12.5']")
+    end
+  end
+
+  describe "render options re-render while paused (v05/B1)" do
+    test "noise pushes a fresh frame and updates the active level", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      before = current_frame(view)
+      stats_before = stats_html(view)
+
+      render_click(view, "noise", %{"value" => "0.15"})
+
+      assert_push_event(view, "sim_frame", frame)
+      assert frame.tick == before.tick
+      assert frame.metrics != before.metrics
+      assert stats_html(view) != stats_before
+      assert view |> has_element?("button[phx-value-value='0.15'].is-active")
+    end
+
+    test "tx power pushes a fresh frame and updates the slider readout", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      before = current_frame(view)
+
+      html = render_change(view, "set_tx_power", %{"value" => "20"})
+      assert html =~ "20 dBm"
+
+      assert_push_event(view, "sim_frame", frame)
+      assert frame.tick == before.tick
+      assert frame.metrics.received_power != before.metrics.received_power
+    end
+
+    test "link budget pushes a fresh frame and updates the stat chip", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      before = current_frame(view)
+
+      render_change(view, "link_budget", %{"value" => "physical"})
+
+      assert_push_event(view, "sim_frame", frame)
+      assert frame.tick == before.tick
+      assert frame.metrics.link_budget_mode == "physical"
+      assert frame.metrics != before.metrics
+      assert view |> has_element?(".stat-chip", "Physical")
+    end
+
+    test "sample rate pushes a fresh frame and updates the selected preset", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      before = current_frame(view)
+
+      render_change(view, "sample_rate", %{"value" => "10000000.0"})
+
+      assert_push_event(view, "sim_frame", frame)
+      assert frame.tick == before.tick
+      assert frame.dsp != before.dsp
+      assert view |> has_element?("#sample-rate option[value='10000000.0'][selected]")
+    end
+
+    test "delay scale pushes a fresh frame and updates the TDL readout", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      render_click(view, "scenario", %{"id" => "statistical_tdl"})
+      drain_frames(view)
+
+      before = current_frame(view)
+
+      render_change(view, "delay_scale", %{"value" => "10"})
+
+      assert_push_event(view, "sim_frame", frame)
+      assert frame.tick == before.tick
+      assert frame.dsp != before.dsp
+      assert view |> has_element?("#tdl-readout", "370.3 ns")
+    end
+
+    test "tx gain pushes a fresh frame and updates the gain readout", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      render_change(view, "link_budget", %{"value" => "physical"})
+      drain_frames(view)
+
+      before = current_frame(view)
+
+      html = render_change(view, "set_tx_gain", %{"value" => "10"})
+      assert html =~ "TX 10.0 dBi"
+
+      assert_push_event(view, "sim_frame", frame)
+      assert frame.tick == before.tick
+      assert frame.metrics.tx_gain_dbi == 10.0
+      assert frame.metrics.received_power != before.metrics.received_power
+      assert view |> has_element?("#tx-gain[value='10.0']")
+    end
+
+    test "rx gain pushes a fresh frame and updates the gain readout", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      render_change(view, "link_budget", %{"value" => "physical"})
+      drain_frames(view)
+
+      before = current_frame(view)
+
+      html = render_change(view, "set_rx_gain", %{"value" => "10"})
+      assert html =~ "RX 10.0 dBi"
+
+      assert_push_event(view, "sim_frame", frame)
+      assert frame.tick == before.tick
+      assert frame.metrics.rx_gain_dbi == 10.0
+      assert frame.metrics.received_power != before.metrics.received_power
+      assert view |> has_element?("#rx-gain[value='10.0']")
+    end
+
+    test "option changes without a simulation only assign the local state", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      drain_frames(view)
+
+      pid = assigns(view).sim
+      ref = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+
+      # render/1 round-trips through the LiveView, so its DOWN is handled first.
+      render(view)
+      assert assigns(view).sim == nil
+
+      render_click(view, "noise", %{"value" => "0.15"})
+      assert assigns(view).noise_power == 0.15
+      refute_receive {_, {:push_event, "sim_frame", _}}, 50
     end
   end
 
@@ -1159,4 +1298,14 @@ defmodule ChronosWeb.SimLiveTest do
       assert body =~ "ShapeUtils.triangulateShape"
     end
   end
+
+  # The exact frame SimServer will render next (the last tick already
+  # advanced the server past the frame held in assigns), so an option
+  # change can be compared without tick/seed noise.
+  defp current_frame(view) do
+    {:ok, frame} = SimServer.current_frame(assigns(view).sim)
+    frame
+  end
+
+  defp stats_html(view), do: view |> element(".stats") |> render()
 end
