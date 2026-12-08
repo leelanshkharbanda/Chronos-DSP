@@ -397,10 +397,10 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
 
       links = menu_links(view)
 
-      assert %{"scenario" => "orbit", "seed" => "7", "tx_power" => "10", "ticks" => "0"} =
+      assert %{"scenario" => "orbit", "seed" => "1", "tx_power" => "10", "ticks" => "0"} =
                query(links["metrics"])
 
-      assert %{"from" => "0", "to" => "100", "step" => "1", "scenario" => "orbit", "seed" => "7"} =
+      assert %{"from" => "0", "to" => "100", "step" => "1", "scenario" => "orbit", "seed" => "1"} =
                query(links["history"])
 
       assert %{"ticks" => "0", "limit" => "128", "tx_power" => "10"} = query(links["samples"])

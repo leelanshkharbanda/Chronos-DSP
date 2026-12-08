@@ -27,7 +27,7 @@ defmodule ChronosWeb.SimLive do
   alias Chronos.World
   alias ChronosWeb.ApiParams
 
-  @seed 7
+  @seed ApiParams.default_seed()
   @default_speed_ms 100
   @default_noise_power 0.01
   @default_tx_power ApiParams.default_tx_power()

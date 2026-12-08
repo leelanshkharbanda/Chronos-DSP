@@ -169,6 +169,12 @@ overrides). The body must be `application/json` and at most 1 MB.
 | `cable_loss_db` | number | 0–1000 dB | `2` |
 | `delay_scale` | number | 0.1–1000 | `1.0` |
 
+The dashboard, the WebSocket subscribe and this JSON endpoint share one seed
+default, `1`, defined once in `ChronosWeb.ApiParams.default_seed/0`. It matches
+the engine's documented default (`Chronos.Sim.render/3`, `Chronos.SimFrame`,
+`Chronos.Channel.StatisticalTDL`), so the browser and the CLI/JSON contract see
+the same noisy channel realization.
+
 `delay_scale` applies only to `statistical_tdl` (it is rejected for the
 geometric scenarios). It multiplies the M.1225 profile's excess tap delays and
 is **illustrative time scaling - not a calibration**: it does not claim the
@@ -203,6 +209,9 @@ connection:
 ```json
 {"op": "subscribe", "scenario": "orbit", "tick_ms": 100}
 ```
+
+`scenario` (default `orbit`), `tick_ms` (20–2000, default 100), `seed`
+(0–4,294,967,295), `sample_rate`, `noise_power`, and `tx_power` are optional.
 
 The socket replies `{"type":"subscribed",...}`, then one
 `{"type":"frame", ...}` per tick (the same frame as the dashboard, with a

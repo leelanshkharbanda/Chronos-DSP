@@ -15,9 +15,11 @@ defmodule ChronosWeb.ApiSocket do
       {"op": "subscribe", "scenario": "orbit", "tick_ms": 100, "seed": 7}
 
   `scenario` (default `orbit`), `tick_ms` (20..2000, default 100), `seed`
-  (0..4_294_967_295, default 7), `sample_rate`, `noise_power`, and `tx_power`
-  are optional. Unknown fields are rejected so typos fail loudly. A second
-  `subscribe` on a live session is an error; send `stop` first.
+  (0..4_294_967_295, default `1` - shared with the dashboard and the JSON API
+  via `ChronosWeb.ApiParams.default_seed/0`), `sample_rate`, `noise_power`,
+  and `tx_power` are optional. Unknown fields are rejected so typos fail
+  loudly. A second `subscribe` on a live session is an error; send `stop`
+  first.
 
       {"op": "stop"}
       {"op": "ping"}
@@ -58,7 +60,6 @@ defmodule ChronosWeb.ApiSocket do
   @default_tick_ms 100
   @min_tick_ms 20
   @max_tick_ms 2_000
-  @default_seed 7
   @default_noise_power 0.01
   @max_frame_bytes 262_144
   @subscribe_fields ~w(op scenario tick_ms seed sample_rate noise_power tx_power)
@@ -300,7 +301,7 @@ defmodule ChronosWeb.ApiSocket do
     end
   end
 
-  defp validate_seed(params), do: ApiParams.validate_seed(params, @default_seed)
+  defp validate_seed(params), do: ApiParams.validate_seed(params, ApiParams.default_seed())
 
   defp validate_sample_rate(params) do
     ApiParams.validate_sample_rate(
