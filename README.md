@@ -121,15 +121,18 @@ The Rust NIF is compiled and copied into `priv/native/` by Rustler during
 Requirements:
 
 - Erlang/OTP 28.3.1 and Elixir 1.19.5-otp-28 (see `.tool-versions`; the project
-  declares `elixir: "~> 1.15"`).
-- Rust 1.89+ (the crate uses the 2021 edition and a Cargo lockfile v4).
+  declares `elixir: "~> 1.15"`). The Docker image builds against Erlang 28.3.3,
+  the closest published 28.3.x patch; see
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+- Rust 1.89.0 (pinned in `.tool-versions` and CI; the crate uses the 2021
+  edition and a Cargo lockfile v4).
 - [asdf](https://asdf-vm.com/) or [mise](https://mise.jdx.dev/).
 
 ```bash
 git clone https://github.com/leelanshkharbanda/Chronos-DSP.git
 cd Chronos-DSP
 asdf install        # or: mise install
-bin/setup           # deps + native debug build
+bin/setup           # toolchains + mix deps.get/compile + cargo build
 mix phx.server
 ```
 

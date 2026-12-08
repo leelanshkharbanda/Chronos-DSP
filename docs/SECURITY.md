@@ -79,8 +79,10 @@ Compose use only and must not be committed.
   See [DEPLOYMENT.md](DEPLOYMENT.md).
 - Each LiveView or `/api/socket/websocket` connection can own one
   simulation session; sessions stop when their owner exits. The Ranch
-  connection cap is the global admission bound, and `/api/socket` sessions
-  are additionally connect-rate-limited.
+  connection cap is the global admission bound. `/api/socket` sessions are
+  additionally connect-rate-limited; `/live` is not, and `SimSupervisor`
+  has no `max_children`, so concurrent-session capacity is bounded only by
+  Ranch (see [performance.md](design/performance.md)).
 
 ## Reporting
 
