@@ -79,13 +79,13 @@ SESSION_SIGNING_SALT=<32+ byte random value>
 Build and run locally:
 
 ```bash
-docker build -t chronos-dsp:0.3.0 .
+docker build -t chronos-dsp:0.4.0 .
 
 docker run --rm -p 4000:4000 \
   -e SECRET_KEY_BASE="$(openssl rand -base64 48)" \
   -e PHX_HOST=localhost \
   -e FORCE_SSL=false \
-  chronos-dsp:0.3.0
+  chronos-dsp:0.4.0
 ```
 
 Then open <http://localhost:4000>. The image:
@@ -94,6 +94,18 @@ Then open <http://localhost:4000>. The image:
 - runs as the unprivileged `chronos` user (uid 10001) with `tini` as PID 1;
 - listens on `PORT` (default `4000`);
 - includes `curl` and a `HEALTHCHECK` against `http://127.0.0.1:${PORT}/healthz`.
+
+Or skip the build and pull the published multi-arch image:
+
+```bash
+docker run --rm -p 4000:4000 \
+  -e SECRET_KEY_BASE="$(openssl rand -base64 48)" \
+  -e PHX_HOST=localhost \
+  -e FORCE_SSL=false \
+  ghcr.io/leelanshkharbanda/chronos-dsp:v0.4.0
+```
+
+This needs only Docker, no Erlang/Elixir/Rust toolchain.
 
 Do not copy a host-built `priv/native/*.so` or `.dylib` into a Linux image; the
 architecture and C library ABI must match.
@@ -106,7 +118,7 @@ docker run --rm -p 4000:4000 \
   -e SECRET_KEY_BASE="$(openssl rand -base64 48)" \
   -e PHX_HOST=chronos.example.com \
   -e CHECK_ORIGIN=https://chronos.example.com \
-  chronos-dsp:0.3.0
+  chronos-dsp:0.4.0
 ```
 
 `/healthz` and `/readyz` are excluded from the SSL redirect, so plain-HTTP
@@ -153,8 +165,12 @@ and it is **ephemeral by design** (ADR 0001):
 - `:global` write locks do not span unclustered machines. Running multiple
   nodes (Fly machines, Render instances) gives each node its own divergent
   store; keep one machine/instance, or accept divergence.
-- `list/0` re-reads and re-validates every file (O(N), bounded by the 100-scene
-  cap); caching is a performance-track follow-up.
+- `list/0` caches its result in `:persistent_term`, keyed by the directory
+  fingerprint (mtime + entry names) and invalidated by every write through
+  `Chronos.SceneStore` (ADR 0004). Reads validate structurally instead of
+  re-encoding; a directory changed out of band is picked up on the next call,
+  while an in-place edit of an existing file is not observed until the
+  directory changes again.
 
 No volume is configured by default in `fly.toml` or `render.yaml`; attaching one
 is a deliberate future step, not part of the stateless contract.
@@ -167,7 +183,9 @@ defaults need no configuration for a direct or local deployment, where the
 socket peer is the real client.
 
 Behind Fly or Render, set `CLIENT_IP_SOURCE` so `remote_ip` is rewritten
-from the proxy's forwarding header:
+from the proxy's forwarding header. Neither `fly.toml` nor `render.yaml` sets
+it today, so a deploy that follows the checked-in configs leaves every visitor
+in one shared bucket; set it as a platform secret or environment variable:
 
 - **Fly:** `CLIENT_IP_SOURCE=fly` trusts `Fly-Client-IP`. This is correct only
   when the app is reachable solely through Fly Proxy.
