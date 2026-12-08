@@ -310,8 +310,7 @@ defmodule ChronosWeb.SimLive do
 
   def handle_event("noise", %{"value" => value}, socket) when is_binary(value) do
     with {noise, ""} when noise in @noise_values <- Float.parse(value) do
-      if socket.assigns.sim, do: SimServer.set_noise_power(socket.assigns.sim, noise)
-      {:noreply, assign(socket, noise_power: noise)}
+      apply_render_option(socket, [noise_power: noise], &SimServer.set_noise_power(&1, noise))
     else
       _ -> {:noreply, socket}
     end
@@ -355,13 +354,11 @@ defmodule ChronosWeb.SimLive do
   def handle_event("set_tx_power", %{"value" => value}, socket) when is_binary(value) do
     with {tx_power, ""} <- Integer.parse(value),
          {:ok, tx_power} <- ApiParams.validate_tx_power(tx_power) do
-      if socket.assigns.sim, do: SimServer.set_tx_power(socket.assigns.sim, tx_power)
-
-      {:noreply,
-       assign(socket,
-         tx_power: tx_power,
-         panel: %{socket.assigns.panel | tx_power: tx_power}
-       )}
+      apply_render_option(
+        socket,
+        [tx_power: tx_power, panel: %{socket.assigns.panel | tx_power: tx_power}],
+        &SimServer.set_tx_power(&1, tx_power)
+      )
     else
       _ -> {:noreply, socket}
     end
@@ -371,8 +368,7 @@ defmodule ChronosWeb.SimLive do
   # values are rejected uniformly and leave the selection untouched.
   def handle_event("link_budget", %{"value" => value}, socket) when is_binary(value) do
     with {:ok, mode} <- ApiParams.validate_link_budget(value) do
-      if socket.assigns.sim, do: SimServer.set_link_budget(socket.assigns.sim, mode)
-      {:noreply, assign(socket, link_budget: mode)}
+      apply_render_option(socket, [link_budget: mode], &SimServer.set_link_budget(&1, mode))
     else
       _ -> {:noreply, socket}
     end
@@ -397,8 +393,7 @@ defmodule ChronosWeb.SimLive do
   def handle_event("sample_rate", %{"value" => value}, socket) when is_binary(value) do
     with {rate, ""} <- Float.parse(value),
          {:ok, rate} <- ApiParams.validate_sample_rate(rate) do
-      if socket.assigns.sim, do: SimServer.set_sample_rate(socket.assigns.sim, rate)
-      {:noreply, assign(socket, sample_rate: rate)}
+      apply_render_option(socket, [sample_rate: rate], &SimServer.set_sample_rate(&1, rate))
     else
       _ -> {:noreply, socket}
     end
@@ -412,8 +407,7 @@ defmodule ChronosWeb.SimLive do
     if socket.assigns.scenario == "statistical_tdl" do
       with {scale, ""} <- Float.parse(value),
            {:ok, scale} <- ApiParams.validate_delay_scale(scale) do
-        if socket.assigns.sim, do: SimServer.set_delay_scale(socket.assigns.sim, scale)
-        {:noreply, assign(socket, delay_scale: scale)}
+        apply_render_option(socket, [delay_scale: scale], &SimServer.set_delay_scale(&1, scale))
       else
         _ -> {:noreply, socket}
       end
@@ -800,23 +794,7 @@ defmodule ChronosWeb.SimLive do
     else
       with {gain, ""} <- Float.parse(raw_value),
            {:ok, gain} <- validator.(gain) do
-        socket = assign(socket, [{key, gain}])
-
-        case socket.assigns.sim do
-          nil ->
-            {:noreply, socket}
-
-          pid ->
-            :ok = set_antenna_gain(pid, key, gain)
-
-            case safe_current_frame(pid) do
-              {:ok, frame} ->
-                {:noreply, socket |> put_frame(frame) |> push_event("sim_frame", frame)}
-
-              {:error, reason} ->
-                {:noreply, assign(socket, error: "Simulation error: #{reason}")}
-            end
-        end
+        apply_render_option(socket, [{key, gain}], &set_antenna_gain(&1, key, gain))
       else
         _ -> {:noreply, socket}
       end
@@ -825,6 +803,29 @@ defmodule ChronosWeb.SimLive do
 
   defp set_antenna_gain(pid, :tx_gain_dbi, gain), do: SimServer.set_tx_gain_dbi(pid, gain)
   defp set_antenna_gain(pid, :rx_gain_dbi, gain), do: SimServer.set_rx_gain_dbi(pid, gain)
+
+  # One validated render-option change: keep the local assigns in sync, then
+  # (with a live simulation) apply the option and push the re-rendered frame so
+  # the canvas and readouts update immediately, including while paused.
+  defp apply_render_option(socket, assigns, set) do
+    socket = assign(socket, assigns)
+
+    case socket.assigns.sim do
+      nil ->
+        {:noreply, socket}
+
+      pid ->
+        :ok = set.(pid)
+
+        case safe_current_frame(pid) do
+          {:ok, frame} ->
+            {:noreply, socket |> put_frame(frame) |> push_event("sim_frame", frame)}
+
+          {:error, reason} ->
+            {:noreply, assign(socket, error: "Simulation error: #{reason}")}
+        end
+    end
+  end
 
   # One validated panel commit: fetch the live world, apply the pure edit,
   # then share the drag-commit path (undo push, world replace, re-render).
