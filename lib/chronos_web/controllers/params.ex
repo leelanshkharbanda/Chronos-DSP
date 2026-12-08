@@ -30,6 +30,23 @@ defmodule ChronosWeb.ApiParams do
 
   @max_seed 4_294_967_295
 
+  # The one seed default for every web surface (dashboard, WebSocket, JSON
+  # API). It matches the engine's documented default: `Chronos.Sim.render/3`,
+  # `Chronos.SimFrame`, and `Chronos.Channel.StatisticalTDL` all use seed `1`.
+  @default_seed 1
+
+  @doc """
+  The default seed, `#{@default_seed}`, for the dashboard, the WebSocket
+  subscribe and the JSON API.
+
+  Matches the engine's documented default (`Chronos.Sim.render/3`,
+  `Chronos.SimFrame`, `Chronos.Channel.StatisticalTDL`), so the CLI/JSON
+  contract and the browser show the same noisy channel realization. Defined
+  once here; the three surfaces reference it so they cannot drift apart.
+  """
+  @spec default_seed() :: non_neg_integer()
+  def default_seed, do: @default_seed
+
   @doc """
   Validates a `scenario` parameter against `Chronos.Scenario.ids/0`,
   defaulting to `default`. Returns `{:ok, id}` or `{:error, message}`.
@@ -48,7 +65,8 @@ defmodule ChronosWeb.ApiParams do
   end
 
   @doc """
-  Validates a `seed` parameter (default `1`) as an unsigned 32-bit integer.
+  Validates a `seed` parameter (callers pass `default_seed/0`) as an unsigned
+  32-bit integer.
   Returns `{:ok, seed}` or `{:error, message}`.
   """
   @spec validate_seed(map(), non_neg_integer()) :: {:ok, non_neg_integer()} | {:error, String.t()}
