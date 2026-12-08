@@ -16,10 +16,10 @@ defmodule Chronos.SimServer do
   alias Chronos.Scenario
   alias Chronos.Scene
   alias Chronos.SimFrame
+  alias Chronos.Timestep
 
   alias Chronos.World
 
-  @default_tick_ms 100
   @default_seed 7
   @default_noise_power 0.01
   @default_tx_power 10
@@ -43,10 +43,6 @@ defmodule Chronos.SimServer do
   @doc "Resets the world and tick counter."
   @spec reset(pid()) :: :ok
   def reset(pid), do: GenServer.call(pid, :reset, @call_timeout)
-
-  @doc "Changes the tick interval in milliseconds (clamped to 20..2000)."
-  @spec set_tick_ms(pid(), integer()) :: :ok | {:error, :invalid_value}
-  def set_tick_ms(pid, tick_ms), do: GenServer.call(pid, {:set_tick_ms, tick_ms}, @call_timeout)
 
   @doc "Changes the noise power (clamped to 0.0..1.0)."
   @spec set_noise_power(pid(), number()) :: :ok | {:error, :invalid_value}
@@ -180,7 +176,6 @@ defmodule Chronos.SimServer do
       initial_world: world,
       bounds: bounds,
       initial_bounds: bounds,
-      tick_ms: clamp(Keyword.get(opts, :tick_ms, @default_tick_ms), 20, 2_000),
       noise_power: clamp(Keyword.get(opts, :noise_power, @default_noise_power), 0.0, 1.0),
       tx_power: clamp(Keyword.get(opts, :tx_power, @default_tx_power), 0, 30),
       link_budget: normalize_link_budget(Keyword.get(opts, :link_budget, @default_link_budget)),
@@ -270,14 +265,6 @@ defmodule Chronos.SimServer do
 
   def handle_call(:get_world, _from, state) do
     {:reply, {:ok, state.world, state.bounds}, state}
-  end
-
-  def handle_call({:set_tick_ms, tick_ms}, _from, state) when is_number(tick_ms) do
-    {:reply, :ok, %{state | tick_ms: clamp(tick_ms, 20, 2_000)}}
-  end
-
-  def handle_call({:set_tick_ms, _value}, _from, state) do
-    {:reply, {:error, :invalid_value}, state}
   end
 
   def handle_call({:set_noise_power, noise_power}, _from, state) when is_number(noise_power) do
@@ -401,7 +388,7 @@ defmodule Chronos.SimServer do
   end
 
   defp advance(state) do
-    dt = state.tick_ms / 1_000.0
+    dt = Timestep.dt_seconds()
     # An edit only pins the node the user actually moved: every other node keeps
     # the scenario's kinematics (the orbit), so editing a wall or a second node
     # never switches the whole world to linear velocity stepping. A session

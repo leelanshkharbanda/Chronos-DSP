@@ -5,6 +5,7 @@ defmodule ChronosWeb.SimComponents do
   use Phoenix.Component
 
   alias Chronos.Scenario
+  alias Chronos.Timestep
   alias Phoenix.LiveView.JS
 
   attr(:scenario, :string, required: true)
@@ -50,7 +51,7 @@ defmodule ChronosWeb.SimComponents do
               3D
             </button>
           </div>
-          <span class="tick">tick <%= @tick %></span>
+          <span class="tick"><%= Timestep.readout(@tick) %></span>
         </div>
       </div>
 
@@ -168,8 +169,6 @@ defmodule ChronosWeb.SimComponents do
 
   attr(:field_errors, :map, required: true)
   attr(:running, :boolean, required: true)
-  attr(:speed_ms, :integer, required: true)
-  attr(:speeds, :list, required: true)
   attr(:noise_power, :float, required: true)
   attr(:noise_levels, :list, required: true)
   attr(:scenario, :string, required: true)
@@ -198,7 +197,7 @@ defmodule ChronosWeb.SimComponents do
     <section class="panel controls">
       <div class="panel-head compact">
         <h2>Controls</h2>
-        <span class="muted"><%= speed_label(@speeds, @speed_ms) %></span>
+        <span class="muted">0.1 s / tick</span>
       </div>
 
       <div class="button-row">
@@ -270,21 +269,6 @@ defmodule ChronosWeb.SimComponents do
         >
           Snap grid
         </button>
-      </div>
-
-      <div class="control-group">
-        <span class="control-label">Speed</span>
-        <div class="segmented" role="group" aria-label="Speed">
-          <button
-            :for={speed <- @speeds}
-            class={["segment", @speed_ms == speed.ms && "is-active"]}
-            phx-click="speed"
-            phx-value-ms={speed.ms}
-            aria-pressed={to_string(@speed_ms == speed.ms)}
-          >
-            <%= speed.label %>
-          </button>
-        </div>
       </div>
 
       <div class="control-group">
@@ -782,8 +766,4 @@ defmodule ChronosWeb.SimComponents do
   defp sample_rate_label(10_000_000.0), do: "10 MHz (high rate)"
   defp sample_rate_label(100_000_000.0), do: "100 MHz (high rate)"
   defp sample_rate_label(rate), do: "#{format_scale(rate / 1000)} kHz (clamped)"
-
-  defp speed_label(speeds, ms) do
-    Enum.find_value(speeds, "#{ms} ms", fn speed -> if speed.ms == ms, do: speed.label end)
-  end
 end

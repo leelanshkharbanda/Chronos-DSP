@@ -19,12 +19,12 @@ defmodule ChronosWeb.ExportController do
   alias Chronos.Scenario
   alias Chronos.Sim
   alias Chronos.SimFrame
+  alias Chronos.Timestep
   alias Chronos.World
   alias ChronosWeb.ApiParams
 
   @noise_power 0.01
   @default_tx_power ApiParams.default_tx_power()
-  @step_seconds 0.1
   @sample_count 512
   @scenario_ids Scenario.ids()
   @max_ticks 100_000
@@ -35,9 +35,10 @@ defmodule ChronosWeb.ExportController do
   Exports one frame of receiver metrics as CSV.
 
   The `ticks` query parameter must be between 0 and #{@max_ticks}. Each tick
-  advances the scenario by 0.1 seconds, so the smaller cap keeps the
-  per-tick simulation bounded; a single elapsed-time step is not equivalent
-  because it changes the floating-point trajectory.
+  advances the scenario by #{Timestep.dt_seconds()} seconds (the one fixed
+  timestep), so the smaller cap keeps the per-tick simulation bounded; a
+  single elapsed-time step is not equivalent because it changes the
+  floating-point trajectory.
 
   The `seed` query parameter must be between 0 and #{@max_seed}. This keeps
   `seed + ticks` safely within the native DSP renderer's unsigned 64-bit
@@ -96,9 +97,10 @@ defmodule ChronosWeb.ExportController do
   Exports samples from the first receiver as CSV.
 
   The `ticks` query parameter must be between 0 and #{@max_ticks}. Each tick
-  advances the scenario by 0.1 seconds, so the smaller cap keeps the
-  per-tick simulation bounded; a single elapsed-time step is not equivalent
-  because it changes the floating-point trajectory.
+  advances the scenario by #{Timestep.dt_seconds()} seconds (the one fixed
+  timestep), so the smaller cap keeps the per-tick simulation bounded; a
+  single elapsed-time step is not equivalent because it changes the
+  floating-point trajectory.
 
   The `seed` query parameter must be between 0 and #{@max_seed}. This keeps
   the native DSP renderer's seed within its unsigned 64-bit range. The
@@ -304,7 +306,7 @@ defmodule ChronosWeb.ExportController do
 
   defp step_ticks(world, scenario, count) do
     Enum.reduce(1..count, world, fn _tick, current ->
-      Scenario.step(current, scenario, @step_seconds)
+      Scenario.step(current, scenario, Timestep.dt_seconds())
     end)
   end
 

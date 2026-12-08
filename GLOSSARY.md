@@ -96,8 +96,9 @@ disconnect.
 _Avoid_: user, connection (in domain prose)
 
 **Tick**:
-One simulation step advancing 0.1 s of simulation time; the wall-clock interval
-is clamped to 20–2000 ms.
+One simulation step advancing 0.1 s of simulation time; the dashboard's
+wall-clock interval between ticks is fixed at 100 ms (there is no speed
+control). `Chronos.Timestep` is the single source of truth for both values.
 
 **Frame**:
 One rendered snapshot at a tick: paths, DSP samples, and metrics.
