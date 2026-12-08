@@ -401,6 +401,17 @@ defmodule ChronosWeb.ApiParams do
   end
 
   @doc """
+  Clamps `value` into `{minimum, maximum}`.
+
+  Shared by the LiveView controls so an out-of-range field edit lands on the
+  same bound the validators enforce instead of being silently dropped.
+  """
+  @spec clamp(number(), {number(), number()}) :: number()
+  def clamp(value, {minimum, maximum}) do
+    value |> max(minimum) |> min(maximum)
+  end
+
+  @doc """
   Parses an optional integer query parameter within `[minimum, maximum]`.
 
   Query parameters arrive as strings (GET endpoints), so this full-consumption
