@@ -81,6 +81,141 @@ defmodule Chronos.SimServerTest do
       assert :ok = SimServer.reset(pid)
       assert {:ok, ^custom, _bounds} = SimServer.get_world(pid)
     end
+
+    test "dropped_node/2 identifies only a single zero-velocity node change" do
+      world = Scenario.world("orbit")
+
+      # A dropped (zeroed) node is pinned...
+      {:ok, dropped} = World.move_node(world, :rx1, {2.5, 2.5, 0.0}, {0.0, 0.0, 0.0})
+      assert SimServer.dropped_node(world, dropped) == :rx1
+
+      # ...a moving one is not (an undo restoring its kinematics must resume)...
+      {:ok, moving} = World.move_node(world, :rx1, {2.5, 2.5, 0.0}, {0.1, 0.2, 0.0})
+      assert SimServer.dropped_node(world, moving) == nil
+
+      # ...and neither is a wall edit, a no-op, or a multi-node replace.
+      {:ok, wall} = World.set_wall_material(world, :wall_x, :metal)
+      assert SimServer.dropped_node(world, wall) == nil
+      assert SimServer.dropped_node(world, world) == nil
+
+      {:ok, both} =
+        with {:ok, one} <- World.move_node(world, :rx1, {1.0, 1.0, 0.0}, {0.0, 0.0, 0.0}),
+             do: World.move_node(one, :tx1, {1.0, 1.0, 0.0}, {0.0, 0.0, 0.0})
+
+      assert SimServer.dropped_node(world, both) == nil
+    end
+  end
+
+  # The orbit scenario is the default: the receiver circles {2.4, 0.0} on an
+  # ellipse with radii 1.6/1.8. Editing anything that is NOT the receiver must
+  # leave that motion alone (#71).
+  describe "edits keep non-dragged nodes on their scenario kinematics" do
+    @orbit_center {2.4, 0.0}
+    @orbit_rx 1.6
+    @orbit_ry 1.8
+
+    # Normalized ellipse radius: 1.0 exactly on the orbit at any angle.
+    defp orbit_radius([x, y | _rest]) do
+      dx = (x - elem(@orbit_center, 0)) / @orbit_rx
+      dy = (y - elem(@orbit_center, 1)) / @orbit_ry
+      :math.sqrt(dx * dx + dy * dy)
+    end
+
+    defp rx_pos(pid) do
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+      World.node(world, :rx1).pos
+    end
+
+    defp tick(pid, count) do
+      for _ <- 1..count//1 do
+        {:ok, frame} = SimServer.next_frame(pid)
+        Enum.find(frame.nodes, &(&1.id == "rx1")).pos
+      end
+    end
+
+    defp assert_on_orbit(positions) do
+      # Inside the scenario viewport at every tick...
+      bounds = Scenario.bounds("orbit")
+
+      for pos <- positions do
+        Chronos.TestHelpers.assert_position_in_bounds(pos, bounds)
+      end
+
+      # ...and on the orbit: the normalized radius stays 1 at every tick, which
+      # linear velocity stepping cannot do (it walks a straight line, so the
+      # radius drifts away from the ellipse).
+      for radius <- Enum.map(positions, &orbit_radius/1) do
+        assert_in_delta radius, 1.0, 1.0e-6
+      end
+
+      # The receiver advances along the orbit (one short, forward step per
+      # tick), so its angle keeps increasing instead of stalling or reversing.
+      deltas =
+        positions
+        |> Enum.map(&angle/1)
+        |> Enum.chunk_every(2, 1, :discard)
+        |> Enum.map(&wrap_delta/1)
+
+      for delta <- deltas do
+        assert delta > 0.0 and delta < :math.pi()
+      end
+
+      assert Enum.sum(deltas) > 1.0
+    end
+
+    defp angle([x, y | _rest]) do
+      :math.atan2(y - elem(@orbit_center, 1), x - elem(@orbit_center, 0))
+    end
+
+    # Forward angular step, unwrapped into [0, 2pi).
+    defp wrap_delta([from, to]) do
+      delta = to - from
+      delta = if delta < 0, do: delta + 2.0 * :math.pi(), else: delta
+      if delta >= 2.0 * :math.pi(), do: delta - 2.0 * :math.pi(), else: delta
+    end
+
+    test "after a WALL material edit the receiver stays on its orbit" do
+      {:ok, pid} = SimServer.start_link(seed: 7, tick_ms: 100)
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+      {:ok, edited} = World.set_wall_material(world, :wall_x, :metal)
+      assert :ok = SimServer.update_world(pid, edited)
+
+      assert_on_orbit(tick(pid, 200))
+    end
+
+    test "after a NODE edit of tx1 the receiver stays on its orbit" do
+      {:ok, pid} = SimServer.start_link(seed: 7, tick_ms: 100)
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+      {:ok, edited} = World.move_node(world, :tx1, {0.5, 0.5, 0.0}, {0.0, 0.0, 0.0})
+      assert :ok = SimServer.update_world(pid, edited)
+
+      assert_on_orbit(tick(pid, 200))
+
+      # The edited node itself is preserved, not reclaimed by a scenario step.
+      {:ok, after_edit, _bounds} = SimServer.get_world(pid)
+      assert World.node(after_edit, :tx1).pos == {0.5, 0.5, 0.0}
+    end
+
+    test "a DRAGGED receiver is still pinned where it was dropped" do
+      {:ok, pid} = SimServer.start_link(seed: 7, tick_ms: 100)
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+      {:ok, edited} = World.move_node(world, :rx1, {2.5, 2.5, 0.0}, {0.0, 0.0, 0.0})
+      assert :ok = SimServer.update_world(pid, edited)
+
+      # Every later tick keeps the drop point (#34), while the orbit clock runs.
+      for pos <- tick(pid, 20), do: assert(pos == [2.5, 2.5, 0.0])
+    end
+
+    test "reset after an edit resumes the orbit for every node" do
+      {:ok, pid} = SimServer.start_link(seed: 7, tick_ms: 100)
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+      {:ok, edited} = World.move_node(world, :rx1, {2.5, 2.5, 0.0}, {0.0, 0.0, 0.0})
+      assert :ok = SimServer.update_world(pid, edited)
+      assert rx_pos(pid) == {2.5, 2.5, 0.0}
+
+      assert :ok = SimServer.reset(pid)
+      assert_on_orbit(tick(pid, 50))
+    end
   end
 
   describe "set_link_budget/2 (#63)" do

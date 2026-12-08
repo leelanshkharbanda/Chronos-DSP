@@ -72,6 +72,49 @@ defmodule Chronos.WorldTest do
     assert updated.pos == {3.0, -1.0, 2.0}
   end
 
+  test "hold restores the position of the listed nodes only" do
+    world =
+      World.new()
+      |> World.add_node(%World.Node{
+        id: :rx1,
+        type: :rx,
+        pos: {0.0, 0.0, 0.0},
+        vel: {1.0, 0.0, 0.0}
+      })
+      |> World.add_node(%World.Node{
+        id: :tx1,
+        type: :tx,
+        pos: {0.0, 0.0, 0.0},
+        vel: {1.0, 0.0, 0.0}
+      })
+
+    stepped = World.step(world, 1.0)
+    assert World.node(stepped, :rx1).pos == {1.0, 0.0, 0.0}
+    assert World.node(stepped, :tx1).pos == {1.0, 0.0, 0.0}
+
+    held = World.hold(stepped, [:rx1], world)
+    # The held node goes back to its pre-step position, keeping its new kinematics.
+    assert World.node(held, :rx1).pos == {0.0, 0.0, 0.0}
+    assert World.node(held, :rx1).vel == {1.0, 0.0, 0.0}
+    assert World.node(held, :tx1).pos == {1.0, 0.0, 0.0}
+  end
+
+  test "hold matches string ids to atom ids and ignores unknown ones" do
+    world =
+      World.new()
+      |> World.add_node(%World.Node{
+        id: :rx1,
+        type: :rx,
+        pos: {0.0, 0.0, 0.0},
+        vel: {1.0, 0.0, 0.0}
+      })
+
+    stepped = World.step(world, 1.0)
+    # The string id matches the atom id; the unknown id is ignored.
+    assert World.hold(stepped, ["rx1", "nope"], world).nodes == world.nodes
+    assert World.hold(stepped, [], world) == stepped
+  end
+
   test "segment_occluded_by? ignores the listed walls" do
     wall = %World.Wall{
       id: :w1,
