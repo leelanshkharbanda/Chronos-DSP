@@ -6,12 +6,18 @@ on:
   pull_request:
     branches: [master]
   workflow_dispatch:
+  # Called by release.yml as a gate: a tag cannot publish unless these same
+  # Elixir/OTP and Rust checks pass.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Deliberately not keyed on github.workflow: in a called workflow that is the
+  # CALLER's name, so a group like `ci-Release-...` can collide with the caller
+  # run and cancel it. A literal prefix keeps CI's group independent.
+  group: chronos-ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
