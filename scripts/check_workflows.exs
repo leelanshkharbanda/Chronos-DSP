@@ -18,15 +18,21 @@ defmodule WorkflowCheck do
     ci = File.read!(@ci)
 
     # A step-level guard leaves the job green when it deploys nothing.
-    refute_contains(release, "if: env.FLY_API_TOKEN",
+    refute_contains(
+      release,
+      "if: env.FLY_API_TOKEN",
       "release.yml must not gate the Fly deploy with a step-level `if: env.FLY_API_TOKEN`"
     )
 
-    assert_contains(release, "if: needs.fly-token.outputs.deploy == 'true'",
+    assert_contains(
+      release,
+      "if: needs.fly-token.outputs.deploy == 'true'",
       "the fly job must be gated at job level on the fly-token output"
     )
 
-    assert_contains(release, "deploy: ${{ steps.check.outputs.deploy }}",
+    assert_contains(
+      release,
+      "deploy: ${{ steps.check.outputs.deploy }}",
       "fly-token must expose a `deploy` output"
     )
 
@@ -34,7 +40,10 @@ defmodule WorkflowCheck do
     assert_in(docker, "needs: ci", "the docker job must need the CI gate")
 
     release_job = job_block(release, "github-release")
-    assert_in(release_job, "needs: [ci, docker, smoke]",
+
+    assert_in(
+      release_job,
+      "needs: [ci, docker, smoke]",
       "github-release must need the CI gate as well as docker and smoke"
     )
 
@@ -42,11 +51,16 @@ defmodule WorkflowCheck do
     assert_in(fly, "needs: [docker, fly-token]", "the fly job must need docker and fly-token")
 
     ci_gate = job_block(release, "ci")
-    assert_in(ci_gate, "uses: ./.github/workflows/ci.yml",
+
+    assert_in(
+      ci_gate,
+      "uses: ./.github/workflows/ci.yml",
       "the ci job must call ci.yml as a reusable workflow"
     )
 
-    assert_contains(ci, "workflow_call:",
+    assert_contains(
+      ci,
+      "workflow_call:",
       "ci.yml must declare workflow_call so release.yml can use it as a gate"
     )
 
@@ -58,11 +72,15 @@ defmodule WorkflowCheck do
     lines = String.split(yaml, "\n")
 
     case Enum.find_index(lines, &Regex.match?(~r/^  #{Regex.escape(name)}:$/, &1)) do
-      nil -> raise "job #{name} not found in #{@release}"
+      nil ->
+        raise "job #{name} not found in #{@release}"
+
       start ->
         lines
         |> Enum.drop(start + 1)
-        |> Enum.take_while(&(&1 == "" or Regex.match?(~r/^    /, &1) or Regex.match?(~r/^      /, &1)))
+        |> Enum.take_while(
+          &(&1 == "" or Regex.match?(~r/^    /, &1) or Regex.match?(~r/^      /, &1))
+        )
         |> Enum.join("\n")
     end
   end
