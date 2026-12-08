@@ -215,6 +215,11 @@ defmodule ChronosWeb.SimLive do
   # by commit_world/4; popping one restores it through SimServer.update_world/2
   # and re-renders through the normal sim_frame flow. The Undo button and the
   # UndoKeys hook (Ctrl/Cmd+Z) push this same event.
+  #
+  # Undo re-renders with current_frame/1, NOT next_frame/1: advancing the
+  # simulation would mutate the very world the panel describes, so the dirty
+  # state would be derived from a world the user no longer sees. The dirty dot
+  # is then re-derived from the world the simulation actually holds (below).
 
   def handle_event("undo", _params, socket) do
     case {socket.assigns.sim, socket.assigns.undo_stack} do
@@ -223,13 +228,13 @@ defmodule ChronosWeb.SimLive do
           :ok ->
             socket = assign(socket, undo_stack: rest)
 
-            case safe_next_frame(pid) do
+            case safe_current_frame(pid) do
               {:ok, frame} ->
                 {:noreply,
                  socket
                  |> put_frame(frame)
                  |> push_event("sim_frame", frame)
-                 |> refresh_scene_dirty(world)}
+                 |> refresh_scene_dirty_from_sim(pid)}
 
               {:error, reason} ->
                 {:noreply, assign(socket, error: "Simulation error: #{reason}")}
@@ -1051,6 +1056,16 @@ defmodule ChronosWeb.SimLive do
   defp refresh_scene_dirty(socket, world) do
     dirty? = SceneSnapshot.from_world(world) != socket.assigns.scene_baseline
     assign(socket, scene_dirty: dirty?)
+  end
+
+  # Same comparison, but against the world the simulation actually holds now
+  # (used after undo, where the restored world is the source of truth). If the
+  # world cannot be read the dirty dot keeps its previous value.
+  defp refresh_scene_dirty_from_sim(socket, pid) do
+    case safe_get_world(pid) do
+      {:ok, world, _bounds} -> refresh_scene_dirty(socket, world)
+      {:error, _reason} -> socket
+    end
   end
 
   defp put_scene_message(socket, kind, text) do

@@ -144,6 +144,54 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       assert assigns(view).undo_stack == []
     end
 
+    test "undo back to the saved snapshot re-derives a clean panel state", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_reset_drain(view)
+
+      # A saved baseline, then an edit away from it: dirty, Revert enabled.
+      drag_tx1(view, [1.5, -0.5])
+      view |> form("form#scene-save", %{"name" => "undo_clean"}) |> render_submit()
+      refute view |> has_element?(".dirty-dot")
+
+      drag_tx1(view, [2.5, 1.0])
+      assert view |> has_element?(".dirty-dot")
+      refute view |> has_element?("button[phx-click='revert_to_saved'][disabled]")
+
+      # Undo lands exactly on the saved snapshot: the panel must read Clean
+      # from the actual world, not from the stacked pre-edit world alone.
+      render_click(view, "undo")
+      assert_push_event(view, "sim_frame", %{nodes: nodes})
+      assert Enum.find(nodes, &(&1.id == "tx1")).pos == [1.5, -0.5, 0.0]
+      refute view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == false
+      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]")
+    end
+
+    test "undo that leaves earlier edits re-derives a dirty panel state", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_reset_drain(view)
+
+      # Two edits from the baseline: undoing one is still off the baseline.
+      drag_tx1(view, [1.5, -0.5])
+      drag_tx1(view, [2.5, 1.0])
+      assert view |> has_element?(".dirty-dot")
+
+      render_click(view, "undo")
+      assert_push_event(view, "sim_frame", %{nodes: nodes})
+      assert Enum.find(nodes, &(&1.id == "tx1")).pos == [1.5, -0.5, 0.0]
+      # Prior edit still differs from the saved snapshot: stays dirty.
+      assert view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == true
+      refute view |> has_element?("button[phx-click='revert_to_saved'][disabled]")
+
+      # The last undo returns to the baseline and clears it again.
+      render_click(view, "undo")
+      assert_push_event(view, "sim_frame", %{nodes: nodes})
+      assert Enum.find(nodes, &(&1.id == "tx1")).pos == [0.0, 0.0, 0.0]
+      refute view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == false
+    end
+
     test "the stack caps at 50 entries and drops the oldest beyond the cap", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_reset_drain(view)
