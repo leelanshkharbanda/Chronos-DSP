@@ -7,7 +7,7 @@ defmodule Chronos.SimServerSupervisorTest do
   alias Chronos.SimSupervisor
 
   test "next_frame returns sequential frames and advances the world" do
-    pid = start_sim(tick_ms: 100)
+    pid = start_sim([])
 
     assert {:ok, frame0} = SimServer.next_frame(pid)
     assert {:ok, frame1} = SimServer.next_frame(pid)
@@ -26,7 +26,7 @@ defmodule Chronos.SimServerSupervisorTest do
   end
 
   test "reset rewinds the tick counter and restores the initial world" do
-    pid = start_sim(tick_ms: 100)
+    pid = start_sim([])
 
     assert {:ok, initial} = SimServer.next_frame(pid)
     assert {:ok, _} = SimServer.next_frame(pid)
@@ -40,25 +40,15 @@ defmodule Chronos.SimServerSupervisorTest do
     assert reset == initial
   end
 
-  test "set_tick_ms changes the time step and clamps to 20..2000 ms" do
-    pid = start_sim(tick_ms: 100)
+  test "the timestep is fixed: every tick advances 0.1 s" do
+    pid = start_sim([])
 
-    assert {:ok, _} = SimServer.next_frame(pid)
+    assert {:ok, frame0} = SimServer.next_frame(pid)
+    assert {:ok, frame1} = SimServer.next_frame(pid)
+    assert {:ok, frame2} = SimServer.next_frame(pid)
 
-    assert :ok = SimServer.set_tick_ms(pid, 50)
-    assert {:ok, before_fast} = SimServer.next_frame(pid)
-    assert {:ok, after_fast} = SimServer.next_frame(pid)
-    assert_in_delta after_fast.time_s - before_fast.time_s, 0.05, 1.0e-9
-
-    assert :ok = SimServer.set_tick_ms(pid, 1)
-    assert {:ok, before_clamped_low} = SimServer.next_frame(pid)
-    assert {:ok, after_clamped_low} = SimServer.next_frame(pid)
-    assert_in_delta after_clamped_low.time_s - before_clamped_low.time_s, 0.02, 1.0e-9
-
-    assert :ok = SimServer.set_tick_ms(pid, 999_999)
-    assert {:ok, before_clamped_high} = SimServer.next_frame(pid)
-    assert {:ok, after_clamped_high} = SimServer.next_frame(pid)
-    assert_in_delta after_clamped_high.time_s - before_clamped_high.time_s, 2.0, 1.0e-9
+    assert_in_delta frame1.time_s - frame0.time_s, 0.1, 1.0e-9
+    assert_in_delta frame2.time_s - frame1.time_s, 0.1, 1.0e-9
   end
 
   test "set_noise_power changes the rendered DSP output and clamps to 0..1" do
@@ -138,7 +128,6 @@ defmodule Chronos.SimServerSupervisorTest do
   test "invalid control values return errors instead of crashing the server" do
     pid = start_sim([])
 
-    assert {:error, :invalid_value} = SimServer.set_tick_ms(pid, "fast")
     assert {:error, :invalid_value} = SimServer.set_noise_power(pid, :loud)
     assert {:ok, _frame} = SimServer.next_frame(pid)
   end
@@ -170,7 +159,7 @@ defmodule Chronos.SimServerSupervisorTest do
 
     owner =
       spawn(fn ->
-        {:ok, pid} = SimSupervisor.start_sim(scenario: "open_field", tick_ms: 100)
+        {:ok, pid} = SimSupervisor.start_sim(scenario: "open_field")
         send(test_pid, {:sim_pid, pid})
 
         receive do
@@ -186,7 +175,7 @@ defmodule Chronos.SimServerSupervisorTest do
   end
 
   defp start_sim(opts) do
-    opts = Keyword.merge([scenario: "orbit", seed: 7, tick_ms: 100, noise_power: 0.01], opts)
+    opts = Keyword.merge([scenario: "orbit", seed: 7, noise_power: 0.01], opts)
     assert {:ok, pid} = SimSupervisor.start_sim(opts)
     on_exit(fn -> SimSupervisor.stop_sim(pid) end)
     pid

@@ -24,23 +24,16 @@ defmodule ChronosWeb.SimLive do
   alias Chronos.SimFrame
   alias Chronos.SimServer
   alias Chronos.SimSupervisor
+  alias Chronos.Timestep
   alias Chronos.World
   alias ChronosWeb.ApiParams
 
   @seed ApiParams.default_seed()
-  @default_speed_ms 100
   @default_noise_power 0.01
   @default_tx_power ApiParams.default_tx_power()
   # Undo history depth (#37): pre-edit worlds, newest first; the oldest entry
   # drops once the stack exceeds the cap.
   @undo_depth 50
-
-  @speeds [
-    %{label: "0.5×", ms: 200},
-    %{label: "1×", ms: 100},
-    %{label: "2×", ms: 50},
-    %{label: "5×", ms: 20}
-  ]
 
   @noise_levels [
     %{label: "Off", value: 0.0},
@@ -49,7 +42,6 @@ defmodule ChronosWeb.SimLive do
     %{label: "High", value: 0.15}
   ]
 
-  @speed_values Enum.map(@speeds, & &1.ms)
   @noise_values Enum.map(@noise_levels, & &1.value)
 
   @impl true
@@ -63,7 +55,6 @@ defmodule ChronosWeb.SimLive do
     profile = Scenario.statistical_profile()
 
     initial_opts = [
-      speed_ms: @default_speed_ms,
       noise_power: @default_noise_power,
       tx_power: @default_tx_power,
       link_budget: link_budget,
@@ -80,8 +71,7 @@ defmodule ChronosWeb.SimLive do
         frame: frame,
         scenario: scenario,
         scenarios: Scenario.list(),
-        speed_ms: @default_speed_ms,
-        speeds: @speeds,
+        tick_ms: Timestep.tick_ms(),
         noise_power: @default_noise_power,
         noise_levels: @noise_levels,
         tx_power: @default_tx_power,
@@ -162,7 +152,7 @@ defmodule ChronosWeb.SimLive do
         socket
       end
 
-    Process.send_after(self(), :tick, socket.assigns.speed_ms)
+    Process.send_after(self(), :tick, Timestep.tick_ms())
     {:noreply, socket}
   end
 
@@ -301,15 +291,6 @@ defmodule ChronosWeb.SimLive do
     case socket.assigns.sim do
       nil -> {:noreply, socket}
       pid -> commit_geometry(pid, params, socket)
-    end
-  end
-
-  def handle_event("speed", %{"ms" => ms}, socket) when is_binary(ms) do
-    with {value, ""} when value in @speed_values <- Integer.parse(ms) do
-      if socket.assigns.sim, do: SimServer.set_tick_ms(socket.assigns.sim, value)
-      {:noreply, assign(socket, speed_ms: value)}
-    else
-      _ -> {:noreply, socket}
     end
   end
 
@@ -593,8 +574,6 @@ defmodule ChronosWeb.SimLive do
         <aside class="side">
           <.controls_panel
             running={@running}
-            speed_ms={@speed_ms}
-            speeds={@speeds}
             noise_power={@noise_power}
             noise_levels={@noise_levels}
             scenario={@scenario}
@@ -660,7 +639,6 @@ defmodule ChronosWeb.SimLive do
     SimSupervisor.start_sim(
       scenario: scenario,
       seed: @seed,
-      tick_ms: Keyword.fetch!(opts, :speed_ms),
       noise_power: Keyword.fetch!(opts, :noise_power),
       tx_power: Keyword.fetch!(opts, :tx_power),
       link_budget: Keyword.fetch!(opts, :link_budget),
@@ -674,7 +652,6 @@ defmodule ChronosWeb.SimLive do
 
   defp sim_opts(assigns) do
     [
-      speed_ms: assigns.speed_ms,
       noise_power: assigns.noise_power,
       tx_power: assigns.tx_power,
       link_budget: assigns.link_budget,

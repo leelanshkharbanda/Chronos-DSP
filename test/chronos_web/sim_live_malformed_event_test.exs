@@ -7,7 +7,6 @@ defmodule ChronosWeb.SimLiveMalformedEventTest do
     socket = %Phoenix.LiveView.Socket{}
 
     events = [
-      {"speed", %{"ms" => 100}},
       {"noise", %{"value" => nil}},
       {"set_tx_power", %{"value" => 10}},
       {"set_wall_attenuation", %{"id" => "w1", "value" => 1.5}},

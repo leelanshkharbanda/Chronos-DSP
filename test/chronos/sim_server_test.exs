@@ -7,7 +7,7 @@ defmodule Chronos.SimServerTest do
   alias Chronos.World
 
   test "emits frames with increasing tick" do
-    {:ok, pid} = Chronos.SimServer.start_link(seed: 7, tick_ms: 10)
+    {:ok, pid} = Chronos.SimServer.start_link(seed: 7)
     {:ok, frame1} = Chronos.SimServer.next_frame(pid)
     {:ok, frame2} = Chronos.SimServer.next_frame(pid)
     assert frame1.tick == 0
@@ -16,7 +16,7 @@ defmodule Chronos.SimServerTest do
 
   describe "update_world/2 (drag commits, #34)" do
     test "replaces the world, recomputes bounds and marks the session custom" do
-      {:ok, pid} = SimServer.start_link(seed: 7, tick_ms: 10)
+      {:ok, pid} = SimServer.start_link(seed: 7)
       {:ok, original, _bounds} = SimServer.get_world(pid)
 
       edited =
@@ -35,7 +35,7 @@ defmodule Chronos.SimServerTest do
     end
 
     test "edited worlds step by velocity, not scenario kinematics" do
-      {:ok, pid} = SimServer.start_link(seed: 7, tick_ms: 10)
+      {:ok, pid} = SimServer.start_link(seed: 7)
       {:ok, world, _bounds} = SimServer.get_world(pid)
       # Park the receiver with zero velocity; the orbit must not reclaim it.
       {:ok, edited} = World.move_node(world, :rx1, {2.5, 2.5, 0.0}, {0.0, 0.0, 0.0})
@@ -48,7 +48,7 @@ defmodule Chronos.SimServerTest do
     end
 
     test "reset restores the pre-edit baseline and the scenario stepping" do
-      {:ok, pid} = SimServer.start_link(seed: 7, tick_ms: 10)
+      {:ok, pid} = SimServer.start_link(seed: 7)
       {:ok, baseline, _bounds} = SimServer.get_world(pid)
       {:ok, edited} = World.move_node(baseline, :tx1, {1.0, 1.0, 0.0}, {0.0, 0.0, 0.0})
       assert :ok = SimServer.update_world(pid, edited)
@@ -67,7 +67,7 @@ defmodule Chronos.SimServerTest do
     end
 
     test "rejects non-world values without touching the session" do
-      {:ok, pid} = SimServer.start_link(seed: 7, tick_ms: 10)
+      {:ok, pid} = SimServer.start_link(seed: 7)
       {:ok, before_world, before_bounds} = SimServer.get_world(pid)
       assert {:error, :invalid_world} = SimServer.update_world(pid, %{not: "a world"})
       assert {:ok, ^before_world, ^before_bounds} = SimServer.get_world(pid)
@@ -75,7 +75,7 @@ defmodule Chronos.SimServerTest do
 
     test "custom-start sessions keep their baseline across reset" do
       custom = Scenario.world("open_field")
-      {:ok, pid} = SimServer.start_link(world: custom, seed: 7, tick_ms: 10)
+      {:ok, pid} = SimServer.start_link(world: custom, seed: 7)
       {:ok, edited} = World.move_node(custom, :tx1, {1.0, 1.0, 0.0}, {0.0, 0.0, 0.0})
       assert :ok = SimServer.update_world(pid, edited)
       assert :ok = SimServer.reset(pid)

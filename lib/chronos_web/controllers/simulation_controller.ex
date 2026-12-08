@@ -7,6 +7,7 @@ defmodule ChronosWeb.SimulationController do
 
   alias Chronos.Scenario
   alias Chronos.SimFrame
+  alias Chronos.Timestep
   alias ChronosWeb.ApiParams
   alias ChronosWeb.ApiParams.JSONParser
 
@@ -72,7 +73,7 @@ defmodule ChronosWeb.SimulationController do
 
     world =
       if options.tick > 0 do
-        Scenario.step(world, options.scenario, 0.1 * options.tick)
+        Scenario.step(world, options.scenario, Timestep.dt_seconds() * options.tick)
       else
         world
       end

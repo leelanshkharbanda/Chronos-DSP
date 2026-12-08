@@ -116,13 +116,12 @@ defmodule ChronosWeb.SimLiveTest do
     end
   end
 
-  test "renders speed, noise and scenario controls for every option", %{conn: conn} do
+  test "renders noise and scenario controls for every option", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
 
-    for {label, ms} <- [{"0.5×", 200}, {"1×", 100}, {"2×", 50}, {"5×", 20}] do
-      assert view
-             |> has_element?("button[phx-click='speed'][phx-value-ms='#{ms}']", label)
-    end
+    # One fixed timestep: no speed control remains in the UI.
+    refute view |> has_element?("button[phx-click='speed']")
+    assert view |> has_element?(".controls .panel-head .muted", "0.1 s / tick")
 
     for {label, value} <- [{"Off", "0.0"}, {"Low", "0.01"}, {"Medium", "0.05"}, {"High", "0.15"}] do
       assert view
@@ -134,7 +133,7 @@ defmodule ChronosWeb.SimLiveTest do
              |> has_element?("button[phx-click='scenario'][phx-value-id='#{id}']", name)
     end
 
-    for label <- ["Speed", "Noise", "Scenario"] do
+    for label <- ["Noise", "Scenario"] do
       assert view |> has_element?(".control-label", label)
     end
 
@@ -205,19 +204,19 @@ defmodule ChronosWeb.SimLiveTest do
     assert_position_in_bounds(second_rx.pos, bounds)
   end
 
-  test "speed selection updates the label and ignores unsupported values", %{conn: conn} do
+  test "the stage readout shows tick and simulated time", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
 
-    assert view |> has_element?(".controls .panel-head .muted", "1×")
+    assert view |> has_element?(".scene-head-meta .tick", "tick 0 · t = 0.00 s")
 
-    render_click(view, "speed", %{"ms" => "50"})
-    assert view |> has_element?(".controls .panel-head .muted", "2×")
+    render_click(view, "step")
+    assert_push_event(view, "sim_frame", %{tick: 1})
+    assert view |> has_element?(".scene-head-meta .tick", "tick 1 · t = 0.10 s")
 
-    render_click(view, "speed", %{"ms" => "9999"})
-    assert view |> has_element?(".controls .panel-head .muted", "2×")
-
-    render_click(view, "speed", %{"ms" => "not-a-number"})
-    assert view |> has_element?(".controls .panel-head .muted", "2×")
+    render_click(view, "step")
+    assert_push_event(view, "sim_frame", %{tick: 2})
+    assert view |> has_element?(".scene-head-meta .tick", "tick 2 · t = 0.20 s")
   end
 
   test "noise selection marks the requested level active", %{conn: conn} do
@@ -799,7 +798,7 @@ defmodule ChronosWeb.SimLiveTest do
       assert wall.loss_db == 4.0
     end
 
-    test "noise and speed controls still work after panel edits", %{conn: conn} do
+    test "noise control still works after panel edits", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
 
@@ -808,8 +807,6 @@ defmodule ChronosWeb.SimLiveTest do
 
       render_click(view, "noise", %{"value" => "0.15"})
       assert view |> has_element?("button[phx-value-value='0.15'].is-active")
-      render_click(view, "speed", %{"ms" => "50"})
-      assert view |> has_element?(".controls .panel-head .muted", "2×")
     end
 
     test "sim_canvas.js draws height-aware node and wall cues" do
