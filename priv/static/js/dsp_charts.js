@@ -1,6 +1,39 @@
 "use strict";
 
-import { COLORS, pathHexColor } from "./shared.js";
+import { pathHexColor } from "./shared.js";
+
+// ECharts theme, generated from scripts/tokens.json by `mix tokens`.
+// <generated: tokens>
+export const ECHARTS_THEME = {
+  backgroundColor: "transparent",
+  textStyle: {
+    color: "#cbd5e1",
+    fontFamily: "ui-monospace, SFMono-Regular, monospace"
+  },
+  axis: {
+    line: "rgba(148, 163, 184, 0.18)",
+    label: "#64748b",
+    splitLine: "rgba(148, 163, 184, 0.09)"
+  },
+  tooltip: {
+    backgroundColor: "#111827",
+    borderColor: "#1f2937",
+    textStyle: { color: "#cbd5e1", fontSize: 11 }
+  },
+  series: {
+    constellation: "#22d3ee",
+    waveform: "#22d3ee",
+    spectrum: "#818cf8",
+    ber: "#fb923c"
+  },
+  area: {
+    constellation: "rgba(34, 211, 238, 0.1)",
+    waveform: "rgba(34, 211, 238, 0.1)",
+    spectrum: "rgba(129, 140, 248, 0.1)",
+    ber: "rgba(251, 146, 60, 0.12)"
+  }
+};
+// </generated: tokens>
 
 function buildPdpData(paths) {
   if (!paths || !paths.length) return { unit: "ns", items: [] };
@@ -115,9 +148,9 @@ export const DspCharts = {
   optionsFor(id) {
     const base = {
       animation: false,
-      backgroundColor: "transparent",
+      backgroundColor: ECHARTS_THEME.backgroundColor,
       grid: { left: 32, right: 10, top: 10, bottom: 20 },
-      textStyle: { color: COLORS.text, fontFamily: "ui-monospace, SFMono-Regular, monospace" }
+      textStyle: { ...ECHARTS_THEME.textStyle }
     };
 
     if (id === "constellation") {
@@ -130,25 +163,25 @@ export const DspCharts = {
           min: -1.6,
           max: 1.6,
           interval: 1.6,
-          axisLine: { lineStyle: { color: COLORS.gridStrong } },
-          axisLabel: { color: COLORS.muted, fontSize: 9 },
-          splitLine: { lineStyle: { color: COLORS.grid } }
+          axisLine: { lineStyle: { color: ECHARTS_THEME.axis.line } },
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         yAxis: {
           type: "value",
           min: -1.6,
           max: 1.6,
           interval: 1.6,
-          axisLine: { lineStyle: { color: COLORS.gridStrong } },
-          axisLabel: { color: COLORS.muted, fontSize: 9 },
-          splitLine: { lineStyle: { color: COLORS.grid } }
+          axisLine: { lineStyle: { color: ECHARTS_THEME.axis.line } },
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         series: [
           {
             type: "scatter",
             data: [],
             symbolSize: 5,
-            itemStyle: { color: COLORS.tx, opacity: 0.85 }
+            itemStyle: { color: ECHARTS_THEME.series.constellation, opacity: 0.85 }
           }
         ]
       };
@@ -159,9 +192,9 @@ export const DspCharts = {
         ...base,
         tooltip: {
           trigger: "axis",
-          backgroundColor: "#111827",
-          borderColor: "#1f2937",
-          textStyle: { color: COLORS.text, fontSize: 11 },
+          backgroundColor: ECHARTS_THEME.tooltip.backgroundColor,
+          borderColor: ECHARTS_THEME.tooltip.borderColor,
+          textStyle: { color: ECHARTS_THEME.tooltip.textStyle.color, fontSize: ECHARTS_THEME.tooltip.textStyle.fontSize },
           formatter: (params) => {
             const point = params && params[0];
             return point ? `tick ${point.data[0]}<br/>BER ${Number(point.data[1]).toFixed(4)}` : "";
@@ -170,7 +203,7 @@ export const DspCharts = {
         xAxis: {
           type: "value",
           splitNumber: 3,
-          axisLabel: { color: COLORS.muted, fontSize: 9 },
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
           splitLine: { show: false }
         },
         yAxis: {
@@ -178,8 +211,8 @@ export const DspCharts = {
           min: 0,
           max: 0.5,
           splitNumber: 2,
-          axisLabel: { color: COLORS.muted, fontSize: 9 },
-          splitLine: { lineStyle: { color: COLORS.grid } }
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         series: [
           {
@@ -187,8 +220,8 @@ export const DspCharts = {
             data: [],
             showSymbol: false,
             smooth: false,
-            lineStyle: { color: COLORS.reflection, width: 2 },
-            areaStyle: { color: "rgba(251, 146, 60, 0.12)" }
+            lineStyle: { color: ECHARTS_THEME.series.ber, width: 2 },
+            areaStyle: { color: ECHARTS_THEME.area.ber }
           }
         ]
       };
@@ -200,9 +233,9 @@ export const DspCharts = {
         grid: { left: 42, right: 26, top: 12, bottom: 22 },
         tooltip: {
           trigger: "item",
-          backgroundColor: "#111827",
-          borderColor: "#1f2937",
-          textStyle: { color: COLORS.text, fontSize: 11 },
+          backgroundColor: ECHARTS_THEME.tooltip.backgroundColor,
+          borderColor: ECHARTS_THEME.tooltip.borderColor,
+          textStyle: { color: ECHARTS_THEME.tooltip.textStyle.color, fontSize: ECHARTS_THEME.tooltip.textStyle.fontSize },
           formatter: (params) => {
             const d = params && params.data;
             return d ? `${d.kind} #${d.index}<br/>+${d.value[0]} · ${d.value[1]} dB` : "";
@@ -213,16 +246,16 @@ export const DspCharts = {
           name: "ns",
           nameLocation: "end",
           nameGap: 6,
-          nameTextStyle: { color: COLORS.muted, fontSize: 9 },
-          axisLabel: { color: COLORS.muted, fontSize: 9 },
-          splitLine: { lineStyle: { color: COLORS.grid } }
+          nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         yAxis: {
           type: "value",
           scale: true,
           splitNumber: 3,
-          axisLabel: { color: COLORS.muted, fontSize: 9, formatter: "{value} dB" },
-          splitLine: { lineStyle: { color: COLORS.grid } }
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9, formatter: "{value} dB" },
+          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         series: [
           {
@@ -240,15 +273,15 @@ export const DspCharts = {
       xAxis: {
         type: "value",
         splitNumber: 3,
-        axisLabel: { color: COLORS.muted, fontSize: 9 },
+        axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
         splitLine: { show: false }
       },
       yAxis: {
         type: "value",
         scale: true,
         splitNumber: 2,
-        axisLabel: { color: COLORS.muted, fontSize: 9 },
-        splitLine: { lineStyle: { color: COLORS.grid } }
+        axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+        splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
       },
       series: [
         {
@@ -256,9 +289,12 @@ export const DspCharts = {
           data: [],
           showSymbol: false,
           smooth: true,
-          lineStyle: { color: id === "waveform" ? COLORS.tx : "#818cf8", width: 2 },
+          lineStyle: {
+            color: id === "waveform" ? ECHARTS_THEME.series.waveform : ECHARTS_THEME.series.spectrum,
+            width: 2
+          },
           areaStyle: {
-            color: id === "waveform" ? "rgba(34, 211, 238, 0.10)" : "rgba(129, 140, 248, 0.10)"
+            color: id === "waveform" ? ECHARTS_THEME.area.waveform : ECHARTS_THEME.area.spectrum
           }
         }
       ]

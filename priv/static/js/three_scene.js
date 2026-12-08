@@ -2,6 +2,8 @@
 
 import { clamp, formatNumber } from "./shared.js";
 
+// three.js palette, generated from scripts/tokens.json by `mix tokens`.
+// <generated: tokens>
 const SCENE3D_COLORS = {
   background: 0x0b0f14,
   grid: 0x1e293b,
@@ -16,6 +18,7 @@ const SCENE3D_COLORS = {
   transmission: 0xf472b6,
   statistical: 0x38bdf8
 };
+// </generated: tokens>
 
 function pathColor3d(kind) {
   if (kind === "reflection") return SCENE3D_COLORS.reflection;

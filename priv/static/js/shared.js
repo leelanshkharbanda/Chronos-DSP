@@ -1,5 +1,7 @@
 "use strict";
 
+// Canvas 2D palette, generated from scripts/tokens.json by `mix tokens`.
+// <generated: tokens>
 export const COLORS = {
   background: "#0b0f14",
   grid: "rgba(148, 163, 184, 0.09)",
@@ -17,6 +19,7 @@ export const COLORS = {
   muted: "#64748b",
   panel: "#0f172a"
 };
+// </generated: tokens>
 
 export function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
