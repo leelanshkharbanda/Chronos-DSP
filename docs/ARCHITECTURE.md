@@ -187,8 +187,9 @@ tick are UI-local state.
   `version=2` appends the link-budget ones.
 - Frequency selectivity is available through the statistical TDL profiles and
   the high-sample-rate mode (see [physics-depth.md](design/physics-depth.md)).
-  The opt-in `ThreeScene` hook renders the world in full 3D (#72); editing
-  stays on the height-aware 2D projection (ADR 0002).
+  The opt-in `ThreeScene` hook renders the world in full 3D (#72); v0.5 moves
+  editing to the 3D stage (ADR 0006), and until it lands editing is on the
+  height-aware 2D projection.
 
 ## DSP contract
 
@@ -288,7 +289,9 @@ changing the event contract.
   not a calibrated full-3D UTD. The built-in scenarios use one transmitter and
   one receiver, though `World` and `Channel` support multiple nodes.
 - The page renders a height-aware top-down projection: Z affects geometry, path
-  delays, and node/wall height cues, but the layout stays planar (ADR 0002).
+  delays, and node/wall height cues, but the layout stays planar. v0.5 moves
+  editing to the 3D stage (ADR 0006); until it lands, editing is on the 2D
+  canvas.
 - The physical link-budget mode is relative: the one-metre normalization is
   calibrated to the 10 dBm default, so its output is not an absolute dBm
   reference. The `absolute` mode adds the dBm/noise/SNR readout, but its

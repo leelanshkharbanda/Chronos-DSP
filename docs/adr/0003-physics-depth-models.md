@@ -31,9 +31,11 @@ analytically verifiable (design lock #21,
   (ITU-R M.1225 profiles, seeded and deterministic) plus an explicitly
   illustrative delay-scaling control. A high-sample-rate mode was deferred:
   at 48 kHz the geometric channel is honestly flat.
-- **Rendering stays height-aware 2D** per [ADR 0002](0002-interactive-editing-2d-projection.md).
-  The isometric Canvas toggle and full three.js 3D were deferred again; no
-  rendering dependency is added.
+- **Rendering stays height-aware 2D** per [ADR 0002](0002-interactive-editing-2d-projection.md),
+  now superseded by [ADR 0006](0006-3d-primary-interactive-stage.md). The
+  isometric Canvas toggle and full three.js 3D were deferred again; no
+  rendering dependency is added here. v0.5 moves editing to the 3D stage
+  (ADR 0006); until it lands, editing is on the 2D canvas.
 
 ## Considered options
 
@@ -46,7 +48,9 @@ analytically verifiable (design lock #21,
 - Physical Friis as the default: rejected for the silent −40 dB shift; opt-in
   preserves existing behaviour and goldens.
 - three.js r185 vendored 3D: rejected again on bundle (~187 KB gzip),
-  WebGL2-only reach, and teaching clarity.
+  WebGL2-only reach, and teaching clarity. Since reversed for the interactive
+  stage: v0.5 moves editing to the 3D stage (ADR 0006), and until it lands
+  editing is on the 2D canvas.
 
 ## Consequences
 

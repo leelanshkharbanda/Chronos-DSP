@@ -86,8 +86,9 @@ measurement. The default link budget
 is normalized (`1/d`, unit gain at one metre); an opt-in `physical` mode
 applies the Friis wavelength and antenna-gain terms (see
 [Link budget](#link-budget)). The material losses are illustrative rather than
-calibrated measurements. Height is real in 3D and height-aware in 2D, but the
-3D view is a viewer only: editing stays on the 2D canvas (ADR 0002). The
+calibrated measurements. Height is real in 3D and height-aware in 2D. v0.5
+moves editing to the 3D stage (ADR 0006); until it lands, editing is on the 2D
+canvas. The
 signal chain is QPSK over a complex baseband block; there is no OFDM or FEC.
 
 ## Architecture
