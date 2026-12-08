@@ -44,6 +44,14 @@ config :chronos, :rate_limit,
   ws_connect: 10,
   ws_connect_global: 60
 
+# Hard bound on concurrent simulation sessions (one per browser tab or raw
+# WebSocket subscriber), enforced by Chronos.SimSupervisor. 512 is protective
+# rather than a capacity target: it is above the ADR 0004 capacity estimate
+# (>= 100 sessions per scheduler at 10 fps) on small hosts and a quarter of
+# the 2 048-connection Ranch cap, leaving room for HTTP and static traffic.
+# An over-cap start is refused with {:error, :max_children}.
+config :chronos, :sim_max_children, 512
+
 # Forwarded-header trust for client IPs. Empty means "not behind a proxy":
 # conn.remote_ip stays the socket peer. Production sets this from
 # CLIENT_IP_SOURCE / CLIENT_IP_HEADERS / CLIENT_IP_PROXIES.

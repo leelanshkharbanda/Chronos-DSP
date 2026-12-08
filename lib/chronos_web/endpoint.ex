@@ -1,3 +1,52 @@
+defmodule ChronosWeb.LiveSocket do
+  @moduledoc """
+  The `/live` LiveView socket, with the same connect-time brake as
+  `/api/socket`.
+
+  WebSocket upgrades bypass endpoint plugs, so `/live` charges its connects to
+  the same Hammer keys as `ChronosWeb.ApiSocket` (`{:ws, :connect, ip}` and
+  `{:ws, :connect, :global}`, see `ChronosWeb.RateLimitPlug.check_ws_connect/2`)
+  in `connect/3`. That bounds reconnect churn per client IP and across all
+  clients before a LiveView process is ever spawned; the Ranch connection cap
+  remains the hard bound on concurrent connections (ADR 0005).
+
+  A denied connect returns `{:error, {:rate_limited, retry_after_ms}}`, which
+  the transport's `:error_handler` renders as the API's JSON 429 (with
+  `Retry-After` and `no-store`) instead of Phoenix's default empty 403.
+  """
+
+  use Phoenix.LiveView.Socket
+
+  alias ChronosWeb.ClientIp
+  alias ChronosWeb.RateLimitPlug
+
+  # No `@impl` here: `use Phoenix.LiveView.Socket` also generates `id/1`
+  # without an `@impl`, and mixing the two would make the compiler warn.
+  def connect(_params, socket, connect_info) do
+    case RateLimitPlug.check_ws_connect(ClientIp.socket_address(connect_info)) do
+      :allow -> {:ok, socket}
+      {:deny, retry_after_ms} -> {:error, {:rate_limited, retry_after_ms}}
+    end
+  end
+
+  @doc """
+  Renders a refused connect: a rate-limited one gets the JSON 429 shape shared
+  with the HTTP API and `/api/socket`; anything else stays a plain 403.
+  """
+  def handle_error(conn, {:rate_limited, retry_after_ms}) do
+    conn
+    |> Plug.Conn.put_resp_header(
+      "retry-after",
+      Integer.to_string(RateLimitPlug.retry_after_seconds(retry_after_ms))
+    )
+    |> Plug.Conn.put_resp_header("cache-control", "no-store")
+    |> Plug.Conn.put_resp_content_type("application/json")
+    |> Plug.Conn.send_resp(429, Jason.encode!(ChronosWeb.ErrorJSON.render("429.json", %{})))
+  end
+
+  def handle_error(conn, _reason), do: Plug.Conn.send_resp(conn, 403, "")
+end
+
 defmodule ChronosWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :chronos
 
@@ -9,8 +58,17 @@ defmodule ChronosWeb.Endpoint do
 
   @force_ssl_cache_key {__MODULE__, :force_ssl_state}
 
-  socket("/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [session: {__MODULE__, :runtime_session_options, []}]]
+  # `:peer_data` and `:x_headers` feed the connect brake's per-IP key
+  # (ChronosWeb.LiveSocket), exactly as on `/api/socket`.
+  socket("/live", ChronosWeb.LiveSocket,
+    websocket: [
+      connect_info: [
+        :peer_data,
+        :x_headers,
+        session: {__MODULE__, :runtime_session_options, []}
+      ],
+      error_handler: {ChronosWeb.LiveSocket, :handle_error, []}
+    ]
   )
 
   socket("/api/socket", ChronosWeb.ApiSocket,
