@@ -357,16 +357,25 @@ defmodule ChronosWeb.SimLiveTest do
     assert view |> has_element?("#delay-scale[value='10.0']")
     assert view |> has_element?("#tdl-readout", "370.3 ns")
 
-    # Invalid values are rejected uniformly: the control does not move.
-    for invalid <- ["0", "1000.1", "abc", ""] do
+    # Out-of-range values clamp to the bound with the validator's message;
+    # unparseable values keep the current scale and report the message too.
+    for {invalid, clamped} <- [{"0", "0.1"}, {"1000.1", "1000.0"}] do
       render_change(view, "delay_scale", %{"value" => invalid})
-      assert view |> has_element?("#delay-scale[value='10.0']")
+      assert view |> has_element?("#delay-scale[value='#{clamped}']")
+      assert view |> has_element?("#delay_scale-error[role='alert']")
+    end
+
+    for invalid <- ["abc", ""] do
+      render_change(view, "delay_scale", %{"value" => invalid})
+      assert view |> has_element?("#delay-scale[value='1000.0']")
+      assert view |> has_element?("#delay_scale-error[role='alert']")
     end
 
     render_change(view, "delay_scale", %{"value" => "1.25"})
     assert view |> has_element?("#delay-scale[value='1.25']")
     assert view |> has_element?(".slider-value", "×1.25")
     assert view |> has_element?("#tdl-readout", "46.3 ns")
+    refute view |> has_element?("#delay-scale-error")
   end
 
   test "sample rate control defaults to 48 kHz and switches presets", %{conn: conn} do
@@ -385,11 +394,25 @@ defmodule ChronosWeb.SimLiveTest do
 
     drain_frames(view)
 
-    # Invalid values are rejected uniformly: the selection does not move.
-    for invalid <- ["0", "100000001", "abc", ""] do
+    # Out-of-range values clamp to the nearest supported bound and show the
+    # validator's message; the select grows an option so the clamped value is
+    # visible. Unparseable values keep the selection and report the message.
+    render_change(view, "sample_rate", %{"value" => "0"})
+    assert assigns(view).sample_rate == 1000.0
+    assert view |> has_element?("#sample-rate option[value='1000.0'][selected]")
+    assert view |> has_element?("#sample_rate-error[role='alert']")
+
+    render_change(view, "sample_rate", %{"value" => "100000001"})
+    assert assigns(view).sample_rate == 100_000_000.0
+    assert view |> has_element?("#sample-rate option[value='100000000.0'][selected]")
+
+    for invalid <- ["abc", ""] do
       render_change(view, "sample_rate", %{"value" => invalid})
       assert view |> has_element?("#sample-rate option[value='100000000.0'][selected]")
     end
+
+    render_change(view, "sample_rate", %{"value" => "10000000.0"})
+    refute view |> has_element?("#sample_rate-error")
 
     # Stepping at 100 MHz pushes a rendered frame and preserves sample_rate in export URLs.
     render_click(view, "step")
@@ -617,8 +640,17 @@ defmodule ChronosWeb.SimLiveTest do
       # +10 dBm is a 10x signal power factor; the noise floor stays put.
       assert boosted > base * 3
 
-      for invalid <- ["31", "-1", "abc", "10.5", ""] do
-        assert render_change(view, "set_tx_power", %{"value" => invalid}) =~ "20 dBm"
+      # The slider shows the clamped value the server holds, with the
+      # validator's message; unparseable input keeps the last value.
+      assert render_change(view, "set_tx_power", %{"value" => "31"}) =~ "30 dBm"
+      assert assigns(view).tx_power == 30
+      assert view |> has_element?("#tx_power-error[role='alert']")
+
+      render_change(view, "set_tx_power", %{"value" => "-1"})
+      assert assigns(view).tx_power == 0
+
+      for invalid <- ["abc", "10.5", ""] do
+        assert render_change(view, "set_tx_power", %{"value" => invalid}) =~ "0 dBm"
       end
     end
 
@@ -662,19 +694,23 @@ defmodule ChronosWeb.SimLiveTest do
       refute view |> has_element?("#wall-auto-wall_x[checked]")
     end
 
-    test "out-of-range attenuation and unknown wall ids are rejected", %{conn: conn} do
+    test "out-of-range attenuation and unknown wall ids are reported", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
 
+      # Out-of-range values clamp to the slip's bound with the validator's
+      # message; unparseable values keep the world and report it too.
       for value <- ["41", "-1", "abc", ""] do
         render_change(view, "set_wall_attenuation", %{"id" => "wall_x", "value" => value})
+        assert view |> has_element?("#wall_att-wall_x-error[role='alert']")
       end
 
       render_change(view, "set_wall_attenuation", %{"id" => "nope", "value" => "10"})
       render_change(view, "set_wall_auto", %{"id" => "nope", "auto" => "true"})
 
-      refute_receive {_, {:push_event, "sim_frame", _}}, 50
-      assert view |> has_element?("#wall-auto-wall_x[checked]")
+      assert view |> has_element?(".banner-error", "no longer exists")
+      # The clamped override replaced the material default (Auto unchecked).
+      refute view |> has_element?("#wall-auto-wall_x[checked]")
     end
 
     test "node z edits preserve x/y", %{conn: conn} do
@@ -720,19 +756,30 @@ defmodule ChronosWeb.SimLiveTest do
                [[-1.2, -2.6], [-1.2, 2.6], [-1.2, 2.6], [-1.2, -2.6]]
     end
 
-    test "out-of-range z values and unknown ids are rejected", %{conn: conn} do
+    test "out-of-range z values clamp and unknown ids are reported", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
 
-      for value <- ["6", "-6", "5.5", "abc", ""] do
+      # -999 clamps to the -5 m bound; the field shows the clamped value.
+      render_change(view, "set_node_z", %{"id" => "tx1", "value" => "-999"})
+      assert view |> has_element?("#node-z-tx1[value='-5.0']")
+      assert view |> has_element?("#node_z-tx1-error[role='alert']")
+      assert assigns(view).panel.nodes |> Enum.find(&(&1.id == "tx1")) |> Map.fetch!(:z) == -5.0
+
+      render_change(view, "set_wall_z", %{"id" => "wall_x", "value" => "999"})
+      assert view |> has_element?("#wall_z-wall_x-error[role='alert']")
+
+      for value <- ["abc", ""] do
         render_change(view, "set_node_z", %{"id" => "tx1", "value" => value})
         render_change(view, "set_wall_z", %{"id" => "wall_x", "value" => value})
+        assert view |> has_element?("#node_z-tx1-error[role='alert']")
       end
 
       render_change(view, "set_node_z", %{"id" => "nope", "value" => "1"})
       render_change(view, "set_wall_z", %{"id" => "nope", "value" => "1"})
 
-      refute_receive {_, {:push_event, "sim_frame", _}}, 50
+      assert view |> has_element?(".banner-error", "no longer exists")
+      assert view |> has_element?(".banner-error", "no longer exists")
     end
 
     test "material picker updates the wall and its losses", %{conn: conn} do
@@ -817,6 +864,45 @@ defmodule ChronosWeb.SimLiveTest do
       # Drag editing (#34) stays wired alongside the height cues.
       assert body =~ "commit_geometry"
       assert body =~ "hitTest"
+    end
+
+    # Acceptance for v05/B4: an out-of-range field edit clamps to the
+    # validator bound, shows the validator's own message next to the field,
+    # and leaves the displayed value equal to what the SimServer holds.
+    test "node height -999 clamps to -5 m with a field message and no drift", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      pid = assigns(view).sim
+
+      render_change(view, "set_node_z", %{"id" => "tx1", "value" => "-999"})
+
+      assert view |> has_element?("#node-z-tx1[value='-5.0']")
+      assert view |> has_element?("#node_z-tx1-error[role='alert']")
+
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+      assert {:ok, node} = Chronos.World.fetch_node(world, "tx1")
+      assert elem(node.pos, 2) == -5.0
+
+      # A valid edit clears the message.
+      render_change(view, "set_node_z", %{"id" => "tx1", "value" => "2.5"})
+      refute view |> has_element?("#node_z-tx1-error")
+      assert view |> has_element?("#node-z-tx1[value='2.5']")
+    end
+
+    test "delay scale 5000 clamps to its max with a field message and no drift", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      render_click(view, "scenario", %{"id" => "statistical_tdl"})
+      pid = assigns(view).sim
+
+      {_min, max} = Chronos.Channel.StatisticalTDL.delay_scale_range()
+
+      render_change(view, "delay_scale", %{"value" => "5000"})
+
+      assert view |> has_element?("#delay-scale[value='1000.0']")
+      assert view |> has_element?("#delay_scale-error[role='alert']")
+      assert assigns(view).delay_scale == max
+      assert :sys.get_state(pid).delay_scale == max
     end
   end
 
@@ -1052,7 +1138,7 @@ defmodule ChronosWeb.SimLiveTest do
       assert boosted > base * 3
     end
 
-    test "invalid gain values are rejected server-side", %{conn: conn} do
+    test "invalid gain values clamp to the range bound and are reported", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
       render_change(view, "link_budget", %{"value" => "physical"})
@@ -1060,15 +1146,20 @@ defmodule ChronosWeb.SimLiveTest do
       render_change(view, "set_rx_gain", %{"value" => "-5"})
       drain_frames(view)
 
-      for invalid <- ["-10.1", "30.1", "abc", ""] do
-        assert render_change(view, "set_tx_gain", %{"value" => invalid}) =~ "TX 10.0 dBi"
-        assert assigns(view).tx_gain_dbi == 10.0
+      assert render_change(view, "set_tx_gain", %{"value" => "30.1"}) =~ "TX 30.0 dBi"
+      assert assigns(view).tx_gain_dbi == 30.0
+      assert view |> has_element?("#tx_gain_dbi-error[role='alert']")
 
-        assert render_change(view, "set_rx_gain", %{"value" => invalid}) =~ "RX -5.0 dBi"
-        assert assigns(view).rx_gain_dbi == -5.0
+      assert render_change(view, "set_rx_gain", %{"value" => "-10.1"}) =~ "RX -10.0 dBi"
+      assert assigns(view).rx_gain_dbi == -10.0
+
+      # Unparseable values keep the last accepted gain.
+      for invalid <- ["abc", ""] do
+        assert render_change(view, "set_tx_gain", %{"value" => invalid}) =~ "TX 30.0 dBi"
+        assert assigns(view).tx_gain_dbi == 30.0
+        assert render_change(view, "set_rx_gain", %{"value" => invalid}) =~ "RX -10.0 dBi"
+        assert assigns(view).rx_gain_dbi == -10.0
       end
-
-      refute_receive {_, {:push_event, "sim_frame", _}}, 50
     end
 
     test "gain values survive a link-budget mode switch", %{conn: conn} do

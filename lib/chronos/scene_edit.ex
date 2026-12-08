@@ -21,8 +21,9 @@ defmodule Chronos.SceneEdit do
   and whole-wall translation deltas are rounded to that step before clamping.
 
   Dragged nodes also get zero velocity so they stay where they were dropped;
-  `Chronos.SimServer` switches to linear velocity stepping once a world has
-  been edited, so scenario kinematics no longer overwrite the edit.
+  `Chronos.SimServer` pins exactly that node (the one an edit dropped with zero
+  velocity) to velocity stepping, while every other node keeps its scenario
+  kinematics.
   """
 
   alias Chronos.World
