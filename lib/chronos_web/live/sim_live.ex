@@ -106,6 +106,10 @@ defmodule ChronosWeb.SimLive do
         sim: nil,
         sim_ref: nil,
         error: nil,
+        # Per-field validation messages, keyed by field id ("tx_power",
+        # "delay_scale", "node_z:tx1", ...). The same error channel as the
+        # banner, narrowed to the field that rejected the input.
+        field_errors: %{},
         nif_loaded: DSP.nif_loaded?(),
         # Scene save/load + dirty state (#36). The baseline starts at the
         # starting scenario world and is replaced on save/load/reset.
@@ -135,10 +139,9 @@ defmodule ChronosWeb.SimLive do
 
         {:error, reason} ->
           {:ok,
-           assign(socket,
-             error: "Could not start the simulation: #{inspect(reason)}",
-             running: false
-           )}
+           socket
+           |> put_error("Could not start the simulation: #{inspect(reason)}")
+           |> assign(running: false)}
       end
     else
       {:ok, socket}
@@ -156,7 +159,9 @@ defmodule ChronosWeb.SimLive do
             |> push_event("sim_frame", frame)
 
           {:error, reason} ->
-            assign(socket, running: false, error: "Simulation error: #{reason}")
+            socket
+            |> assign(running: false)
+            |> put_error("Simulation error: #{reason}")
         end
       else
         socket
@@ -175,7 +180,8 @@ defmodule ChronosWeb.SimLive do
         other -> "Simulation stopped: #{inspect(other)}"
       end
 
-    {:noreply, assign(socket, sim: nil, sim_ref: nil, running: false, error: message)}
+    socket = assign(socket, sim: nil, sim_ref: nil, running: false)
+    {:noreply, if(message, do: put_error(socket, message), else: socket)}
   end
 
   def handle_info(_message, socket), do: {:noreply, socket}
@@ -199,7 +205,7 @@ defmodule ChronosWeb.SimLive do
            |> push_event("sim_frame", frame)}
 
         {:error, reason} ->
-          {:noreply, assign(socket, error: "Simulation error: #{reason}")}
+          {:noreply, put_error(socket, "Simulation error: #{reason}")}
       end
     else
       {:noreply, restart_simulation(socket, socket.assigns.running)}
@@ -304,12 +310,18 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
+  # Speed/noise are segmented buttons over fixed option sets, not free numeric
+  # fields: there is no range to clamp into and no field to annotate, so an
+  # unsupported payload can only come from a tampered or stale client. It is
+  # logged rather than swallowed, and the selection stays as it was.
   def handle_event("speed", %{"ms" => ms}, socket) when is_binary(ms) do
     with {value, ""} when value in @speed_values <- Integer.parse(ms) do
       if socket.assigns.sim, do: SimServer.set_tick_ms(socket.assigns.sim, value)
       {:noreply, assign(socket, speed_ms: value)}
     else
-      _ -> {:noreply, socket}
+      _ ->
+        Logger.warning("Ignoring unsupported speed value")
+        {:noreply, socket}
     end
   end
 
@@ -317,7 +329,9 @@ defmodule ChronosWeb.SimLive do
     with {noise, ""} when noise in @noise_values <- Float.parse(value) do
       apply_render_option(socket, [noise_power: noise], &SimServer.set_noise_power(&1, noise))
     else
-      _ -> {:noreply, socket}
+      _ ->
+        Logger.warning("Ignoring unsupported noise level")
+        {:noreply, socket}
     end
   end
 
@@ -350,6 +364,9 @@ defmodule ChronosWeb.SimLive do
 
       {:noreply, socket}
     else
+      # A closed scenario list: unknown ids can only come from a stale or
+      # tampered client, and there is no numeric range to clamp.
+      Logger.warning("Ignoring unknown scenario id")
       {:noreply, socket}
     end
   end
@@ -357,25 +374,35 @@ defmodule ChronosWeb.SimLive do
   # -- Editing panel (#35): every value is re-validated server-side ---------
 
   def handle_event("set_tx_power", %{"value" => value}, socket) when is_binary(value) do
-    with {tx_power, ""} <- Integer.parse(value),
-         {:ok, tx_power} <- ApiParams.validate_tx_power(tx_power) do
-      apply_render_option(
-        socket,
-        [tx_power: tx_power, panel: %{socket.assigns.panel | tx_power: tx_power}],
-        &SimServer.set_tx_power(&1, tx_power)
-      )
-    else
-      _ -> {:noreply, socket}
+    case parse_clamped(
+           value,
+           ApiParams.tx_power_range(),
+           &ApiParams.validate_tx_power/1,
+           &Integer.parse/1
+         ) do
+      {:ok, tx_power, note} ->
+        socket
+        |> put_field_error("tx_power", note)
+        |> apply_render_option(
+          [tx_power: tx_power, panel: %{socket.assigns.panel | tx_power: tx_power}],
+          &SimServer.set_tx_power(&1, tx_power)
+        )
+
+      {:error, message} ->
+        {:noreply, put_field_error(socket, "tx_power", message)}
     end
   end
 
-  # Link-budget mode (#63): a render option, validated server-side. Invalid
-  # values are rejected uniformly and leave the selection untouched.
+  # Link-budget mode (#63): a render option, validated server-side. There is no
+  # numeric range to clamp (it is a closed enum), so an invalid value keeps the
+  # current selection and only the validator's message is surfaced.
   def handle_event("link_budget", %{"value" => value}, socket) when is_binary(value) do
-    with {:ok, mode} <- ApiParams.validate_link_budget(value) do
-      apply_render_option(socket, [link_budget: mode], &SimServer.set_link_budget(&1, mode))
-    else
-      _ -> {:noreply, socket}
+    case ApiParams.validate_link_budget(value) do
+      {:ok, mode} ->
+        apply_render_option(socket, [link_budget: mode], &SimServer.set_link_budget(&1, mode))
+
+      {:error, message} ->
+        {:noreply, put_field_error(socket, "link_budget", message)}
     end
   end
 
@@ -391,30 +418,39 @@ defmodule ChronosWeb.SimLive do
     do: apply_antenna_gain(socket, :rx_gain_dbi, value, &ApiParams.validate_rx_gain/1)
 
   # Sample rate (#68): a render option, validated server-side against the
-  # shared range. Invalid values are rejected uniformly and leave the
-  # selection untouched. Higher rates resolve multipath delays into distinct
-  # taps, but a fixed-length block then covers a shorter time span and the NIF
-  # does proportionally more work per second of signal.
+  # shared range. Out-of-range values clamp to the nearest supported rate and
+  # the validator's message is shown next to the select. Higher rates resolve
+  # multipath delays into distinct taps, but a fixed-length block then covers a
+  # shorter time span and the NIF does proportionally more work per second of
+  # signal.
   def handle_event("sample_rate", %{"value" => value}, socket) when is_binary(value) do
-    with {rate, ""} <- Float.parse(value),
-         {:ok, rate} <- ApiParams.validate_sample_rate(rate) do
-      apply_render_option(socket, [sample_rate: rate], &SimServer.set_sample_rate(&1, rate))
-    else
-      _ -> {:noreply, socket}
+    case parse_clamped(value, ApiParams.sample_rate_range(), &ApiParams.validate_sample_rate/1) do
+      {:ok, rate, note} ->
+        socket
+        |> put_field_error("sample_rate", note)
+        |> apply_render_option([sample_rate: rate], &SimServer.set_sample_rate(&1, rate))
+
+      {:error, message} ->
+        {:noreply, put_field_error(socket, "sample_rate", message)}
     end
   end
 
   # Statistical TDL delay scale (#65): a render option on the statistical
   # scenario, validated server-side against the shared range. The scaling is
-  # illustrative time scaling, not a calibration. Invalid values (or the event
-  # outside the statistical scenario) leave the current scale untouched.
+  # illustrative time scaling, not a calibration. Out-of-range values clamp to
+  # the bound with the validator's message; the control only exists on the
+  # statistical scenario, so an event arriving for another scenario is a stale
+  # client message with no field to report on.
   def handle_event("delay_scale", %{"value" => value}, socket) when is_binary(value) do
     if socket.assigns.scenario == "statistical_tdl" do
-      with {scale, ""} <- Float.parse(value),
-           {:ok, scale} <- ApiParams.validate_delay_scale(scale) do
-        apply_render_option(socket, [delay_scale: scale], &SimServer.set_delay_scale(&1, scale))
-      else
-        _ -> {:noreply, socket}
+      case parse_clamped(value, ApiParams.delay_scale_range(), &ApiParams.validate_delay_scale/1) do
+        {:ok, scale, note} ->
+          socket
+          |> put_field_error("delay_scale", note)
+          |> apply_render_option([delay_scale: scale], &SimServer.set_delay_scale(&1, scale))
+
+        {:error, message} ->
+          {:noreply, put_field_error(socket, "delay_scale", message)}
       end
     else
       {:noreply, socket}
@@ -423,9 +459,14 @@ defmodule ChronosWeb.SimLive do
 
   def handle_event("set_wall_attenuation", %{"id" => id, "value" => value}, socket)
       when is_binary(id) and is_binary(value) do
-    apply_float_panel_edit(socket, value, &ApiParams.validate_attenuation/1, fn world, db ->
-      PanelEdit.set_wall_attenuation(world, id, db)
-    end)
+    apply_float_panel_edit(
+      socket,
+      "wall_att-#{id}",
+      value,
+      ApiParams.attenuation_range(),
+      &ApiParams.validate_attenuation/1,
+      fn world, db -> PanelEdit.set_wall_attenuation(world, id, db) end
+    )
   end
 
   # Auto checkbox: checked clears the override to nil (use the material);
@@ -443,28 +484,45 @@ defmodule ChronosWeb.SimLive do
 
   def handle_event("set_node_z", %{"id" => id, "value" => value}, socket)
       when is_binary(id) and is_binary(value) do
-    apply_float_panel_edit(socket, value, &ApiParams.validate_z/1, fn world, z ->
-      PanelEdit.set_node_z(world, id, z)
-    end)
+    apply_float_panel_edit(
+      socket,
+      "node_z-#{id}",
+      value,
+      ApiParams.z_range(),
+      &ApiParams.validate_z/1,
+      fn world, z -> PanelEdit.set_node_z(world, id, z) end
+    )
   end
 
   def handle_event("set_wall_z", %{"id" => id, "value" => value}, socket)
       when is_binary(id) and is_binary(value) do
-    apply_float_panel_edit(socket, value, &ApiParams.validate_z/1, fn world, z ->
-      PanelEdit.set_wall_z(world, id, z)
-    end)
+    apply_float_panel_edit(
+      socket,
+      "wall_z-#{id}",
+      value,
+      ApiParams.z_range(),
+      &ApiParams.validate_z/1,
+      fn world, z -> PanelEdit.set_wall_z(world, id, z) end
+    )
   end
 
+  # Material picker: a closed catalogue, so there is no numeric range to
+  # clamp; an unknown id keeps the wall's material and surfaces the
+  # validator's message on the wall's field row.
   def handle_event("set_wall_material", %{"id" => id, "value" => value}, socket)
       when is_binary(id) do
     case ApiParams.validate_material(value) do
       {:ok, material} ->
-        apply_panel_edit(socket, fn world, _bounds ->
-          PanelEdit.set_wall_material(world, id, material)
-        end)
+        apply_panel_edit(
+          socket,
+          fn world, _bounds ->
+            PanelEdit.set_wall_material(world, id, material)
+          end,
+          "material-#{id}"
+        )
 
-      {:error, _message} ->
-        {:noreply, socket}
+      {:error, message} ->
+        {:noreply, put_field_error(socket, "material-#{id}", message)}
     end
   end
 
@@ -592,6 +650,7 @@ defmodule ChronosWeb.SimLive do
 
         <aside class="side">
           <.controls_panel
+            field_errors={@field_errors}
             running={@running}
             speed_ms={@speed_ms}
             speeds={@speeds}
@@ -625,7 +684,7 @@ defmodule ChronosWeb.SimLive do
             scene_name_input={@scene_name_input}
             scene_message={@scene_message}
           />
-          <.editing_panel panel={@panel} materials={@materials} />
+          <.editing_panel panel={@panel} materials={@materials} field_errors={@field_errors} />
         </aside>
       </section>
 
@@ -770,12 +829,34 @@ defmodule ChronosWeb.SimLive do
     ]
   end
 
-  defp apply_float_panel_edit(socket, raw_value, validator, edit) do
-    with {parsed, ""} <- Float.parse(raw_value),
-         {:ok, value} <- validator.(parsed) do
-      apply_panel_edit(socket, fn world, _bounds -> edit.(world, value) end)
-    else
-      _ -> {:noreply, socket}
+  defp apply_float_panel_edit(socket, field, raw_value, range, validator, edit) do
+    case parse_clamped(raw_value, range, validator) do
+      {:ok, value, note} ->
+        apply_panel_edit(socket, fn world, _bounds -> edit.(world, value) end, field, note)
+
+      {:error, message} ->
+        {:noreply, put_field_error(socket, field, message)}
+    end
+  end
+
+  # Parses a form string, validates it, and clamps an out-of-range number to
+  # the bound. Returns `{:ok, value, note}` where `note` is the validator's own
+  # message when the input had to be clamped (nil when it was accepted as-is),
+  # or `{:error, message}` when the input is not a number at all. `parser` is
+  # `Float.parse/1` by default; integer-only fields pass `Integer.parse/1`.
+  defp parse_clamped(raw_value, range, validator, parser \\ &Float.parse/1) do
+    case parser.(raw_value) do
+      {parsed, ""} ->
+        case validator.(parsed) do
+          {:ok, value} -> {:ok, value, nil}
+          {:error, message} -> {:ok, ApiParams.clamp(parsed, range), message}
+        end
+
+      _ ->
+        case validator.(raw_value) do
+          {:error, message} -> {:error, message}
+          {:ok, _value} -> {:error, "invalid value"}
+        end
     end
   end
 
@@ -790,18 +871,24 @@ defmodule ChronosWeb.SimLive do
   end
 
   # One validated antenna-gain change (#70): the shared API validator rejects
-  # out-of-range or non-numeric values, SimServer clamps as defence in depth,
-  # and the next frame is pushed so the metrics agree with the readout even
-  # while the simulation is paused.
+  # out-of-range or non-numeric values, so an out-of-range gain clamps to the
+  # shared bound with the validator's message next to the slider, SimServer
+  # clamps as defence in depth, and the next frame is pushed so the metrics
+  # agree with the readout even while the simulation is paused. In normalized
+  # mode the sliders are disabled, so an event there is stale client state with
+  # no field to report on.
   defp apply_antenna_gain(socket, key, raw_value, validator) do
     if socket.assigns.link_budget == :normalized do
       {:noreply, socket}
     else
-      with {gain, ""} <- Float.parse(raw_value),
-           {:ok, gain} <- validator.(gain) do
-        apply_render_option(socket, [{key, gain}], &set_antenna_gain(&1, key, gain))
-      else
-        _ -> {:noreply, socket}
+      case parse_clamped(raw_value, ApiParams.antenna_gain_range(), validator) do
+        {:ok, gain, note} ->
+          socket
+          |> put_field_error(Atom.to_string(key), note)
+          |> apply_render_option([{key, gain}], &set_antenna_gain(&1, key, gain))
+
+        {:error, message} ->
+          {:noreply, put_field_error(socket, Atom.to_string(key), message)}
       end
     end
   end
@@ -833,8 +920,11 @@ defmodule ChronosWeb.SimLive do
   end
 
   # One validated panel commit: fetch the live world, apply the pure edit,
-  # then share the drag-commit path (undo push, world replace, re-render).
-  defp apply_panel_edit(socket, edit) do
+  # then share the drag-commit path (undo push, world replace, re-render). A
+  # rejected edit (unknown id, invalid value) is reported on the originating
+  # field when one is given, so the field row explains itself; on success the
+  # field's message is replaced by `note` (the clamp note, or nil to clear it).
+  defp apply_panel_edit(socket, edit, field \\ nil, note \\ nil) do
     case socket.assigns.sim do
       nil ->
         {:noreply, socket}
@@ -842,14 +932,29 @@ defmodule ChronosWeb.SimLive do
       pid ->
         with {:ok, world, bounds} <- safe_get_world(pid),
              {:ok, updated} <- edit.(world, bounds) do
-          commit_world(socket, pid, world, updated)
+          case commit_world(socket, pid, world, updated) do
+            {:noreply, socket} -> {:noreply, put_field_error(socket, field, note)}
+          end
         else
           {:error, reason} ->
             Logger.warning("Rejected panel edit: #{inspect(reason)}")
-            {:noreply, socket}
+            {:noreply, put_panel_edit_error(socket, field, reason)}
         end
     end
   end
+
+  # A rejected edit lands on its field when that field is still on screen.
+  # An unknown entity has no row left to annotate, so it uses the banner.
+  defp put_panel_edit_error(socket, _field, :unknown_entity) do
+    put_error(socket, "That element no longer exists in the scene.")
+  end
+
+  defp put_panel_edit_error(socket, field, reason),
+    do: put_field_error(socket, field, panel_edit_message(reason))
+
+  defp panel_edit_message(:invalid_value), do: "value out of range"
+  defp panel_edit_message(:invalid_payload), do: "malformed value"
+  defp panel_edit_message(reason), do: "rejected: #{inspect(reason)}"
 
   # The material's own reflection loss for a wall id (used when the Auto
   # checkbox is unchecked to seed the override slider). Unknown ids fall back
@@ -1070,6 +1175,26 @@ defmodule ChronosWeb.SimLive do
 
   defp put_scene_message(socket, kind, text) do
     assign(socket, scene_message: %{kind: kind, text: text})
+  end
+
+  # The one error channel: the banner (`error`) and the per-field messages
+  # (`field_errors`) are written together so a field never shows a message the
+  # banner contradicts. `put_error/2` is for session-level failures that have
+  # no field; `put_field_error/3` narrows the same channel to one field id,
+  # with a nil message clearing it.
+  defp put_error(socket, message) when is_binary(message) do
+    assign(socket, error: message, field_errors: %{})
+  end
+
+  defp put_field_error(socket, nil, _message), do: socket
+
+  defp put_field_error(socket, field, message) when is_binary(field) do
+    field_errors =
+      if message,
+        do: Map.put(socket.assigns.field_errors, field, message),
+        else: Map.delete(socket.assigns.field_errors, field)
+
+    assign(socket, field_errors: field_errors)
   end
 
   # Uniform friendly messages for every SceneStore failure mode.

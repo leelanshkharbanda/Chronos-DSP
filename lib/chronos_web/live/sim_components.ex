@@ -166,6 +166,7 @@ defmodule ChronosWeb.SimComponents do
     """
   end
 
+  attr(:field_errors, :map, required: true)
   attr(:running, :boolean, required: true)
   attr(:speed_ms, :integer, required: true)
   attr(:speeds, :list, required: true)
@@ -333,6 +334,7 @@ defmodule ChronosWeb.SimComponents do
           />
           <span class="slider-value">×<%= format_scale(@delay_scale) %></span>
         </form>
+        <.field_message field_errors={@field_errors} field="delay_scale" />
         <p id="tdl-readout" class="muted tdl-readout">
           <%= tdl_profile_label(@tdl_profile) %> profile · rms delay spread <%= format_ns(
             @tdl_rms_delay_spread_ns * @delay_scale
@@ -345,13 +347,14 @@ defmodule ChronosWeb.SimComponents do
         <label class="control-label" for="sample-rate">Sample rate</label>
         <select id="sample-rate" name="value" phx-change="sample_rate">
           <option
-            :for={rate <- @sample_rates}
+            :for={rate <- sample_rate_options(@sample_rate, @sample_rates)}
             value={sample_rate_value(rate)}
             selected={@sample_rate == rate}
           >
             <%= sample_rate_label(rate) %>
           </option>
         </select>
+        <.field_message field_errors={@field_errors} field="sample_rate" />
         <p class="muted sample-rate-note">
           48 kHz is flat for indoor multipath (T_s &gt;&gt; delay spread);
           10/100 MHz resolve taps into distinct samples. Higher rates shorten
@@ -370,6 +373,7 @@ defmodule ChronosWeb.SimComponents do
             <%= link_budget_label(mode) %>
           </option>
         </select>
+        <.field_message field_errors={@field_errors} field="link_budget" />
         <p class="muted link-budget-readout">
           TX <%= format_gain(@tx_gain_dbi) %> dBi · RX <%= format_gain(@rx_gain_dbi) %> dBi
           <%= if @frame.metrics.link_budget_mode == "absolute" do %>
@@ -398,6 +402,7 @@ defmodule ChronosWeb.SimComponents do
           />
           <span class="slider-value"><%= format_gain(@tx_gain_dbi) %> dBi</span>
         </form>
+        <.field_message field_errors={@field_errors} field="tx_gain_dbi" />
         <form class="slider-row" onsubmit="return false;">
           <label class="slider-label" for="rx-gain">RX</label>
           <input
@@ -414,6 +419,7 @@ defmodule ChronosWeb.SimComponents do
           />
           <span class="slider-value"><%= format_gain(@rx_gain_dbi) %> dBi</span>
         </form>
+        <.field_message field_errors={@field_errors} field="rx_gain_dbi" />
         <p class="muted antenna-gain-note">
           Gains apply in physical and absolute modes (Friis Gt/Gr) and are
           disabled in normalized mode, where the path model uses unit gain
@@ -512,6 +518,7 @@ defmodule ChronosWeb.SimComponents do
 
   attr(:panel, :map, required: true)
   attr(:materials, :list, required: true)
+  attr(:field_errors, :map, required: true)
 
   def editing_panel(assigns) do
     ~H"""
@@ -537,31 +544,30 @@ defmodule ChronosWeb.SimComponents do
           />
           <span class="slider-value"><%= @panel.tx_power %> dBm</span>
         </form>
+        <.field_message field_errors={@field_errors} field="tx_power" />
       </div>
 
       <div class="control-group">
         <span class="control-label">Node height (z)</span>
-        <form
-          :for={node <- @panel.nodes}
-          class="field-row"
-          phx-value-id={node.id}
-          onsubmit="return false;"
-        >
-          <label for={"node-z-#{node.id}"}><%= node.id %></label>
-          <input
-            type="number"
-            id={"node-z-#{node.id}"}
-            name="value"
-            min="-5"
-            max="5"
-            step="0.1"
-            value={format_z(node.z)}
-            phx-change="set_node_z"
-            phx-value-id={node.id}
-            phx-debounce="300"
-          />
-          <span class="muted">m</span>
-        </form>
+        <div :for={node <- @panel.nodes}>
+          <form class="field-row" phx-value-id={node.id} onsubmit="return false;">
+            <label for={"node-z-#{node.id}"}><%= node.id %></label>
+            <input
+              type="number"
+              id={"node-z-#{node.id}"}
+              name="value"
+              min="-5"
+              max="5"
+              step="0.1"
+              value={format_z(node.z)}
+              phx-change="set_node_z"
+              phx-value-id={node.id}
+              phx-debounce="300"
+            />
+            <span class="muted">m</span>
+          </form>
+          <.field_message field_errors={@field_errors} field={"node_z-#{node.id}"} />
+        </div>
       </div>
 
       <div class="control-group">
@@ -611,6 +617,7 @@ defmodule ChronosWeb.SimComponents do
               </option>
             </select>
           </form>
+          <.field_message field_errors={@field_errors} field={"material-#{wall.id}"} />
 
           <form phx-value-id={wall.id} onsubmit="return false;">
             <label class="checkbox-row" for={"wall-auto-#{wall.id}"}>
@@ -646,6 +653,7 @@ defmodule ChronosWeb.SimComponents do
               <%= if wall.auto, do: "auto · #{wall.material_reflection_db} dB", else: "#{wall.attenuation_db} dB" %>
             </span>
           </form>
+          <.field_message field_errors={@field_errors} field={"wall_att-#{wall.id}"} />
 
           <form class="field-row" phx-value-id={wall.id} onsubmit="return false;">
             <label for={"wall-z-#{wall.id}"}>Height (z)</label>
@@ -663,14 +671,38 @@ defmodule ChronosWeb.SimComponents do
             />
             <span class="muted">m</span>
           </form>
+          <.field_message field_errors={@field_errors} field={"wall_z-#{wall.id}"} />
         </div>
       </div>
     </section>
     """
   end
 
+  attr(:field_errors, :map, required: true)
+  attr(:field, :string, required: true)
+
+  # One field-level validation message (the same error channel as the banner,
+  # narrowed to the field that rejected the input). Rendered with the existing
+  # banner typography so no new style surface is needed.
+  def field_message(assigns) do
+    assigns = assign(assigns, :message, Map.get(assigns.field_errors, assigns.field))
+
+    ~H"""
+    <p :if={@message} class="field-message banner-error" role="alert" id={"#{@field}-error"}>
+      <%= @message %>
+    </p>
+    """
+  end
+
   def sample_rate_value(rate) when is_number(rate) do
     :erlang.float_to_binary(rate * 1.0, [:compact, decimals: 6])
+  end
+
+  # The presets, plus the live rate when it is not one of them (an out-of-range
+  # edit is clamped to the range bound, which may fall between presets). The
+  # select must be able to show the value the server actually holds.
+  defp sample_rate_options(current, presets) do
+    if current in presets, do: presets, else: [current | presets]
   end
 
   def scenario_name(id), do: Scenario.name(id)
@@ -749,6 +781,7 @@ defmodule ChronosWeb.SimComponents do
   defp sample_rate_label(48_000.0), do: "48 kHz (default)"
   defp sample_rate_label(10_000_000.0), do: "10 MHz (high rate)"
   defp sample_rate_label(100_000_000.0), do: "100 MHz (high rate)"
+  defp sample_rate_label(rate), do: "#{format_scale(rate / 1000)} kHz (clamped)"
 
   defp speed_label(speeds, ms) do
     Enum.find_value(speeds, "#{ms} ms", fn speed -> if speed.ms == ms, do: speed.label end)
