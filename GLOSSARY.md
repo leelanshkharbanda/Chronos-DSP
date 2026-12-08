@@ -104,13 +104,14 @@ One rendered snapshot at a tick: paths, DSP samples, and metrics.
 
 **Height-aware 2D**:
 A top-down XY rendering that conveys z through visual cues while keeping the
-layout planar; the WebGL2 fallback and optional toggle now that 3D is the
-primary stage.
+layout planar; the WebGL2 fallback and optional toggle once v0.5 makes 3D the
+primary stage (ADR 0006).
 _Avoid_: 2.5D, pseudo-3D
 
 **3D stage**:
-The primary Three.js viewport (`ThreeScene`) where the world is viewed and
-edited in 3D; the 2D top-down Canvas is its fallback and optional toggle.
+The primary three.js viewport (`ThreeScene`) where the world is viewed, and
+edited in 3D once ADR 0006 lands; the 2D top-down Canvas is its fallback and
+optional toggle.
 _Avoid_: viewer, canvas, renderer (when the stage is meant)
 
 **View preset**:
