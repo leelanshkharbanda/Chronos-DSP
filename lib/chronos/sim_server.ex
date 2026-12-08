@@ -142,9 +142,11 @@ defmodule Chronos.SimServer do
   baseline captured at session start, so `reset/1` still rewinds to the world
   the session began with (slice #37 refines revert semantics).
 
-  Once a world is edited, ticking uses `Chronos.World.step/2` (linear velocity)
-  instead of the scenario kinematics, which would otherwise overwrite dragged
-  positions every tick. `reset/1` restores the original stepping mode.
+  Editing only pins the node the edit actually moved: every other node keeps
+  the scenario's kinematics (the orbit) on later ticks, so editing a wall or a
+  second node never switches the whole world to linear velocity stepping. A
+  session started from an explicit world has no scenario kinematics to keep
+  and steps by velocity as before. `reset/1` clears the pinned node.
   """
   @spec update_world(pid(), World.t()) :: :ok | {:error, :invalid_world}
   def update_world(pid, world), do: GenServer.call(pid, {:update_world, world}, @call_timeout)
@@ -171,6 +173,9 @@ defmodule Chronos.SimServer do
       scenario: scenario,
       custom_world: custom_world?,
       baseline_custom_world: custom_world?,
+      # The node an edit pinned (velocity stepping for it alone); nil means
+      # every node follows the scenario kinematics.
+      held_node: nil,
       world: world,
       initial_world: world,
       bounds: bounds,
@@ -239,12 +244,24 @@ defmodule Chronos.SimServer do
        | tick: 0,
          world: world,
          bounds: state.initial_bounds,
-         custom_world: state.baseline_custom_world
+         custom_world: state.baseline_custom_world,
+         held_node: nil
      }}
   end
 
   def handle_call({:update_world, %World{} = world}, _from, state) do
-    {:reply, :ok, %{state | world: world, bounds: Scene.bounds(world), custom_world: true}}
+    # Only a node the edit dropped is pinned to velocity stepping; every other
+    # node keeps the scenario kinematics (a wall or panel edit pins nothing).
+    held_node = if state.baseline_custom_world, do: nil, else: dropped_node(state.world, world)
+
+    {:reply, :ok,
+     %{
+       state
+       | world: world,
+         bounds: Scene.bounds(world),
+         custom_world: true,
+         held_node: held_node
+     }}
   end
 
   def handle_call({:update_world, _world}, _from, state) do
@@ -338,6 +355,7 @@ defmodule Chronos.SimServer do
        | scenario: scenario,
          custom_world: false,
          baseline_custom_world: false,
+         held_node: nil,
          tick: 0,
          world: world,
          initial_world: world,
@@ -384,14 +402,59 @@ defmodule Chronos.SimServer do
 
   defp advance(state) do
     dt = state.tick_ms / 1_000.0
-    # Edited worlds step by node velocity only: scenario kinematics (the orbit)
-    # would otherwise snap dragged nodes back to their scripted positions.
+    # An edit only pins the node the user actually moved: every other node keeps
+    # the scenario's kinematics (the orbit), so editing a wall or a second node
+    # never switches the whole world to linear velocity stepping. A session
+    # started from an explicit world has no scenario baseline to keep, so it
+    # stays on velocity stepping exactly as before.
     world =
-      if state.custom_world,
-        do: World.step(state.world, dt),
-        else: Scenario.step(state.world, state.scenario, dt)
+      cond do
+        state.baseline_custom_world ->
+          World.step(state.world, dt)
+
+        is_nil(state.held_node) ->
+          Scenario.step(state.world, state.scenario, dt)
+
+        true ->
+          state.world
+          |> Scenario.step(state.scenario, dt)
+          |> World.hold([state.held_node], state.world)
+      end
 
     %{state | tick: state.tick + 1, world: world}
+  end
+
+  @doc false
+  # The single node an edit dropped: its position changed and it was left with
+  # zero velocity (the drag-commit semantics of `Chronos.SceneEdit`), so later
+  # ticks must not move it off the pointer's drop point. Returns nil when the
+  # edit touched no node (a wall/material/panel edit, which keeps every node on
+  # its scenario kinematics), when several nodes changed (undo/load/snapshot
+  # replaces), or when the moved node kept a non-zero velocity (an undo that
+  # restores a node's kinematics must resume them, not pin it).
+  @spec dropped_node(World.t(), World.t()) :: term() | nil
+  def dropped_node(%World{} = before, %World{} = edited) do
+    ids =
+      MapSet.union(MapSet.new(Map.keys(before.nodes)), MapSet.new(Map.keys(edited.nodes)))
+
+    changed =
+      ids
+      |> Enum.filter(fn id ->
+        World.node(before, id) != World.node(edited, id)
+      end)
+      |> Enum.sort()
+
+    case changed do
+      [id] ->
+        case World.node(edited, id) do
+          # A zero velocity (either signed zero) means the pointer dropped it.
+          %World.Node{vel: vel} -> if vel == {0.0, 0.0, 0.0}, do: id, else: nil
+          nil -> nil
+        end
+
+      _none_or_many ->
+        nil
+    end
   end
 
   defp normalize_scenario(scenario) do

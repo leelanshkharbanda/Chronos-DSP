@@ -81,9 +81,12 @@ tick are UI-local state.
 1. `SimLive` starts a `SimServer` with a scenario id, seed `7`, tick interval,
    and noise power.
 2. On each tick, `SimServer.next_frame/1` calls `SimFrame.from_world/2` for the
-   current world, then advances it by `tick_ms / 1000` seconds — via the
-   scenario's kinematics for an unedited built-in, or `World.step/2` (linear
-   velocity) once the world has been edited.
+   current world, then advances it by `tick_ms / 1000` seconds via the
+   scenario's kinematics. An edit pins only the node it dropped (held at the
+   pointer's release point through `World.hold/3`); every other node keeps its
+   scenario motion, so editing a wall or another node never switches the world
+   to `World.step/2` (linear velocity). A session started from an explicit world
+   has no scenario baseline and steps by velocity.
 3. `SimFrame`:
    - computes display paths directly from `Channel` (LOS lines, reflection,
      diffraction, and transmission polylines);

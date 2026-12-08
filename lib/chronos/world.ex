@@ -348,6 +348,32 @@ defmodule Chronos.World do
     %{world | nodes: nodes, time_s: world.time_s + dt}
   end
 
+  @doc """
+  Restores the position of each node in `hold_ids` from `source`.
+
+  Used after a kinematic step that moves every node: the ids the user is
+  editing (compared as strings, atom or string ids alike) get the position
+  they had before the step, so a dropped node stays where the pointer left it
+  while the rest of the world keeps its own motion. Ids missing from either
+  world are ignored.
+  """
+  @spec hold(t(), [term()], t()) :: t()
+  def hold(%__MODULE__{} = world, hold_ids, %__MODULE__{} = source) do
+    held = MapSet.new(hold_ids, &to_string/1)
+
+    nodes =
+      Map.new(world.nodes, fn {id, node} ->
+        with true <- MapSet.member?(held, to_string(id)),
+             %Node{} = kept <- node(source, id) do
+          {id, %{node | pos: kept.pos}}
+        else
+          _ -> {id, node}
+        end
+      end)
+
+    %{world | nodes: nodes}
+  end
+
   @spec update_node(Node.t(), float()) :: Node.t()
   def update_node(%Node{pos: {x, y, z}, vel: {vx, vy, vz}} = node, dt) do
     %Node{node | pos: {x + vx * dt, y + vy * dt, z + vz * dt}}
