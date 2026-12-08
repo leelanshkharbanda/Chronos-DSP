@@ -208,6 +208,32 @@ Non-LiveView clients can stream frames from `ws://<host>/api/socket/websocket`
 protocol is documented in `docs/design/api-hardening.md`; connections count
 against the same Ranch cap as HTTP.
 
+## Release pipeline (tags)
+
+`.github/workflows/release.yml` runs on `v*` tags. It calls the CI workflow as a
+gate (`ci` job, reusing `ci.yml` via `workflow_call`) and every publishing job
+depends on it (`needs: ci`, directly or through `docker`), so a tag that has not
+passed the same Elixir/OTP and Rust checks as `master` cannot publish an image,
+a release, or a deploy.
+
+The Fly deploy job is gated on the `FLY_API_TOKEN` secret. Because GitHub does
+not allow `secrets` in a job-level `if:`, a small `fly-token` job reads the
+secret and exposes the answer as an output; the `fly` job then has
+`if: needs.fly-token.outputs.deploy == 'true'`. With no token configured the
+deploy job is reported as **skipped**, not successful, so a tag run can never
+show a green deploy that deployed nothing. Set the token with
+`gh secret set FLY_API_TOKEN` (or the repository settings UI) to enable it.
+
+## Branch protection
+
+`master` must be protected. Require a pull request before merging and require
+the CI status checks to pass (at minimum `CI / Elixir / OTP` and `CI / Rust`),
+so nothing reaches a tag without a verified branch. Configure it in
+**Settings → Branches → Branch protection rules** (or a repository ruleset).
+The release workflow is the last line of defence, not the first: it re-runs CI
+on the tagged commit, but protection is what keeps unverified commits off
+`master` in the first place.
+
 ## Fly.io
 
 When `fly.toml` is present, a typical first deploy:
