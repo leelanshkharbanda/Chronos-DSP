@@ -157,7 +157,13 @@ defmodule Chronos.Scenario do
     time_s = world.time_s + dt
     angle = @orbit_phase + time_s * @orbit_omega
 
-    case World.move_node(world, :rx1, orbit_position(angle), orbit_velocity(angle)) do
+    z =
+      case World.node(world, :rx1) do
+        %World.Node{pos: {_x, _y, z}} -> z
+        _ -> 0.0
+      end
+
+    case World.move_node(world, :rx1, orbit_position(angle, z), orbit_velocity(angle)) do
       {:ok, moved} -> %{moved | time_s: time_s}
       {:error, :unknown_node} -> World.step(world, dt)
     end
@@ -207,9 +213,9 @@ defmodule Chronos.Scenario do
     })
   end
 
-  defp orbit_position(angle) do
+  defp orbit_position(angle, z \\ 0.0) do
     {cx, cy} = @orbit_center
-    {cx + @orbit_rx * :math.cos(angle), cy + @orbit_ry * :math.sin(angle), 0.0}
+    {cx + @orbit_rx * :math.cos(angle), cy + @orbit_ry * :math.sin(angle), z}
   end
 
   defp orbit_velocity(angle) do

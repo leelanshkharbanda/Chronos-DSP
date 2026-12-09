@@ -181,6 +181,8 @@ defmodule ChronosWeb.ApiSocketTest do
         %{"bandwidth_hz" => 0},
         %{"cable_loss_db" => -1},
         %{"max_bounces" => 0},
+        %{"max_bounces" => 5},
+        %{"max_bounces" => 100},
         %{"max_bounces" => 1.5},
         %{"diffraction_model" => "bogus"},
         %{"channel_model" => "bogus"},

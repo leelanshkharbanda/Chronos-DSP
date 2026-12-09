@@ -337,26 +337,28 @@ Metrics and history CSV share a versioned column contract, selected by the
 
 | `version` | Columns |
 | --- | --- |
-| `1` (default) | `tick,time_s,rx_id,path_count,received_power,ber` |
+| `3` (default) | the version 2 columns followed by `rx_power_dbm,noise_power_dbm,snr_db` |
+| `1` | `tick,time_s,rx_id,path_count,received_power,ber` |
 | `2` | the version 1 columns followed by `link_budget_mode,fspl_db,tx_gain_dbi,rx_gain_dbi` |
 
-Omitting `version` is the same as `version=1`, so existing consumers keep the
-legacy columns byte-identically. Version 2 appends the link-budget readout
-that `Chronos.SimFrame.metrics/2` reports for the same request (the active
-mode, the free-space path loss at the first transmitter-receiver separation,
-and the antenna gains in dBi) after the legacy columns, so a v2 consumer can
-still read the v1 prefix positionally. The absolute-mode dBm fields
-(`received_power_dbm`, `noise_power_dbm`, `snr_db`) are not part of version 2
-and remain available in the JSON API response. Any other `version` value
-returns 400. Samples CSV columns are always `index,re,im`.
+Omitting `version` is the same as `version=3`. Version 1 (`version=1`) keeps the
+legacy columns byte-identically, and version 2 (`version=2`) appends the
+link-budget readout that `Chronos.SimFrame.metrics/2` reports for the same
+request (the active mode, the free-space path loss at the first
+transmitter-receiver separation, and the antenna gains in dBi) after the
+legacy columns, so a v2 consumer can still read the v1 prefix positionally.
+Version 3 (the default) appends the absolute-mode dBm fields
+`rx_power_dbm,noise_power_dbm,snr_db` after the version 2 columns. Any other
+`version` value returns 400. Samples CSV columns are always `index,re,im`.
 
 ```bash
 curl -s 'localhost:4000/api/export/history?from=0&to=50&step=5&scenario=orbit' \
   -H 'accept: text/csv'
 ```
 
-The dashboard Export menu links to these endpoints with `version=2` and the active
-`link_budget`, `tx_gain_dbi`, `rx_gain_dbi`, and `sample_rate`. Scene-snapshot
+The dashboard Export menu links to these endpoints with the active
+`link_budget`, `tx_gain_dbi`, `rx_gain_dbi`, and `sample_rate` (version 3 is
+the default). Scene-snapshot
 export for custom-edited worlds remains a planned follow-up.
 
 ## Named scenes

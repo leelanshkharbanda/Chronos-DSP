@@ -72,7 +72,7 @@ defmodule ChronosWeb.SimComponents do
           <p><%= scenario_name(@scenario) %></p>
         </div>
         <p :if={@show_first_run_cue} class="first-run-cue" role="note">
-          Drag TX, RX, or walls in 3D · Press 1/2/3/F for camera views
+          Drag TX or RX in 3D (Top-down to drag walls) · Press 1/2/3/F for camera views
         </p>
         <div class="scene-head-meta">
           <div class="segmented view-toggle" role="group" aria-label="Canvas view">
@@ -302,10 +302,14 @@ defmodule ChronosWeb.SimComponents do
             phx-click="noise"
             phx-value-value={noise.value}
             aria-pressed={to_string(@noise_power == noise.value)}
+            disabled={@link_budget == :absolute}
           >
             <%= noise.label %>
           </button>
         </div>
+        <p :if={@link_budget == :absolute} class="muted">
+          Absolute mode uses the thermal noise floor (NF/BW); switch link budget to Normalized or Physical to vary linear noise.
+        </p>
       </div>
 
       <div class="control-group">

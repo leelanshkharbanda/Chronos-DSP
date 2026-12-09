@@ -220,6 +220,27 @@ defmodule Chronos.SimServerTest do
       assert :ok = SimServer.reset(pid)
       assert_on_orbit(tick(pid, 50))
     end
+
+    test "orbit ticks preserve an edited receiver elevation (z)" do
+      {:ok, pid} = SimServer.start_link(seed: 7)
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+
+      # Raise the receiver without pinning it (keep the orbit velocity), so
+      # the orbit keeps moving rx1 in x/y but must not snap z back to 0.0.
+      {_x, _y, _z} = World.node(world, :rx1).pos
+      rx_vel = World.node(world, :rx1).vel
+      pos = {_x, _y, 2.5}
+      {:ok, edited} = World.move_node(world, :rx1, pos, rx_vel)
+      assert :ok = SimServer.update_world(pid, edited)
+      assert rx_pos(pid) == pos
+
+      for frame_pos <- tick(pid, 10) do
+        assert List.last(frame_pos) == 2.5
+      end
+
+      {_wx, _wy, wz} = rx_pos(pid)
+      assert wz == 2.5
+    end
   end
 
   describe "set_link_budget/2 (#63)" do

@@ -514,7 +514,9 @@ defmodule Chronos.SimServer do
     end
   end
 
-  defp normalize_max_bounces(value) when is_integer(value) and value > 0, do: value
+  defp normalize_max_bounces(value) when is_integer(value) and value >= 1 and value <= 4,
+    do: value
+
   defp normalize_max_bounces(_value), do: 2
 
   defp normalize_diffraction_model(model) when model in @diffraction_models, do: model
