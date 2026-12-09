@@ -394,6 +394,7 @@ export const ThreeScene = {
 
   init() {
     const THREE = this.THREE;
+    if (!THREE) return;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     this.pixelRatio = clamp(window.devicePixelRatio || 1, 1, 2.5);
@@ -694,6 +695,7 @@ export const ThreeScene = {
 
   computeBoundsSphere(bounds) {
     const THREE = this.THREE;
+    if (!THREE) return null;
     const center = new THREE.Vector3(bounds.cx, bounds.cy, bounds.cz * 0.5);
     const radius = Math.max(Math.hypot(bounds.spanX / 2, bounds.spanY / 2, bounds.spanZ / 2), bounds.span * 0.5, 0.5);
     return new THREE.Sphere(center, radius);
@@ -701,6 +703,7 @@ export const ThreeScene = {
 
   computeWorldSphere() {
     if (!this.world || !this.THREE) return null;
+    const THREE = this.THREE;
     const box = new THREE.Box3().setFromObject(this.world);
     if (box.isEmpty()) return null;
     const sphere = box.getBoundingSphere(new THREE.Sphere());
@@ -1287,6 +1290,7 @@ export const ThreeScene = {
 
   syncGrid(bounds) {
     const THREE = this.THREE;
+    if (!THREE || !this.world) return;
     if (this.grid) {
       this.world.remove(this.grid);
       this.grid.traverse((object) => {
@@ -1346,7 +1350,7 @@ export const ThreeScene = {
     const normalLength = Math.hypot(nx, ny, nz);
     const fan = [];
 
-    if (normalLength > 1e-9) {
+    if (normalLength > 1e-9 && THREE) {
       nx /= normalLength;
       ny /= normalLength;
       nz /= normalLength;
@@ -1399,6 +1403,7 @@ export const ThreeScene = {
 
   syncWalls(walls) {
     const THREE = this.THREE;
+    if (!THREE || !this.world) return;
     const seen = new Set();
 
     walls.forEach((wall) => {
@@ -1642,6 +1647,7 @@ export const ThreeScene = {
 
   syncNodes(nodes, bounds) {
     const THREE = this.THREE;
+    if (!THREE || !this.world) return;
     const seen = new Set();
     this.nodeOrder = nodes.filter((node) => node.pos).map((node) => node.id);
     const radius = Math.max(bounds.span * 0.018, 0.04);
