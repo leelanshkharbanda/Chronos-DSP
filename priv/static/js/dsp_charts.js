@@ -195,7 +195,32 @@ export function buildHfData(paths, carrierHz, bandwidthHz) {
     return [df, Number(db.toFixed(2))];
   });
 
-  return { items, bcHz, sigmaTau };
+  let notch = null;
+  if (!paths || paths.length === 0) {
+    notch = null;
+  } else if (items.length > 4) {
+    let minDb = Infinity;
+    let minIdx = -1;
+    for (let i = 2; i <= items.length - 3; i++) {
+      const db = items[i][1];
+      if (!(db < items[i - 1][1] && db <= items[i + 1][1])) continue;
+      if (!(db < -3.0)) continue;
+      let maxLeft = items[i - 1][1];
+      let maxRight = items[i + 1][1];
+      for (let j = 0; j < i; j++) maxLeft = Math.max(maxLeft, items[j][1]);
+      for (let j = i + 1; j < items.length; j++) maxRight = Math.max(maxRight, items[j][1]);
+      if (!(maxLeft - db >= 1.5 && maxRight - db >= 1.5)) continue;
+      if (db < minDb) {
+        minDb = db;
+        minIdx = i;
+      }
+    }
+    if (minIdx >= 0 && minDb < -3.0) {
+      notch = { dfHz: items[minIdx][0], db: minDb };
+    }
+  }
+
+  return { items, bcHz, sigmaTau, notch };
 }
 
 // QPSK reference SNR threshold (10 dB). Mirrored as @req_snr_db in
@@ -799,7 +824,15 @@ export const DspCharts = {
     if (this.charts.hf && hfEl && hfEl.clientWidth >= 8) {
       this.charts.hf.setOption({
         xAxis: { min: -bandwidthHz / 2, max: bandwidthHz / 2 },
-        series: [{ data: hf.items }, { data: this._frozen ? this._frozen.hf : [] }]
+        series: [
+          {
+            data: hf.items,
+            markPoint: {
+              data: hf.notch ? [{ name: "Notch", coord: [hf.notch.dfHz, hf.notch.db] }] : []
+            }
+          },
+          { data: this._frozen ? this._frozen.hf : [] }
+        ]
       });
     }
     // Floating Link-Health HUD patch (SSR values are replaced per frame).
@@ -858,10 +891,11 @@ export const DspCharts = {
         this.badges.pdp.textContent = "\u03c3\u03c4 " + pdp.rmsSpread.toFixed(1) + " " + pdp.unit + " \u00b7 " + pathsLen + " paths";
       }
       if (this.badges.hf) {
-        this.badges.hf.textContent =
-          hf.bcHz != null && Number.isFinite(hf.bcHz)
-            ? `Bc ${formatHz(hf.bcHz)}`
-            : "Bc —";
+        const bcLabel =
+          hf.bcHz != null && Number.isFinite(hf.bcHz) ? formatHz(hf.bcHz) : "—";
+        this.badges.hf.textContent = hf.notch
+          ? `Bc ${bcLabel} · Fade ${hf.notch.db.toFixed(1)} dB`
+          : `Bc ${bcLabel} · Flat`;
       }
     }
   },
@@ -1186,6 +1220,24 @@ export const DspCharts = {
                   { offset: 1, color: "transparent" }
                 ]
               }
+            },
+            markPoint: {
+              symbol: "circle",
+              symbolSize: 7,
+              itemStyle: { color: ECHARTS_THEME.series.ber },
+              label: {
+                show: true,
+                position: "top",
+                distance: 6,
+                fontSize: 11,
+                color: ECHARTS_THEME.tooltip.textStyle.color,
+                formatter: (params) => {
+                  const c = params && params.data && params.data.coord;
+                  if (!c) return "";
+                  return `${formatSignedHz(c[0])} · ${Number(c[1]).toFixed(1)} dB`;
+                }
+              },
+              data: []
             }
           },
           {

@@ -217,6 +217,317 @@ function dispatchLayerToggle(layer, message) {
   return true;
 }
 
+// --- Guided RF Labs --------------------------------------------------------
+// Curated one-click experiments (scenario + Fresnel/heatmap/telemetry/sample
+// rate presets) surfaced via the topbar popover, the Cmd-K palette, and a
+// dismissible insight banner. Fresnel state is read from the <html> dataset
+// BEFORE any chronos:layer dispatch so forcing ON never toggles OFF.
+
+const RF_LABS = [
+  {
+    id: "fspl",
+    title: "Free-Space Path Loss · 2.4 GHz",
+    scenario: "open_field",
+    fresnel: true,
+    fresnelOn: true,
+    heatmap: "rssi",
+    heatMetric: "rssi",
+    metric: "rssi",
+    insight: "FSPL drops 6 dB per distance doubling — watch concentric RSSI rings & clear Fresnel zone."
+  },
+  {
+    id: "fresnel-block",
+    title: "Concrete Fresnel Blockage",
+    scenario: "corridor",
+    fresnel: true,
+    fresnelOn: true,
+    heatmap: "shadow",
+    heatMetric: "shadow",
+    metric: "shadow",
+    telemetryTab: "hf",
+    telemetry: "hf",
+    insight: "Wall obstruction grazes/blocks the 1st Fresnel zone and carves notches into |H(f)|."
+  },
+  {
+    id: "l-corridor",
+    title: "L-Corridor Waveguide Multipath",
+    scenario: "corridor",
+    sampleRate: "100000000",
+    sample_rate: "100000000",
+    telemetryTab: "hf",
+    telemetry: "hf",
+    insight: "Corridor reflections create multipath delay spread and frequency-selective fading in |H(f)|."
+  },
+  {
+    id: "glass-snr",
+    title: "Glass Partition SNR Budget",
+    scenario: "office_glass",
+    heatmap: "snr",
+    heatMetric: "snr",
+    metric: "snr",
+    telemetryTab: "overview",
+    telemetry: "overview",
+    insight: "Thin glass introduces modest penetration loss — inspect SNR coverage & link margin."
+  },
+  {
+    id: "tdl-fading",
+    title: "Statistical TDL Indoor-A Fading",
+    scenario: "statistical_tdl",
+    sampleRate: "100000000",
+    sample_rate: "100000000",
+    telemetryTab: "hf",
+    telemetry: "hf",
+    insight: "Stochastic indoor multipath taps create dynamic frequency-selective fading across |H(f)|."
+  }
+];
+window.RF_LABS = RF_LABS;
+
+let activeLabId = null;
+let activeLabInsight = null;
+let labBannerDismissed = false;
+let labChromeWired = false;
+
+function findRfLab(id) {
+  if (!id) return null;
+  return RF_LABS.find((lab) => lab.id === id) || null;
+}
+
+function labScenarioTexts(scenario) {
+  if (scenario === "open_field") return ["open field"];
+  if (scenario === "orbit") return ["orbit + corner walls", "orbit"];
+  if (scenario === "corridor") return ["l-corridor", "l corridor", "corridor"];
+  if (scenario === "office_glass") return ["glass partition", "office glass", "glass"];
+  if (scenario === "statistical_tdl") return ["statistical tdl", "statistical"];
+  return [String(scenario || "")];
+}
+
+function applyLabSampleRate(lab) {
+  const target = lab.sampleRate || lab.sample_rate;
+  if (!target) return false;
+  const sel = document.getElementById("sample-rate");
+  if (!sel) return false;
+  const options = sel.options ? Array.from(sel.options) : [];
+  const match =
+    options.find((opt) => opt.value === "100000000") ||
+    options.find((opt) => Number(opt.value) === 100000000);
+  if (match) {
+    sel.value = match.value;
+  } else if (options.length === 0) {
+    sel.value = "100000000";
+  } else {
+    return false;
+  }
+  if (typeof sel.dispatchEvent === "function") {
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  return true;
+}
+
+function setLayerOn(layer) {
+  const fresnelRaw = document.documentElement.dataset.chronosFresnel;
+  const fresnelOn = fresnelRaw === "on" || fresnelRaw === "true" || fresnelRaw === "1";
+  const antennaRaw = document.documentElement.dataset.chronosAntenna;
+  const antennaOn = antennaRaw === "on" || antennaRaw === "true" || antennaRaw === "1";
+  const heatmapRaw = document.documentElement.dataset.chronosHeatmap;
+  const heatmapOn = heatmapRaw === "on" || heatmapRaw === "true" || heatmapRaw === "1";
+  if (layer === "fresnel") {
+    if (!fresnelOn) document.documentElement.dataset.chronosFresnel = "on";
+  } else if (layer === "antenna") {
+    if (!antennaOn) document.documentElement.dataset.chronosAntenna = "on";
+  } else if (layer === "heatmap") {
+    if (!heatmapOn) document.documentElement.dataset.chronosHeatmap = "on";
+  }
+  const stage = document.getElementById("sim-3d");
+  const target = stage || document;
+  if (!target || typeof target.dispatchEvent !== "function") return false;
+  target.dispatchEvent(
+    new CustomEvent("chronos:layer", {
+      detail: { layer, toggle: false, on: true, visible: true },
+      bubbles: true
+    })
+  );
+  return true;
+}
+
+function showLabBanner(lab) {
+  activeLabId = lab.id;
+  activeLabInsight = lab.insight;
+  labBannerDismissed = false;
+  let banner = document.querySelector("[data-lab-banner]");
+  if (!banner) banner = injectLabBanner();
+  if (!banner) return false;
+  const textEl = banner.querySelector("[data-lab-banner-text]");
+  if (textEl) textEl.textContent = lab.insight;
+  banner.hidden = false;
+  return true;
+}
+
+function applyRfLab(id) {
+  const lab = findRfLab(id);
+  if (!lab) return false;
+  if (lab.scenario) {
+    activate(
+      ["phx-value-scenario", "phx-value-id", "data-scenario"],
+      lab.scenario,
+      ["set_scenario", "scenario"],
+      labScenarioTexts(lab.scenario)
+    );
+  }
+  applyLabSampleRate(lab);
+  if (lab.fresnel || lab.fresnelOn) setLayerOn("fresnel");
+  if (lab.antenna || lab.antennaOn) setLayerOn("antenna");
+  const metric = lab.heatmap || lab.heatMetric || lab.metric;
+  if (metric) {
+    setLayerOn("heatmap");
+    window.dispatchEvent(new CustomEvent("chronos:heat-metric", { detail: { metric } }));
+  }
+  const telemetryTab = lab.telemetryTab || lab.telemetry;
+  if (telemetryTab) {
+    const tabBtn = document.querySelector(`[data-telemetry-tab="${telemetryTab}"]`);
+    if (tabBtn) tabBtn.click();
+  }
+  showLabBanner(lab);
+  return true;
+}
+window.applyRfLab = applyRfLab;
+
+function labPopoverItemsHtml() {
+  return RF_LABS.map(
+    (lab) =>
+      `<button type="button" class="lab-popover-item" data-lab-item="${lab.id}" role="menuitem">${lab.title}</button>`
+  ).join("");
+}
+
+function injectLabBanner() {
+  const existing = document.querySelector("[data-lab-banner]");
+  if (existing) return existing;
+  if (!document.body) return null;
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div class="lab-banner" data-lab-banner hidden aria-live="polite"><span data-lab-banner-text></span><button type="button" class="lab-banner-close" data-lab-dismiss aria-label="Dismiss lab note">×</button></div>`
+  );
+  const banner = document.querySelector("[data-lab-banner]");
+  if (banner && activeLabInsight && !labBannerDismissed) {
+    const textEl = banner.querySelector("[data-lab-banner-text]");
+    if (textEl) textEl.textContent = activeLabInsight;
+    banner.hidden = false;
+  }
+  return banner;
+}
+
+function injectLabChrome() {
+  injectLabBanner();
+  if (!document.body) return;
+  if (!document.querySelector("[data-lab-popover]")) {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div class="lab-popover" data-lab-popover role="menu" hidden>${labPopoverItemsHtml()}</div>`
+    );
+  }
+}
+
+function setLabPopoverOpen(open) {
+  const menuBtn = document.querySelector("[data-lab-menu]");
+  let popover = document.querySelector("[data-lab-popover]");
+  if (!popover) popover = injectLabChrome(), document.querySelector("[data-lab-popover]");
+  if (popover) {
+    popover.hidden = !open;
+    if (open) {
+      popover.style.position = "fixed";
+      popover.style.top = "48px";
+      popover.style.right = "16px";
+      popover.style.zIndex = "50";
+      if (menuBtn && typeof menuBtn.getBoundingClientRect === "function") {
+        const rect = menuBtn.getBoundingClientRect();
+        if (rect && rect.height) {
+          popover.style.top = `${rect.bottom + 4}px`;
+          popover.style.right = `${Math.max(16, window.innerWidth - rect.right)}px`;
+        }
+      }
+      const popoverWidth = popover.offsetWidth || 0;
+      if (menuBtn && typeof menuBtn.getBoundingClientRect === "function") {
+        const rect = menuBtn.getBoundingClientRect();
+        const left = Math.max(8, Math.min(rect.right - popoverWidth, window.innerWidth - popoverWidth - 8));
+        popover.style.left = left + "px";
+        popover.style.right = "auto";
+      }
+      const firstItem = popover.querySelector("[data-lab-item]");
+      if (firstItem && typeof firstItem.focus === "function") firstItem.focus();
+    }
+  }
+  if (menuBtn) menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  return open;
+}
+
+function closeLabPopover() {
+  return setLabPopoverOpen(false);
+}
+
+function initRfLabs() {
+  injectLabChrome();
+  if (labChromeWired) return;
+  labChromeWired = true;
+  document.addEventListener("click", (event) => {
+    const dismissBtn = closestFrom(event.target, "[data-lab-dismiss]");
+    if (dismissBtn) {
+      labBannerDismissed = true;
+      const banner = document.querySelector("[data-lab-banner]");
+      if (banner) banner.hidden = true;
+      return;
+    }
+    const item = closestFrom(event.target, "[data-lab-item]");
+    if (item) {
+      const id = item.getAttribute("data-lab-item");
+      closeLabPopover();
+      applyRfLab(id);
+      return;
+    }
+    const menuBtn = closestFrom(event.target, "[data-lab-menu]");
+    if (menuBtn) {
+      const popover = document.querySelector("[data-lab-popover]");
+      const isOpen = !!(popover && !popover.hidden);
+      setLabPopoverOpen(!isOpen);
+      return;
+    }
+    const popover = document.querySelector("[data-lab-popover]");
+    if (popover && !popover.hidden) {
+      const insidePopover = closestFrom(event.target, "[data-lab-popover]");
+      const insideMenu = closestFrom(event.target, "[data-lab-menu]");
+      if (!insidePopover && !insideMenu) closeLabPopover();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    const popover = document.querySelector("[data-lab-popover]");
+    const isOpen = !!(popover && !popover.hidden);
+    if (event.key === "Escape") {
+      if (isOpen) {
+        closeLabPopover();
+        const menuBtn = document.querySelector("[data-lab-menu]");
+        if (menuBtn && typeof menuBtn.focus === "function") menuBtn.focus();
+      }
+      return;
+    }
+    if (!isOpen) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const items = Array.from(popover.querySelectorAll("[data-lab-item]"));
+    if (!items.length) return;
+    event.preventDefault();
+    const currentIndex = items.indexOf(document.activeElement);
+    let nextIndex;
+    if (currentIndex === -1) {
+      nextIndex = event.key === "ArrowDown" ? 0 : items.length - 1;
+    } else if (event.key === "ArrowDown") {
+      nextIndex = (currentIndex + 1) % items.length;
+    } else {
+      nextIndex = (currentIndex - 1 + items.length) % items.length;
+    }
+    const nextItem = items[nextIndex];
+    if (nextItem && typeof nextItem.focus === "function") nextItem.focus();
+  });
+  window.addEventListener("phx:page-loading-stop", () => injectLabChrome());
+}
+window.initRfLabs = initRfLabs;
+
 // --- Inspector rail tabs ---------------------------------------------------
 
 const RAIL_TABS = ["controls", "scene", "share"];
@@ -337,7 +648,12 @@ const COMMANDS = [
   { id: "inspector-controls", title: "Inspector Controls", keywords: "inspector controls tab rail", run: () => selectRailTab("controls") },
   { id: "inspector-scene", title: "Inspector: Scene & Walls", keywords: "inspector scene walls tab rail", run: () => selectRailTab("scene") },
   { id: "inspector-config", title: "Inspector: Config", keywords: "inspector config share tab rail settings", run: () => selectRailTab("share") },
-  { id: "add-wall", title: "Add Wall", keywords: "wall add create scene", run: () => clickPhx("add_wall") || clickByText(["add wall"]) }
+  { id: "add-wall", title: "Add Wall", keywords: "wall add create scene", run: () => clickPhx("add_wall") || clickByText(["add wall"]) },
+  { id: "lab-fspl", title: "RF Lab: Free-Space Path Loss · 2.4 GHz", keywords: "rf lab free-space path loss fspl 2.4 ghz", hint: "RF Labs", run: () => applyRfLab("fspl") },
+  { id: "lab-fresnel-block", title: "RF Lab: Concrete Fresnel Blockage", keywords: "rf lab fresnel blockage concrete wall hf shadow", hint: "RF Labs", run: () => applyRfLab("fresnel-block") },
+  { id: "lab-l-corridor", title: "RF Lab: L-Corridor Waveguide Multipath", keywords: "rf lab l corridor waveguide multipath hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("l-corridor") },
+  { id: "lab-glass-snr", title: "RF Lab: Glass Partition SNR Budget", keywords: "rf lab glass partition snr budget office", hint: "RF Labs", run: () => applyRfLab("glass-snr") },
+  { id: "lab-tdl-fading", title: "RF Lab: Statistical TDL Indoor-A Fading", keywords: "rf lab statistical tdl indoor fading hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("tdl-fading") }
 ];
 
 function scoreCommand(query, text) {
@@ -925,6 +1241,7 @@ let walkBuffer = [];
 let walkDistance = 0;
 let walkPrevRx = null;
 let walkWired = false;
+let walkMetric = "rssi";
 const WALK_CAPACITY = 6000;
 
 function walkFinite(value) {
@@ -1015,6 +1332,7 @@ function walkStats() {
     .map((s) => walkSampleRssi(s))
     .filter((v) => v !== null && v !== undefined && Number.isFinite(v));
   const snrs = walkBuffer.map((s) => s.snr_db).filter((v) => v !== null && Number.isFinite(v));
+  const outagePct = snrs.length ? (snrs.filter((v) => v < 10.0).length / snrs.length) * 100 : null;
   const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
   return {
     count: walkBuffer.length,
@@ -1023,6 +1341,7 @@ function walkStats() {
     rssiAvg: avg(rssis),
     rssiMax: rssis.length ? Math.max(...rssis) : null,
     snrAvg: avg(snrs),
+    outagePct,
     distance: walkDistance
   };
 }
@@ -1038,18 +1357,41 @@ function syncWalkExportButton() {
   if (exportBtn) exportBtn.disabled = walkBuffer.length === 0;
 }
 
+function syncWalkStripLabel() {
+  const root = document.getElementById("walk-test");
+  if (!root) return;
+  const strip = root.querySelector(".walk-strip");
+  if (strip) {
+    strip.setAttribute(
+      "aria-label",
+      walkMetric === "snr" ? "Walk-test SNR sparkline" : "Walk-test RSSI sparkline"
+    );
+  }
+}
+
 function updateWalkHud() {
   const hud = document.querySelector("[data-walk-hud]");
   syncWalkExportButton();
+  syncWalkStripLabel();
   if (!hud) return;
   const stats = walkStats();
+  if (
+    walkMetric === "snr" &&
+    walkBuffer.length > 0 &&
+    !walkBuffer.some((s) => s.snr_db !== null && s.snr_db !== undefined && Number.isFinite(s.snr_db))
+  ) {
+    hud.textContent = "SNR unavailable in this link-budget mode";
+    return;
+  }
   const unit = stats.unit || "lin";
   hud.textContent = `RSSI ${formatWalkValue(stats.rssiMin, unit)}/${formatWalkValue(
     stats.rssiAvg,
     unit
   )}/${formatWalkValue(stats.rssiMax, unit)} ${unit} · SNR avg ${formatWalkDb(
     stats.snrAvg
-  )} dB · walked ${stats.distance.toFixed(1)}m · ${stats.count} pts`;
+  )} dB · walked ${stats.distance.toFixed(1)}m · ${stats.count} pts${
+    stats.outagePct != null ? ` · Outage ${stats.outagePct.toFixed(1)}%` : ""
+  }`;
 }
 
 function drawWalkSparkline() {
@@ -1057,6 +1399,10 @@ function drawWalkSparkline() {
   if (!root) return;
   const canvas = root.querySelector(".walk-strip");
   if (!canvas || typeof canvas.getContext !== "function") return;
+  canvas.setAttribute(
+    "aria-label",
+    walkMetric === "snr" ? "Walk-test SNR sparkline" : "Walk-test RSSI sparkline"
+  );
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const styles = getComputedStyle(document.documentElement);
@@ -1085,8 +1431,9 @@ function drawWalkSparkline() {
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, width, height);
   }
+  const metricUnit = walkMetric === "snr" ? "dB" : walkCurrentUnit();
   const values = walkBuffer
-    .map((s) => walkSampleRssi(s))
+    .map((s) => (walkMetric === "snr" ? s.snr_db : s.rssi_dbm ?? walkSampleRssi(s)))
     .filter((v) => v !== null && v !== undefined && Number.isFinite(v));
   if (!values.length) return;
   const min = Math.min(...values);
@@ -1121,7 +1468,7 @@ function drawWalkSparkline() {
     ctx.fillStyle = textColor;
     ctx.font = `11px ${cssVar("--font-mono", "monospace")}`;
     ctx.textBaseline = "top";
-    ctx.fillText(`${formatWalkValue(min, walkCurrentUnit())} ${walkCurrentUnit()}`, 4, pad);
+    ctx.fillText(`${formatWalkValue(min, metricUnit)} ${metricUnit}`, 4, pad);
   }
 }
 
@@ -1205,6 +1552,25 @@ function initWalkTest() {
   document.addEventListener("click", (event) => {
     const root = document.getElementById("walk-test");
     if (!root) return;
+    const metricBtn = closestFrom(event.target, "[data-walk-metric]");
+    if (metricBtn && root.contains(metricBtn)) {
+      walkMetric = metricBtn.getAttribute("data-walk-metric") === "snr" ? "snr" : "rssi";
+      const strip = root.querySelector(".walk-strip");
+      if (strip) {
+        strip.setAttribute(
+          "aria-label",
+          walkMetric === "snr" ? "Walk-test SNR sparkline" : "Walk-test RSSI sparkline"
+        );
+      }
+      root.querySelectorAll("[data-walk-metric]").forEach((b) => {
+        const active = b === metricBtn;
+        b.setAttribute("aria-pressed", active ? "true" : "false");
+        b.classList.toggle("is-active", active);
+      });
+      updateWalkHud();
+      drawWalkSparkline();
+      return;
+    }
     const btn = closestFrom(event.target, "[data-walk-action]");
     if (!btn || !root.contains(btn)) return;
     const action = btn.getAttribute("data-walk-action");
@@ -1360,6 +1726,7 @@ function initStudioChrome() {
   initRailTabs();
   initLayoutSplitters();
   initWalkTest();
+  initRfLabs();
   buildCommandPalette();
   buildShortcutsDialog();
 }

@@ -620,6 +620,295 @@ async function main() {
 
     await checkCommandPalette(page);
     await checkShortcutSheet(page);
+
+    // v0.80 chrome assertions (desktop), run right before the
+    // view.topdown.canvas check inside checkTopDown.
+    {
+      const hud = await waitFor(
+        () =>
+          page.evaluate(() => {
+            const el = document.querySelector("[data-link-hud]");
+            const toggle = document.querySelector(".view-toggle");
+            const dot = document.querySelector("[data-hud-dot]");
+            if (!el || !dot || !/is-(good|warn|bad|neutral)/.test(dot.className || "")) return null;
+            const rect = el.getBoundingClientRect();
+            const tRect = toggle ? toggle.getBoundingClientRect() : null;
+            const overlaps =
+              !!tRect &&
+              rect.left < tRect.right &&
+              rect.right > tRect.left &&
+              rect.top < tRect.bottom &&
+              rect.bottom > tRect.top;
+            const text = el.textContent || "";
+            return {
+              visible: rect.width > 0 && rect.height > 0,
+              hasSnr: text.includes("SNR"),
+              hasQpsk: text.includes("QPSK"),
+              overlaps,
+              dotOk: true
+            };
+          }),
+        10000
+      );
+      check(
+        "hud.link-health",
+        Boolean(hud && hud.visible && hud.hasSnr && hud.hasQpsk && !hud.overlaps && hud.dotOk),
+        hud
+          ? `visible=${hud.visible} SNR=${hud.hasSnr} QPSK=${hud.hasQpsk} overlapsToggle=${hud.overlaps} dotOk=${hud.dotOk}`
+          : "[data-link-hud] not visible or [data-hud-dot] missing is-* class"
+      );
+    }
+
+    {
+      let fresnel = null;
+      try {
+        const btn = page.locator(".fresnel-btn").first();
+        await btn.scrollIntoViewIfNeeded().catch(() => {});
+        await btn.click({ timeout: 5000 });
+        fresnel = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const b = document.querySelector(".fresnel-btn");
+              return document.documentElement.dataset.chronosFresnel === "on" &&
+                !!b &&
+                b.getAttribute("aria-pressed") === "true"
+                ? {
+                    dataset: document.documentElement.dataset.chronosFresnel,
+                    pressed: b.getAttribute("aria-pressed")
+                  }
+                : null;
+            }),
+          5000
+        );
+      } catch {}
+      check(
+        "three.fresnel",
+        Boolean(fresnel),
+        fresnel
+          ? `chronosFresnel=${fresnel.dataset} aria-pressed=${fresnel.pressed}`
+          : ".fresnel-btn did not set chronosFresnel=on with aria-pressed=true"
+      );
+    }
+
+    {
+      let antenna = null;
+      try {
+        const btn = page.locator(".pattern-btn").first();
+        await btn.scrollIntoViewIfNeeded().catch(() => {});
+        await btn.click({ timeout: 5000 });
+        antenna = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const b = document.querySelector(".pattern-btn");
+              return document.documentElement.dataset.chronosAntennaPattern === "on" &&
+                !!b &&
+                b.getAttribute("aria-pressed") === "true"
+                ? {
+                    dataset: document.documentElement.dataset.chronosAntennaPattern,
+                    pressed: b.getAttribute("aria-pressed")
+                  }
+                : null;
+            }),
+          5000
+        );
+      } catch {}
+      check(
+        "three.antenna",
+        Boolean(antenna),
+        antenna
+          ? `chronosAntennaPattern=${antenna.dataset} aria-pressed=${antenna.pressed}`
+          : ".pattern-btn did not set chronosAntennaPattern=on with aria-pressed=true"
+      );
+    }
+
+    {
+      let heat = null;
+      try {
+        const select = page.locator("#sim-3d .heat-metric-select").first();
+        await select.scrollIntoViewIfNeeded().catch(() => {});
+        await select.selectOption("snr", { timeout: 5000 });
+        heat = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const legend = document.querySelector(".scene-3d-heat-legend");
+              const text = legend ? legend.textContent || "" : "";
+              return document.documentElement.dataset.chronosHeatMetric === "snr" &&
+                text.includes("SNR") &&
+                text.includes("dB")
+                ? { text: text.trim() }
+                : null;
+            }),
+          5000
+        );
+      } catch {}
+      check(
+        "three.heat-metric",
+        Boolean(heat),
+        heat ? heat.text : "#sim-3d .heat-metric-select=snr did not set chronosHeatMetric=snr with SNR/dB legend"
+      );
+    }
+
+    {
+      let hf = null;
+      try {
+        const tab = page.locator('[data-telemetry-tab="hf"]').first();
+        await tab.scrollIntoViewIfNeeded().catch(() => {});
+        await tab.click({ timeout: 5000 });
+        hf = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const chart = document.getElementById("chart-hf");
+              const canvas = chart ? chart.querySelector("canvas") : null;
+              const target = canvas || chart;
+              if (!target) return null;
+              const rect = target.getBoundingClientRect();
+              const badge =
+                document.querySelector('[data-chart-badge="hf"]')?.textContent || "";
+              const mode = document.getElementById("dsp-charts")?.dataset.telemetryMode;
+              return mode === "hf" && rect.width > 200 && rect.height > 60 && badge.includes("Bc")
+                ? { width: rect.width, height: rect.height, badge: badge.trim() }
+                : null;
+            }),
+          10000
+        );
+      } catch {}
+      check(
+        "telemetry.tab.hf",
+        Boolean(hf),
+        hf
+          ? `#chart-hf ${Math.round(hf.width)}x${Math.round(hf.height)} badge="${hf.badge}"`
+          : '#chart-hf did not render >200x>60 with [data-chart-badge="hf"] including "Bc"'
+      );
+    }
+
+    {
+      let walk = null;
+      try {
+        const toggle = page.locator('#walk-test [data-walk-action="toggle"]').first();
+        await toggle.scrollIntoViewIfNeeded().catch(() => {});
+        await toggle.click({ timeout: 5000 });
+        await sleep(550);
+        await toggle.click({ timeout: 5000 });
+        const exportEnabled = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const b = document.querySelector('#walk-test [data-walk-action="export"]');
+              return !!b && !b.disabled ? true : null;
+            }),
+          5000
+        );
+        const snrBtn = page.locator('[data-walk-metric="snr"]').first();
+        await snrBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await snrBtn.click({ timeout: 5000 });
+        const snrPressed = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const b = document.querySelector('[data-walk-metric="snr"]');
+              return b && b.getAttribute("aria-pressed") === "true" ? true : null;
+            }),
+          5000
+        );
+        walk = { exportEnabled: Boolean(exportEnabled), snrPressed: Boolean(snrPressed) };
+      } catch {}
+      check(
+        "walktest.record",
+        Boolean(walk && walk.exportEnabled && walk.snrPressed),
+        walk
+          ? `exportEnabled=${walk.exportEnabled} snrPressed=${walk.snrPressed}`
+          : "walk-test toggle/record/export/metric interaction failed"
+      );
+    }
+
+    {
+      let lab = null;
+      try {
+        const menu = page.locator("[data-lab-menu]").first();
+        await menu.scrollIntoViewIfNeeded().catch(() => {});
+        await menu.click({ timeout: 5000 });
+        const revealed = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const p = document.querySelector("[data-lab-popover]");
+              if (!p) return null;
+              const rect = p.getBoundingClientRect();
+              const style = getComputedStyle(p);
+              const visible =
+                !p.hidden &&
+                style.display !== "none" &&
+                style.visibility !== "hidden" &&
+                rect.width > 0 &&
+                rect.height > 0;
+              return visible ? true : null;
+            }),
+          5000
+        );
+        let bannerText = "";
+        if (revealed) {
+          const item = page.locator('[data-lab-item="l-corridor"]').first();
+          await item.scrollIntoViewIfNeeded().catch(() => {});
+          await item.click({ timeout: 5000 });
+          bannerText =
+            (await waitFor(
+              () =>
+                page.evaluate(() => {
+                  const b = document.querySelector("[data-lab-banner]");
+                  if (!b || b.hidden) return null;
+                  const text = (b.textContent || "").trim();
+                  const rect = b.getBoundingClientRect();
+                  return text.length > 0 && rect.width > 0 ? text : null;
+                }),
+              5000
+            )) || "";
+        }
+        lab = { revealed: Boolean(revealed), bannerText };
+      } catch {}
+      check(
+        "lab.guide",
+        Boolean(lab && lab.revealed && lab.bannerText),
+        lab
+          ? `popover=${lab.revealed} banner="${lab.bannerText.slice(0, 80)}"`
+          : "[data-lab-menu]/[data-lab-popover]/[data-lab-banner] interaction failed"
+      );
+    }
+
+    {
+      let exportsOk = false;
+      try {
+        exportsOk = Boolean(
+          await waitFor(
+            () =>
+              page.evaluate(() => {
+                const isVis = (sel) => {
+                  const el = document.querySelector(sel);
+                  if (!el) return false;
+                  const r = el.getBoundingClientRect();
+                  const s = getComputedStyle(el);
+                  return (
+                    !el.hidden &&
+                    s.display !== "none" &&
+                    s.visibility !== "hidden" &&
+                    r.width > 0 &&
+                    r.height > 0
+                  );
+                };
+                return isVis('[data-action="snapshot-png"]') &&
+                  isVis('[data-action="copy-scene-json"]')
+                  ? true
+                  : null;
+              }),
+            5000
+          )
+        );
+      } catch {}
+      check(
+        "topbar.exports",
+        exportsOk,
+        exportsOk
+          ? '[data-action="snapshot-png"] and [data-action="copy-scene-json"] visible'
+          : '[data-action="snapshot-png"]/ [data-action="copy-scene-json"] not both visible'
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {

@@ -16,6 +16,7 @@ import {
   updatePulses as updatePulsesModule
 } from "./three_pulses.js";
 import { buildFresnel, updateFresnel, disposeFresnel } from "./three_fresnel.js";
+import { buildAntenna, updateAntenna, disposeAntenna } from "./three_antenna.js";
 
 // three.js palette, generated from scripts/tokens.json by `mix tokens`.
 // <generated: tokens>
@@ -315,6 +316,10 @@ export const ThreeScene = {
     this.heatHitPoint = null;
     this.heatButton = null;
     this.pulsesButton = null;
+    this.patternButton = null;
+    this.antennaOn = false;
+    this.antennaGroup = null;
+    this.antennaMeshes = new Map();
     this.onChronosCamera = null;
     this.onChronosLayer = null;
     this.onChronosPdpHover = null;
@@ -652,6 +657,7 @@ export const ThreeScene = {
     this.fresnelOn = uiState.fresnelOn;
     this.heatMetric = uiState.heatMetric;
     buildFresnel(this, SCENE3D_COLORS);
+    buildAntenna(this, SCENE3D_COLORS);
 
     this.buildCraftControls();
 
@@ -889,7 +895,7 @@ export const ThreeScene = {
   computeWorldSphere() {
     if (!this.world || !this.THREE) return null;
     const THREE = this.THREE;
-    const excluded = new Set([this.grid, this.heatmapMesh, this.pulseGroup, this.fresnelGroup].filter(Boolean));
+    const excluded = new Set([this.grid, this.heatmapMesh, this.pulseGroup, this.fresnelGroup, this.antennaGroup].filter(Boolean));
     const isExcluded = (obj) => {
       let node = obj;
       while (node) {
@@ -1454,6 +1460,34 @@ export const ThreeScene = {
     const nx = data.pos[0];
     const ny = data.pos[1];
     const nz = data.pos[2];
+    if (event.shiftKey) {
+      const normal = new this.THREE.Vector3(this.camera.position.x - nx, this.camera.position.y - ny, 0);
+      if (normal.lengthSq() < 1e-9) normal.set(0, -1, 0);
+      normal.normalize();
+      const zPlane = new this.THREE.Plane().setFromNormalAndCoplanarPoint(
+        normal,
+        new this.THREE.Vector3(nx, ny, nz)
+      );
+      const zHitPoint = new this.THREE.Vector3(nx, ny, nz);
+      raycaster.ray.intersectPlane(zPlane, zHitPoint);
+      this.dragState = {
+        kind: "z",
+        mode: "shift",
+        id,
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        moved: false,
+        active: true,
+        plane: zPlane,
+        offsetZ: zHitPoint.z - nz,
+        startPos: data.pos.slice(),
+        currentPos: data.pos.slice()
+      };
+      if (this.controls) this.controls.enabled = false;
+      event.preventDefault();
+      return;
+    }
     const plane = new this.THREE.Plane(new this.THREE.Vector3(0, 0, 1), -nz);
     const hitPoint = new this.THREE.Vector3(nx, ny, nz);
     raycaster.ray.intersectPlane(plane, hitPoint);
@@ -1509,12 +1543,23 @@ export const ThreeScene = {
         const ny = point.y + drag.offsetY;
         drag.currentPos = [nx, ny, drag.startPos[2]];
         this.moveNodeVisual(drag.id, nx, ny, drag.startPos[2]);
+        updateFresnel(this, { [drag.id]: [nx, ny, drag.startPos[2]] });
+        updateAntenna(this, { [drag.id]: [nx, ny, drag.startPos[2]] });
+      } else if (drag.mode === "shift") {
+        const z = clamp(point.z - drag.offsetZ, 0, 6);
+        drag.currentPos = [drag.startPos[0], drag.startPos[1], z];
+        this.moveNodeVisual(drag.id, drag.startPos[0], drag.startPos[1], z);
+        updateFresnel(this, { [drag.id]: [drag.startPos[0], drag.startPos[1], z] });
+        updateAntenna(this, { [drag.id]: [drag.startPos[0], drag.startPos[1], z] });
       } else {
         const z = clamp(point.z - drag.offsetZ, -5, 10);
         drag.currentPos = [drag.startPos[0], drag.startPos[1], z];
         this.moveNodeVisual(drag.id, drag.startPos[0], drag.startPos[1], z);
+        updateFresnel(this, { [drag.id]: [drag.startPos[0], drag.startPos[1], z] });
+        updateAntenna(this, { [drag.id]: [drag.startPos[0], drag.startPos[1], z] });
       }
       if (this.reducedMotion) this.requestRender();
+      else this.requestRender();
       return;
     }
     if (!this.active || event.buttons) return;
@@ -1597,6 +1642,9 @@ export const ThreeScene = {
       const x = Number(pos[0]) || 0;
       const y = Number(pos[1]) || 0;
       this.pushEvent("commit_geometry", { kind: "node", id: drag.id, pos: [x, y] });
+    } else if (drag.kind === "z" && drag.mode === "shift") {
+      const z = clamp(Number((drag.currentPos || drag.startPos)[2]) || 0, 0, 6);
+      this.pushEvent("set_node_z", { id: drag.id, value: String(z) });
     } else if (drag.kind === "z") {
       const z = clamp(Number((drag.currentPos || drag.startPos)[2]) || 0, -5, 10);
       this.pushEvent("set_node_z", { id: drag.id, value: String(z) });
@@ -1616,7 +1664,10 @@ export const ThreeScene = {
     if (this.frame && this.scene) {
       this.syncNodes(this.frame.nodes || [], this.currentBounds || this.frameBounds(this.frame));
     }
+    updateFresnel(this);
+    updateAntenna(this);
     if (this.reducedMotion) this.requestRender();
+    else this.requestRender();
   },
 
   handleStageKeyDown(event) {
@@ -1693,6 +1744,7 @@ export const ThreeScene = {
     else if (event.key === "4") this.setViewPreset("los");
     else if (event.key === "0") this.setViewPreset("fit");
     else if ((event.key === "f" || event.key === "F") && !event.repeat) this.setFresnelOn(!this.fresnelOn);
+    else if ((event.key === "a" || event.key === "A") && !event.repeat) this.setAntennaPatternOn(!this.antennaOn);
     else handled = false;
     if (handled) event.preventDefault();
   },
@@ -1802,6 +1854,13 @@ export const ThreeScene = {
     fresnelBtn.title = "Toggle Fresnel zones (F)";
     fresnelBtn.setAttribute("aria-pressed", this.fresnelOn ? "true" : "false");
     fresnelBtn.addEventListener("click", () => this.setFresnelOn(!this.fresnelOn));
+    const patternBtn = document.createElement("button");
+    patternBtn.type = "button";
+    patternBtn.className = "scene-3d-craft-btn pattern-btn";
+    patternBtn.textContent = "Pattern";
+    patternBtn.title = "Toggle antenna pattern (A)";
+    patternBtn.setAttribute("aria-pressed", this.antennaOn ? "true" : "false");
+    patternBtn.addEventListener("click", () => this.setAntennaPatternOn(!this.antennaOn));
     const heatMetricSelect = document.createElement("select");
     heatMetricSelect.className = "scene-3d-craft-select heat-metric-select";
     heatMetricSelect.setAttribute("aria-label", "Heatmap metric");
@@ -1820,11 +1879,13 @@ export const ThreeScene = {
     layerGroup.appendChild(heatBtn);
     layerGroup.appendChild(pulsesBtn);
     layerGroup.appendChild(fresnelBtn);
+    layerGroup.appendChild(patternBtn);
     layerGroup.appendChild(heatMetricSelect);
     wrap.appendChild(layerGroup);
     this.heatButton = heatBtn;
     this.pulsesButton = pulsesBtn;
     this.fresnelButton = fresnelBtn;
+    this.patternButton = patternBtn;
     this.heatMetricSelect = heatMetricSelect;
     this.syncLayerButtons();
     this.colorBySelect = select;
@@ -1849,6 +1910,15 @@ export const ThreeScene = {
     if (this.fresnelGroup) this.fresnelGroup.visible = this.fresnelOn;
     this.syncLayerButtons();
     updateFresnel(this);
+    this.requestRender();
+  },
+
+  setAntennaPatternOn(on) {
+    this.antennaOn = !!on;
+    document.documentElement.dataset.chronosAntennaPattern = this.antennaOn ? "on" : "off";
+    if (this.antennaGroup) this.antennaGroup.visible = this.antennaOn;
+    this.syncLayerButtons();
+    updateAntenna(this);
     this.requestRender();
   },
 
@@ -1889,6 +1959,11 @@ export const ThreeScene = {
       this.fresnelButton.classList.toggle("is-active", this.fresnelOn);
       this.fresnelButton.classList.toggle("is-off", !this.fresnelOn);
     }
+    if (this.patternButton) {
+      this.patternButton.setAttribute("aria-pressed", this.antennaOn ? "true" : "false");
+      this.patternButton.classList.toggle("is-active", this.antennaOn);
+      this.patternButton.classList.toggle("is-off", !this.antennaOn);
+    }
   },
 
   handleChronosCamera(event) {
@@ -1908,6 +1983,8 @@ export const ThreeScene = {
       this.setPulsesOn(toggled ? !this.pulsesOn : detail.on !== false && detail.visible !== false);
     } else if (layer === "fresnel") {
       this.setFresnelOn(toggled ? !this.fresnelOn : detail.on !== false && detail.visible !== false);
+    } else if (layer === "antenna" || layer === "pattern") {
+      this.setAntennaPatternOn(toggled ? !this.antennaOn : detail.on !== false && detail.visible !== false);
     }
   },
 
@@ -1945,7 +2022,12 @@ export const ThreeScene = {
       this.userOrbited = false;
       this.hasFramed = false;
     }
-    updateFresnel(this);
+    const preview =
+      this.dragState && this.dragState.active && this.dragState.currentPos
+        ? { [this.dragState.id]: this.dragState.currentPos }
+        : undefined;
+    updateFresnel(this, preview);
+    updateAntenna(this, preview);
     this.syncWalls(frame.walls || []);
     this.syncPaths(frame.paths || [], bounds);
     this.syncNodes(frame.nodes || [], bounds);
@@ -2702,6 +2784,7 @@ export const ThreeScene = {
     disposeHeatmapModule(this);
     disposePulsesModule(this);
     disposeFresnel(this);
+    disposeAntenna(this);
     if (this.ringGeometry) {
       this.releaseGeometry(this.ringGeometry);
       this.ringGeometry = null;

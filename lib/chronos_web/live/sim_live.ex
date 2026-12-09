@@ -595,6 +595,7 @@ defmodule ChronosWeb.SimLive do
           <span class={["engine-badge", @nif_loaded && "is-native"]}>
             <%= if @nif_loaded, do: "Native NIF", else: "Reference fallback" %>
           </span>
+          <button type="button" class="button ghost small topbar-cmd-btn" data-lab-menu aria-expanded="false" title="Guided RF lab experiments">RF Labs</button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="snapshot-png" title="Save stage PNG snapshot">PNG</button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="copy-scene-json" title="Copy scene JSON to clipboard">JSON</button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="command-palette" title="Command palette (Cmd/Ctrl+K)">Commands <kbd>⌘K</kbd></button>
