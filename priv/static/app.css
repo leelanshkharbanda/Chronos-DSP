@@ -1244,7 +1244,7 @@ form.phx-submit-loading button {
 
 .segment.is-active {
   color: var(--text-cyan-pale);
-  border-color: var(--cyan-a45);
+  border-color: var(--accent-primary);
   background: var(--cyan-soft);
 }
 
