@@ -360,8 +360,8 @@ defmodule Chronos.SimServer do
 
   defp render_frame(state) do
     frame =
-      SimFrame.from_world(
-        state.world,
+      state.world
+      |> SimFrame.from_world(
         [
           tick: state.tick,
           seed: state.seed,
@@ -375,6 +375,10 @@ defmodule Chronos.SimServer do
           delay_scale: state.delay_scale
         ] ++ Scenario.channel_opts(state.scenario)
       )
+      # The live rate the frame was rendered at: the dashboard's PDP bins taps
+      # to the receiver's sample grid from this, and the pushed frame carries
+      # the rate end-to-end (set_sample_rate/2 -> renderer/NIF -> client).
+      |> Map.put(:sample_rate, state.sample_rate)
 
     {:ok, frame}
   rescue

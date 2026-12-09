@@ -35,8 +35,14 @@ export const ECHARTS_THEME = {
 };
 // </generated: tokens>
 
-function buildPdpData(paths) {
-  if (!paths || !paths.length) return { unit: "ns", items: [] };
+// Builds the PDP bar data. `sampleRate` (Hz) bins the geometric paths into the
+// delay resolution the receiver actually has: taps closer together than one
+// sample period are unresolved and merge into a single bin whose power is the
+// incoherent sum of its taps. Without a positive rate the chart falls back to
+// one bar per geometric path (the historic behavior).
+function buildPdpData(paths, sampleRate) {
+  if (!paths || !paths.length) return { unit: "ns", items: [], axisMax: null };
+
   const delays = paths.map((p) => Number(p.delay_s) || 0);
   const minDelay = Math.min(...delays);
   const maxExcess = Math.max(...delays) - minDelay;
@@ -44,20 +50,56 @@ function buildPdpData(paths) {
   const scale = useMicroseconds ? 1e6 : 1e9;
   const unit = useMicroseconds ? "µs" : "ns";
 
-  const items = paths.map((path, index) => {
-    const excess = ((Number(path.delay_s) || 0) - minDelay) * scale;
+  const rate = Number(sampleRate);
+  const hasRate = Number.isFinite(rate) && rate > 0;
+  const samplePeriodS = hasRate ? 1 / rate : null;
+
+  const bins = new Map();
+
+  paths.forEach((path, index) => {
+    const delayS = Number(path.delay_s) || 0;
+    const excessS = delayS - minDelay;
     const gain = Math.max(Math.abs(Number(path.gain) || 0), 1e-12);
-    const db = 20 * Math.log10(gain);
+    const bin = samplePeriodS ? Math.round(excessS / samplePeriodS) : index;
     const kind = path.kind || "los";
-    return {
-      value: [Number(excess.toFixed(2)), Number(db.toFixed(2))],
-      itemStyle: { color: pathHexColor(kind) },
-      kind,
-      index
-    };
+
+    const existing = bins.get(bin);
+    if (existing) {
+      existing.power += gain * gain;
+      existing.count += 1;
+      // The bin takes its color/label from its strongest tap.
+      if (gain > existing.peakGain) {
+        existing.peakGain = gain;
+        existing.kind = kind;
+        existing.index = index;
+      }
+    } else {
+      bins.set(bin, { bin, power: gain * gain, count: 1, peakGain: gain, kind, index });
+    }
   });
 
-  return { unit, items };
+  const items = Array.from(bins.values())
+    .sort((a, b) => a.bin - b.bin)
+    .map((b) => {
+      const binExcessS = samplePeriodS ? b.bin * samplePeriodS : delays[b.index] - minDelay;
+      const excess = binExcessS * scale;
+      // `power` is the sum of the taps' squared amplitudes, so 10*log10 is the
+      // bin power in dB; for a single tap it equals 20*log10(gain).
+      const db = 10 * Math.log10(b.power);
+      return {
+        value: [Number(excess.toFixed(2)), Number(db.toFixed(2))],
+        itemStyle: { color: pathHexColor(b.kind) },
+        kind: b.kind,
+        index: b.index,
+        count: b.count
+      };
+    });
+
+  // Tie the axis span to the true geometric delay spread so a fully collapsed
+  // low-rate PDP (every bin at excess 0) does not also collapse the value axis.
+  const axisMax = maxExcess > 0 ? Number((maxExcess * scale * 1.05).toFixed(2)) : null;
+
+  return { unit, items, axisMax };
 }
 
 export const DspCharts = {
@@ -130,7 +172,7 @@ export const DspCharts = {
     const waveform = (dsp.waveform || []).map((value, index) => [index, value]);
     const spectrum = (dsp.spectrum || []).map((value, index) => [index, value]);
     const ber = this.history.map((entry) => [entry.tick, entry.ber]);
-    const pdp = buildPdpData(frame.paths || []);
+    const pdp = buildPdpData(frame.paths || [], this.currentSampleRate(frame));
 
     this.charts.constellation &&
       this.charts.constellation.setOption({ series: [{ data: constellation }] });
@@ -138,11 +180,30 @@ export const DspCharts = {
     this.charts.spectrum && this.charts.spectrum.setOption({ series: [{ data: spectrum }] });
     this.charts.ber && this.charts.ber.setOption({ series: [{ data: ber }] });
     if (this.charts.pdp) {
+      const xAxis = { name: pdp.unit };
+      if (pdp.axisMax != null) xAxis.max = pdp.axisMax;
       this.charts.pdp.setOption({
-        xAxis: { name: pdp.unit },
+        xAxis,
         series: [{ data: pdp.items }]
       });
     }
+  },
+
+  // The sample rate used to bin the PDP. The server pushes it on the frame
+  // (SimServer.render_frame/1); the #sample-rate select is the live fallback —
+  // a paused rate change pushes a fresh sim_frame and the rAF-deferred redraw
+  // runs after LiveView patches the select to the same value.
+  currentSampleRate(frame) {
+    const fromFrame = Number(frame && frame.sample_rate);
+    if (Number.isFinite(fromFrame) && fromFrame > 0) return fromFrame;
+
+    if (typeof document !== "undefined") {
+      const select = document.getElementById("sample-rate");
+      const fromDom = select ? Number(select.value) : NaN;
+      if (Number.isFinite(fromDom) && fromDom > 0) return fromDom;
+    }
+
+    return 48000;
   },
 
   optionsFor(id) {
