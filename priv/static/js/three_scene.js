@@ -980,65 +980,67 @@ export const ThreeScene = {
     this.currentBounds = bounds;
     const sphere = this.computeWorldSphere() || this.computeBoundsSphere(bounds);
     const THREE = this.THREE;
-    const findNodePos = (wanted) => {
-      if (this.nodes && typeof this.nodes.get === "function") {
-        const direct = this.nodes.get(wanted);
-        if (direct && direct.group && direct.group.position) return direct.group.position;
+    // TX/RX lookup by node.type from the frame data (node.pos coordinates);
+    // never by node ID and never group.position (groups sit at the origin).
+    const frameNodes = this.frame?.nodes || [];
+    const findNodePos = (wantedType) => {
+      const frameNode = frameNodes.find(
+        (node) => node && node.type === wantedType && Array.isArray(node.pos) && node.pos.length >= 3
+      );
+      if (frameNode) {
+        const x = Number(frameNode.pos[0]);
+        const y = Number(frameNode.pos[1]);
+        const z = Number(frameNode.pos[2]);
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) return new THREE.Vector3(x, y, z);
+        return null;
       }
       let found = null;
       if (this.nodes && typeof this.nodes.forEach === "function") {
-        this.nodes.forEach((entry, key) => {
+        this.nodes.forEach((entry) => {
           if (found || !entry) return;
-          const candidates = [
-            key,
-            entry.id,
-            entry.nodeId,
-            entry.kind,
-            entry.data && entry.data.id,
-            entry.data && entry.data.kind,
-            entry.group && entry.group.name
-          ];
-          if (candidates.some((candidate) => candidate != null && String(candidate).toLowerCase() === wanted)) {
-            if (entry.group && entry.group.position) found = entry.group.position;
+          if (entry.type === wantedType && Array.isArray(entry.pos) && entry.pos.length >= 3) {
+            const x = Number(entry.pos[0]);
+            const y = Number(entry.pos[1]);
+            const z = Number(entry.pos[2]);
+            if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) found = new THREE.Vector3(x, y, z);
           }
         });
       }
-      if (found) return found;
-      const frameNode = this.frame && this.frame[wanted];
-      if (frameNode) {
-        if (Array.isArray(frameNode.pos) && frameNode.pos.length >= 3) {
-          return new THREE.Vector3(frameNode.pos[0], frameNode.pos[1], frameNode.pos[2]);
-        }
-        if (frameNode.position && Number.isFinite(frameNode.position.x)) return frameNode.position;
-        if (Number.isFinite(frameNode.x) && Number.isFinite(frameNode.y)) return frameNode;
-      }
-      return null;
+      return found;
     };
+    const txNodeFound = frameNodes.find((node) => node && node.type === "tx");
+    const rxNodeFound = frameNodes.find((node) => node && node.type === "rx");
     const txPos = findNodePos("tx");
     const rxPos = findNodePos("rx");
-    const hasTxRx = txPos && rxPos && Number.isFinite(txPos.x) && Number.isFinite(txPos.y) && Number.isFinite(rxPos.x) && Number.isFinite(rxPos.y);
+    const hasTxRx =
+      Boolean(txNodeFound && rxNodeFound) ||
+      (txPos && rxPos && Number.isFinite(txPos.x) && Number.isFinite(txPos.y) && Number.isFinite(txPos.z) && Number.isFinite(rxPos.x) && Number.isFinite(rxPos.y) && Number.isFinite(rxPos.z));
+    const hasTxRxPos =
+      txPos && rxPos && Number.isFinite(txPos.x) && Number.isFinite(txPos.y) && Number.isFinite(txPos.z) && Number.isFinite(rxPos.x) && Number.isFinite(rxPos.y) && Number.isFinite(rxPos.z);
     let dir;
     let target = sphere.center.clone();
     let dist = this.fitDistanceForSphere(sphere);
     if (isTop) {
       const polarEpsilon = 0.001;
       dir = new THREE.Vector3(0, -Math.sin(polarEpsilon), Math.cos(polarEpsilon));
-    } else if (isSide && hasTxRx) {
+    } else if (isSide && hasTxRx && hasTxRxPos) {
       const axis = rxPos.clone().sub(txPos);
       axis.z = 0;
       if (axis.lengthSq() > 1e-12) {
         axis.normalize();
+        // Perpendicular to the TX->RX azimuth, aimed at the TX-RX midpoint.
         dir = new THREE.Vector3(-axis.y, axis.x, 0.04).normalize();
         target = txPos.clone().add(rxPos).multiplyScalar(0.5);
       } else {
         dir = new THREE.Vector3(1, -1, 1).normalize();
       }
-    } else if (isLos && hasTxRx) {
+    } else if (isLos && hasTxRx && hasTxRxPos) {
       const d = txPos.distanceTo(rxPos);
       const axis = rxPos.clone().sub(txPos);
       axis.z = 0;
       if (axis.lengthSq() > 1e-12 && d > 1e-9) {
         axis.normalize();
+        // Behind TX, looking toward RX along the TX->RX axis, at the midpoint.
         dir = axis.clone().multiplyScalar(-1);
         target = txPos.clone().add(rxPos).multiplyScalar(0.5);
         dist = Math.max(this.fitDistanceForSphere(sphere), d * 1.25);
@@ -1689,6 +1691,7 @@ export const ThreeScene = {
     else if (event.key === "2") this.setViewPreset("top");
     else if (event.key === "3") this.setViewPreset("side");
     else if (event.key === "4") this.setViewPreset("los");
+    else if (event.key === "0") this.setViewPreset("fit");
     else if ((event.key === "f" || event.key === "F") && !event.repeat) this.setFresnelOn(!this.fresnelOn);
     else handled = false;
     if (handled) event.preventDefault();

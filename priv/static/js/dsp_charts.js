@@ -218,9 +218,18 @@ export function linkHealth(frame) {
 
   const marginDb = snrDb != null ? snrDb - REQ_SNR_DB : null;
   let capacityMbps = null;
-  if (snrDb != null && bandwidth != null) {
+  const noiseLinear =
+    noise != null ? Math.pow(10.0, (noise - 10.0) / 10.0) : null;
+  if (
+    Number.isFinite(receivedPower) &&
+    noiseLinear != null &&
+    noiseLinear > 0 &&
+    bandwidth != null
+  ) {
+    const signalLinear = Math.max(receivedPower - noiseLinear, 0.0);
+    const snrLinear = signalLinear / noiseLinear;
     capacityMbps =
-      (bandwidth / 1.0e6) * Math.log2(1.0 + Math.pow(10.0, snrDb / 10.0));
+      (bandwidth / 1.0e6) * Math.log2(1.0 + snrLinear);
   }
 
   let status = "neutral";
@@ -278,6 +287,12 @@ function formatHz(hz) {
   if (v >= 1e6) return `${fmtNum(v / 1e6, 2)} MHz`;
   if (v >= 1e3) return `${fmtNum(v / 1e3, 2)} kHz`;
   return `${fmtNum(v, 0)} Hz`;
+}
+
+function formatSignedHz(hz) {
+  const v = Number(hz);
+  if (!Number.isFinite(v)) return "0 Hz";
+  return v > 0 ? "+" + formatHz(v) : v < 0 ? "-" + formatHz(-v) : "0 Hz";
 }
 
 function decimateHistory(history, limit) {
@@ -377,7 +392,8 @@ export const DspCharts = {
           this._frozen = {
             constellation: (dspF.constellation || []).map((p) => [p[0], p[1]]),
             waveform: (dspF.waveform || []).map((v, i) => [i, v]),
-            spectrum: specRawF.slice(0, halfF).map((v, i) => [spectrumHz(i, nBinsF, srF), 20 * Math.log10(Math.max(Number(v) || 0, 1e-6))])
+            spectrum: specRawF.slice(0, halfF).map((v, i) => [spectrumHz(i, nBinsF, srF), 20 * Math.log10(Math.max(Number(v) || 0, 1e-6))]),
+            hf: this._lastHf ? this._lastHf.points.slice() : []
           };
           const ghostC = this.charts.constellation;
           const ghostCE = document.getElementById("chart-constellation");
@@ -576,7 +592,6 @@ export const DspCharts = {
   },
 
   onFrame(frame) {
-    window.dispatchEvent(new CustomEvent("chronos:frame", { detail: frame }));
     if (!this.charts || !window.echarts) return;
 
     if (typeof frame.tick === "number" && frame.tick <= this.lastTick) {
@@ -627,6 +642,7 @@ export const DspCharts = {
         ? Number(metricsForHf.bandwidth_hz)
         : sampleRate;
     const hf = buildHfData(frame.paths || [], carrierHz, bandwidthHz);
+    this._lastHf = { points: hf.items };
     this._sampleRate = sampleRate;
     this.currentSampleRate = sampleRate;
     this._pdpUnit = pdp.unit;
@@ -795,6 +811,8 @@ export const DspCharts = {
         if (dot) {
           dot.dataset.hudStatus = hudHealth.status;
           dot.setAttribute("data-status", hudHealth.status);
+          dot.dataset.status = hudHealth.status;
+          dot.className = "link-hud-dot is-" + hudHealth.status;
         }
         const snrEl = hud.querySelector("[data-hud-snr]");
         if (snrEl) {
@@ -1122,7 +1140,7 @@ export const DspCharts = {
             if (!point || !point.data) return "";
             const pair = Array.isArray(point.data) ? point.data : point.value;
             if (!pair) return "";
-            return `Δf ${formatHz(pair[0])}<br/>${fmtNum(pair[1], 1)} dB`;
+            return `Δf ${formatSignedHz(pair[0])}<br/>${fmtNum(pair[1], 1)} dB`;
           }
         },
         xAxis: {
@@ -1137,7 +1155,7 @@ export const DspCharts = {
             fontSize: 11,
             hideOverlap: true,
             ...FONT,
-            formatter: (v) => formatHz(v)
+            formatter: (v) => formatSignedHz(v)
           },
           splitLine: { show: false }
         },

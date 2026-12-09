@@ -316,13 +316,15 @@ const COMMANDS = [
   // View and camera
   { id: "view-3d", title: "3D View", keywords: "view camera 3d three_d scene", run: () => ensureThreeDView() },
   { id: "view-2d", title: "Top-down 2D View", keywords: "view camera 2d top down two_d plan", run: () => activate(["phx-value-view", "data-view", "phx-value-mode"], ["top_down", "two_d", "2d"], ["set_view", "view", "view_mode"], ["top-down 2d view", "top-down", "2d view"]) },
-  { id: "camera-perspective", title: "Perspective", hint: "1", keywords: "camera perspective preset view", run: () => dispatchCamera("perspective") },
+  { id: "camera-iso", title: "Iso", hint: "1", keywords: "camera iso isometric perspective preset view", run: () => dispatchCamera("iso") },
   { id: "camera-top", title: "Top", hint: "2", keywords: "camera top preset view overhead", run: () => dispatchCamera("top") },
-  { id: "camera-isometric", title: "Isometric", hint: "3", keywords: "camera isometric preset view", run: () => dispatchCamera("isometric") },
-  { id: "camera-fit", title: "Fit", hint: "F", keywords: "camera fit preset frame view", run: () => dispatchCamera("fit") },
+  { id: "camera-side", title: "Side", hint: "3", keywords: "camera side preset view", run: () => dispatchCamera("side") },
+  { id: "camera-los", title: "LOS", hint: "4", keywords: "camera los line of sight preset view", run: () => dispatchCamera("los") },
+  { id: "camera-fit", title: "Fit", hint: "0", keywords: "camera fit preset frame view", run: () => dispatchCamera("fit") },
   // 3D layers
   { id: "layer-heatmap", title: "Toggle RF Heatmap", hint: "H", keywords: "layer rf heatmap toggle overlay", run: () => dispatchLayerToggle("heatmap", "RF Heatmap toggled") },
   { id: "layer-wavefront", title: "Toggle Wavefront Pulses", hint: "W", keywords: "layer wavefront pulses toggle overlay", run: () => dispatchLayerToggle("wavefront", "Wavefront Pulses toggled") },
+  { id: "layer-fresnel", title: "Toggle Fresnel Zones", hint: "F", keywords: "layer fresnel zones toggle overlay", run: () => dispatchLayerToggle("fresnel", "Fresnel zones toggled") },
   { id: "color-kind", title: "Color by Kind", keywords: "layer color by kind category", run: () => activate(["phx-value-color_by", "phx-value-color-by", "data-color-by", "phx-value-color"], "kind", ["set_color_by", "color_by", "set_color_mode", "color_mode"], ["color by kind", "kind"]) },
   { id: "color-gain", title: "Color by Gain", keywords: "layer color by gain power", run: () => activate(["phx-value-color_by", "phx-value-color-by", "data-color-by", "phx-value-color"], "gain", ["set_color_by", "color_by", "set_color_mode", "color_mode"], ["color by gain", "gain"]) },
   { id: "color-delay", title: "Color by Delay", keywords: "layer color by delay time", run: () => activate(["phx-value-color_by", "phx-value-color-by", "data-color-by", "phx-value-color"], "delay", ["set_color_by", "color_by", "set_color_mode", "color_mode"], ["color by delay", "delay"]) },
@@ -585,10 +587,12 @@ const SHORTCUT_ROWS = [
   ["⌘Z", "Undo"],
   ["H", "Toggle RF Heatmap"],
   ["W", "Toggle Wavefront Pulses"],
-  ["1", "Perspective camera"],
+  ["1", "Iso camera"],
   ["2", "Top camera"],
-  ["3", "Isometric camera"],
-  ["F", "Fit camera"],
+  ["3", "Side camera"],
+  ["4", "LOS camera"],
+  ["0", "Fit camera"],
+  ["F", "Toggle Fresnel zones"],
   ["T", "Freeze / Unfreeze telemetry trace"],
   ["?", "Show keyboard shortcuts"],
   ["Esc", "Close dialog"]
@@ -647,11 +651,16 @@ function openShortcuts() {
 document.addEventListener("click", (event) => {
   const actionButton = closestFrom(
     event.target,
-    '[data-action="command-palette"], [data-action="shortcuts"]'
+    '[data-action="command-palette"], [data-action="shortcuts"], [data-action="snapshot-png"], [data-action="copy-scene-json"]'
   );
   if (actionButton) {
-    if (actionButton.getAttribute("data-action") === "shortcuts") {
+    const action = actionButton.getAttribute("data-action");
+    if (action === "shortcuts") {
       openShortcuts();
+    } else if (action === "snapshot-png") {
+      snapshotStage();
+    } else if (action === "copy-scene-json") {
+      copySceneJson();
     } else {
       toggleCommandPalette();
     }
@@ -703,13 +712,25 @@ window.addEventListener("keydown", (event) => {
   } else if (lower === "t") {
     event.preventDefault();
     toggleTelemetryFreeze();
-  } else if (key === "1" || key === "2" || key === "3" || lower === "f") {
+  } else if (key === "1" || key === "2" || key === "3" || key === "4" || key === "0" || lower === "f") {
     const stage = document.getElementById("sim-3d");
     if (stage && (target === stage || (typeof stage.contains === "function" && stage.contains(target)))) {
       return;
     }
     event.preventDefault();
-    dispatchCamera(key === "1" ? "perspective" : key === "2" ? "top" : key === "3" ? "isometric" : "fit");
+    if (lower === "f") {
+      dispatchLayerToggle("fresnel", "Fresnel zones toggled");
+    } else if (key === "1") {
+      dispatchCamera("iso");
+    } else if (key === "2") {
+      dispatchCamera("top");
+    } else if (key === "3") {
+      dispatchCamera("side");
+    } else if (key === "4") {
+      dispatchCamera("los");
+    } else if (key === "0") {
+      dispatchCamera("fit");
+    }
   }
 });
 
@@ -868,9 +889,13 @@ function initLayoutSplitters() {
     let handled = true;
     if (kind === "dock") {
       const current = currentVarPx("--chronos-dock-h", currentVarPx("--dock-h", 212));
-      if (event.key === "ArrowUp") applyDockHeight(current + step, true);
-      else if (event.key === "ArrowDown") applyDockHeight(current - step, true);
-      else if (event.key === "Home") applyDockHeight(140, true);
+      if (event.key === "ArrowUp") {
+        exitDockExpanded();
+        applyDockHeight(current + step, true);
+      } else if (event.key === "ArrowDown") {
+        exitDockExpanded();
+        applyDockHeight(current - step, true);
+      } else if (event.key === "Home") applyDockHeight(140, true);
       else if (event.key === "End") applyDockHeight(Math.round(window.innerHeight * 0.6), true);
       else handled = false;
     } else {
@@ -918,17 +943,53 @@ function frameRxPos(frame) {
   return { x, y, z };
 }
 
+// RSSI units follow the frame's link-budget mode (mirrors the server
+// readout): :absolute is calibrated dBm, :physical is a relative dB power
+// (10*log10 of the linear sample power), and :normalized carries the raw
+// linear power. Relative values must never be labeled dBm.
+function walkRssiUnit(mode) {
+  if (mode === "absolute") return "dBm";
+  if (mode === "physical") return "dB";
+  return "lin";
+}
+
+function walkSampleRssi(sample) {
+  if (!sample) return null;
+  if (sample.rssi !== null && sample.rssi !== undefined) return sample.rssi;
+  return sample.rssi_dbm !== null && sample.rssi_dbm !== undefined ? sample.rssi_dbm : null;
+}
+
+function walkCurrentUnit() {
+  for (let i = walkBuffer.length - 1; i >= 0; i -= 1) {
+    const sample = walkBuffer[i];
+    if (sample.rssi_unit) return sample.rssi_unit;
+    if (sample.link_budget_mode) return walkRssiUnit(sample.link_budget_mode);
+    if (sample.rssi_dbm !== null && sample.rssi_dbm !== undefined) return "dBm";
+  }
+  const frame = window.lastFrame || lastFrame;
+  const metrics = (frame && frame.metrics) || {};
+  return walkRssiUnit(metrics.link_budget_mode ? String(metrics.link_budget_mode) : "");
+}
+
+function formatWalkValue(value, unit) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return unit === "lin" ? String(parseFloat(value.toFixed(4))) : value.toFixed(1);
+}
+
 function coherentWalkSample(frame) {
   const metrics = (frame && frame.metrics) || {};
   const received = walkFinite(metrics.received_power);
   const noiseDbm = walkFinite(metrics.noise_power_dbm);
-  const mode = metrics.link_budget_mode ? String(metrics.link_budget_mode) : "";
-  let rssiDbm = null;
+  const mode = metrics.link_budget_mode ? String(metrics.link_budget_mode) : "normalized";
+  const unit = walkRssiUnit(mode);
+  let rssi = null;
   if (received !== null && received > 0) {
-    rssiDbm = mode === "absolute" ? 10 + 10 * Math.log10(received) : 10 * Math.log10(received);
+    if (mode === "absolute") rssi = 10 + 10 * Math.log10(received);
+    else if (mode === "physical") rssi = 10 * Math.log10(received);
+    else rssi = received;
   }
   let snrDb = null;
-  if (rssiDbm !== null && noiseDbm !== null) snrDb = rssiDbm - noiseDbm;
+  if (unit === "dBm" && rssi !== null && noiseDbm !== null) snrDb = rssi - noiseDbm;
   else if (walkFinite(metrics.snr_db) !== null) snrDb = walkFinite(metrics.snr_db);
   const pos = frameRxPos(frame);
   return {
@@ -937,7 +998,10 @@ function coherentWalkSample(frame) {
     rx_x: pos ? pos.x : 0,
     rx_y: pos ? pos.y : 0,
     rx_z: pos ? pos.z : 0,
-    rssi_dbm: rssiDbm,
+    rssi,
+    rssi_dbm: unit === "dBm" ? rssi : null,
+    rssi_unit: unit,
+    link_budget_mode: mode,
     snr_db: snrDb,
     ber: walkFinite(metrics.ber),
     path_count: walkFinite(metrics.path_count),
@@ -946,11 +1010,15 @@ function coherentWalkSample(frame) {
 }
 
 function walkStats() {
-  const rssis = walkBuffer.map((s) => s.rssi_dbm).filter((v) => v !== null && Number.isFinite(v));
+  const unit = walkCurrentUnit();
+  const rssis = walkBuffer
+    .map((s) => walkSampleRssi(s))
+    .filter((v) => v !== null && v !== undefined && Number.isFinite(v));
   const snrs = walkBuffer.map((s) => s.snr_db).filter((v) => v !== null && Number.isFinite(v));
   const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
   return {
     count: walkBuffer.length,
+    unit,
     rssiMin: rssis.length ? Math.min(...rssis) : null,
     rssiAvg: avg(rssis),
     rssiMax: rssis.length ? Math.max(...rssis) : null,
@@ -965,13 +1033,21 @@ function formatWalkDb(value) {
     : value.toFixed(1);
 }
 
+function syncWalkExportButton() {
+  const exportBtn = document.querySelector('#walk-test [data-walk-action="export"]');
+  if (exportBtn) exportBtn.disabled = walkBuffer.length === 0;
+}
+
 function updateWalkHud() {
   const hud = document.querySelector("[data-walk-hud]");
+  syncWalkExportButton();
   if (!hud) return;
   const stats = walkStats();
-  hud.textContent = `RSSI ${formatWalkDb(stats.rssiMin)}/${formatWalkDb(
-    stats.rssiAvg
-  )}/${formatWalkDb(stats.rssiMax)} · SNR avg ${formatWalkDb(
+  const unit = stats.unit || "lin";
+  hud.textContent = `RSSI ${formatWalkValue(stats.rssiMin, unit)}/${formatWalkValue(
+    stats.rssiAvg,
+    unit
+  )}/${formatWalkValue(stats.rssiMax, unit)} ${unit} · SNR avg ${formatWalkDb(
     stats.snrAvg
   )} dB · walked ${stats.distance.toFixed(1)}m · ${stats.count} pts`;
 }
@@ -1010,8 +1086,8 @@ function drawWalkSparkline() {
     ctx.fillRect(0, 0, width, height);
   }
   const values = walkBuffer
-    .map((s) => s.rssi_dbm)
-    .filter((v) => v !== null && Number.isFinite(v));
+    .map((s) => walkSampleRssi(s))
+    .filter((v) => v !== null && v !== undefined && Number.isFinite(v));
   if (!values.length) return;
   const min = Math.min(...values);
   const max = Math.max(...values);
@@ -1045,7 +1121,7 @@ function drawWalkSparkline() {
     ctx.fillStyle = textColor;
     ctx.font = `11px ${cssVar("--font-mono", "monospace")}`;
     ctx.textBaseline = "top";
-    ctx.fillText(`${formatWalkDb(min)} dBm`, 4, pad);
+    ctx.fillText(`${formatWalkValue(min, walkCurrentUnit())} ${walkCurrentUnit()}`, 4, pad);
   }
 }
 
@@ -1054,6 +1130,7 @@ function clearWalkTest() {
   walkDistance = 0;
   walkPrevRx = null;
   updateWalkHud();
+  syncWalkExportButton();
   drawWalkSparkline();
 }
 
@@ -1073,10 +1150,12 @@ function exportWalkCsv() {
     toast("Nothing recorded yet");
     return;
   }
-  const header = "tick,t_s,rx_x,rx_y,rx_z,rssi_dbm,snr_db,ber,path_count,dist_m";
+  const unit = walkCurrentUnit();
+  const rssiHeader = unit === "dBm" ? "rssi_dbm" : unit === "dB" ? "rssi_db" : "rssi_lin";
+  const header = `tick,t_s,rx_x,rx_y,rx_z,${rssiHeader},snr_db,ber,path_count,dist_m`;
   const fmt = (value) => (value === null || value === undefined || !Number.isFinite(value) ? "" : value);
   const rows = walkBuffer.map((s) =>
-    [s.tick, s.t_s, s.rx_x, s.rx_y, s.rx_z, s.rssi_dbm, s.snr_db, s.ber, s.path_count, s.dist_m]
+    [s.tick, s.t_s, s.rx_x, s.rx_y, s.rx_z, walkSampleRssi(s), s.snr_db, s.ber, s.path_count, s.dist_m]
       .map(fmt)
       .join(",")
   );
@@ -1119,6 +1198,7 @@ function initWalkTest() {
     if (walkBuffer.length > WALK_CAPACITY) {
       walkBuffer.splice(0, walkBuffer.length - WALK_CAPACITY);
     }
+    syncWalkExportButton();
     updateWalkHud();
     drawWalkSparkline();
   });
@@ -1138,6 +1218,7 @@ function initWalkTest() {
       exportWalkCsv();
     }
   });
+  syncWalkExportButton();
   updateWalkHud();
   drawWalkSparkline();
 }

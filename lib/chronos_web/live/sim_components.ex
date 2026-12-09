@@ -414,7 +414,7 @@ defmodule ChronosWeb.SimComponents do
           <div><dt>RX Gain</dt><dd><%= format_gain(Map.get(@frame.metrics, :rx_gain_dbi)) %> dBi</dd></div>
           <div><dt>FSPL</dt><dd><%= format_db(Map.get(@frame.metrics, :fspl_db)) %> dB</dd></div>
           <div><dt>Shadow Loss</dt><dd><%= format_db(Map.get(@frame.metrics, :shadow_loss_db)) %> dB</dd></div>
-          <div><dt>Coherent RX</dt><dd><%= format_db(health.rx_dbm) %> dBm</dd></div>
+          <div><dt>Coherent RX</dt><dd><%= rx_power_value(@frame.metrics) %> <%= rx_power_unit(@frame.metrics.link_budget_mode) %></dd></div>
           <div><dt>Noise Floor</dt><dd><%= format_db(health.noise_dbm) %> dBm</dd></div>
           <div><dt>Coherent SNR</dt><dd><%= format_db(health.snr_db) %> dB</dd></div>
           <div><dt>Shannon Capacity</dt><dd><%= format_capacity(health.capacity_mbps) %></dd></div>
@@ -883,9 +883,16 @@ defmodule ChronosWeb.SimComponents do
     margin_db = if is_number(snr_db), do: snr_db - @req_snr_db
 
     capacity_mbps =
-      if is_number(snr_db) and is_number(bandwidth_hz) and bandwidth_hz > 0 do
-        bandwidth_hz / 1.0e6 *
-          :math.log2(1.0 + :math.pow(10.0, snr_db / 10.0))
+      if is_number(noise_dbm) and is_number(bandwidth_hz) and bandwidth_hz > 0 and
+           is_number(Map.get(metrics, :received_power)) do
+        received_power = Map.get(metrics, :received_power)
+        noise_linear = :math.pow(10.0, (noise_dbm - 10.0) / 10.0)
+        signal_linear = max(received_power - noise_linear, 0.0)
+
+        if noise_linear > 0.0 do
+          snr_linear = signal_linear / noise_linear
+          bandwidth_hz / 1.0e6 * :math.log2(1.0 + snr_linear)
+        end
       end
 
     status =

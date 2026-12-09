@@ -469,9 +469,10 @@ body.is-rail-dragging * {
    carries link quality at a glance (good / warn / bad / neutral). */
 .link-hud {
   position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 7;
+  bottom: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -500,18 +501,22 @@ body.is-rail-dragging * {
   background: var(--text-dim);
 }
 
+.link-hud-dot[data-status="good"],
 .link-hud-dot.is-good {
   background: var(--delta-good);
 }
 
+.link-hud-dot[data-status="warn"],
 .link-hud-dot.is-warn {
   background: var(--series-warn);
 }
 
+.link-hud-dot[data-status="bad"],
 .link-hud-dot.is-bad {
   background: var(--delta-bad);
 }
 
+.link-hud-dot[data-status="neutral"],
 .link-hud-dot.is-neutral {
   background: var(--text-dim);
 }
@@ -2092,7 +2097,7 @@ dialog.cmdk .cmdk-input {
   }
 
   .dock-splitter {
-    display: block;
+    display: none;
   }
 
   .workspace-main,
@@ -2136,6 +2141,10 @@ dialog.cmdk .cmdk-input {
 /* Viewport-locked studio: tall desktop windows (>=760px) get the pinned
    212px dock and 44px topbar; shorter windows keep the flowing layout. */
 @media (min-width: 1080px) and (min-height: 760px) {
+  .dock-splitter {
+    display: block;
+  }
+
   .shell {
     height: 100dvh;
     overflow: hidden;
@@ -2276,9 +2285,9 @@ dialog.cmdk .cmdk-input {
      card included — no span, no overlap when the dock is at rest. */
   .chart-grid[data-telemetry-mode="all"] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-auto-rows: minmax(0, 1fr);
+    grid-auto-rows: minmax(136px, auto);
     overflow-y: auto;
-    align-content: stretch;
+    align-content: start;
   }
 
   .chart-grid[data-telemetry-mode="all"] .chart-card-wide {
@@ -2471,6 +2480,8 @@ dialog.cmdk .cmdk-input {
   align-items: center;
   gap: 8px;
   flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
   margin-top: 6px;
   padding: 4px 8px;
   border: 1px solid var(--border-divider);
@@ -2487,8 +2498,8 @@ dialog.cmdk .cmdk-input {
 }
 
 .walk-strip {
-  flex: 1;
-  min-width: 120px;
+  flex: 1 1 80px;
+  min-width: 80px;
   height: 28px;
   display: block;
   border: 1px solid var(--border-divider);
@@ -2497,7 +2508,10 @@ dialog.cmdk .cmdk-input {
 }
 
 .walk-test-hud {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -2616,6 +2630,14 @@ textarea {
     left: 8px;
     top: 38px;
     bottom: auto;
+  }
+
+  .walk-test {
+    flex-wrap: wrap;
+  }
+
+  .walk-test-hud {
+    white-space: normal;
   }
 }
 

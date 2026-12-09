@@ -123,14 +123,167 @@ function collectWallSamplePoints(walls) {
   return points;
 }
 
+function subVec(a, b) {
+  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+}
+
+function dotVec(a, b) {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function wallPolygonNormal(pts) {
+  // Newell's method over the closed polygon loop.
+  let nx = 0;
+  let ny = 0;
+  let nz = 0;
+  for (let i = 0; i < pts.length; i += 1) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    nx += (a.y - b.y) * (a.z + b.z);
+    ny += (a.z - b.z) * (a.x + b.x);
+    nz += (a.x - b.x) * (a.y + b.y);
+  }
+  const len = Math.hypot(nx, ny, nz);
+  if (!Number.isFinite(len) || len <= 1e-12) return null;
+  return { x: nx / len, y: ny / len, z: nz / len };
+}
+
+function pointInTriangleBarycentric(p, a, b, c) {
+  const v0 = subVec(b, a);
+  const v1 = subVec(c, a);
+  const v2 = subVec(p, a);
+  const dot00 = dotVec(v0, v0);
+  const dot01 = dotVec(v0, v1);
+  const dot11 = dotVec(v1, v1);
+  const dot02 = dotVec(v0, v2);
+  const dot12 = dotVec(v1, v2);
+  const denom = dot00 * dot11 - dot01 * dot01;
+  if (!Number.isFinite(denom) || Math.abs(denom) <= 1e-18) return false;
+  const invDenom = 1 / denom;
+  const u = (dot11 * dot02 - dot01 * dot12) * invDenom;
+  const v = (dot00 * dot12 - dot01 * dot02) * invDenom;
+  const eps = 1e-9;
+  return u >= -eps && v >= -eps && u + v <= 1 + eps;
+}
+
+function pointInWallPolygon(point, pts) {
+  // Fan-triangulation point-in-polygon test from the first vertex.
+  if (!pts || pts.length < 3) return false;
+  for (let i = 1; i < pts.length - 1; i += 1) {
+    if (pointInTriangleBarycentric(point, pts[0], pts[i], pts[i + 1])) return true;
+  }
+  return false;
+}
+
+function segmentIntersectsWallPolygon(tx, rx, pts) {
+  if (!pts || pts.length < 3) return false;
+  const normal = wallPolygonNormal(pts);
+  if (!normal) return false;
+  const dir = subVec(rx, tx);
+  const denom = dotVec(dir, normal);
+  if (!Number.isFinite(denom) || Math.abs(denom) <= 1e-12) return false;
+  // Intersect TX -> RX with the wall plane; keep t strictly inside (0.02, 0.98).
+  const t = dotVec(subVec(pts[0], tx), normal) / denom;
+  if (!Number.isFinite(t) || !(t > 0.02 && t < 0.98)) return false;
+  const hit = {
+    x: tx.x + dir.x * t,
+    y: tx.y + dir.y * t,
+    z: tx.z + dir.z * t
+  };
+  return pointInWallPolygon(hit, pts);
+}
+
+// Closest points between TX->RX segment and a wall edge segment (C->D).
+// Returns { distance, tLos } where tLos parameterises the TX->RX segment.
+function segmentSegmentClosest(p1, q1, p2, q2) {
+  const d1 = subVec(q1, p1);
+  const d2 = subVec(q2, p2);
+  const r = subVec(p1, p2);
+  const a = dotVec(d1, d1);
+  const e = dotVec(d2, d2);
+  const f = dotVec(d2, r);
+  let s = 0;
+  let t = 0;
+  const eps = 1e-12;
+  if (a <= eps && e <= eps) {
+    s = 0;
+    t = 0;
+  } else if (a <= eps) {
+    s = 0;
+    t = clamp(f / e, 0, 1);
+  } else {
+    const c = dotVec(d1, r);
+    if (e <= eps) {
+      t = 0;
+      s = clamp(-c / a, 0, 1);
+    } else {
+      const b = dotVec(d1, d2);
+      const denom = a * e - b * b;
+      s = denom > eps ? clamp((b * f - c * e) / denom, 0, 1) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) {
+        t = 0;
+        s = clamp(-c / a, 0, 1);
+      } else if (t > 1) {
+        t = 1;
+        s = clamp((b - c) / a, 0, 1);
+      }
+    }
+  }
+  const c1 = { x: p1.x + d1.x * s, y: p1.y + d1.y * s, z: p1.z + d1.z * s };
+  const c2 = { x: p2.x + d2.x * t, y: p2.y + d2.y * t, z: p2.z + d2.z * t };
+  const distance = Math.hypot(c1.x - c2.x, c1.y - c2.y, c1.z - c2.z);
+  return { distance, tLos: s };
+}
+
+function wallEdgeMinQ(tx, rx, lambda, walls) {
+  const a = toVec3(tx);
+  const b = toVec3(rx);
+  const lam = Number(lambda);
+  const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+  if (!Number.isFinite(lam) || lam <= 0 || !Number.isFinite(d) || d < 1e-6) return null;
+  let minQ = null;
+  (walls || []).forEach((wall) => {
+    const pts = ((wall && wall.vertices) || []).map((v) => toVec3(v));
+    if (pts.length < 2) return;
+    for (let i = 0; i < pts.length; i += 1) {
+      const c = pts[i];
+      const ePt = pts[(i + 1) % pts.length];
+      const closest = segmentSegmentClosest(a, b, c, ePt);
+      if (!Number.isFinite(closest.distance) || !Number.isFinite(closest.tLos)) continue;
+      if (!(closest.tLos > 0.02 && closest.tLos < 0.98)) continue;
+      const r60 = fresnelRadius(lam, d, closest.tLos, 0.6);
+      if (!(r60 > 1e-12)) continue;
+      const q = closest.distance / r60;
+      if (minQ == null || q < minQ) minQ = q;
+    }
+  });
+  return minQ;
+}
+
 function minClearanceQ(txPos, rxPos, lambda, walls) {
-  const samples = collectWallSamplePoints(walls);
+  const a = toVec3(txPos);
+  const b = toVec3(rxPos);
+  // Exact TX->RX segment vs wall polygon test first: any intersection blocks.
+  const wallList = walls || [];
+  for (let wi = 0; wi < wallList.length; wi += 1) {
+    const pts = ((wallList[wi] && wallList[wi].vertices) || []).map((v) => toVec3(v));
+    if (segmentIntersectsWallPolygon(a, b, pts)) return 0;
+  }
+
+  const samples = collectWallSamplePoints(wallList);
   let minQ = null;
   for (let i = 0; i < samples.length; i += 1) {
     const result = clearanceForPoint(samples[i], txPos, rxPos, lambda);
     if (result.q == null) continue;
     if (minQ == null || result.q < minQ) minQ = result.q;
   }
+
+  // Exact segment-to-edge distance catches narrow walls crossing the 60%
+  // Fresnel zone between sample points (grazed: 0 < minQ < 1).
+  const edgeQ = wallEdgeMinQ(a, b, lambda, wallList);
+  if (edgeQ != null && (minQ == null || edgeQ < minQ)) minQ = edgeQ;
+
   return minQ;
 }
 
