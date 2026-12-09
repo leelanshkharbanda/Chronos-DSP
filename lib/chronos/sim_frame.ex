@@ -329,13 +329,21 @@ defmodule Chronos.SimFrame do
     }
   end
 
-  defp encode_path(%{points: points, kind: kind, bounces: bounces, gain: gain, delay_s: delay_s}) do
+  defp encode_path(%{
+         points: points,
+         kind: kind,
+         bounces: bounces,
+         gain: gain,
+         delay_s: delay_s,
+         doppler_hz: doppler_hz
+       }) do
     %{
       points: Enum.map(points, &tuple_to_list/1),
       kind: to_string(kind),
       bounces: bounces,
       gain: gain,
-      delay_s: delay_s
+      delay_s: delay_s,
+      doppler_hz: doppler_hz
     }
   end
 
