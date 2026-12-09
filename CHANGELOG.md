@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-10
+
+### Changed
+
+- Neutral carbon obsidian design token system (WCAG AA compliant) and a Linear-inspired, viewport-native desktop studio workspace with hairline KPI strip and tabbed inspector rail (`Controls`, `Scene & Walls`, `Config`).
+- Interactive 3D RF propagation stage: live 64x64 ground RF coverage heatmap with exact wall-shadowing (`transmission_loss_db`) and dB legend (`H`), animated wavefront pulses and TX emission rings (`W`), extruded material-differentiated walls, dipole antenna masts, expansive fading darkroom grid, and bidirectional 3D <-> PDP hover sync.
+- Instrument-grade ECharts telemetry dock (`Overview`, `All 5`, single-chart focus, `Expand`), QPSK reference reticles, spectrum peak callout, BER 0.05 threshold line, live header micro-badges, and per-chart `ResizeObserver`.
+- Command Palette (`Cmd/Ctrl+K`), keyboard shortcut sheet (`?`), global hotkeys, bespoke form controls, and toast notifications.
+
 ## [0.5.0] - 2026-12-09
 
 ### Changed
