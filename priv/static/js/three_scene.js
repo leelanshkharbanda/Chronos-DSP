@@ -44,10 +44,18 @@ function firstFiniteField(path, keys) {
 }
 
 function pathGainDb(path) {
-  return firstFiniteField(path, ["gain_db", "gainDb", "gain_dB", "path_gain_db", "power_db", "powerDb", "gain_dbm", "gain"]);
+  const db = firstFiniteField(path, ["gain_db", "gainDb", "gain_dB", "path_gain_db", "power_db", "powerDb", "gain_dbm"]);
+  if (db != null) return db;
+  if (path && path.gain != null && Number.isFinite(Number(path.gain))) {
+    return 20 * Math.log10(Math.max(Math.abs(Number(path.gain)), 1e-12));
+  }
+  return null;
 }
 
 function pathDelayNs(path) {
+  if (path && path.delay_s != null && Number.isFinite(Number(path.delay_s))) {
+    return Number(path.delay_s) * 1e9;
+  }
   const keys = ["excess_delay_ns", "excessDelayNs", "delay_ns", "delayNs", "tau_ns", "excess_delay", "delay"];
   if (!path) return null;
   for (const key of keys) {
@@ -252,12 +260,40 @@ export const ThreeScene = {
     this.currentBounds = null;
     this.visiblePathCount = null;
     this.totalPathCount = 0;
+    this.heatmapOn = true;
+    this.pulsesOn = true;
+    this.heatmapDirty = true;
+    this.heatmapHash = "";
+    this.heatmapTexture = null;
+    this.heatmapData = null;
+    this.heatmapMesh = null;
+    this.heatmapLegendEl = null;
+    this.heatmapLegendCanvas = null;
+    this.heatmapPeakEl = null;
+    this.heatmapFloorEl = null;
+    this.heatmapLut = null;
+    this.pulseGroup = null;
+    this.pulseMesh = null;
+    this.pulseClock = 0;
+    this.pulseLastNow = 0;
+    this.txRings = [];
+    this.heatButton = null;
+    this.pulsesButton = null;
+    this.onChronosCamera = null;
+    this.onChronosLayer = null;
+    this.onChronosPdpHover = null;
     this.el.tabIndex = 0;
     this.el.setAttribute("tabindex", "0");
     this.el.setAttribute("role", "application");
     this.el.setAttribute("aria-label", "Interactive 3D propagation stage");
     this.onStageKeyDown = (event) => this.handleStageKeyDown(event);
     this.el.addEventListener("keydown", this.onStageKeyDown);
+    this.onChronosCamera = (event) => this.handleChronosCamera(event);
+    this.onChronosLayer = (event) => this.handleChronosLayer(event);
+    this.onChronosPdpHover = (event) => this.handleChronosPdpHover(event);
+    this.el.addEventListener("chronos:camera", this.onChronosCamera);
+    this.el.addEventListener("chronos:layer", this.onChronosLayer);
+    window.addEventListener("chronos:pdp-hover", this.onChronosPdpHover);
 
     this.onResize = this.onResize.bind(this);
     this.handleEvent("sim_frame", (frame) => {
@@ -553,6 +589,8 @@ export const ThreeScene = {
     this.zStem.visible = false;
     this.world.add(this.zStem);
     this.buildPathReadout();
+    this.buildHeatmap();
+    this.buildPulses();
 
     this.buildCraftControls();
 
@@ -703,6 +741,8 @@ export const ThreeScene = {
       }
       this.updateCameraTween();
       if (this.controls) this.controls.update();
+      this.updateHeatmapIfDirty();
+      this.updatePulses();
       this.renderScene();
     });
   },
@@ -723,6 +763,8 @@ export const ThreeScene = {
       }
       this.updateCameraTween();
       this.controls.update();
+      this.updateHeatmapIfDirty();
+      this.updatePulses();
       this.renderScene();
     };
     this.raf = requestAnimationFrame(loop);
@@ -1000,8 +1042,22 @@ export const ThreeScene = {
     return `${kind} \u00b7 ${bounces} bounces \u00b7 ${fmt(delay)} ns \u00b7 ${fmt(gain)} dB \u00b7 ${fmt(doppler)} Hz`;
   },
 
-  setHoveredPath(key, path) {
+  setHoveredPath(key, path, opts) {
     this.hoveredPathKey = key || null;
+    const fromExternal = opts && opts.fromExternal === true;
+    if (!fromExternal && typeof window !== "undefined") {
+      try {
+        window.dispatchEvent(
+          new CustomEvent("chronos:path-hover", {
+            detail: {
+              key: key || null,
+              index: key ? parseInt(String(key).split(":")[0], 10) : null,
+              path: path || null
+            }
+          })
+        );
+      } catch (_error) {}
+    }
     this.paths.forEach((entry, k) => {
       if (!entry.material) return;
       const base = entry.baseOpacity != null ? entry.baseOpacity : entry.material.opacity;
@@ -1239,6 +1295,16 @@ export const ThreeScene = {
       (activeEl && this.el.contains(activeEl));
     if (!focused) return;
     if (event.key === "Tab") return;
+    if (event.key === "h" || event.key === "H") {
+      this.setHeatmapOn(!this.heatmapOn);
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "w" || event.key === "W") {
+      this.setPulsesOn(!this.pulsesOn);
+      event.preventDefault();
+      return;
+    }
     if (event.key === "[" || event.key === "]" || event.key === "n" || event.key === "N") {
       const ids = this.nodeOrder && this.nodeOrder.length ? this.nodeOrder : Array.from(this.nodes.keys());
       if (!ids.length) return;
@@ -1307,6 +1373,7 @@ export const ThreeScene = {
   },
 
   setDynamicRangeDb(value) {
+    this.heatmapDirty = true;
     const numeric = Number(value);
     if (!Number.isFinite(numeric)) return;
     const gate = numeric > 0 ? -numeric : numeric;
@@ -1340,7 +1407,10 @@ export const ThreeScene = {
     select.value = this.colorBy || "kind";
     select.addEventListener("change", () => this.setColorBy(select.value));
     colorGroup.appendChild(colorLabel);
-    colorGroup.appendChild(select);
+    const selectWrap = document.createElement("span");
+    selectWrap.className = "select-wrap";
+    selectWrap.appendChild(select);
+    colorGroup.appendChild(selectWrap);
     wrap.appendChild(colorGroup);
     const gateGroup = document.createElement("div");
     gateGroup.className = "scene-3d-craft-group";
@@ -1374,11 +1444,197 @@ export const ThreeScene = {
       presets.appendChild(button);
     });
     wrap.appendChild(presets);
+    const layerGroup = document.createElement("div");
+    layerGroup.className = "scene-3d-craft-group";
+    const heatBtn = document.createElement("button");
+    heatBtn.type = "button";
+    heatBtn.className = "scene-3d-craft-btn";
+    heatBtn.textContent = "Heatmap";
+    heatBtn.title = "Toggle RF heatmap (H)";
+    heatBtn.addEventListener("click", () => this.setHeatmapOn(!this.heatmapOn));
+    const pulsesBtn = document.createElement("button");
+    pulsesBtn.type = "button";
+    pulsesBtn.className = "scene-3d-craft-btn";
+    pulsesBtn.textContent = "Pulses";
+    pulsesBtn.title = "Toggle wavefront pulses (W)";
+    pulsesBtn.addEventListener("click", () => this.setPulsesOn(!this.pulsesOn));
+    layerGroup.appendChild(heatBtn);
+    layerGroup.appendChild(pulsesBtn);
+    wrap.appendChild(layerGroup);
+    this.heatButton = heatBtn;
+    this.pulsesButton = pulsesBtn;
+    this.syncLayerButtons();
     this.colorBySelect = select;
     this.dynamicRangeInput = range;
     this.dynamicRangeValueEl = gateValue;
     this.craftControlsEl = wrap;
     this.el.appendChild(wrap);
+  },
+
+  setHeatmapOn(on) {
+    this.heatmapOn = on === true;
+    this.heatmapDirty = true;
+    if (this.heatmapMesh) this.heatmapMesh.visible = this.heatmapOn;
+    if (this.heatmapLegendEl) this.heatmapLegendEl.style.display = this.heatmapOn ? "" : "none";
+    this.syncLayerButtons();
+    if (this.reducedMotion) this.requestRender();
+  },
+
+  setPulsesOn(on) {
+    this.pulsesOn = on === true;
+    if (this.pulseGroup) this.pulseGroup.visible = this.pulsesOn && !this.reducedMotion;
+    this.syncLayerButtons();
+    if (this.reducedMotion) this.requestRender();
+  },
+
+  syncLayerButtons() {
+    if (this.heatButton) {
+      this.heatButton.setAttribute("aria-pressed", this.heatmapOn ? "true" : "false");
+      this.heatButton.classList.toggle("is-active", this.heatmapOn);
+      this.heatButton.classList.toggle("is-off", !this.heatmapOn);
+    }
+    if (this.pulsesButton) {
+      this.pulsesButton.setAttribute("aria-pressed", this.pulsesOn ? "true" : "false");
+      this.pulsesButton.classList.toggle("is-active", this.pulsesOn);
+      this.pulsesButton.classList.toggle("is-off", !this.pulsesOn);
+    }
+  },
+
+  handleChronosCamera(event) {
+    const detail = (event && event.detail) || {};
+    const preset = detail.preset || detail.view || detail.camera;
+    if (preset) this.setViewPreset(String(preset));
+  },
+
+  handleChronosLayer(event) {
+    const detail = (event && event.detail) || {};
+    const layer = detail.layer || detail.name || detail.id;
+    if (!layer) return;
+    const toggled = detail.toggle === true;
+    if (layer === "heatmap" || layer === "heat") {
+      this.setHeatmapOn(toggled ? !this.heatmapOn : detail.on !== false && detail.visible !== false);
+    } else if (layer === "pulses" || layer === "pulse" || layer === "wavefront") {
+      this.setPulsesOn(toggled ? !this.pulsesOn : detail.on !== false && detail.visible !== false);
+    }
+  },
+
+  handleChronosPdpHover(event) {
+    const detail = (event && event.detail) || {};
+    const key = detail.key != null ? detail.key : detail.pathKey != null ? detail.pathKey : null;
+    const path = detail.path || (key != null ? ((this.paths.get(key) || {}).pathData || null) : null);
+    if (key && path) this.setHoveredPath(key, path, { fromExternal: true });
+    else if (key && this.paths.has(key)) {
+      const entry = this.paths.get(key);
+      this.setHoveredPath(key, entry.pathData || entry.path || null, { fromExternal: true });
+    } else if (!key) this.setHoveredPath(null, null, { fromExternal: true });
+  },
+
+  buildHeatmap() {
+    const THREE = this.THREE;
+    if (!THREE || !this.world) return;
+    const stops = [SCENE3D_COLORS.background, SCENE3D_COLORS.gridStrong, SCENE3D_COLORS.statistical, SCENE3D_COLORS.los, SCENE3D_COLORS.reflection];
+    const lut = new Uint8Array(256 * 3);
+    for (let i = 0; i < 256; i += 1) {
+      const t = i / 255;
+      const seg = Math.min(stops.length - 2, Math.floor(t * (stops.length - 1)));
+      const local = t * (stops.length - 1) - seg;
+      const c0 = stops[seg];
+      const c1 = stops[seg + 1];
+      const r0 = (c0 >> 16) & 255;
+      const g0 = (c0 >> 8) & 255;
+      const b0 = c0 & 255;
+      const r1 = (c1 >> 16) & 255;
+      const g1 = (c1 >> 8) & 255;
+      const b1 = c1 & 255;
+      lut[i * 3] = Math.round(r0 + (r1 - r0) * local);
+      lut[i * 3 + 1] = Math.round(g0 + (g1 - g0) * local);
+      lut[i * 3 + 2] = Math.round(b0 + (b1 - b0) * local);
+    }
+    this.heatmapLut = lut;
+    this.heatmapData = new Uint8Array(64 * 64 * 4);
+    this.heatmapTexture = new THREE.DataTexture(this.heatmapData, 64, 64, THREE.RGBAFormat);
+    this.heatmapTexture.minFilter = THREE.LinearFilter;
+    this.heatmapTexture.magFilter = THREE.LinearFilter;
+    this.heatmapTexture.generateMipmaps = false;
+    this.heatmapTexture.needsUpdate = true;
+    const heatGeo = this.trackGeometry(new THREE.PlaneGeometry(1, 1));
+    const heatMat = new THREE.MeshBasicMaterial({ map: this.heatmapTexture, transparent: true, opacity: 0.85, depthWrite: false });
+    this.materials.heatmap = heatMat;
+    this.heatmapMesh = new THREE.Mesh(heatGeo, heatMat);
+    this.heatmapMesh.position.z = 0.008;
+    this.heatmapMesh.renderOrder = 1;
+    this.heatmapMesh.visible = this.heatmapOn;
+    this.world.add(this.heatmapMesh);
+
+    if (!this.heatmapLegendEl) {
+      const legend = document.createElement("div");
+      legend.className = "scene-3d-heat-legend";
+      legend.style.cssText = "position:absolute;right:12px;bottom:12px;z-index:7;display:flex;flex-direction:column;gap:4px;align-items:flex-end;padding:8px 10px;border-radius:8px;border:1px solid var(--border-ui);background:var(--surface-overlay);color:var(--text-primary);font:11px system-ui,sans-serif;";
+      const canvas = document.createElement("canvas");
+      canvas.width = 96;
+      canvas.height = 10;
+      canvas.style.cssText = "width:96px;height:10px;display:block;border-radius:2px;";
+      const labels = document.createElement("div");
+      labels.style.cssText = "display:flex;justify-content:space-between;width:96px;font-size:11px;";
+      const floorEl = document.createElement("span");
+      floorEl.textContent = "";
+      const peakEl = document.createElement("span");
+      peakEl.textContent = "";
+      labels.appendChild(floorEl);
+      labels.appendChild(peakEl);
+      legend.appendChild(canvas);
+      legend.appendChild(labels);
+      this.heatmapLegendEl = legend;
+      this.heatmapLegendCanvas = canvas;
+      this.heatmapPeakEl = peakEl;
+      this.heatmapFloorEl = floorEl;
+      this.el.appendChild(legend);
+      this.paintHeatLegend(null, null);
+    }
+  },
+
+  paintHeatLegend(peak, floor) {
+    const canvas = this.heatmapLegendCanvas;
+    if (!canvas || !this.heatmapLut) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const w = canvas.width || 96;
+    const h = canvas.height || 10;
+    const img = ctx.createImageData(w, h);
+    for (let x = 0; x < w; x += 1) {
+      const idx = Math.floor((x / Math.max(1, w - 1)) * 255);
+      const r = this.heatmapLut[idx * 3];
+      const g = this.heatmapLut[idx * 3 + 1];
+      const b = this.heatmapLut[idx * 3 + 2];
+      for (let y = 0; y < h; y += 1) {
+        const o = (y * w + x) * 4;
+        img.data[o] = r;
+        img.data[o + 1] = g;
+        img.data[o + 2] = b;
+        img.data[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    if (this.heatmapPeakEl) this.heatmapPeakEl.textContent = peak != null && Number.isFinite(peak) ? peak.toFixed(1) + " dBm" : "";
+    if (this.heatmapFloorEl) this.heatmapFloorEl.textContent = floor != null && Number.isFinite(floor) ? floor.toFixed(1) + " dBm" : "";
+  },
+
+  buildPulses() {
+    const THREE = this.THREE;
+    if (!THREE || !this.world) return;
+    this.pulseGroup = new THREE.Group();
+    this.pulseGroup.visible = this.pulsesOn && !this.reducedMotion;
+    const pulseGeo = this.trackGeometry(new THREE.SphereGeometry(1, 10, 8));
+    const pulseMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
+    this.materials.pulse = pulseMat;
+    this.pulseMesh = new THREE.InstancedMesh(pulseGeo, pulseMat, 128);
+    this.pulseMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.pulseMesh.frustumCulled = false;
+    this.pulseGroup.add(this.pulseMesh);
+    this.world.add(this.pulseGroup);
+    this.txRings = [];
+    this.pulseClock = 0;
+    this.pulseLastNow = 0;
   },
 
   syncFrame(frame) {
@@ -1395,6 +1651,8 @@ export const ThreeScene = {
     this.syncWalls(frame.walls || []);
     this.syncPaths(frame.paths || [], bounds);
     this.syncNodes(frame.nodes || [], bounds);
+    this.heatmapDirty = true;
+    this.updatePulseRings(frame);
     if (!this.hasFramed) {
       this.frameCamera(bounds);
       this.hasFramed = true;
@@ -1418,8 +1676,221 @@ export const ThreeScene = {
     this.hudEl.textContent = (parts.length ? parts.join(" \u00b7 ") : "0 paths") + visiblePart;
   },
 
+  updateHeatmapIfDirty() {
+    if (!this.heatmapDirty || !this.heatmapOn || !this.THREE || !this.world) return;
+    this.heatmapDirty = false;
+    if (!this.frame) return;
+    const THREE = this.THREE;
+    const frame = this.frame;
+    const bounds = this.currentBounds || this.frameBounds(frame);
+    const walls = frame.walls || [];
+    const nodes = frame.nodes || [];
+    const txNodes = nodes.filter((n) => n.type === "tx" && n.pos);
+    this.heatmapHash = JSON.stringify([
+      bounds.minX, bounds.minY, bounds.maxX, bounds.maxY,
+      txNodes.map((n) => n.pos.join(",")),
+      walls.map((w) => (w.vertices || []).map((v) => v.join(",")).join(";")),
+      this.dynamicRangeDb
+    ]);
+    if (this.heatmapMesh) {
+      const w = Math.max(bounds.maxX - bounds.minX, 0.001);
+      const h = Math.max(bounds.maxY - bounds.minY, 0.001);
+      this.heatmapMesh.position.set(bounds.cx, bounds.cy, 0.008);
+      this.heatmapMesh.scale.set(w, h, 1);
+      this.heatmapMesh.renderOrder = 1;
+      this.heatmapMesh.visible = this.heatmapOn;
+    }
+    if (this.heatmapLegendEl) this.heatmapLegendEl.style.display = this.heatmapOn ? "" : "none";
+    if (!this.heatmapTexture || !this.heatmapData || !this.heatmapLut) return;
+    const metrics = frame.metrics || frame.meta || {};
+    const carrierHz = metrics.carrier_freq_hz ?? 2.4e9;
+    const lam = 299792458 / (Number(carrierHz) || 2.4e9);
+    const txPower = metrics.tx_power_dbm ?? 10;
+    const txGain = metrics.tx_gain_dbi ?? 0;
+    const rxGain = metrics.rx_gain_dbi ?? 0;
+    const cableLoss = metrics.cable_loss_db ?? 2.0;
+    const wallSegs = [];
+    walls.forEach((wall) => {
+      const vs = wall.vertices || [];
+      const loss = wall.transmission_loss_db != null ? Number(wall.transmission_loss_db) : wall.loss_db != null ? Number(wall.loss_db) : 10;
+      for (let i = 0; i < vs.length; i += 1) {
+        const a = vs[i];
+        const b = vs[(i + 1) % vs.length];
+        wallSegs.push({ ax: Number(a[0]) || 0, ay: Number(a[1]) || 0, bx: Number(b[0]) || 0, by: Number(b[1]) || 0, loss });
+      }
+    });
+    const N = 64;
+    const vals = new Float32Array(N * N);
+    let peak = -Infinity;
+    for (let row = 0; row < N; row += 1) {
+      const y = bounds.minY + ((N - 1 - row) / (N - 1)) * (bounds.maxY - bounds.minY);
+      for (let col = 0; col < N; col += 1) {
+        const x = bounds.minX + (col / (N - 1)) * (bounds.maxX - bounds.minX);
+        let best = -Infinity;
+        txNodes.forEach((tx) => {
+          const txX = Number(tx.pos[0]) || 0;
+          const tyY = Number(tx.pos[1]) || 0;
+          const tzZ = Number(tx.pos[2]) || 0;
+          const d3d = Math.max(Math.hypot(x - txX, y - tyY, -tzZ), 0.05);
+          const fspl = 20 * Math.log10(4 * Math.PI * d3d / lam);
+          let wallLoss = 0;
+          wallSegs.forEach((seg) => {
+            const wallDx = seg.bx - seg.ax;
+            const wallDy = seg.by - seg.ay;
+            const rayDx = x - txX;
+            const rayDy = y - tyY;
+            const denom = wallDx * rayDy - wallDy * rayDx;
+            if (Math.abs(denom) < 1e-12) return;
+            const t = ((seg.ax - txX) * rayDy - (seg.ay - tyY) * rayDx) / denom;
+            const u = ((seg.ax - txX) * wallDy - (seg.ay - tyY) * wallDx) / denom;
+            if (t > 0.02 && t < 0.98 && u > 0 && u < 1) wallLoss += seg.loss;
+          });
+          const dbm = Number(txPower) + Number(txGain) + Number(rxGain) - Number(cableLoss) - fspl - wallLoss;
+          if (dbm > best) best = dbm;
+        });
+        const v = txNodes.length ? best : -120;
+        vals[row * N + col] = v;
+        if (v > peak) peak = v;
+      }
+    }
+    const dyn = this.dynamicRangeDb != null && Number.isFinite(Number(this.dynamicRangeDb)) ? Number(this.dynamicRangeDb) : -40;
+    const floor = Number.isFinite(peak) ? peak + dyn : -120;
+    for (let i = 0; i < N * N; i += 1) {
+      const v = vals[i];
+      const t = peak === floor ? 0 : Math.max(0, Math.min(1, (v - floor) / (peak - floor || 1)));
+      const idx = Math.round(t * 255);
+      this.heatmapData[i * 4] = this.heatmapLut[idx * 3];
+      this.heatmapData[i * 4 + 1] = this.heatmapLut[idx * 3 + 1];
+      this.heatmapData[i * 4 + 2] = this.heatmapLut[idx * 3 + 2];
+      this.heatmapData[i * 4 + 3] = 255;
+    }
+    if (this.heatmapTexture) this.heatmapTexture.needsUpdate = true;
+    this.paintHeatLegend(Number.isFinite(peak) ? peak : null, Number.isFinite(floor) ? floor : null);
+  },
+
+  updatePulseRings(frame) {
+    const THREE = this.THREE;
+    if (!THREE || !this.pulseGroup || !this.world) return;
+    this.txRings.forEach((r) => {
+      if (r.group && this.pulseGroup) this.pulseGroup.remove(r.group);
+      if (r.geometry) this.releaseGeometry(r.geometry);
+      if (r.material) r.material.dispose();
+    });
+    this.txRings = [];
+    const txNodes = ((frame && frame.nodes) || []).filter((n) => n.type === "tx" && n.pos);
+    txNodes.forEach((tx) => {
+      const x = Number(tx.pos[0]) || 0;
+      const y = Number(tx.pos[1]) || 0;
+      for (let i = 0; i < 3; i += 1) {
+        const geo = this.trackGeometry(new THREE.RingGeometry(0.9, 1, 48));
+        const base = SCENE3D_COLORS.tx;
+        const mat = new THREE.MeshBasicMaterial({ color: base, transparent: true, opacity: 0.5 - i * 0.12, depthWrite: false, side: THREE.DoubleSide });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(x, y, 0.02 + i * 0.01);
+        mesh.rotation.x = 0;
+        mesh.renderOrder = 2;
+        this.pulseGroup.add(mesh);
+        this.txRings.push({ mesh, geometry: geo, material: mat, group: mesh, phase: i / 3, x, y });
+      }
+    });
+  },
+
+  updatePulses() {
+    const THREE = this.THREE;
+    if (!THREE) return;
+    const now = performance.now();
+    const tickAdvancing = this.frame != null;
+    if (this.pulsesOn && !this.reducedMotion && tickAdvancing) {
+      const dt = this.pulseLastNow ? Math.min((now - this.pulseLastNow) / 1000, 0.1) : 0;
+      this.pulseClock += dt;
+    }
+    this.pulseLastNow = now;
+    if (this.pulseGroup) this.pulseGroup.visible = this.pulsesOn && !this.reducedMotion;
+    this.txRings.forEach((r) => {
+      if (!r.mesh) return;
+      const phase = (this.pulseClock * 0.5 + (r.phase || 0)) % 1;
+      const radius = 0.2 + phase * 2.2;
+      r.mesh.scale.set(radius, radius, 1);
+      r.mesh.position.z = 0.02 + (r.phase || 0) * 0.01;
+      if (r.material) r.material.opacity = (0.55 * (1 - phase) + 0.05);
+    });
+    if (!this.pulseGroup || !this.pulseMesh || !this.pulsesOn || this.reducedMotion || !tickAdvancing) {
+      if (this.pulseMesh) this.pulseMesh.count = 0;
+      return;
+    }
+    const entries = [];
+    let maxExcessPop = 0;
+    const delays = [];
+    this.paths.forEach((entry) => {
+      if (!entry || !entry.positions || entry.visible === false) return;
+      const p = entry.pathData || entry.path;
+      const d = p ? pathDelayNs(p) : null;
+      delays.push(d);
+      if (d != null && Number.isFinite(d)) maxExcessPop = Math.max(maxExcessPop, d);
+    });
+    const maxExcess = Math.max(maxExcessPop, 1);
+    let idx = 0;
+    const dummy = new THREE.Object3D();
+    const span = (this.currentBounds && this.currentBounds.span) || 10;
+    const baseR = clamp(span * 0.008, 0.02, 0.12);
+    this.paths.forEach((entry) => {
+      if (idx >= 128) return;
+      if (!entry || !entry.positions || entry.visible === false) return;
+      const pos = entry.positions;
+      if (!pos || pos.length < 6) return;
+      const p = entry.pathData || entry.path;
+      const delay = p ? pathDelayNs(p) : null;
+      const excess = delay != null && Number.isFinite(delay) ? delay : 0;
+      const start = 0.45 * (excess / maxExcess);
+      let totalLen = 0;
+      const segs = [];
+      for (let i = 0; i < pos.length - 3; i += 3) {
+        const ax = pos[i];
+        const ay = pos[i + 1];
+        const az = pos[i + 2];
+        const bx = pos[i + 3];
+        const by = pos[i + 4];
+        const bz = pos[i + 5];
+        const len = Math.hypot(bx - ax, by - ay, bz - az);
+        segs.push({ ax, ay, az, bx, by, bz, len });
+        totalLen += len;
+      }
+      if (totalLen < 1e-6) return;
+      const speed = 0.55;
+      const trav = ((this.pulseClock * speed + start) % 1 + 1) % 1;
+      const target = trav * totalLen;
+      let acc = 0;
+      let px = pos[0];
+      let py = pos[1];
+      let pz = pos[2];
+      for (const seg of segs) {
+        if (acc + seg.len >= target) {
+          const lt = seg.len > 0 ? (target - acc) / seg.len : 0;
+          px = seg.ax + (seg.bx - seg.ax) * lt;
+          py = seg.ay + (seg.by - seg.ay) * lt;
+          pz = seg.az + (seg.bz - seg.az) * lt;
+          break;
+        }
+        acc += seg.len;
+      }
+      dummy.position.set(px, py, pz);
+      dummy.scale.setScalar(baseR);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      this.pulseMesh.setMatrixAt(idx, dummy.matrix);
+      idx += 1;
+    });
+    this.pulseMesh.count = idx;
+    if (this.pulseMesh.instanceMatrix) this.pulseMesh.instanceMatrix.needsUpdate = true;
+    void entries;
+  },
+
   syncGrid(bounds) {
     const THREE = this.THREE;
+    const span = (bounds && bounds.span) || 10;
+    if (this.scene && THREE && THREE.Fog) {
+      this.scene.fog = new THREE.Fog(SCENE3D_COLORS.background, span * 1.8, span * 5.5);
+    }
     if (!THREE || !this.world) return;
     if (this.grid) {
       this.world.remove(this.grid);
@@ -1444,6 +1915,23 @@ export const ThreeScene = {
       target.push(bounds.minX, y, 0, bounds.maxX, y, 0);
     }
 
+    const outerMinor = [];
+    const outerStep = step * 5;
+    const outerMinX = bounds.cx - 3 * span;
+    const outerMaxX = bounds.cx + 3 * span;
+    const outerMinY = bounds.cy - 3 * span;
+    const outerMaxY = bounds.cy + 3 * span;
+    const outerStartX = Math.ceil(outerMinX / outerStep) * outerStep;
+    const outerStartY = Math.ceil(outerMinY / outerStep) * outerStep;
+    for (let x = outerStartX; x <= outerMaxX; x += outerStep) {
+      if (x >= bounds.minX - 1e-6 && x <= bounds.maxX + 1e-6) continue;
+      outerMinor.push(x, outerMinY, 0, x, outerMaxY, 0);
+    }
+    for (let y = outerStartY; y <= outerMaxY; y += outerStep) {
+      if (y >= bounds.minY - 1e-6 && y <= bounds.maxY + 1e-6) continue;
+      outerMinor.push(outerMinX, y, 0, outerMaxX, y, 0);
+    }
+
     this.grid = new THREE.Group();
     const addLines = (positions, material) => {
       if (!positions.length) return;
@@ -1453,10 +1941,49 @@ export const ThreeScene = {
     };
     addLines(minor, this.materials.grid);
     addLines(major, this.materials.gridStrong);
+    addLines(outerMinor, this.materials.grid);
     this.world.add(this.grid);
   },
 
-  wallGeometryData(vertices) {
+  wallMaterialFor(wall) {
+    const THREE = this.THREE;
+    const kind = String((wall && (wall.material || wall.type || wall.kind)) || "").toLowerCase();
+    const base = SCENE3D_COLORS.wall;
+    const r = ((base >> 16) & 255);
+    const g = ((base >> 8) & 255);
+    const b = (base & 255);
+    const shade = (f) => {
+      const cr = Math.max(0, Math.min(255, Math.round(r * f)));
+      const cg = Math.max(0, Math.min(255, Math.round(g * f)));
+      const cb = Math.max(0, Math.min(255, Math.round(b * f)));
+      return (cr << 16) | (cg << 8) | cb;
+    };
+    const presets = {
+      concrete: { f: 0.95, opacity: 0.42, roughness: 0.9, metalness: 0.05 },
+      brick: { f: 0.8, opacity: 0.38, roughness: 0.85, metalness: 0.02 },
+      glass: { f: 1.25, opacity: 0.18, roughness: 0.15, metalness: 0.4 },
+      wood: { f: 0.7, opacity: 0.36, roughness: 0.75, metalness: 0.0 },
+      drywall: { f: 1.05, opacity: 0.32, roughness: 0.7, metalness: 0.05 },
+      metal: { f: 1.15, opacity: 0.45, roughness: 0.35, metalness: 0.8 }
+    };
+    const key = presets[kind] ? kind : "concrete";
+    const p = presets[key];
+    const cacheKey = "wall-" + key;
+    if (!this.materials[cacheKey]) {
+      this.materials[cacheKey] = new THREE.MeshStandardMaterial({
+        color: shade(p.f),
+        transparent: true,
+        opacity: p.opacity,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        roughness: p.roughness,
+        metalness: p.metalness
+      });
+    }
+    return this.materials[cacheKey];
+  },
+
+  wallGeometryData(vertices, wall) {
     const THREE = this.THREE;
     const points = vertices.map((v) => [Number(v[0]) || 0, Number(v[1]) || 0, Number(v[2]) || 0]);
     const count = points.length;
@@ -1505,13 +2032,40 @@ export const ThreeScene = {
           )
       );
 
-      THREE.ShapeUtils.triangulateShape(contour, []).forEach(([a, b, c]) => {
+      const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+      const thicknessMap = { concrete: 0.18, brick: 0.12, glass: 0.02, wood: 0.08, drywall: 0.1, metal: 0.06 };
+      const wallKind = String((wall && (wall.material || wall.type || wall.kind)) || "").toLowerCase();
+      const th = thicknessMap[wallKind] != null ? thicknessMap[wallKind] : 0.12;
+      const hnx = (nx * th) / 2;
+      const hny = (ny * th) / 2;
+      const hnz = (nz * th) / 2;
+      const pushTri = (a, b, c) => {
+        if (!a || !b || !c) return;
+        fan.push(
+          a[0], a[1], a[2],
+          b[0], b[1], b[2],
+          c[0], c[1], c[2]
+        );
+      };
+      const offsetPt = (p, s) => [p[0] + hnx * s, p[1] + hny * s, p[2] + hnz * s];
+      tris.forEach(([a, b, c]) => {
         const pa = points[a];
         const pb = points[b];
         const pc = points[c];
         if (!pa || !pb || !pc) return;
-        fan.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2], pc[0], pc[1], pc[2]);
+        pushTri(offsetPt(pa, 1), offsetPt(pb, 1), offsetPt(pc, 1));
+        pushTri(offsetPt(pa, -1), offsetPt(pc, -1), offsetPt(pb, -1));
       });
+      for (let i = 0; i < count; i += 1) {
+        const p0 = points[i];
+        const p1 = points[(i + 1) % count];
+        const f0 = offsetPt(p0, 1);
+        const f1 = offsetPt(p1, 1);
+        const b0 = offsetPt(p0, -1);
+        const b1 = offsetPt(p1, -1);
+        pushTri(f0, b0, b1);
+        pushTri(f0, b1, f1);
+      }
     }
 
     if (!fan.length) {
@@ -1540,7 +2094,7 @@ export const ThreeScene = {
       const vertices = wall.vertices || [];
       if (vertices.length < 3) return;
       seen.add(wall.id);
-      const { fan, edges } = this.wallGeometryData(vertices);
+      const { fan, edges } = this.wallGeometryData(vertices, wall);
 
       let entry = this.walls.get(wall.id);
       if (!entry) {
@@ -1554,7 +2108,8 @@ export const ThreeScene = {
         entry.geometry.setAttribute("position", new THREE.Float32BufferAttribute(fan, 3));
         entry.geometry.computeVertexNormals();
         entry.fan = fan.slice();
-        entry.mesh = new THREE.Mesh(entry.geometry, this.materials.wall);
+        entry.mesh = new THREE.Mesh(entry.geometry, this.wallMaterialFor(wall));
+        entry.wallMaterialKey = wall.material || wall.type || wall.kind || "";
 
         entry.edgeGeometry = this.trackGeometry(new THREE.EdgesGeometry(entry.geometry, 15));
         entry.edge = new THREE.LineSegments(entry.edgeGeometry, this.materials.wallEdge);
@@ -1569,6 +2124,7 @@ export const ThreeScene = {
         entry.geometry.attributes.position.needsUpdate = true;
         entry.geometry.computeVertexNormals();
         entry.fan = fan.slice();
+        if (entry.mesh) entry.mesh.material = this.wallMaterialFor(wall);
         const oldEdgeGeometry = entry.edgeGeometry;
         entry.edgeGeometry = this.trackGeometry(new THREE.EdgesGeometry(entry.geometry, 15));
         if (entry.edge) entry.edge.geometry = entry.edgeGeometry;
@@ -1927,6 +2483,12 @@ export const ThreeScene = {
       this.resetButton.removeEventListener("click", this.onResetView);
     }
     if (this.el && this.onStageKeyDown) this.el.removeEventListener("keydown", this.onStageKeyDown);
+    if (this.el && this.onChronosCamera) this.el.removeEventListener("chronos:camera", this.onChronosCamera);
+    this.onChronosCamera = null;
+    if (this.el && this.onChronosLayer) this.el.removeEventListener("chronos:layer", this.onChronosLayer);
+    this.onChronosLayer = null;
+    if (typeof window !== "undefined" && this.onChronosPdpHover) window.removeEventListener("chronos:pdp-hover", this.onChronosPdpHover);
+    this.onChronosPdpHover = null;
     this.cancelCameraTween();
     if (this.renderer && this.renderer.domElement && this.onCanvasPointerDown) {
       this.renderer.domElement.removeEventListener("pointerdown", this.onCanvasPointerDown);
@@ -1954,6 +2516,13 @@ export const ThreeScene = {
       this.pathReadoutEl.parentNode.removeChild(this.pathReadoutEl);
     }
     this.pathReadoutEl = null;
+    if (this.heatmapLegendEl && this.heatmapLegendEl.parentNode) {
+      this.heatmapLegendEl.parentNode.removeChild(this.heatmapLegendEl);
+    }
+    this.heatmapLegendEl = null;
+    this.heatmapLegendCanvas = null;
+    this.heatmapPeakEl = null;
+    this.heatmapFloorEl = null;
     if (this.hoverReadoutEl && this.hoverReadoutEl.parentNode) {
       this.hoverReadoutEl.parentNode.removeChild(this.hoverReadoutEl);
     }
@@ -1982,6 +2551,36 @@ export const ThreeScene = {
       if (this.world) this.world.remove(entry.group);
     });
     this.nodes.clear();
+    if (this.heatmapTexture) {
+      this.heatmapTexture.dispose();
+      this.heatmapTexture = null;
+    }
+    this.heatmapData = null;
+    this.heatmapLut = null;
+    if (this.heatmapMesh) {
+      if (this.world) this.world.remove(this.heatmapMesh);
+      if (this.heatmapMesh.geometry) this.releaseGeometry(this.heatmapMesh.geometry);
+      this.heatmapMesh = null;
+    }
+    if (this.pulseMesh) {
+      if (this.pulseGroup) this.pulseGroup.remove(this.pulseMesh);
+      else if (this.world) this.world.remove(this.pulseMesh);
+      if (this.pulseMesh.geometry) this.releaseGeometry(this.pulseMesh.geometry);
+      this.pulseMesh = null;
+    }
+    if (this.txRings && this.txRings.length) {
+      this.txRings.forEach((r) => {
+        if (r.group && this.pulseGroup) this.pulseGroup.remove(r.group);
+        else if (r.mesh && this.pulseGroup) this.pulseGroup.remove(r.mesh);
+        if (r.geometry) this.releaseGeometry(r.geometry);
+        if (r.material) r.material.dispose();
+      });
+      this.txRings = [];
+    }
+    if (this.pulseGroup) {
+      if (this.world) this.world.remove(this.pulseGroup);
+      this.pulseGroup = null;
+    }
     if (this.ringGeometry) {
       this.releaseGeometry(this.ringGeometry);
       this.ringGeometry = null;
