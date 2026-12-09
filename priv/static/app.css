@@ -1109,6 +1109,12 @@ html[data-rail-tab="share"] .rail-page[data-rail-page="share"] {
   border-color: var(--border-ui);
 }
 
+button[data-telemetry-freeze].is-active {
+  background: var(--cyan-a14);
+  color: var(--text-primary);
+  border-color: var(--accent-primary);
+}
+
 .edit-panel {
   padding: 14px 16px;
   border-bottom: 1px solid var(--border-divider);
