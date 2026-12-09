@@ -565,7 +565,23 @@ defmodule ChronosWeb.SimLive do
     <main id="app-shell" class="shell" phx-hook="UndoKeys">
       <header class="topbar">
         <div class="brand">
-          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-mark" aria-hidden="true">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="4" cy="8" r="1.5" fill="currentColor" stroke="none" />
+              <path d="M7 5.2 A4 4 0 0 1 7 10.8" />
+              <path d="M9.8 3 A7 7 0 0 1 9.8 13" />
+              <circle cx="13" cy="8" r="1.25" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
           <div>
             <h1>Chronos-DSP</h1>
             <p>Real-time wireless propagation lab</p>
