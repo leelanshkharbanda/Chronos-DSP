@@ -150,8 +150,7 @@ textarea:focus-visible,
 a:focus-visible,
 .button:focus-visible,
 .segment:focus-visible,
-.scene-3d-reset:focus-visible,
-.export-menu a:focus-visible {
+.scene-3d-reset:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
@@ -1611,58 +1610,6 @@ input[type="range"]::-moz-range-thumb {
   flex: none;
 }
 
-/* Export CSV dropdown (#37): anchored to its control-bar button. */
-.export-control {
-  position: relative;
-}
-
-.export-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 40;
-  min-width: 250px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px;
-  background: var(--panel);
-  border: 1px solid var(--border-ui);
-  border-radius: 10px;
-  box-shadow: 0 10px 30px var(--black-a45);
-}
-
-.export-menu a {
-  padding: 6px 8px;
-  border-radius: 7px;
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.export-menu a:hover {
-  background: var(--cyan-soft);
-  color: var(--text-cyan-pale);
-}
-
-.export-menu a:active {
-  background: var(--cyan-a16);
-  color: var(--text-cyan-pale);
-}
-
-.export-note {
-  margin: 4px 0 0;
-  padding: 0 8px;
-  color: var(--muted);
-  font-size: var(--text-caption);
-  line-height: 1.5;
-}
-
-.export-note.is-warning {
-  color: var(--orange);
-}
-
 .control-group {
   display: flex;
   flex-direction: column;
@@ -1978,6 +1925,48 @@ dialog.cmdk .cmdk-input {
 @media (max-width: 1180px) {
   .stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Below the studio breakpoint the right rail stacks under the stage and
+   the telemetry dock flows; keep horizontal overflow clipped. */
+@media (max-width: 1079px) {
+  .shell,
+  .workspace-main {
+    overflow-x: clip;
+  }
+
+  .topbar {
+    height: auto;
+    min-height: 44px;
+    padding: 8px 14px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .side {
+    border-left: 0;
+    border-top: 1px solid var(--border-divider);
+    position: static;
+    max-height: none;
+    height: auto;
+  }
+
+  .telemetry-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .telemetry-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+
+  .chart-grid[data-telemetry-mode="overview"],
+  .chart-grid[data-telemetry-mode="all"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -2390,6 +2379,36 @@ textarea {
 
   .chart {
     height: 116px;
+  }
+
+  .topbar-cmd-btn {
+    padding: 3px 7px;
+  }
+
+  .chart-grid[data-telemetry-mode="overview"],
+  .chart-grid[data-telemetry-mode="all"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .scene-3d-craft-hud {
+    top: auto;
+    bottom: 8px;
+    left: 8px;
+    right: 8px;
+    max-width: none;
+    justify-content: flex-start;
+    gap: 5px;
+    padding: 4px 6px;
+  }
+
+  .scene-3d-hint {
+    display: none;
+  }
+
+  .scene-3d-heat-legend {
+    left: 8px;
+    top: 38px;
+    bottom: auto;
   }
 }
 
