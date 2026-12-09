@@ -133,7 +133,11 @@ defmodule Chronos.SimServerTest do
       end
     end
 
-    defp assert_on_orbit(positions, min_angle \\ 0.3) do
+    # The orbit turns at 0.02 rad/s on a 0.1 s tick, so 200 ticks sweep 0.4 rad
+    # and 50 ticks sweep 0.1 rad; the default requires 75% of that sweep rather
+    # than a fixed angle, which kept its strength under the old 0.55 rad/s rate.
+    defp assert_on_orbit(positions) do
+      min_angle = 0.75 * length(positions) * 0.1 * 0.02
       # Inside the scenario viewport at every tick...
       bounds = Scenario.bounds("orbit")
 
@@ -214,7 +218,7 @@ defmodule Chronos.SimServerTest do
       assert rx_pos(pid) == {2.5, 2.5, 0.0}
 
       assert :ok = SimServer.reset(pid)
-      assert_on_orbit(tick(pid, 50), 0.05)
+      assert_on_orbit(tick(pid, 50))
     end
   end
 
@@ -343,6 +347,14 @@ defmodule Chronos.SimServerTest do
 
       {:ok, quiet_frame} = SimServer.next_frame(quiet)
       assert quiet_frame.metrics.ber < hd(bers)
+
+      # Geometry edits move it too: removing the walls drops the reflections
+      # and cleans the link up.
+      {:ok, bare} = SimServer.start_link(scenario: "orbit", seed: 1)
+      {:ok, bare_world, _bounds} = SimServer.get_world(bare)
+      :ok = SimServer.update_world(bare, %{bare_world | walls: %{}})
+      {:ok, bare_frame} = SimServer.next_frame(bare)
+      assert bare_frame.metrics.ber < hd(bers)
     end
 
     test "survives reset and scenario switches (a render option, not geometry)" do
