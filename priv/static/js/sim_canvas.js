@@ -251,6 +251,64 @@ function placeLabelCoords(placed, x, y, width, height) {
   return [x, candidateY];
 }
 
+// RF coverage tint for the top-down floor. The grid is cached and only
+// rebuilt when the transmitter, walls, bounds, or radio metrics change.
+const HEATMAP_GRID = 48;
+const HEATMAP_MAX_ALPHA = 95;
+
+function parseColorBytes(color) {
+  const value = parseInt(String(color || "").slice(1), 16);
+  if (!Number.isFinite(value)) return [0, 0, 0];
+  return [(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff];
+}
+
+function cross2(ax, ay, bx, by) {
+  return ax * by - ay * bx;
+}
+
+function segmentsCross(ax, ay, bx, by, cx, cy, dx, dy) {
+  const rx = bx - ax;
+  const ry = by - ay;
+  const sx = dx - cx;
+  const sy = dy - cy;
+  const denom = cross2(rx, ry, sx, sy);
+  if (Math.abs(denom) < 1e-12) return false;
+  const qx = cx - ax;
+  const qy = cy - ay;
+  const t = cross2(qx, qy, sx, sy) / denom;
+  const u = cross2(qx, qy, rx, ry) / denom;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+}
+
+function wallLossBetween(txX, txY, px, py, walls) {
+  let total = 0;
+  (walls || []).forEach((wall) => {
+    const vertices = wall.vertices || [];
+    if (vertices.length < 2) return;
+    const lossDb = wall.transmission_loss_db ?? wall.loss_db ?? 10;
+    for (let i = 0; i < vertices.length; i += 1) {
+      const a = vertices[i];
+      const b = vertices[(i + 1) % vertices.length];
+      if (
+        segmentsCross(
+          txX,
+          txY,
+          px,
+          py,
+          Number(a[0]),
+          Number(a[1]),
+          Number(b[0]),
+          Number(b[1])
+        )
+      ) {
+        total += Number(lossDb) || 0;
+        break;
+      }
+    }
+  });
+  return total;
+}
+
 function annotateStatisticalPaths(paths) {
   const statistical = paths.filter((p) => p.kind === "statistical");
   const total = statistical.length;
@@ -279,6 +337,8 @@ export const SimCanvas = {
     this.hoverKey = "";
     this.dragPointer = null;
     this.placedLabels = [];
+    this.heatmapCanvas = null;
+    this.heatmapKey = "";
     this.snap = this.el.dataset.snap === "true";
     this.isometric = this.el.dataset.view === "isometric";
     this.reducedMotion =
@@ -427,6 +487,7 @@ export const SimCanvas = {
     }
 
     const rawPaths = frame.paths || [];
+    if (!view.isometric) this.drawHeatmap(ctx, { nodes, walls, view });
     this.drawGrid(ctx, { w, h, ...view });
     if (view.isometric) {
       this.drawIsoScene(ctx, { nodes, walls, paths: rawPaths }, view.project);
@@ -551,6 +612,97 @@ export const SimCanvas = {
     ctx.restore();
   },
 
+  heatmapCacheKey(frame, nodes, walls, view) {
+    const metrics = (frame && frame.metrics) || {};
+    const tx = (nodes || []).find((node) => node.type === "tx" && node.pos);
+    const txKey = tx ? `${tx.pos[0]},${tx.pos[1]},${tx.pos[2] ?? 0}` : "";
+    const wallKey = (walls || [])
+      .map(
+        (wall) =>
+          `${wall.transmission_loss_db ?? wall.loss_db ?? 10}:${(wall.vertices || [])
+            .map((vertex) => `${vertex[0]},${vertex[1]},${vertex[2] ?? 0}`)
+            .join(";")}`
+      )
+      .join("|");
+    const metricKey = [
+      metrics.tx_power_dbm ?? 10,
+      metrics.carrier_freq_hz ?? 2.4e9,
+      metrics.tx_gain_dbi ?? 0,
+      metrics.rx_gain_dbi ?? 0,
+      metrics.cable_loss_db ?? 2.0
+    ].join(":");
+    return [txKey, metricKey, wallKey, view.minX, view.minY, view.maxX, view.maxY].join("|");
+  },
+
+  buildHeatmap(frame, nodes, walls, view) {
+    const tx = (nodes || []).find((node) => node.type === "tx" && node.pos);
+    if (!tx || !tx.pos) return null;
+    if (typeof document === "undefined") return null;
+
+    const metrics = (frame && frame.metrics) || {};
+    const txPowerDbm = Number(metrics.tx_power_dbm ?? 10) || 10;
+    const carrierHz = Number(metrics.carrier_freq_hz ?? 2.4e9) || 2.4e9;
+    const txGainDbi = Number(metrics.tx_gain_dbi ?? 0) || 0;
+    const rxGainDbi = Number(metrics.rx_gain_dbi ?? 0) || 0;
+    const cableLossDb = Number(metrics.cable_loss_db ?? 2.0) || 2.0;
+
+    const txX = Number(tx.pos[0]);
+    const txY = Number(tx.pos[1]);
+    const warm = parseColorBytes(COLORS.tx);
+    const cool = parseColorBytes(COLORS.rx);
+    const background = parseColorBytes(COLORS.bg ?? COLORS.background);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = HEATMAP_GRID;
+    canvas.height = HEATMAP_GRID;
+    const hctx = canvas.getContext("2d");
+    if (!hctx) return null;
+    const image = hctx.createImageData(HEATMAP_GRID, HEATMAP_GRID);
+    const data = image.data;
+    const c = 299792458;
+
+    for (let row = 0; row < HEATMAP_GRID; row += 1) {
+      const y = view.maxY - ((row + 0.5) / HEATMAP_GRID) * (view.maxY - view.minY);
+      for (let col = 0; col < HEATMAP_GRID; col += 1) {
+        const x = view.minX + ((col + 0.5) / HEATMAP_GRID) * (view.maxX - view.minX);
+        const distance = Math.max(Math.hypot(x - txX, y - txY), 0.05);
+        const fsplDb =
+          20 * Math.log10(4 * Math.PI * distance * carrierHz / c);
+        const txLossDb = wallLossBetween(txX, txY, x, y, walls);
+        const rssDbm =
+          txPowerDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb - txLossDb;
+        const normalized = clamp((rssDbm + 110) / 80, 0, 1);
+        const offset = (row * HEATMAP_GRID + col) * 4;
+        data[offset] = Math.round(background[0] + (warm[0] - background[0]) * normalized);
+        data[offset + 1] = Math.round(background[1] + (cool[1] - background[1]) * normalized * 0.75 + (warm[1] - background[1]) * normalized * 0.25);
+        data[offset + 2] = Math.round(background[2] + (cool[2] - background[2]) * normalized);
+        data[offset + 3] = Math.round(normalized * HEATMAP_MAX_ALPHA);
+      }
+    }
+    hctx.putImageData(image, 0, 0);
+    return canvas;
+  },
+
+  drawHeatmap(ctx, { nodes, walls, view }) {
+    const frame = this.frame;
+    const tx = (nodes || []).find((node) => node.type === "tx" && node.pos);
+    if (!frame || !tx) return;
+    const key = this.heatmapCacheKey(frame, nodes, walls, view);
+    if (!this.heatmapCanvas || key !== this.heatmapKey) {
+      const canvas = this.buildHeatmap(frame, nodes, walls, view);
+      if (!canvas) return;
+      this.heatmapCanvas = canvas;
+      this.heatmapKey = key;
+    }
+    const [x0, y0] = view.project([view.minX, view.maxY]);
+    const [x1, y1] = view.project([view.maxX, view.minY]);
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.heatmapCanvas, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+    ctx.restore();
+  },
+
   drawWalls(ctx, walls, project) {
     walls.forEach((wall) => this.drawWall(ctx, wall, project));
   },
@@ -569,9 +721,19 @@ export const SimCanvas = {
     ctx.closePath();
     ctx.fillStyle = COLORS.wallFill;
     ctx.fill();
-    ctx.lineWidth = 3;
+    const wallStyle = {
+      concrete: { width: 4.5, dash: [] },
+      brick: { width: 3.5, dash: [] },
+      metal: { width: 3.5, dash: [] },
+      wood: { width: 2.5, dash: [] },
+      drywall: { width: 2.5, dash: [] },
+      glass: { width: 2, dash: [5, 4] }
+    }[wall.material] || { width: 3, dash: [] };
+    ctx.lineWidth = wallStyle.width;
+    ctx.setLineDash(wallStyle.dash);
     ctx.strokeStyle = COLORS.wallStroke;
     ctx.stroke();
+    ctx.setLineDash([]);
 
     const loss = wall.loss_db ?? wall.attenuation_db;
     const material = wall.material ? `${wall.material} ` : "";
@@ -1058,6 +1220,7 @@ export const SimCanvas = {
     }
 
     this.drag = drag;
+    this.drag.startPointer = [px, py];
     this.dragPointer = [px, py];
     try {
       this.canvas.setPointerCapture(event.pointerId);
@@ -1082,8 +1245,24 @@ export const SimCanvas = {
         // Paths are not draggable, so they keep the default cursor.
         this.canvas.style.cursor = hit && hit.kind !== "path" ? "grab" : "";
         if (key !== this.hoverKey) {
+          const hadPathHover = this.hoverKey.startsWith("path:");
           this.hoverKey = key;
           this.hover = hit;
+          if (typeof window !== "undefined" && window.dispatchEvent) {
+            if (hit && hit.kind === "path") {
+              window.dispatchEvent(
+                new CustomEvent("chronos:path-hover", {
+                  detail: { origin: "2d", key, index: hit.index }
+                })
+              );
+            } else if (!hit || hadPathHover) {
+              window.dispatchEvent(
+                new CustomEvent("chronos:path-hover", {
+                  detail: { origin: "2d", key: null, index: null }
+                })
+              );
+            }
+          }
           this.scheduleDraw();
         }
       }
@@ -1162,7 +1341,18 @@ export const SimCanvas = {
 
   onPointerUp(event) {
     if (!this.drag || event.pointerId !== this.drag.pointerId || event.button !== 0) return;
+    const [upX, upY] = this.pointerPos(event);
     const { preview } = this.drag;
+    if (this.drag.target && this.drag.target.kind === "wall" && this.drag.startPointer) {
+      const movePx = Math.hypot(upX - this.drag.startPointer[0], upY - this.drag.startPointer[1]);
+    if (this.drag.target && this.drag.target.kind === "wall" && this.dragPointer && this.drag.startPointer) {
+      const movePx = Math.hypot(this.dragPointer[0] - this.drag.startPointer[0], this.dragPointer[1] - this.drag.startPointer[1]);
+      if (movePx < 5 && typeof window !== "undefined" && window.dispatchEvent) {
+        window.dispatchEvent(
+          new CustomEvent("chronos:wall-select", { detail: { id: this.drag.target.id } })
+        );
+      }
+    }
 
     if (preview) {
       const payload =
@@ -1203,8 +1393,16 @@ export const SimCanvas = {
 
   onPointerLeave() {
     if (!this.hover && this.hoverKey === "") return;
+    const hadPathHover = this.hover && this.hover.kind === "path";
     this.hover = null;
     this.hoverKey = "";
+    if (hadPathHover && typeof window !== "undefined" && window.dispatchEvent) {
+      window.dispatchEvent(
+        new CustomEvent("chronos:path-hover", {
+          detail: { origin: "2d", key: null, index: null }
+        })
+      );
+    }
     this.scheduleDraw();
   },
 
