@@ -2551,14 +2551,14 @@ textarea {
 }
 
 .lab-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
+  position: fixed;
+  top: 48px;
+  right: 16px;
   background: var(--surface-raised);
   border: 1px solid var(--border-ui);
   border-radius: 8px;
   padding: 4px;
-  z-index: 40;
+  z-index: 50;
   min-width: 240px;
 }
 
@@ -2580,8 +2580,16 @@ textarea {
 }
 
 .lab-banner {
+  position: fixed;
+  top: 7px;
+  left: 44%;
+  transform: translateX(-50%);
+  z-index: 35;
   background: var(--bg-a88);
-  border-bottom: 1px solid var(--border-divider);
+  border: 1px solid var(--border-ui);
+  border-radius: 999px;
+  max-width: min(680px, calc(100vw - 32px));
+  box-shadow: var(--shadow-md, none);
   font-size: 11px;
   padding: 5px 12px;
   display: flex;

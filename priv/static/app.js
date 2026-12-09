@@ -398,13 +398,12 @@ function labPopoverItemsHtml() {
 function injectLabBanner() {
   const existing = document.querySelector("[data-lab-banner]");
   if (existing) return existing;
-  const workspaceMain = document.querySelector(".workspace-main");
-  if (!workspaceMain) return null;
-  workspaceMain.insertAdjacentHTML(
-    "afterbegin",
+  if (!document.body) return null;
+  document.body.insertAdjacentHTML(
+    "beforeend",
     `<div class="lab-banner" data-lab-banner hidden aria-live="polite"><span data-lab-banner-text></span><button type="button" class="lab-banner-close" data-lab-dismiss aria-label="Dismiss lab note">×</button></div>`
   );
-  const banner = workspaceMain.querySelector("[data-lab-banner]");
+  const banner = document.querySelector("[data-lab-banner]");
   if (banner && activeLabInsight && !labBannerDismissed) {
     const textEl = banner.querySelector("[data-lab-banner-text]");
     if (textEl) textEl.textContent = activeLabInsight;
@@ -414,25 +413,36 @@ function injectLabBanner() {
 }
 
 function injectLabChrome() {
-  const topbarRight = document.querySelector(".topbar-right");
-  if (topbarRight && !topbarRight.querySelector("[data-lab-menu]")) {
-    topbarRight.insertAdjacentHTML(
-      "beforeend",
-      `<button type="button" class="button ghost small topbar-cmd-btn" data-lab-menu aria-expanded="false">RF Labs</button><div class="lab-popover" data-lab-popover role="menu" hidden>${labPopoverItemsHtml()}</div>`
-    );
-  } else if (topbarRight && !topbarRight.querySelector("[data-lab-popover]")) {
-    topbarRight.insertAdjacentHTML(
+  injectLabBanner();
+  if (!document.body) return;
+  if (!document.querySelector("[data-lab-popover]")) {
+    document.body.insertAdjacentHTML(
       "beforeend",
       `<div class="lab-popover" data-lab-popover role="menu" hidden>${labPopoverItemsHtml()}</div>`
     );
   }
-  injectLabBanner();
 }
 
 function setLabPopoverOpen(open) {
   const menuBtn = document.querySelector("[data-lab-menu]");
-  const popover = document.querySelector("[data-lab-popover]");
-  if (popover) popover.hidden = !open;
+  let popover = document.querySelector("[data-lab-popover]");
+  if (!popover) popover = injectLabChrome(), document.querySelector("[data-lab-popover]");
+  if (popover) {
+    popover.hidden = !open;
+    if (open) {
+      popover.style.position = "fixed";
+      popover.style.top = "48px";
+      popover.style.right = "16px";
+      popover.style.zIndex = "50";
+      if (menuBtn && typeof menuBtn.getBoundingClientRect === "function") {
+        const rect = menuBtn.getBoundingClientRect();
+        if (rect && rect.height) {
+          popover.style.top = `${rect.bottom + 4}px`;
+          popover.style.right = `${Math.max(16, window.innerWidth - rect.right)}px`;
+        }
+      }
+    }
+  }
   if (menuBtn) menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
   return open;
 }
@@ -477,23 +487,6 @@ function initRfLabs() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") closeLabPopover();
   });
-  try {
-    if (typeof MutationObserver === "function" && document.body) {
-      const observer = new MutationObserver(() => {
-        if (
-          !document.querySelector("[data-lab-menu]") ||
-          !document.querySelector("[data-lab-popover]")
-        ) {
-          injectLabChrome();
-        } else if (!document.querySelector("[data-lab-banner]")) {
-          injectLabBanner();
-        }
-      });
-      observer.observe(document.body, { childList: true, subtree: true });
-    }
-  } catch (_error) {
-    // Re-injection is best-effort; the delegated wiring above still works.
-  }
   window.addEventListener("phx:page-loading-stop", () => injectLabChrome());
 }
 window.initRfLabs = initRfLabs;
