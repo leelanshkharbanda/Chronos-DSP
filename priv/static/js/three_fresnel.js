@@ -1,0 +1,386 @@
+import { clamp } from "./shared.js";
+
+// First Fresnel zone (60% ellipsoid) for the 3D propagation stage.
+// Extracted as a zero-bundler ESM module; operates on the host ThreeScene object,
+// following the host-object pattern of three_pulses.js / three_heatmap.js.
+
+export function fresnelRadius(lambda, d, t, fraction = 0.6) {
+  const lam = Number(lambda);
+  const distance = Number(d);
+  const frac = Number(fraction);
+  const clampedT = clamp(Number(t), 0, 1);
+  if (!Number.isFinite(lam) || !Number.isFinite(distance) || !Number.isFinite(frac)) return 0;
+  if (lam <= 0 || distance <= 0 || frac <= 0) return 0;
+  return frac * Math.sqrt(Math.max(0, lam * distance * clampedT * (1 - clampedT)));
+}
+
+function toVec3(p) {
+  if (!p) return { x: 0, y: 0, z: 0 };
+  if (Array.isArray(p)) {
+    return { x: Number(p[0]) || 0, y: Number(p[1]) || 0, z: Number(p[2]) || 0 };
+  }
+  if (typeof p === "object") {
+    if ("x" in p || "y" in p || "z" in p) {
+      return { x: Number(p.x) || 0, y: Number(p.y) || 0, z: Number(p.z) || 0 };
+    }
+    if (p.pos) return toVec3(p.pos);
+  }
+  return { x: 0, y: 0, z: 0 };
+}
+
+export function clearanceForPoint(p, tx, rx, lambda) {
+  const point = toVec3(p);
+  const a = toVec3(tx);
+  const b = toVec3(rx);
+  const lam = Number(lambda);
+
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dz = b.z - a.z;
+  const lenSq = dx * dx + dy * dy + dz * dz;
+  const d = Math.sqrt(lenSq);
+
+  if (!Number.isFinite(lam) || lam <= 0 || !Number.isFinite(d) || d < 1e-6) {
+    return { t: 0, rho: 0, r60: 0, q: null, d, lambda: lam, inRange: false, valid: false };
+  }
+
+  let t = ((point.x - a.x) * dx + (point.y - a.y) * dy + (point.z - a.z) * dz) / lenSq;
+  if (!Number.isFinite(t)) t = 0;
+  const clampedT = clamp(t, 0, 1);
+
+  const closestX = a.x + dx * clampedT;
+  const closestY = a.y + dy * clampedT;
+  const closestZ = a.z + dz * clampedT;
+  const rho = Math.hypot(point.x - closestX, point.y - closestY, point.z - closestZ);
+  const r60 = fresnelRadius(lam, d, clampedT, 0.6);
+  const inRange = t > 0.02 && t < 0.98;
+  const q = inRange && r60 > 1e-12 ? rho / r60 : null;
+
+  return { t, clampedT, rho, r60, q, d, lambda: lam, inRange, valid: true };
+}
+
+function firstNodeOfType(nodes, type) {
+  const list = nodes || [];
+  for (let i = 0; i < list.length; i += 1) {
+    const node = list[i];
+    if (node && node.type === type && node.pos) return node;
+  }
+  return null;
+}
+
+function collectWallSamplePoints(walls) {
+  const points = [];
+  (walls || []).forEach((wall) => {
+    const vertices = (wall && wall.vertices) || [];
+    if (!vertices || vertices.length < 1) return;
+    const pts = vertices.map((v) => toVec3(v));
+
+    // Wall vertices.
+    pts.forEach((pt) => points.push(pt));
+
+    // Edge midpoints + quarter points (edge subdivisions).
+    for (let i = 0; i < pts.length; i += 1) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      for (const f of [0.25, 0.5, 0.75]) {
+        points.push({
+          x: a.x + (b.x - a.x) * f,
+          y: a.y + (b.y - a.y) * f,
+          z: a.z + (b.z - a.z) * f
+        });
+      }
+    }
+
+    // Centroid.
+    if (pts.length) {
+      let cx = 0;
+      let cy = 0;
+      let cz = 0;
+      pts.forEach((pt) => {
+        cx += pt.x;
+        cy += pt.y;
+        cz += pt.z;
+      });
+      cx /= pts.length;
+      cy /= pts.length;
+      cz /= pts.length;
+      points.push({ x: cx, y: cy, z: cz });
+
+      // Face subdivisions: fan triangles from centroid, sampled at their
+      // centroids and edge midpoints (covers interior obstruction).
+      for (let i = 0; i < pts.length; i += 1) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        const fx = (cx + a.x + b.x) / 3;
+        const fy = (cy + a.y + b.y) / 3;
+        const fz = (cz + a.z + b.z) / 3;
+        points.push({ x: fx, y: fy, z: fz });
+        points.push({ x: (cx + a.x) / 2, y: (cy + a.y) / 2, z: (cz + a.z) / 2 });
+        points.push({ x: (cx + b.x) / 2, y: (cy + b.y) / 2, z: (cz + b.z) / 2 });
+      }
+    }
+  });
+  return points;
+}
+
+function minClearanceQ(txPos, rxPos, lambda, walls) {
+  const samples = collectWallSamplePoints(walls);
+  let minQ = null;
+  for (let i = 0; i < samples.length; i += 1) {
+    const result = clearanceForPoint(samples[i], txPos, rxPos, lambda);
+    if (result.q == null) continue;
+    if (minQ == null || result.q < minQ) minQ = result.q;
+  }
+  return minQ;
+}
+
+function fresnelColorsFor(host, colors) {
+  const source = colors || host.fresnelColors || host.SCENE3D_COLORS || {};
+  return {
+    clear: source.statistical,
+    grazed: source.reflection,
+    blocked: source.transmission,
+    fallback: source.los
+  };
+}
+
+function applyFresnelTint(host, minQ) {
+  const palette = fresnelColorsFor(host, host.fresnelColors);
+  let colorHex;
+  if (minQ == null) colorHex = palette.clear;
+  else if (minQ <= 0.05) colorHex = palette.blocked;
+  else if (minQ < 1) colorHex = palette.grazed;
+  else colorHex = palette.clear;
+  if (colorHex == null || !Number.isFinite(Number(colorHex))) colorHex = palette.fallback;
+  const hex = Number(colorHex);
+
+  if (host.fresnelMesh && host.fresnelMesh.material && host.fresnelMesh.material.color) {
+    host.fresnelMesh.material.color.setHex(hex);
+  }
+  if (host.fresnelWireMesh && host.fresnelWireMesh.material && host.fresnelWireMesh.material.color) {
+    host.fresnelWireMesh.material.color.setHex(hex);
+  }
+  if (host.fresnelMesh && host.fresnelMesh.material) {
+    host.fresnelMesh.material.opacity = 0.14;
+  }
+  if (host.fresnelWireMesh && host.fresnelWireMesh.material) {
+    host.fresnelWireMesh.material.opacity = 0.32;
+  }
+  host.fresnelMinQ = minQ;
+  return hex;
+}
+
+function buildFresnelGeometry(THREE, txPos, rxPos, lambda) {
+  const rings = 28;
+  const segments = 36;
+  const a = toVec3(txPos);
+  const b = toVec3(rxPos);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dz = b.z - a.z;
+  const d = Math.hypot(dx, dy, dz);
+  const axis = { x: dx / d, y: dy / d, z: dz / d };
+
+  // Orthonormal basis perpendicular to the TX->RX axis.
+  const helper = Math.abs(axis.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
+  let ux = helper.y * axis.z - helper.z * axis.y;
+  let uy = helper.z * axis.x - helper.x * axis.z;
+  let uz = helper.x * axis.y - helper.y * axis.x;
+  const uLen = Math.hypot(ux, uy, uz) || 1;
+  ux /= uLen;
+  uy /= uLen;
+  uz /= uLen;
+  const vx = axis.y * uz - axis.z * uy;
+  const vy = axis.z * ux - axis.x * uz;
+  const vz = axis.x * uy - axis.y * ux;
+
+  const positions = [];
+  const indices = [];
+
+  for (let ring = 0; ring <= rings; ring += 1) {
+    const t = ring / rings;
+    const cx = a.x + dx * t;
+    const cy = a.y + dy * t;
+    const cz = a.z + dz * t;
+    const radius = fresnelRadius(lambda, d, t, 0.6);
+    for (let seg = 0; seg <= segments; seg += 1) {
+      const angle = (seg / segments) * Math.PI * 2;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      positions.push(
+        cx + (ux * cosA + vx * sinA) * radius,
+        cy + (uy * cosA + vy * sinA) * radius,
+        cz + (uz * cosA + vz * sinA) * radius
+      );
+    }
+  }
+
+  const row = segments + 1;
+  for (let ring = 0; ring < rings; ring += 1) {
+    for (let seg = 0; seg < segments; seg += 1) {
+      const i0 = ring * row + seg;
+      const i1 = i0 + 1;
+      const i2 = i0 + row;
+      const i3 = i2 + 1;
+      indices.push(i0, i2, i1, i1, i2, i3);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+export function buildFresnel(host, colors) {
+  const THREE = host && host.THREE;
+  if (!THREE || !host.world) return;
+  host.fresnelColors = colors || host.fresnelColors || null;
+
+  if (!host.fresnelGroup) {
+    host.fresnelGroup = new THREE.Group();
+    host.fresnelGroup.frustumCulled = false;
+    host.world.add(host.fresnelGroup);
+  }
+
+  const palette = fresnelColorsFor(host, colors);
+  const initialColor = palette.clear != null && Number.isFinite(Number(palette.clear)) ? Number(palette.clear) : (palette.fallback || 0);
+
+  if (!host.fresnelMesh) {
+    const meshMat = new THREE.MeshBasicMaterial({
+      color: initialColor,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    host.fresnelMesh = new THREE.Mesh(undefined, meshMat);
+    host.fresnelMesh.renderOrder = 3;
+    host.fresnelMesh.frustumCulled = false;
+    host.fresnelMesh.visible = false;
+    host.fresnelGroup.add(host.fresnelMesh);
+    host.materials.fresnel = meshMat;
+  }
+
+  if (!host.fresnelWireMesh) {
+    const wireMat = new THREE.MeshBasicMaterial({
+      color: initialColor,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      wireframe: true
+    });
+    host.fresnelWireMesh = new THREE.Mesh(undefined, wireMat);
+    host.fresnelWireMesh.renderOrder = 3;
+    host.fresnelWireMesh.frustumCulled = false;
+    host.fresnelWireMesh.visible = false;
+    host.fresnelGroup.add(host.fresnelWireMesh);
+    host.materials.fresnelWire = wireMat;
+  }
+
+  const state = host.fresnelOn === true || host.fresnelOn === "on";
+  const datasetOn = (() => {
+    try {
+      const dataset = host.el && host.el.dataset ? host.el.dataset : (typeof document !== "undefined" && document.documentElement ? document.documentElement.dataset : null);
+      return dataset && dataset.chronosFresnel === "on";
+    } catch (_error) {
+      return false;
+    }
+  })();
+  host.fresnelOn = state || datasetOn ? true : host.fresnelOn === true;
+  if (host.fresnelGroup) host.fresnelGroup.visible = Boolean(host.fresnelOn);
+  host.fresnelHash = "";
+  host.fresnelMinQ = null;
+}
+
+export function updateFresnel(host) {
+  const THREE = host && host.THREE;
+  if (!THREE || !host.world || !host.fresnelGroup) return;
+  const frame = host.lastFrame || host.frame;
+  if (!frame) {
+    host.fresnelGroup.visible = false;
+    if (host.fresnelMesh) host.fresnelMesh.visible = false;
+    if (host.fresnelWireMesh) host.fresnelWireMesh.visible = false;
+    return;
+  }
+
+  const on = host.fresnelOn === true;
+  host.fresnelGroup.visible = on;
+  if (!on) {
+    if (host.fresnelMesh) host.fresnelMesh.visible = false;
+    if (host.fresnelWireMesh) host.fresnelWireMesh.visible = false;
+    return;
+  }
+
+  const nodes = frame.nodes || [];
+  const txNode = firstNodeOfType(nodes, "tx");
+  const rxNode = firstNodeOfType(nodes, "rx");
+  if (!txNode || !rxNode || !txNode.pos || !rxNode.pos) {
+    if (host.fresnelMesh) host.fresnelMesh.visible = false;
+    if (host.fresnelWireMesh) host.fresnelWireMesh.visible = false;
+    host.fresnelHash = "";
+    return;
+  }
+
+  const txPos = toVec3(txNode.pos);
+  const rxPos = toVec3(rxNode.pos);
+  const d = Math.hypot(rxPos.x - txPos.x, rxPos.y - txPos.y, rxPos.z - txPos.z);
+  if (!Number.isFinite(d) || d < 1e-6) {
+    if (host.fresnelMesh) host.fresnelMesh.visible = false;
+    if (host.fresnelWireMesh) host.fresnelWireMesh.visible = false;
+    host.fresnelHash = "";
+    return;
+  }
+
+  const metrics = frame.metrics || frame.meta || {};
+  const carrierFreqHz = Number.isFinite(metrics.carrier_freq_hz) ? metrics.carrier_freq_hz : 2.4e9;
+  const lambda = 299792458 / carrierFreqHz;
+
+  const hash = [txPos.x, txPos.y, txPos.z, rxPos.x, rxPos.y, rxPos.z, carrierFreqHz].join("|");
+
+  if (hash !== host.fresnelHash || !host.fresnelMesh || !host.fresnelMesh.geometry) {
+    const geometry = buildFresnelGeometry(THREE, txPos, rxPos, lambda);
+    const tracked = host.trackGeometry ? host.trackGeometry(geometry) : geometry;
+    const oldGeometry = host.fresnelMesh ? host.fresnelMesh.geometry : null;
+    if (host.fresnelMesh) host.fresnelMesh.geometry = tracked;
+    if (host.fresnelWireMesh) host.fresnelWireMesh.geometry = tracked;
+    if (oldGeometry && oldGeometry !== tracked) {
+      if (host.releaseGeometry) host.releaseGeometry(oldGeometry);
+      else if (oldGeometry.dispose) oldGeometry.dispose();
+    }
+    host.fresnelHash = hash;
+  }
+
+  const minQ = minClearanceQ(txPos, rxPos, lambda, frame.walls || []);
+  applyFresnelTint(host, minQ);
+
+  if (host.fresnelMesh) host.fresnelMesh.visible = true;
+  if (host.fresnelWireMesh) host.fresnelWireMesh.visible = true;
+}
+
+export function disposeFresnel(host) {
+  if (!host) return;
+  if (host.fresnelMesh) {
+    if (host.fresnelGroup) host.fresnelGroup.remove(host.fresnelMesh);
+    else if (host.world) host.world.remove(host.fresnelMesh);
+    if (host.fresnelMesh.geometry) {
+      if (host.releaseGeometry) host.releaseGeometry(host.fresnelMesh.geometry);
+    }
+    if (host.fresnelMesh.material && host.fresnelMesh.material.dispose) host.fresnelMesh.material.dispose();
+    host.fresnelMesh = null;
+  }
+  if (host.fresnelWireMesh) {
+    if (host.fresnelGroup) host.fresnelGroup.remove(host.fresnelWireMesh);
+    else if (host.world) host.world.remove(host.fresnelWireMesh);
+    if (host.fresnelWireMesh.material && host.fresnelWireMesh.material.dispose) host.fresnelWireMesh.material.dispose();
+    host.fresnelWireMesh = null;
+  }
+  if (host.fresnelGroup) {
+    if (host.world) host.world.remove(host.fresnelGroup);
+    host.fresnelGroup = null;
+  }
+  host.fresnelHash = "";
+  host.fresnelMinQ = null;
+}

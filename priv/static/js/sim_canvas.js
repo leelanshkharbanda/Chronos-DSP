@@ -1,6 +1,16 @@
 "use strict";
 
-import { COLORS, clamp, formatNumber, niceStep, pathHexColor } from "./shared.js";
+import {
+  COLORS,
+  clamp,
+  formatNumber,
+  heatMetricValue,
+  niceStep,
+  normalizeHeatMetric,
+  pathHexColor,
+  readChronosUiState,
+  writeChronosUiState
+} from "./shared.js";
 
 // Drag editing constants matching Chronos.SceneEdit server-side.
 const HIT_RADIUS_PX = 12;
@@ -137,7 +147,8 @@ function mixHex(hexA, hexB, t) {
     const to = (b >> shift) & 0xff;
     return Math.round(from + (to - from) * t);
   };
-  return `rgb(${channel(16)}, ${channel(8)}, ${channel(0)})`;
+  const byte = (shift) => channel(shift).toString(16).padStart(2, "0");
+  return `#${byte(16)}${byte(8)}${byte(0)}`;
 }
 
 export function heightColor(base, z) {
@@ -344,6 +355,10 @@ export const SimCanvas = {
     this.placedLabels = [];
     this.heatmapCanvas = null;
     this.heatmapKey = "";
+    this.heatMetric = normalizeHeatMetric(readChronosUiState().heatMetric);
+    this.heatMetricSelect = null;
+    this.onHeatMetricChange = null;
+    this.onHeatMetricEvent = null;
     this.snap = this.el.dataset.snap === "true";
     this.isometric = this.el.dataset.view === "isometric";
     this.reducedMotion =
@@ -364,6 +379,28 @@ export const SimCanvas = {
     this.onKeyDown = this.onKeyDown.bind(this);
     this.observer = new ResizeObserver(this.onResize);
     this.observer.observe(this.el);
+
+    this.mountHeatMetricSelect();
+    this.onHeatMetricEvent = (event) => {
+      const detail = (event && event.detail) || {};
+      const raw =
+        typeof detail === "string"
+          ? detail
+          : detail.heatMetric !== undefined
+            ? detail.heatMetric
+            : detail.metric !== undefined
+              ? detail.metric
+              : detail.value !== undefined
+                ? detail.value
+                : null;
+      if (raw === null) return;
+      const metric = normalizeHeatMetric(raw);
+      if (this.heatMetricSelect) this.heatMetricSelect.value = metric;
+      this.setHeatMetric(metric, false);
+    };
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("chronos:heat-metric", this.onHeatMetricEvent);
+    }
 
     this.handleEvent("sim_frame", (frame) => {
       this.frame = frame;
@@ -407,6 +444,55 @@ export const SimCanvas = {
     }
 
     this.onResize();
+  },
+
+  mountHeatMetricSelect() {
+    if (!this.el || typeof document === "undefined" || typeof document.createElement !== "function") return;
+    if (this.heatMetricSelect) return;
+    const select = document.createElement("select");
+    select.className = "scene-3d-craft-select heat-metric-select";
+    select.setAttribute("aria-label", "Heatmap metric");
+    select.style.cssText = "position:absolute;top:12px;right:12px;z-index:6;";
+    [
+      ["rssi", "RSSI dBm"],
+      ["snr", "SNR dB"],
+      ["shadow", "Loss dB"]
+    ].forEach(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      select.appendChild(option);
+    });
+    select.value = this.heatMetric;
+    this.onHeatMetricChange = () => {
+      const metric = normalizeHeatMetric(select.value);
+      this.setHeatMetric(metric, true);
+      try {
+        select.blur();
+      } catch (_error) {}
+    };
+    select.addEventListener("change", this.onHeatMetricChange);
+    this.el.appendChild(select);
+    this.heatMetricSelect = select;
+  },
+
+  setHeatMetric(metric, dispatchEvent) {
+    const normalized = normalizeHeatMetric(metric);
+    this.heatMetric = normalized;
+    if (this.heatMetricSelect && this.heatMetricSelect.value !== normalized) {
+      this.heatMetricSelect.value = normalized;
+    }
+    this.heatmapCanvas = null;
+    this.heatmapKey = "";
+    if (dispatchEvent) {
+      writeChronosUiState({ heatMetric: normalized });
+      if (typeof window !== "undefined" && window.dispatchEvent) {
+        window.dispatchEvent(
+          new CustomEvent("chronos:heat-metric", { detail: { heatMetric: normalized, metric: normalized } })
+        );
+      }
+    }
+    this.scheduleDraw();
   },
 
   updateCanvasLabel() {
@@ -507,6 +593,7 @@ export const SimCanvas = {
 
     if (this.hover) this.drawHover(ctx, view);
     if (this.drag && this.drag.preview) this.drawDragCue(ctx);
+    if (!view.isometric) this.drawHeatLegend(ctx, w, h);
     this.drawScaleBar(ctx, { w, h, ...view });
   },
 
@@ -617,6 +704,19 @@ export const SimCanvas = {
     ctx.restore();
   },
 
+  heatmapNoiseDbm(metrics) {
+    const source = metrics || {};
+    if (source.noise_power_dbm != null && Number.isFinite(Number(source.noise_power_dbm))) {
+      return Number(source.noise_power_dbm);
+    }
+    const bw = finiteOr(source.bandwidth_hz, 20e6);
+    return -174 + 10 * Math.log10(Math.max(bw, 1)) + 7;
+  },
+
+  heatmapMetric() {
+    return normalizeHeatMetric(this.heatMetric);
+  },
+
   heatmapCacheKey(frame, nodes, walls, view) {
     const metrics = (frame && frame.metrics) || {};
     const tx = (nodes || []).find((node) => node.type === "tx" && node.pos);
@@ -629,12 +729,16 @@ export const SimCanvas = {
             .join(";")}`
       )
       .join("|");
+    const metric = this.heatmapMetric();
+    const noiseDbm = this.heatmapNoiseDbm(metrics);
     const metricKey = [
       metrics.tx_power_dbm ?? 10,
       metrics.carrier_freq_hz ?? 2.4e9,
       metrics.tx_gain_dbi ?? 0,
       metrics.rx_gain_dbi ?? 0,
-      metrics.cable_loss_db ?? 2.0
+      metrics.cable_loss_db ?? 2.0,
+      metric,
+      noiseDbm
     ].join(":");
     return [txKey, metricKey, wallKey, view.minX, view.minY, view.maxX, view.maxY].join("|");
   },
@@ -650,6 +754,8 @@ export const SimCanvas = {
     const txGainDbi = finiteOr(metrics.tx_gain_dbi, 0);
     const rxGainDbi = finiteOr(metrics.rx_gain_dbi, 0);
     const cableLossDb = finiteOr(metrics.cable_loss_db, 2.0);
+    const metric = this.heatmapMetric();
+    const noiseDbm = this.heatmapNoiseDbm(metrics);
 
     const txX = Number(tx.pos[0]);
     const txY = Number(tx.pos[1]);
@@ -674,10 +780,16 @@ export const SimCanvas = {
         const distance = Math.max(Math.hypot(x - txX, y - txY, -txZ), 0.05);
         const fsplDb =
           20 * Math.log10(4 * Math.PI * distance * carrierHz / c);
-        const txLossDb = wallLossBetween(txX, txY, x, y, walls);
-        const rssDbm =
-          txPowerDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb - txLossDb;
-        const normalized = clamp((rssDbm + 110) / 80, 0, 1);
+        const wallLossDb = wallLossBetween(txX, txY, x, y, walls);
+        const rssiDbm =
+          txPowerDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb - wallLossDb;
+        const value = heatMetricValue({ rssiDbm, noiseDbm, fsplDb, wallLossDb }, metric);
+        const normalized =
+          metric === "snr"
+            ? clamp((value + 10) / 90, 0, 1)
+            : metric === "shadow"
+              ? clamp(value / 100, 0, 1)
+              : clamp((value + 110) / 80, 0, 1);
         const offset = (row * HEATMAP_GRID + col) * 4;
         data[offset] = Math.round(background[0] + (warm[0] - background[0]) * normalized);
         data[offset + 1] = Math.round(background[1] + (cool[1] - background[1]) * normalized * 0.75 + (warm[1] - background[1]) * normalized * 0.25);
@@ -706,6 +818,57 @@ export const SimCanvas = {
     ctx.globalAlpha = 1;
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.heatmapCanvas, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+    ctx.restore();
+  },
+
+  drawHeatLegend(ctx, w, h) {
+    const metric = this.heatmapMetric();
+    const label = metric === "snr" ? "SNR dB" : metric === "shadow" ? "Loss dB" : "RSSI dBm";
+    const range =
+      metric === "snr"
+        ? "-10 to 80 dB"
+        : metric === "shadow"
+          ? "0 to 100 dB"
+          : "-110 to -30 dBm";
+    const barW = 96;
+    const barH = 8;
+    const x = 18;
+    const barY = h - 52;
+    const labelW = (() => {
+      ctx.save();
+      ctx.font = "600 11px ui-monospace, SFMono-Regular, monospace";
+      const measured = ctx.measureText(label).width;
+      const rangeMeasured = ctx.measureText(range).width;
+      ctx.restore();
+      return Math.max(measured, rangeMeasured);
+    })();
+    const legendW = Math.max(barW, labelW) + 16;
+
+    ctx.save();
+    ctx.fillStyle = COLORS.overlayBackdrop;
+    ctx.strokeStyle = COLORS.badgeStroke;
+    ctx.lineWidth = 1;
+    ctx.fillRect(x - 4, barY - 30, legendW, 36);
+    ctx.strokeRect(x - 4, barY - 30, legendW, 36);
+
+    for (let i = 0; i < barW; i += 1) {
+      const t = barW > 1 ? i / (barW - 1) : 0;
+      const alpha = Math.round(t * HEATMAP_MAX_ALPHA);
+      if (alpha <= 0) continue;
+      ctx.globalAlpha = alpha / 255;
+      ctx.fillStyle = heightColor(COLORS.tx, t * Z_VISUAL_RANGE);
+      ctx.fillRect(x + i, barY, 1, barH);
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.font = "600 11px ui-monospace, SFMono-Regular, monospace";
+    ctx.fillStyle = COLORS.text;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, x, barY - 16);
+    ctx.fillStyle = COLORS.muted;
+    ctx.font = "500 11px ui-monospace, SFMono-Regular, monospace";
+    ctx.fillText(range, x, barY + barH + 8);
     ctx.restore();
   },
 
@@ -1444,6 +1607,20 @@ export const SimCanvas = {
   },
 
   destroyed() {
+    if (this.onHeatMetricEvent && typeof window !== "undefined" && window.removeEventListener) {
+      window.removeEventListener("chronos:heat-metric", this.onHeatMetricEvent);
+    }
+    this.onHeatMetricEvent = null;
+    if (this.heatMetricSelect) {
+      if (this.onHeatMetricChange) {
+        this.heatMetricSelect.removeEventListener("change", this.onHeatMetricChange);
+      }
+      this.onHeatMetricChange = null;
+      if (this.heatMetricSelect.parentNode) {
+        this.heatMetricSelect.parentNode.removeChild(this.heatMetricSelect);
+      }
+      this.heatMetricSelect = null;
+    }
     if (this.canvas) {
       this.canvas.removeEventListener("pointerdown", this.onPointerDown);
       this.canvas.removeEventListener("pointermove", this.onPointerMove);

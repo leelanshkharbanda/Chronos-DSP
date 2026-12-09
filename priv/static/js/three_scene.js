@@ -1,6 +1,6 @@
 "use strict";
 
-import { clamp, formatNumber } from "./shared.js";
+import { clamp, formatNumber, normalizeHeatMetric, readChronosUiState, writeChronosUiState } from "./shared.js";
 import {
   buildHeatmap as buildHeatmapModule,
   disposeHeatmap as disposeHeatmapModule,
@@ -15,6 +15,7 @@ import {
   updatePulseRings as updatePulseRingsModule,
   updatePulses as updatePulsesModule
 } from "./three_pulses.js";
+import { buildFresnel, updateFresnel, disposeFresnel } from "./three_fresnel.js";
 
 // three.js palette, generated from scripts/tokens.json by `mix tokens`.
 // <generated: tokens>
@@ -329,6 +330,24 @@ export const ThreeScene = {
     this.el.addEventListener("chronos:camera", this.onChronosCamera);
     this.el.addEventListener("chronos:layer", this.onChronosLayer);
     window.addEventListener("chronos:pdp-hover", this.onChronosPdpHover);
+    this.onChronosSnapshot = () => {
+      if (!this.renderer || !this.scene || !this.camera) return;
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.domElement.toBlob((blob) => window.dispatchEvent(new CustomEvent("chronos:snapshot-ready", { detail: { blob } })), "image/png");
+    };
+    this.el.addEventListener("chronos:snapshot", this.onChronosSnapshot);
+    this.onChronosHeatMetric = (event) => {
+      const detail = (event && event.detail) || {};
+      const metric = normalizeHeatMetric(detail.metric);
+      if (metric === this.heatMetric) return;
+      this.heatMetric = metric;
+      writeChronosUiState({ heatMetric: this.heatMetric });
+      this.heatmapDirty = true;
+      if (this.heatMetricSelect) this.heatMetricSelect.value = this.heatMetric;
+      updateHeatmapIfDirtyModule(this);
+      this.requestRender();
+    };
+    window.addEventListener("chronos:heat-metric", this.onChronosHeatMetric);
 
     this.onResize = this.onResize.bind(this);
     this.handleEvent("sim_frame", (frame) => {
@@ -629,6 +648,10 @@ export const ThreeScene = {
     this.buildHoverCard();
     this.buildHeatmap();
     this.buildPulses();
+    const uiState = readChronosUiState();
+    this.fresnelOn = uiState.fresnelOn;
+    this.heatMetric = uiState.heatMetric;
+    buildFresnel(this, SCENE3D_COLORS);
 
     this.buildCraftControls();
 
@@ -866,7 +889,7 @@ export const ThreeScene = {
   computeWorldSphere() {
     if (!this.world || !this.THREE) return null;
     const THREE = this.THREE;
-    const excluded = new Set([this.grid, this.heatmapMesh, this.pulseGroup].filter(Boolean));
+    const excluded = new Set([this.grid, this.heatmapMesh, this.pulseGroup, this.fresnelGroup].filter(Boolean));
     const isExcluded = (obj) => {
       let node = obj;
       while (node) {
@@ -944,25 +967,95 @@ export const ThreeScene = {
 
   setViewPreset(preset) {
     if (!this.controls || !this.camera) return;
-    if (preset === "fit" || preset === "f" || preset === "F") {
+    if (preset === "fit" || preset === "f" || preset === "F" || preset === "0") {
+      writeChronosUiState({ cameraPreset: "fit" });
       this.fitView();
       return;
     }
+    const isTop = preset === "top" || preset === "top_down" || preset === "top-down" || preset === "2";
+    const isIso = preset === "iso" || preset === "isometric" || preset === "perspective" || preset === "1";
+    const isSide = preset === "side" || preset === "3";
+    const isLos = preset === "los" || preset === "4";
     const bounds = this.frameBounds(this.frame);
     this.currentBounds = bounds;
     const sphere = this.computeWorldSphere() || this.computeBoundsSphere(bounds);
-    const distance = this.fitDistanceForSphere(sphere);
+    const THREE = this.THREE;
+    const findNodePos = (wanted) => {
+      if (this.nodes && typeof this.nodes.get === "function") {
+        const direct = this.nodes.get(wanted);
+        if (direct && direct.group && direct.group.position) return direct.group.position;
+      }
+      let found = null;
+      if (this.nodes && typeof this.nodes.forEach === "function") {
+        this.nodes.forEach((entry, key) => {
+          if (found || !entry) return;
+          const candidates = [
+            key,
+            entry.id,
+            entry.nodeId,
+            entry.kind,
+            entry.data && entry.data.id,
+            entry.data && entry.data.kind,
+            entry.group && entry.group.name
+          ];
+          if (candidates.some((candidate) => candidate != null && String(candidate).toLowerCase() === wanted)) {
+            if (entry.group && entry.group.position) found = entry.group.position;
+          }
+        });
+      }
+      if (found) return found;
+      const frameNode = this.frame && this.frame[wanted];
+      if (frameNode) {
+        if (Array.isArray(frameNode.pos) && frameNode.pos.length >= 3) {
+          return new THREE.Vector3(frameNode.pos[0], frameNode.pos[1], frameNode.pos[2]);
+        }
+        if (frameNode.position && Number.isFinite(frameNode.position.x)) return frameNode.position;
+        if (Number.isFinite(frameNode.x) && Number.isFinite(frameNode.y)) return frameNode;
+      }
+      return null;
+    };
+    const txPos = findNodePos("tx");
+    const rxPos = findNodePos("rx");
+    const hasTxRx = txPos && rxPos && Number.isFinite(txPos.x) && Number.isFinite(txPos.y) && Number.isFinite(rxPos.x) && Number.isFinite(rxPos.y);
     let dir;
-    if (preset === "top" || preset === "top_down" || preset === "top-down" || preset === "2") {
+    let target = sphere.center.clone();
+    let dist = this.fitDistanceForSphere(sphere);
+    if (isTop) {
       const polarEpsilon = 0.001;
-      dir = new this.THREE.Vector3(0, -Math.sin(polarEpsilon), Math.cos(polarEpsilon));
-    } else if (preset === "isometric" || preset === "iso" || preset === "3") {
-      dir = new this.THREE.Vector3(1, -1, 1).normalize();
+      dir = new THREE.Vector3(0, -Math.sin(polarEpsilon), Math.cos(polarEpsilon));
+    } else if (isSide && hasTxRx) {
+      const axis = rxPos.clone().sub(txPos);
+      axis.z = 0;
+      if (axis.lengthSq() > 1e-12) {
+        axis.normalize();
+        dir = new THREE.Vector3(-axis.y, axis.x, 0.04).normalize();
+        target = txPos.clone().add(rxPos).multiplyScalar(0.5);
+      } else {
+        dir = new THREE.Vector3(1, -1, 1).normalize();
+      }
+    } else if (isLos && hasTxRx) {
+      const d = txPos.distanceTo(rxPos);
+      const axis = rxPos.clone().sub(txPos);
+      axis.z = 0;
+      if (axis.lengthSq() > 1e-12 && d > 1e-9) {
+        axis.normalize();
+        dir = axis.clone().multiplyScalar(-1);
+        target = txPos.clone().add(rxPos).multiplyScalar(0.5);
+        dist = Math.max(this.fitDistanceForSphere(sphere), d * 1.25);
+      } else {
+        dir = new THREE.Vector3(1, -1, 1).normalize();
+      }
+    } else if (isSide || isLos) {
+      dir = new THREE.Vector3(1, -1, 1).normalize();
+    } else if (isIso) {
+      dir = new THREE.Vector3(1, -1, 1).normalize();
     } else {
-      dir = defaultCameraDirection(this.THREE);
+      dir = defaultCameraDirection(THREE);
     }
+    const normalizedPreset = isTop ? "top" : isSide ? "side" : isLos ? "los" : "iso";
+    writeChronosUiState({ cameraPreset: normalizedPreset });
     this.userOrbited = true;
-    this.applyCameraPlacement(sphere.center.clone(), dir, distance, true);
+    this.applyCameraPlacement(target, dir, dist, true);
     if (this.reducedMotion) this.requestRender();
   },
 
@@ -1592,10 +1685,11 @@ export const ThreeScene = {
       }
     }
     let handled = true;
-    if (event.key === "1") this.setViewPreset("perspective");
+    if (event.key === "1") this.setViewPreset("iso");
     else if (event.key === "2") this.setViewPreset("top");
-    else if (event.key === "3") this.setViewPreset("isometric");
-    else if (event.key === "f" || event.key === "F") this.fitView();
+    else if (event.key === "3") this.setViewPreset("side");
+    else if (event.key === "4") this.setViewPreset("los");
+    else if ((event.key === "f" || event.key === "F") && !event.repeat) this.setFresnelOn(!this.fresnelOn);
     else handled = false;
     if (handled) event.preventDefault();
   },
@@ -1674,7 +1768,7 @@ export const ThreeScene = {
     wrap.appendChild(gateGroup);
     const presets = document.createElement("div");
     presets.className = "scene-3d-craft-presets";
-    [["perspective", "1", "Perspective view (1)"], ["top", "2", "Top-down view (2)"], ["isometric", "3", "Isometric view (3)"], ["fit", "Fit", "Fit view (F)"]].forEach(([preset, text, title]) => {
+    [["iso", "Iso", "1"], ["top", "Top", "2"], ["side", "Side", "3"], ["los", "LOS", "4"], ["fit", "Fit", "0"]].forEach(([preset, text, title]) => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "scene-3d-craft-btn";
@@ -1688,21 +1782,47 @@ export const ThreeScene = {
     layerGroup.className = "scene-3d-craft-group";
     const heatBtn = document.createElement("button");
     heatBtn.type = "button";
-    heatBtn.className = "scene-3d-craft-btn";
+    heatBtn.className = "scene-3d-craft-btn heat-btn";
     heatBtn.textContent = "Heatmap";
     heatBtn.title = "Toggle RF heatmap (H)";
     heatBtn.addEventListener("click", () => this.setHeatmapOn(!this.heatmapOn));
     const pulsesBtn = document.createElement("button");
     pulsesBtn.type = "button";
-    pulsesBtn.className = "scene-3d-craft-btn";
+    pulsesBtn.className = "scene-3d-craft-btn pulses-btn";
     pulsesBtn.textContent = "Pulses";
     pulsesBtn.title = "Toggle wavefront pulses (W)";
     pulsesBtn.addEventListener("click", () => this.setPulsesOn(!this.pulsesOn));
+    const fresnelBtn = document.createElement("button");
+    fresnelBtn.type = "button";
+    fresnelBtn.className = "scene-3d-craft-btn fresnel-btn";
+    fresnelBtn.textContent = "Fresnel";
+    fresnelBtn.title = "Toggle Fresnel zones (F)";
+    fresnelBtn.setAttribute("aria-pressed", this.fresnelOn ? "true" : "false");
+    fresnelBtn.addEventListener("click", () => this.setFresnelOn(!this.fresnelOn));
+    const heatMetricSelect = document.createElement("select");
+    heatMetricSelect.className = "scene-3d-craft-select heat-metric-select";
+    heatMetricSelect.setAttribute("aria-label", "Heatmap metric");
+    [["rssi", "RSSI dBm"], ["snr", "SNR dB"], ["shadow", "Loss dB"]].forEach(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      heatMetricSelect.appendChild(option);
+    });
+    heatMetricSelect.value = this.heatMetric || "rssi";
+    heatMetricSelect.addEventListener("change", () => {
+      this.setHeatMetric(heatMetricSelect.value);
+      heatMetricSelect.blur();
+      if (this.renderer && this.renderer.domElement) this.renderer.domElement.focus();
+    });
     layerGroup.appendChild(heatBtn);
     layerGroup.appendChild(pulsesBtn);
+    layerGroup.appendChild(fresnelBtn);
+    layerGroup.appendChild(heatMetricSelect);
     wrap.appendChild(layerGroup);
     this.heatButton = heatBtn;
     this.pulsesButton = pulsesBtn;
+    this.fresnelButton = fresnelBtn;
+    this.heatMetricSelect = heatMetricSelect;
     this.syncLayerButtons();
     this.colorBySelect = select;
     this.dynamicRangeInput = range;
@@ -1718,6 +1838,29 @@ export const ThreeScene = {
     if (this.heatmapLegendEl) this.heatmapLegendEl.style.display = this.heatmapOn ? "" : "none";
     this.syncLayerButtons();
     if (this.reducedMotion) this.requestRender();
+  },
+
+  setFresnelOn(on) {
+    this.fresnelOn = !!on;
+    writeChronosUiState({ fresnelOn: this.fresnelOn });
+    if (this.fresnelGroup) this.fresnelGroup.visible = this.fresnelOn;
+    this.syncLayerButtons();
+    updateFresnel(this);
+    this.requestRender();
+  },
+
+  setHeatMetric(metric) {
+    const next = normalizeHeatMetric(metric);
+    const changed = next !== this.heatMetric;
+    this.heatMetric = next;
+    writeChronosUiState({ heatMetric: this.heatMetric });
+    this.heatmapDirty = true;
+    if (this.heatMetricSelect) this.heatMetricSelect.value = this.heatMetric;
+    updateHeatmapIfDirtyModule(this);
+    this.requestRender();
+    if (changed && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("chronos:heat-metric", { detail: { metric: this.heatMetric } }));
+    }
   },
 
   setPulsesOn(on) {
@@ -1738,6 +1881,11 @@ export const ThreeScene = {
       this.pulsesButton.classList.toggle("is-active", this.pulsesOn);
       this.pulsesButton.classList.toggle("is-off", !this.pulsesOn);
     }
+    if (this.fresnelButton) {
+      this.fresnelButton.setAttribute("aria-pressed", this.fresnelOn ? "true" : "false");
+      this.fresnelButton.classList.toggle("is-active", this.fresnelOn);
+      this.fresnelButton.classList.toggle("is-off", !this.fresnelOn);
+    }
   },
 
   handleChronosCamera(event) {
@@ -1755,6 +1903,8 @@ export const ThreeScene = {
       this.setHeatmapOn(toggled ? !this.heatmapOn : detail.on !== false && detail.visible !== false);
     } else if (layer === "pulses" || layer === "pulse" || layer === "wavefront") {
       this.setPulsesOn(toggled ? !this.pulsesOn : detail.on !== false && detail.visible !== false);
+    } else if (layer === "fresnel") {
+      this.setFresnelOn(toggled ? !this.fresnelOn : detail.on !== false && detail.visible !== false);
     }
   },
 
@@ -1792,6 +1942,7 @@ export const ThreeScene = {
       this.userOrbited = false;
       this.hasFramed = false;
     }
+    updateFresnel(this);
     this.syncWalls(frame.walls || []);
     this.syncPaths(frame.paths || [], bounds);
     this.syncNodes(frame.nodes || [], bounds);
@@ -2467,6 +2618,10 @@ export const ThreeScene = {
     this.onChronosLayer = null;
     if (typeof window !== "undefined" && this.onChronosPdpHover) window.removeEventListener("chronos:pdp-hover", this.onChronosPdpHover);
     this.onChronosPdpHover = null;
+    if (this.el && this.onChronosSnapshot) this.el.removeEventListener("chronos:snapshot", this.onChronosSnapshot);
+    this.onChronosSnapshot = null;
+    if (typeof window !== "undefined" && this.onChronosHeatMetric) window.removeEventListener("chronos:heat-metric", this.onChronosHeatMetric);
+    this.onChronosHeatMetric = null;
     this.cancelCameraTween();
     if (this.renderer && this.renderer.domElement && this.onCanvasPointerDown) {
       this.renderer.domElement.removeEventListener("pointerdown", this.onCanvasPointerDown);
@@ -2543,6 +2698,7 @@ export const ThreeScene = {
     this.nodes.clear();
     disposeHeatmapModule(this);
     disposePulsesModule(this);
+    disposeFresnel(this);
     if (this.ringGeometry) {
       this.releaseGeometry(this.ringGeometry);
       this.ringGeometry = null;

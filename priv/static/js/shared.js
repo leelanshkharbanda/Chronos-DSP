@@ -32,6 +32,96 @@ export const COLORS = {
 };
 // </generated: tokens>
 
+export function normalizeHeatMetric(value) {
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : value;
+  if (normalized === "snr") return "snr";
+  if (normalized === "shadow" || normalized === "loss") return "shadow";
+  return "rssi";
+}
+
+export function normalizeCameraPreset(value) {
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : value;
+  if (normalized === "top" || normalized === "top_down" || normalized === "top-down" || normalized === "2") return "top";
+  if (normalized === "side" || normalized === "3") return "side";
+  if (normalized === "los" || normalized === "4") return "los";
+  return "iso";
+}
+
+export function heatMetricUnit(metric) {
+  return normalizeHeatMetric(metric) === "rssi" ? "dBm" : "dB";
+}
+
+export function heatMetricLabel(metric) {
+  const normalized = normalizeHeatMetric(metric);
+  if (normalized === "snr") return "SNR";
+  if (normalized === "shadow") return "Loss";
+  return "RSSI";
+}
+
+function chronosDataset() {
+  try {
+    if (typeof document === "undefined" || !document || !document.documentElement) return null;
+    return document.documentElement.dataset || null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+export function readChronosUiState() {
+  const dataset = chronosDataset() || {};
+  const fresnelRaw = dataset.chronosFresnel;
+  const fresnelOn = fresnelRaw === "on" || fresnelRaw === "true" || fresnelRaw === "1";
+  const heatMetric = normalizeHeatMetric(dataset.chronosHeatMetric);
+  const cameraPreset = normalizeCameraPreset(dataset.chronosCameraPreset);
+  return {
+    fresnel: fresnelOn,
+    fresnelOn,
+    chronosFresnel: fresnelOn ? "on" : "off",
+    heatMetric,
+    chronosHeatMetric: heatMetric,
+    cameraPreset,
+    chronosCameraPreset: cameraPreset
+  };
+}
+
+export function writeChronosUiState(patch) {
+  const dataset = chronosDataset();
+  if (!dataset || !patch || typeof patch !== "object") return readChronosUiState();
+  const fresnelValue = patch.chronosFresnel !== undefined ? patch.chronosFresnel : patch.fresnelOn !== undefined ? patch.fresnelOn : patch.fresnel;
+  if (fresnelValue !== undefined) {
+    const on = fresnelValue === true || fresnelValue === "on" || fresnelValue === "true" || fresnelValue === 1;
+    dataset.chronosFresnel = on ? "on" : "off";
+  }
+  const heatValue =
+    patch.chronosHeatMetric !== undefined ? patch.chronosHeatMetric : patch.heatMetric !== undefined ? patch.heatMetric : patch.metric;
+  if (heatValue !== undefined) {
+    dataset.chronosHeatMetric = normalizeHeatMetric(heatValue);
+  }
+  const cameraValue =
+    patch.chronosCameraPreset !== undefined
+      ? patch.chronosCameraPreset
+      : patch.cameraPreset !== undefined
+        ? patch.cameraPreset
+        : patch.camera !== undefined
+          ? patch.camera
+          : patch.preset;
+  if (cameraValue !== undefined) {
+    const rawCamera = typeof cameraValue === "string" ? cameraValue.trim().toLowerCase() : cameraValue;
+    if (rawCamera !== "fit" && rawCamera !== "f") {
+      dataset.chronosCameraPreset = normalizeCameraPreset(cameraValue);
+    }
+  }
+  return readChronosUiState();
+}
+
+export function heatMetricValue(input, metric) {
+  const source = input || {};
+  const normalized = normalizeHeatMetric(metric);
+  if (normalized === "snr") return Number(source.rssiDbm) - Number(source.noiseDbm);
+  if (normalized === "shadow") return Number(source.fsplDb) + Number(source.wallLossDb);
+  return Number(source.rssiDbm);
+}
+
 export function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
