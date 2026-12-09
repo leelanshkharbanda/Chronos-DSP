@@ -43,6 +43,7 @@
   --black-a45: rgba(0, 0, 0, 0.45);
   --cyan-a08: rgba(94, 158, 255, 0.08);
   --cyan-a10: rgba(94, 158, 255, 0.1);
+  --cyan-a14: rgba(94, 158, 255, 0.14);
   --cyan-a16: rgba(94, 158, 255, 0.16);
   --cyan-a30: rgba(94, 158, 255, 0.3);
   --cyan-a40: rgba(94, 158, 255, 0.4);
@@ -70,6 +71,8 @@
   --slate-a35: rgba(138, 143, 152, 0.35);
   --slate-light-a85: rgba(208, 211, 218, 0.85);
   --white-a02: rgba(255, 255, 255, 0.02);
+  --white-a05: rgba(255, 255, 255, 0.05);
+  --white-a08: rgba(255, 255, 255, 0.08);
   /* </generated: tokens> */
 
   /* Short aliases the stylesheet already uses; each points at a token.
