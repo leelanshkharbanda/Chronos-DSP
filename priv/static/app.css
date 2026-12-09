@@ -2129,6 +2129,7 @@ dialog.cmdk .cmdk-input {
     padding: 8px 12px;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }
 
   .chart {
@@ -2139,12 +2140,15 @@ dialog.cmdk .cmdk-input {
 
   .telemetry[data-dock="expanded"] .chart,
   html[data-dock="expanded"] .telemetry .chart {
-    min-height: 168px;
+    min-height: 0;
+    height: 100%;
   }
 
   .telemetry[data-dock="expanded"] .chart-grid[data-telemetry-mode="all"],
   html[data-dock="expanded"] .telemetry .chart-grid[data-telemetry-mode="all"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 210px;
+    align-content: start;
     overflow-y: auto;
   }
 

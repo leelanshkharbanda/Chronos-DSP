@@ -629,6 +629,7 @@ export const DspCharts = {
           axisLabel: {
             color: ECHARTS_THEME.axis.label,
             fontSize: 11,
+            hideOverlap: true,
             ...FONT,
             formatter: (v) => (Math.abs(v) < 1e-6 ? "0" : Number(v.toPrecision(2)).toString())
           },
@@ -872,7 +873,7 @@ export const DspCharts = {
       ...base,
       // Extra right pad keeps end labels ("24.00 kHz", "Samples") from
       // clipping/colliding at the chart edge; containLabel reserves label room.
-      grid: { left: 48, right: 32, top: 24, bottom: 24, containLabel: true },
+      grid: { left: 48, right: 32, top: 28, bottom: 24, containLabel: true },
       tooltip: {
         ...tooltipBase(),
         trigger: isSpectrum ? "axis" : "item",
