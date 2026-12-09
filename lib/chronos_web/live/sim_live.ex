@@ -50,6 +50,7 @@ defmodule ChronosWeb.SimLive do
     link_budget = ApiParams.default_link_budget()
     delay_scale = StatisticalTDL.default_delay_scale()
     sample_rate = ApiParams.default_sample_rate()
+    carrier_freq_hz = ApiParams.default_carrier_freq()
     tx_gain_dbi = ApiParams.default_antenna_gain()
     rx_gain_dbi = ApiParams.default_antenna_gain()
     noise_figure_db = ApiParams.default_noise_figure_db()
@@ -64,6 +65,7 @@ defmodule ChronosWeb.SimLive do
       rx_gain_dbi: rx_gain_dbi,
       delay_scale: delay_scale,
       sample_rate: sample_rate,
+      carrier_freq_hz: carrier_freq_hz,
       noise_figure_db: noise_figure_db,
       bandwidth_hz: bandwidth_hz,
       cable_loss_db: ApiParams.default_cable_loss_db()
@@ -77,6 +79,7 @@ defmodule ChronosWeb.SimLive do
       tx_gain_dbi: tx_gain_dbi,
       rx_gain_dbi: rx_gain_dbi,
       sample_rate: sample_rate,
+      carrier_freq_hz: carrier_freq_hz,
       noise_power: @default_noise_power,
       noise_figure_db: noise_figure_db,
       bandwidth_hz: bandwidth_hz,
@@ -100,6 +103,8 @@ defmodule ChronosWeb.SimLive do
         rx_gain_dbi: rx_gain_dbi,
         antenna_gain_range: ApiParams.antenna_gain_range(),
         sample_rate: sample_rate,
+        carrier_freq_hz: carrier_freq_hz,
+        carrier_freqs: ApiParams.carrier_freq_presets(),
         sample_rates: ApiParams.sample_rate_presets(),
         materials: Material.list(),
         panel: panel_view(frame, @default_tx_power),
@@ -437,6 +442,21 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
+  def handle_event("set_carrier_freq", %{"value" => value}, socket) when is_binary(value) do
+    with {hz, ""} <- Integer.parse(value),
+         {:ok, hz} <- ApiParams.validate_carrier_freq(hz) do
+      apply_render_option(socket, [carrier_freq_hz: hz], &SimServer.set_carrier_freq(&1, hz))
+    else
+      _ ->
+        {:noreply,
+         put_field_error(
+           socket,
+           "carrier_freq_hz",
+           "must be one of 915 MHz, 2.4 GHz, 5.8 GHz, 28 GHz, or 60 GHz"
+         )}
+    end
+  end
+
   def handle_event("set_wall_attenuation", %{"id" => id, "value" => value}, socket)
       when is_binary(id) and is_binary(value) do
     apply_float_panel_edit(
@@ -695,6 +715,7 @@ defmodule ChronosWeb.SimLive do
         seed: Keyword.get(opts, :seed, @seed),
         bounds: frame_bounds(opts, scenario),
         sample_rate: Keyword.fetch!(opts, :sample_rate),
+        carrier_freq_hz: Keyword.get(opts, :carrier_freq_hz, ApiParams.default_carrier_freq()),
         noise_power: Keyword.fetch!(opts, :noise_power),
         tx_power: Keyword.fetch!(opts, :tx_power),
         link_budget: Keyword.fetch!(opts, :link_budget),
@@ -719,6 +740,7 @@ defmodule ChronosWeb.SimLive do
       rx_gain_dbi: Keyword.fetch!(opts, :rx_gain_dbi),
       delay_scale: Keyword.fetch!(opts, :delay_scale),
       sample_rate: Keyword.fetch!(opts, :sample_rate),
+      carrier_freq_hz: Keyword.get(opts, :carrier_freq_hz, ApiParams.default_carrier_freq()),
       noise_figure_db: Keyword.get(opts, :noise_figure_db, ApiParams.default_noise_figure_db()),
       bandwidth_hz: Keyword.get(opts, :bandwidth_hz, ApiParams.default_bandwidth_hz()),
       cable_loss_db: Keyword.get(opts, :cable_loss_db, ApiParams.default_cable_loss_db()),
@@ -737,6 +759,7 @@ defmodule ChronosWeb.SimLive do
       rx_gain_dbi: assigns.rx_gain_dbi,
       delay_scale: StatisticalTDL.default_delay_scale(),
       sample_rate: assigns.sample_rate,
+      carrier_freq_hz: Map.get(assigns, :carrier_freq_hz, ApiParams.default_carrier_freq()),
       noise_figure_db: Map.get(assigns, :noise_figure_db, ApiParams.default_noise_figure_db()),
       bandwidth_hz: Map.get(assigns, :bandwidth_hz, ApiParams.default_bandwidth_hz()),
       cable_loss_db: Map.get(assigns, :cable_loss_db, ApiParams.default_cable_loss_db())
@@ -1130,6 +1153,7 @@ defmodule ChronosWeb.SimLive do
       tx_gain_dbi: Map.get(assigns, :tx_gain_dbi, ApiParams.default_antenna_gain()),
       rx_gain_dbi: Map.get(assigns, :rx_gain_dbi, ApiParams.default_antenna_gain()),
       sample_rate: Map.get(assigns, :sample_rate, ApiParams.default_sample_rate()),
+      carrier_freq_hz: Map.get(assigns, :carrier_freq_hz, ApiParams.default_carrier_freq()),
       noise_power: Map.get(assigns, :noise_power, @default_noise_power),
       noise_figure_db: Map.get(assigns, :noise_figure_db, ApiParams.default_noise_figure_db()),
       bandwidth_hz: Map.get(assigns, :bandwidth_hz, ApiParams.default_bandwidth_hz()),
@@ -1189,6 +1213,7 @@ defmodule ChronosWeb.SimLive do
       rx_gain_dbi: state.rx_gain_dbi,
       delay_scale: StatisticalTDL.default_delay_scale(),
       sample_rate: state.sample_rate,
+      carrier_freq_hz: state.carrier_freq_hz,
       noise_figure_db: state.noise_figure_db,
       bandwidth_hz: state.bandwidth_hz,
       cable_loss_db: state.cable_loss_db,
@@ -1219,6 +1244,7 @@ defmodule ChronosWeb.SimLive do
         tx_gain_dbi: state.tx_gain_dbi,
         rx_gain_dbi: state.rx_gain_dbi,
         sample_rate: state.sample_rate,
+        carrier_freq_hz: state.carrier_freq_hz,
         noise_power: state.noise_power,
         noise_figure_db: state.noise_figure_db,
         bandwidth_hz: state.bandwidth_hz,
