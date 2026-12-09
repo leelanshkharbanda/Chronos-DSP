@@ -214,6 +214,10 @@ defmodule ChronosWeb.ApiParams do
   def default_bandwidth_hz,
     do: Chronos.Scenario.absolute_noise_opts() |> Keyword.fetch!(:bandwidth_hz)
 
+  @doc "The default cable loss in dB (`2.0`), matching `Chronos.Channel.Physics.default_cable_loss_db/0`."
+  @spec default_cable_loss_db() :: float()
+  def default_cable_loss_db, do: Chronos.Channel.Physics.default_cable_loss_db()
+
   @doc """
   Validates a `link_budget` value from a JSON body or a LiveView form:
   `normalized`, `physical`, or `absolute`, as a string or an atom. Anything
@@ -305,6 +309,114 @@ defmodule ChronosWeb.ApiParams do
   @spec validate_cable_loss(term()) :: {:ok, float()} | {:error, String.t()}
   def validate_cable_loss(value) do
     validate_number_in_range(value, @cable_loss_range, "cable_loss_db", "dB")
+  end
+
+  # Diffraction, bounce-order and channel-model rules for the WebSocket
+  # subscribe surface. POST /api/simulate does not expose these (the scenario
+  # implies the channel model and the channel defaults cover the rest), so
+  # they live here as the one validation source the socket reuses.
+
+  @diffraction_models [:knife_edge, :utd]
+
+  @doc """
+  The supported diffraction models, `[:knife_edge, :utd]`, matching
+  `Chronos.Channel.Physics.diffraction_model/1`'s accepted set.
+  """
+  @spec diffraction_models() :: [atom()]
+  def diffraction_models, do: @diffraction_models
+
+  @doc "The default diffraction model, `:knife_edge`, matching `Chronos.Channel.Physics`."
+  @spec default_diffraction_model() :: :knife_edge
+  def default_diffraction_model, do: :knife_edge
+
+  @doc """
+  Validates a `diffraction_model` value from a JSON body: `knife_edge` or
+  `utd`, as a string or an atom. Anything else is rejected uniformly.
+  Returns `{:ok, atom}` or `{:error, message}`.
+  """
+  @spec validate_diffraction_model(term()) :: {:ok, atom()} | {:error, String.t()}
+  def validate_diffraction_model(value) when value in @diffraction_models, do: {:ok, value}
+
+  def validate_diffraction_model(value) when is_binary(value) do
+    case Enum.find(@diffraction_models, &(Atom.to_string(&1) == value)) do
+      nil -> {:error, diffraction_model_message()}
+      model -> {:ok, model}
+    end
+  end
+
+  def validate_diffraction_model(_value), do: {:error, diffraction_model_message()}
+
+  defp diffraction_model_message do
+    "diffraction_model must be one of: #{Enum.map_join(@diffraction_models, ", ", &Atom.to_string/1)}"
+  end
+
+  @doc """
+  The default reflection-order cap, `2`, matching `Chronos.Channel`'s
+  `:max_bounces` default.
+  """
+  @spec default_max_bounces() :: pos_integer()
+  def default_max_bounces, do: 2
+
+  @doc """
+  Validates a `max_bounces` value from a JSON body: a positive integer.
+  Zero, negatives, floats and non-numbers are rejected (the channel raises
+  on the same values). Returns `{:ok, integer}` or `{:error, message}`.
+  """
+  @spec validate_max_bounces(term()) :: {:ok, pos_integer()} | {:error, String.t()}
+  def validate_max_bounces(value) when is_integer(value) and value > 0, do: {:ok, value}
+
+  def validate_max_bounces(_value),
+    do: {:error, "max_bounces must be a positive integer"}
+
+  @doc """
+  The statistical TDL profiles a `channel_model` value may select, matching
+  `Chronos.Channel.StatisticalTDL.profiles/0`.
+  """
+  @spec channel_model_profiles() :: [atom()]
+  def channel_model_profiles, do: Chronos.Channel.StatisticalTDL.profiles()
+
+  @doc "The default channel model, `:geometric`, matching `Chronos.Channel.StatisticalTDL`."
+  @spec default_channel_model() :: :geometric
+  def default_channel_model, do: :geometric
+
+  @doc """
+  Validates a `channel_model` value from a JSON body: `"geometric"`, or
+  `"statistical:<profile>"` / `"statistical/<profile>"` where `<profile>` is a
+  `channel_model_profiles/0` id. Returns `{:ok, :geometric | {:statistical,
+  profile}}` or `{:error, message}`. Anything else is rejected uniformly.
+  """
+  @spec validate_channel_model(term()) ::
+          {:ok, :geometric | {:statistical, atom()}} | {:error, String.t()}
+  def validate_channel_model(:geometric), do: {:ok, :geometric}
+  def validate_channel_model("geometric"), do: {:ok, :geometric}
+
+  def validate_channel_model({:statistical, profile}) do
+    if profile in channel_model_profiles() do
+      {:ok, {:statistical, profile}}
+    else
+      {:error, channel_model_message()}
+    end
+  end
+
+  def validate_channel_model(value) when is_binary(value) do
+    case String.split(value, [":", "/"]) do
+      ["statistical", profile] ->
+        case Enum.find(channel_model_profiles(), &(Atom.to_string(&1) == profile)) do
+          nil -> {:error, channel_model_message()}
+          found -> {:ok, {:statistical, found}}
+        end
+
+      _other ->
+        {:error, channel_model_message()}
+    end
+  end
+
+  def validate_channel_model(_value), do: {:error, channel_model_message()}
+
+  defp channel_model_message do
+    profiles = Enum.map_join(channel_model_profiles(), ", ", &Atom.to_string/1)
+
+    "channel_model must be \"geometric\" or \"statistical:<profile>\" (#{profiles})"
   end
 
   defp validate_number_in_range(value, {minimum, maximum}, key, unit) do

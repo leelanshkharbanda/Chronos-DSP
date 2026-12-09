@@ -175,7 +175,9 @@ defmodule Chronos.SimFrame do
           :delay_scale,
           :noise_figure_db,
           :bandwidth_hz,
-          :cable_loss_db
+          :cable_loss_db,
+          :max_bounces,
+          :diffraction_model
         ])
 
     build_metrics(world, render_opts, cache)

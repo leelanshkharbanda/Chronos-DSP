@@ -27,6 +27,8 @@ defmodule Chronos.SimServer do
   @link_budget_modes Chronos.Channel.Physics.link_budget_modes()
   @antenna_gain_keys [:tx_gain_dbi, :rx_gain_dbi]
   @default_sample_rate SampleRate.default()
+  @diffraction_models [:knife_edge, :utd]
+  @channel_model_profiles Chronos.Channel.StatisticalTDL.profiles()
   @call_timeout 10_000
 
   @doc "Starts a simulation process."
@@ -195,6 +197,20 @@ defmodule Chronos.SimServer do
           Scenario.absolute_noise_opts()[:bandwidth_hz],
           Physics.bandwidth_range()
         ),
+      cable_loss_db:
+        normalize_noise_term(
+          Keyword.get(opts, :cable_loss_db),
+          Physics.default_cable_loss_db(),
+          Physics.cable_loss_range()
+        ),
+      # Channel passthroughs (WebSocket subscribe parity with POST
+      # /api/simulate): forwarded to every frame render. Defaults match
+      # Chronos.Channel (geometric channel, 2 bounces, knife-edge
+      # diffraction); the scenario's implied channel model still applies
+      # unless the caller pinned one explicitly.
+      channel_model: normalize_channel_model(opts),
+      max_bounces: normalize_max_bounces(Keyword.get(opts, :max_bounces)),
+      diffraction_model: normalize_diffraction_model(Keyword.get(opts, :diffraction_model)),
       owner: Keyword.get(opts, :owner),
       started_at: System.monotonic_time()
     }
@@ -386,8 +402,11 @@ defmodule Chronos.SimServer do
           rx_gain_dbi: state.rx_gain_dbi,
           delay_scale: state.delay_scale,
           noise_figure_db: state.noise_figure_db,
-          bandwidth_hz: state.bandwidth_hz
-        ] ++ Scenario.channel_opts(state.scenario)
+          bandwidth_hz: state.bandwidth_hz,
+          cable_loss_db: state.cable_loss_db,
+          max_bounces: state.max_bounces,
+          diffraction_model: state.diffraction_model
+        ] ++ channel_opts(state)
       )
       # The live rate the frame was rendered at: the dashboard's PDP bins taps
       # to the receiver's sample grid from this, and the pushed frame carries
@@ -466,6 +485,40 @@ defmodule Chronos.SimServer do
     id = to_string(scenario)
     if id in Scenario.ids(), do: id, else: Scenario.default_id()
   end
+
+  # The effective channel model for a session: an explicit `:channel_model`
+  # start option wins; otherwise the scenario implies one
+  # (`statistical_tdl` -> `{:statistical, :indoor_a}`, everything else
+  # geometric), matching how POST /api/simulate appends
+  # `Scenario.channel_opts/1` after its render opts.
+  defp channel_opts(state) do
+    case state.channel_model do
+      nil -> Scenario.channel_opts(state.scenario)
+      model -> [channel_model: model]
+    end
+  end
+
+  defp normalize_channel_model(opts) do
+    case Keyword.fetch(opts, :channel_model) do
+      {:ok, :geometric} ->
+        :geometric
+
+      {:ok, {:statistical, profile}} when profile in @channel_model_profiles ->
+        {:statistical, profile}
+
+      {:ok, _other} ->
+        nil
+
+      :error ->
+        nil
+    end
+  end
+
+  defp normalize_max_bounces(value) when is_integer(value) and value > 0, do: value
+  defp normalize_max_bounces(_value), do: 2
+
+  defp normalize_diffraction_model(model) when model in @diffraction_models, do: model
+  defp normalize_diffraction_model(_model), do: :knife_edge
 
   defp normalize_link_budget(mode) when mode in @link_budget_modes, do: mode
   defp normalize_link_budget(_mode), do: @default_link_budget
