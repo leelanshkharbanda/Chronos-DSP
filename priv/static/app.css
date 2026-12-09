@@ -1260,6 +1260,83 @@ form.phx-submit-loading button {
   font-size: var(--text-label);
 }
 
+/* Viewport-first stage (v05/E1): on desktop the scene + stat row stay
+   sticky in view while the control rail and telemetry scroll independently. */
+@media (min-width: 1024px) {
+  .workspace-main {
+    position: sticky;
+    top: 0;
+    max-height: 100vh;
+    overflow-y: auto;
+  }
+
+  .workspace-main .scene-panel {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+
+  .scene-canvas,
+  .scene-3d {
+    height: clamp(420px, 60vh, 680px);
+    min-height: 60vh;
+  }
+
+  .side {
+    max-height: 100vh;
+    overflow-y: auto;
+  }
+
+  .chart {
+    height: 240px;
+    min-height: 240px;
+  }
+
+  .chart-card {
+    min-height: 240px;
+  }
+}
+
+.rf-disclosure {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+}
+
+.rf-disclosure > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--text-label);
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.rf-disclosure > summary:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.first-run-cue {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--cyan-a30);
+  border-radius: 999px;
+  background: var(--cyan-soft);
+  color: var(--text-cyan-pale);
+  font-size: var(--text-label);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .first-run-cue {
+    white-space: normal;
+  }
+}
+
 @media (max-width: 1180px) {
   .workspace {
     grid-template-columns: minmax(0, 1fr);

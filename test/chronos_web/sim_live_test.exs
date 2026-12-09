@@ -65,7 +65,7 @@ defmodule ChronosWeb.SimLiveTest do
     body = build_conn() |> get("/assets/js/sim_canvas.js") |> response(200)
 
     assert body =~ "commit_geometry"
-    assert body =~ "snap_state"
+    # snap_state hook wiring was cut with the snap toggle; drag still commits.
     assert body =~ "pointerdown"
     assert body =~ "pointerup"
     # Mouse-only drag: touch/pen pointers are rejected.
@@ -80,7 +80,7 @@ defmodule ChronosWeb.SimLiveTest do
     assert html =~ ~s(class="panel scene-panel")
     assert html =~ ~s(class="side")
     assert html =~ ~s(class="legend")
-    assert html =~ "Top-down view · XY projection"
+    assert html =~ "3D view · free orbit (WebGL2)"
 
     assert view |> has_element?(".scene-panel .panel-head h2", "Scene")
     assert view |> has_element?(".scene-panel .tick", "tick 0")
@@ -92,9 +92,7 @@ defmodule ChronosWeb.SimLiveTest do
     assert view |> has_element?("#sim-canvas[phx-hook='SimCanvas'][phx-update='ignore'] canvas")
 
     assert view
-           |> has_element?(
-             "#sim-canvas canvas[aria-label='Top-down view of the simulated scene']"
-           )
+           |> has_element?("#sim-canvas canvas[aria-label='3D view of the simulated scene']")
 
     assert view |> has_element?("#dsp-charts[phx-hook='DspCharts'][phx-update='ignore']")
 
@@ -409,11 +407,10 @@ defmodule ChronosWeb.SimLiveTest do
     refute_receive {_, {:push_event, "sim_frame", _}}, 50
   end
 
-  test "statistical TDL scenario exposes the illustrative delay-scale control", %{conn: conn} do
+  test "statistical TDL scenario works without a delay-scale control (cut UI)", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
     pause_and_drain(view)
 
-    # The control only exists for the statistical scenario.
     refute view |> has_element?("#delay-scale")
 
     render_click(view, "scenario", %{"id" => "statistical_tdl"})
@@ -423,36 +420,13 @@ defmodule ChronosWeb.SimLiveTest do
              "button[phx-click='scenario'][phx-value-id='statistical_tdl'].is-active"
            )
 
-    assert view |> has_element?("#delay-scale[phx-change='delay_scale'][min='0.1'][max='1000.0']")
-    assert view |> has_element?("#tdl-readout", "Indoor A profile")
-    assert view |> has_element?(".tdl-note", "Illustrative time scaling - not a calibration.")
+    refute view |> has_element?("#delay-scale")
+    refute view |> has_element?("button[phx-click='toggle_snap']")
+    refute view |> has_element?("button[phx-click='toggle_export_menu']")
+    refute view |> has_element?(".export-menu")
 
     assert_push_event(view, "sim_frame", %{paths: paths, metrics: %{path_count: 6}})
     assert Enum.all?(paths, &(&1.kind == "statistical"))
-
-    render_change(view, "delay_scale", %{"value" => "10"})
-    assert view |> has_element?("#delay-scale[value='10.0']")
-    assert view |> has_element?("#tdl-readout", "370.3 ns")
-
-    # Out-of-range values clamp to the bound with the validator's message;
-    # unparseable values keep the current scale and report the message too.
-    for {invalid, clamped} <- [{"0", "0.1"}, {"1000.1", "1000.0"}] do
-      render_change(view, "delay_scale", %{"value" => invalid})
-      assert view |> has_element?("#delay-scale[value='#{clamped}']")
-      assert view |> has_element?("#delay_scale-error[role='alert']")
-    end
-
-    for invalid <- ["abc", ""] do
-      render_change(view, "delay_scale", %{"value" => invalid})
-      assert view |> has_element?("#delay-scale[value='1000.0']")
-      assert view |> has_element?("#delay_scale-error[role='alert']")
-    end
-
-    render_change(view, "delay_scale", %{"value" => "1.25"})
-    assert view |> has_element?("#delay-scale[value='1.25']")
-    assert view |> has_element?(".slider-value", "×1.25")
-    assert view |> has_element?("#tdl-readout", "46.3 ns")
-    refute view |> has_element?("#delay-scale-error")
   end
 
   test "sample rate control defaults to 48 kHz and switches presets", %{conn: conn} do
@@ -494,33 +468,16 @@ defmodule ChronosWeb.SimLiveTest do
     # Stepping at 100 MHz pushes a rendered frame and preserves sample_rate in export URLs.
     render_click(view, "step")
     assert_push_event(view, "sim_frame", %{metrics: %{path_count: _}})
-    render_click(view, "toggle_export_menu")
-    assert view |> has_element?(".export-menu a[href*='sample_rate=']")
+    refute view |> has_element?("button[phx-click='toggle_export_menu']")
+    refute view |> has_element?(".export-menu")
   end
 
   describe "canvas drag editing (#34)" do
-    test "renders the snap toggle, default off", %{conn: conn} do
+    test "snap toggle is cut from the UI", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
 
-      assert view
-             |> has_element?("button[phx-click='toggle_snap'][aria-pressed='false']", "Snap grid")
-
-      refute view |> has_element?("button[phx-click='toggle_snap'].is-active")
-    end
-
-    test "toggle_snap flips the assign and pushes snap_state to the hook", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/")
-
-      render_click(view, "toggle_snap")
-
-      assert view
-             |> has_element?("button[phx-click='toggle_snap'].is-active[aria-pressed='true']")
-
-      assert_push_event(view, "snap_state", %{enabled: true})
-
-      render_click(view, "toggle_snap")
-      assert view |> has_element?("button[phx-click='toggle_snap'][aria-pressed='false']")
-      assert_push_event(view, "snap_state", %{enabled: false})
+      refute view |> has_element?("button[phx-click='toggle_snap']")
+      refute Map.has_key?(assigns(view), :snap_to_grid)
     end
 
     test "commit_geometry moves a node and re-renders the frame", %{conn: conn} do
@@ -604,23 +561,15 @@ defmodule ChronosWeb.SimLiveTest do
       assert Enum.at(wall.vertices, 2) == [1.0, -1.2, 1.0]
     end
 
-    test "commit_geometry snaps to the grid only when the toggle is on", %{conn: conn} do
+    test "commit_geometry ignores grid_step (snap cut)", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
 
       payload = %{"kind" => "node", "id" => "tx1", "pos" => [1.23, -0.77], "grid_step" => 0.5}
 
-      # Snap off (default): the payload's grid_step is ignored.
       render_click(view, "commit_geometry", payload)
       assert_push_event(view, "sim_frame", %{nodes: nodes})
       assert Enum.find(nodes, &(&1.id == "tx1")).pos == [1.23, -0.77, 0.0]
-
-      render_click(view, "toggle_snap")
-      assert_push_event(view, "snap_state", %{enabled: true})
-
-      render_click(view, "commit_geometry", payload)
-      assert_push_event(view, "sim_frame", %{nodes: nodes})
-      assert Enum.find(nodes, &(&1.id == "tx1")).pos == [1.0, -1.0, 0.0]
     end
 
     test "invalid or unknown-entity commits are rejected without a frame push", %{conn: conn} do
@@ -1081,56 +1030,43 @@ defmodule ChronosWeb.SimLiveTest do
       assert view |> has_element?("#node-z-tx1[value='2.5']")
     end
 
-    test "delay scale 5000 clamps to its max with a field message and no drift", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/")
-      pause_and_drain(view)
-      render_click(view, "scenario", %{"id" => "statistical_tdl"})
-      pid = assigns(view).sim
-
-      {_min, max} = Chronos.Channel.StatisticalTDL.delay_scale_range()
-
-      render_change(view, "delay_scale", %{"value" => "5000"})
-
-      assert view |> has_element?("#delay-scale[value='1000.0']")
-      assert view |> has_element?("#delay_scale-error[role='alert']")
-      assert assigns(view).delay_scale == max
-      assert :sys.get_state(pid).delay_scale == max
-    end
-  end
-
-  describe "isometric view toggle (#71)" do
-    test "defaults to top-down and exposes the view mode to the canvas", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/")
-
-      assert view |> has_element?("#sim-canvas[data-view='top_down']")
-
-      assert view
-             |> has_element?(
-               "button[phx-click='view_mode'][phx-value-mode='top_down'].is-active[aria-pressed='true']"
-             )
-
-      refute view
-             |> has_element?(
-               "button[phx-click='view_mode'][phx-value-mode='isometric'].is-active"
-             )
-
-      assert view |> has_element?(".footer", "Top-down view · XY projection")
-    end
-
-    test "switching to isometric updates the assign and pushes the mode to the hook", %{
+    test "delay_scale input is ignored (control cut, default retained server-side)", %{
       conn: conn
     } do
       {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      render_click(view, "scenario", %{"id" => "statistical_tdl"})
+      drain_frames(view)
 
-      render_click(view, "view_mode", %{"mode" => "isometric"})
+      render_change(view, "delay_scale", %{"value" => "5000"})
+      refute view |> has_element?("#delay-scale")
+      refute_receive {_, {:push_event, "sim_frame", _}}, 50
+    end
+  end
+
+  describe "view mode (3D default, isometric cut)" do
+    test "defaults to three_d and exposes only 3D/top-down", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      assert assigns(view).view_mode == "three_d"
+      assert view |> has_element?("#sim-canvas[data-view='three_d']")
 
       assert view
              |> has_element?(
-               "button[phx-click='view_mode'][phx-value-mode='isometric'].is-active[aria-pressed='true']"
+               "button[phx-click='view_mode'][phx-value-mode='three_d'].is-active[aria-pressed='true']"
              )
 
-      assert_push_event(view, "view_mode", %{mode: "isometric"})
-      assert view |> has_element?(".footer", "Isometric view · 2:1 projection")
+      assert view
+             |> has_element?(
+               "button[phx-click='view_mode'][phx-value-mode='top_down'][aria-pressed='false']"
+             )
+
+      refute view |> has_element?("button[phx-click='view_mode'][phx-value-mode='isometric']")
+      assert view |> has_element?(".footer", "3D view · free orbit (WebGL2)")
+    end
+
+    test "switching to top-down updates the assign, isometric is rejected", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
 
       render_click(view, "view_mode", %{"mode" => "top_down"})
 
@@ -1140,6 +1076,11 @@ defmodule ChronosWeb.SimLiveTest do
              )
 
       assert_push_event(view, "view_mode", %{mode: "top_down"})
+      assert view |> has_element?(".footer", "Top-down view · XY projection")
+
+      render_click(view, "view_mode", %{"mode" => "isometric"})
+      refute_receive {_, {:push_event, "view_mode", _}}, 50
+      assert assigns(view).view_mode == "top_down"
     end
 
     test "unknown view modes are ignored", %{conn: conn} do
@@ -1148,9 +1089,7 @@ defmodule ChronosWeb.SimLiveTest do
       render_click(view, "view_mode", %{"mode" => "bogus"})
 
       refute_receive {_, {:push_event, "view_mode", _}}, 50
-
-      assert view
-             |> has_element?("button[phx-click='view_mode'][phx-value-mode='top_down'].is-active")
+      assert assigns(view).view_mode == "three_d"
     end
 
     test "the view control lives in the scene panel head", %{conn: conn} do
@@ -1163,79 +1102,65 @@ defmodule ChronosWeb.SimLiveTest do
 
       refute view |> has_element?(".button-row .view-toggle")
     end
+  end
 
-    test "sim_canvas.js implements the 2:1 projection, its exact inverse, and a stable depth sort" do
-      body = build_conn() |> get("/assets/js/sim_canvas.js") |> response(200)
+  describe "v05/E1 cut UI: Advanced RF disclosure + first-run cue" do
+    test "sample-rate/link-budget/antenna-gains sit inside details.rf-disclosure", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
 
-      assert body =~ "isoProject"
-      assert body =~ "isoUnproject"
-      assert body =~ "centroidDepth"
-      assert body =~ "compareIsoItems"
-      assert body =~ "drawIsoScene"
+      assert view |> has_element?("details.rf-disclosure summary", "Advanced RF")
+      assert view |> has_element?("details.rf-disclosure #sample-rate")
+      assert view |> has_element?("details.rf-disclosure #link-budget")
+      assert view |> has_element?("details.rf-disclosure #tx-gain")
+      assert view |> has_element?("details.rf-disclosure #rx-gain")
+      assert view |> has_element?("details.rf-disclosure .antenna-gains")
+    end
 
-      if node = System.find_executable("node") do
-        script = ~S"""
-        import { pathToFileURL } from "url";
+    test "first-run cue shows on mount and dismisses via event", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
 
-        const drawOrder = [];
-        const ctx = {
-          save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
-          fill() {}, stroke() {}, arc() {}, fillText() {}, setLineDash() {}, clearRect() {},
-          setTransform() {}, fillRect() {}, strokeRect() {}, roundRect() {},
-          measureText() { return { width: 10 }; }
-        };
-        const canvas = {
-          width: 0, height: 0, style: {},
-          getContext() { return ctx; },
-          getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 400 }; },
-          addEventListener() {}, removeEventListener() {}, setAttribute() {}
-        };
-        globalThis.window = { liveHooks: null, addEventListener() {}, removeEventListener() {}, devicePixelRatio: 1 };
-        globalThis.document = { querySelector() { return null; }, getElementById() { return null; } };
-        globalThis.ResizeObserver = class { observe() {} disconnect() {} };
-        globalThis.requestAnimationFrame = () => 1;
-        globalThis.cancelAnimationFrame = () => {};
+      assert assigns(view).show_first_run_cue == true
+      assert view |> has_element?(".first-run-cue", "Drag TX, RX, or walls in 3D")
 
-        const { SimCanvas } = await import(pathToFileURL("priv/static/js/sim_canvas.js").href);
-        const hook = Object.create(SimCanvas);
-        hook.el = { clientWidth: 800, clientHeight: 400, dataset: { view: "isometric", snap: "false" }, querySelector: () => canvas };
-        hook.handleEvent = () => {};
-        hook.pushEvent = () => {};
-        hook.drawWall = (_c, wall) => drawOrder.push(`wall:${wall.id}`);
-        hook.drawPath = (_c, path) => drawOrder.push(`path:${path.kind}`);
-        hook.drawNode = (_c, node) => drawOrder.push(`node:${node.id}`);
-        hook.mounted();
-        hook.frame = {
-          bounds: { min: [-5, -5], max: [5, 5] },
-          nodes: [
-            { id: "rx_back", type: "rx", pos: [-3.2, -3.2, 0] },
-            { id: "tx_front", type: "tx", pos: [4, 4, 4] }
-          ],
-          walls: [
-            { id: "wall_mid", vertices: [[-1, -1, 0], [0, 0, 0], [0, 0, 1], [-1, -1, 1]] },
-            { id: "wall_front", vertices: [[1.5, 1.5, 0], [2.5, 2.5, 0], [2.5, 2.5, 1], [1.5, 1.5, 1]] }
-          ],
-          paths: [{ kind: "los", points: [[-3.2, -3.2, 0], [4, 4, 4]] }]
-        };
-        const view = hook.computeView(hook.frame, 800, 400);
-        const [sx, sy] = view.project([1.25, -2.5, 0]);
-        const [ux, uy] = view.unproject(sx, sy);
-        if (Math.hypot(ux - 1.25, uy + 2.5) > 1e-12) throw new Error(`roundtrip failed: ${ux},${uy}`);
-        const [, topY] = view.project([-5, -5, 4]);
-        const [, botY] = view.project([5, 5, 0]);
-        if (topY < 0 || botY > 400) throw new Error(`z clipping: topY=${topY}, botY=${botY}`);
-        hook.drawIsoScene(ctx, hook.frame, view.project);
-        const expected = ["node:rx_back", "wall:wall_mid", "path:los", "wall:wall_front", "node:tx_front"];
-        if (JSON.stringify(drawOrder) !== JSON.stringify(expected)) {
-          throw new Error(`bad drawOrder: ${JSON.stringify(drawOrder)} !== ${JSON.stringify(expected)}`);
-        }
-        """
+      render_click(view, "dismiss_first_run_cue", %{})
 
-        {out, status} =
-          System.cmd(node, ["--input-type=module", "-e", script], stderr_to_stdout: true)
+      assert assigns(view).show_first_run_cue == false
+      refute view |> has_element?(".first-run-cue")
+    end
 
-        assert status == 0, "Node isometric verification failed:\n#{out}"
-      end
+    test "first-run cue auto-dismisses on stage interaction (view_mode)", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      assert view |> has_element?(".first-run-cue")
+
+      render_click(view, "view_mode", %{"mode" => "top_down"})
+      assert assigns(view).show_first_run_cue == false
+      refute view |> has_element?(".first-run-cue")
+    end
+
+    test "first-run cue auto-dismisses on drag commit", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      assert view |> has_element?(".first-run-cue")
+
+      render_click(view, "commit_geometry", %{
+        "kind" => "node",
+        "id" => "tx1",
+        "pos" => [1.5, -0.5]
+      })
+
+      assert_push_event(view, "sim_frame", %{nodes: _nodes})
+      assert assigns(view).show_first_run_cue == false
+      refute view |> has_element?(".first-run-cue")
+    end
+
+    test "cut controls are absent everywhere", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      refute view |> has_element?("button[phx-click='toggle_snap']")
+      refute view |> has_element?("button[phx-click='toggle_export_menu']")
+      refute view |> has_element?("button[phx-click='close_export_menu']")
+      refute view |> has_element?("#delay-scale")
+      refute view |> has_element?("button[phx-click='view_mode'][phx-value-mode='isometric']")
     end
   end
 
@@ -1437,20 +1362,15 @@ defmodule ChronosWeb.SimLiveTest do
       assert view |> has_element?("#sample-rate option[value='10000000.0'][selected]")
     end
 
-    test "delay scale pushes a fresh frame and updates the TDL readout", %{conn: conn} do
+    test "delay_scale event is ignored (control cut)", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
       render_click(view, "scenario", %{"id" => "statistical_tdl"})
       drain_frames(view)
 
-      before = current_frame(view)
-
       render_change(view, "delay_scale", %{"value" => "10"})
-
-      assert_push_event(view, "sim_frame", frame)
-      assert frame.tick == before.tick
-      assert frame.dsp != before.dsp
-      assert view |> has_element?("#tdl-readout", "370.3 ns")
+      refute view |> has_element?("#delay-scale")
+      refute_receive {_, {:push_event, "sim_frame", _}}, 50
     end
 
     test "tx gain pushes a fresh frame and updates the gain readout", %{conn: conn} do
@@ -1510,11 +1430,11 @@ defmodule ChronosWeb.SimLiveTest do
   end
 
   describe "3D view toggle (#72)" do
-    test "exposes a 3D option next to top-down and isometric", %{conn: conn} do
+    test "exposes a 3D option (active by default) next to top-down", %{conn: conn} do
       {:ok, view, html} = live(conn, "/")
 
       assert view |> has_element?("button[phx-value-mode='three_d']", "3D")
-      refute view |> has_element?("button[phx-value-mode='three_d'].is-active")
+      assert view |> has_element?("button[phx-value-mode='three_d'].is-active")
       assert view |> has_element?("#sim-3d .scene-3d-loading", "Loading 3D...")
       assert view |> has_element?("#sim-3d button.scene-3d-reset", "Reset view")
       assert view |> has_element?("#chart-pdp")
@@ -1524,6 +1444,9 @@ defmodule ChronosWeb.SimLiveTest do
 
     test "switching to 3D updates the assign and pushes the mode", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
+
+      render_click(view, "view_mode", %{"mode" => "top_down"})
+      assert_push_event(view, "view_mode", %{mode: "top_down"})
 
       render_click(view, "view_mode", %{"mode" => "three_d"})
 
@@ -1535,26 +1458,6 @@ defmodule ChronosWeb.SimLiveTest do
       assert assigns(view).view_mode == "three_d"
       assert_push_event(view, "view_mode", %{mode: "three_d"})
       assert view |> has_element?(".footer", "3D view · free orbit (WebGL2)")
-
-      render_click(view, "view_mode", %{"mode" => "top_down"})
-      assert_push_event(view, "view_mode", %{mode: "top_down"})
-      assert view |> has_element?("#sim-canvas[data-view='top_down']")
-    end
-
-    test "a failed 3D activation can push the previous mode back", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/")
-
-      render_click(view, "view_mode", %{"mode" => "isometric"})
-      assert_push_event(view, "view_mode", %{mode: "isometric"})
-
-      render_click(view, "view_mode", %{"mode" => "three_d"})
-      assert_push_event(view, "view_mode", %{mode: "three_d"})
-
-      # The ThreeScene hook pushes the previous mode back when WebGL2 or the
-      # modules fail; the server treats it like any other view-mode change.
-      render_hook(view, "view_mode", %{"mode" => "isometric"})
-      assert assigns(view).view_mode == "isometric"
-      assert_push_event(view, "view_mode", %{mode: "isometric"})
     end
 
     test "three_scene.js implements the ThreeScene hook behind a WebGL2 gate", %{conn: _conn} do
@@ -1571,14 +1474,11 @@ defmodule ChronosWeb.SimLiveTest do
       assert body =~ "material.dispose()"
       assert body =~ "renderer.dispose()"
       assert body =~ "controls.dispose()"
-      # Context hygiene and honest state (#72 craft pass).
       assert body =~ "WEBGL_lose_context"
       assert body =~ "forceContextLoss"
       assert body =~ ~s(pushEvent("view_mode")
-      # Dashed paths reuse the lineDistance attribute instead of rebuilding it.
       assert body =~ "lineDistance"
       refute body =~ "computeLineDistances"
-      # Concave walls are ear-clipped in the wall plane.
       assert body =~ "ShapeUtils.triangulateShape"
     end
   end
