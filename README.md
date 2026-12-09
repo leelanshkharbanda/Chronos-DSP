@@ -37,7 +37,7 @@ a deterministic pure-Elixir reference implementation otherwise.
   WebGL2-gated with Canvas 2D as the fallback), and vendored ECharts panels
   for constellation, waveform, spectrum, and BER history. No PixiJS, no CDN,
   no frontend build step.
-- **Controls**: play/pause, single step, reset, speed (0.5x/1x/2x/5x), noise
+- **Controls**: play/pause, single step, reset, noise
   (off/low/medium/high), scenario switching (`orbit`, `open_field`,
   `statistical_tdl`), a sample-rate select (48 kHz default, 10 MHz, 100 MHz),
   a link-budget select (`normalized` default, `physical`, `absolute`), TX/RX
@@ -95,7 +95,7 @@ signal chain is QPSK over a complex baseband block; there is no OFDM or FEC.
 
 ```text
 Browser
-  LiveView events (toggle / step / reset / speed / noise / scenario / view)
+  LiveView events (toggle / step / reset / noise / scenario / view)
   Canvas 2D scene (top-down / isometric) + optional WebGL2 3D scene
   ECharts telemetry
           │
@@ -118,6 +118,14 @@ The Rust NIF is compiled and copied into `priv/native/` by Rustler during
 `mix compile`; `cargo` must be on `PATH`.
 
 ## Quickstart
+
+Prebuilt container image:
+
+```bash
+docker run --rm -p 4000:4000 -e SECRET_KEY_BASE="$(openssl rand -base64 48)" ghcr.io/leelanshkharbanda/chronos-dsp:latest
+```
+
+Open <http://localhost:4000>. Building from local source instead:
 
 Requirements:
 
