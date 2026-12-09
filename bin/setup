@@ -19,4 +19,4 @@ mix deps.compile
 )
 
 mix compile
-mix run --no-start -e 'IO.inspect(if function_exported?(Chronos.DSP, :backend, 0), do: Chronos.DSP.backend(), else: Chronos.DSP.nif_loaded?(), label: "DSP backend (true/native=NIF, false/reference=fallback)")'
+mix run --no-start -e 'IO.inspect(Chronos.DSP.nif_loaded?(), label: "DSP NIF loaded")'

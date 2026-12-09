@@ -128,10 +128,9 @@ defmodule ChronosWeb.SimLive do
         # Undo/reset + export (#37). `undo_stack` holds pre-edit worlds
         # (newest first, capped at @undo_depth); `saved_world` is the
         # restorable world behind the normalized dirty baseline (last
-        # save/load/reset); `custom_world` mirrors SimServer's edited-world
+        # save/load/reset).
         undo_stack: [],
         saved_world: Scenario.world(scenario),
-        custom_world: false,
         run_state: initial_run_state,
         share_url: share_url_for(initial_run_state),
         config_text: RunState.to_text(initial_run_state),
@@ -349,7 +348,7 @@ defmodule ChronosWeb.SimLive do
             case safe_next_frame(pid) do
               {:ok, frame} ->
                 socket
-                |> assign(scenario: id, custom_world: false)
+                |> assign(scenario: id)
                 |> put_frame(frame)
                 |> push_event("sim_frame", frame)
                 |> set_scene_baseline(Scenario.world(id))
@@ -359,7 +358,6 @@ defmodule ChronosWeb.SimLive do
                 sync_run_state(
                   assign(socket,
                     scenario: id,
-                    custom_world: false,
                     error: "Simulation error: #{reason}"
                   )
                 )
@@ -784,7 +782,7 @@ defmodule ChronosWeb.SimLive do
     frame = build_frame(scenario_id, sim_opts(socket.assigns))
 
     socket
-    |> assign(scenario: scenario_id, custom_world: false)
+    |> assign(scenario: scenario_id)
     |> put_frame(frame)
     |> push_event("sim_frame", frame)
     |> set_scene_baseline(Scenario.world(scenario_id))
@@ -934,7 +932,7 @@ defmodule ChronosWeb.SimLive do
         socket =
           socket
           |> push_undo(pre_edit)
-          |> assign(custom_world: true, show_first_run_cue: false)
+          |> assign(show_first_run_cue: false)
           |> sync_run_state(updated)
 
         case safe_next_frame(pid) do
@@ -993,7 +991,7 @@ defmodule ChronosWeb.SimLive do
              |> put_frame(frame)
              |> push_event("sim_frame", frame)
              |> set_scene_baseline(world)
-             |> assign(custom_world: true, show_first_run_cue: false)
+             |> assign(show_first_run_cue: false)
              |> sync_run_state(world)}
 
           {:error, reason} ->
@@ -1046,11 +1044,10 @@ defmodule ChronosWeb.SimLive do
               {:ok, world, _bounds} ->
                 socket
                 |> set_scene_baseline(world)
-                |> assign(custom_world: false)
                 |> sync_run_state(world)
 
               {:error, _reason} ->
-                sync_run_state(assign(socket, custom_world: false))
+                sync_run_state(socket)
             end
 
           {:error, reason} ->
@@ -1200,7 +1197,6 @@ defmodule ChronosWeb.SimLive do
 
   defp restart_with_run_state(socket, %RunState{} = state) do
     effective_world = state.world || Scenario.world(state.scenario)
-    custom? = not is_nil(state.world)
 
     case socket.assigns.sim do
       nil ->
@@ -1210,7 +1206,6 @@ defmodule ChronosWeb.SimLive do
         |> put_frame(frame)
         |> push_event("sim_frame", frame)
         |> set_scene_baseline(effective_world)
-        |> assign(custom_world: custom?)
 
       pid ->
         SimSupervisor.stop_sim(pid)
@@ -1227,7 +1222,6 @@ defmodule ChronosWeb.SimLive do
                 |> put_frame(frame)
                 |> push_event("sim_frame", frame)
                 |> set_scene_baseline(effective_world)
-                |> assign(custom_world: custom?)
 
               {:error, reason} ->
                 assign(socket,
@@ -1265,7 +1259,7 @@ defmodule ChronosWeb.SimLive do
             # (clears undo + dirty, resets the revert target) and mark it
             # scenario-stepped (#37).
             socket
-            |> assign(sim: pid, sim_ref: ref, running: running?, custom_world: false)
+            |> assign(sim: pid, sim_ref: ref, running: running?)
             |> put_frame(frame)
             |> push_event("sim_frame", frame)
             |> set_scene_baseline(Scenario.world(socket.assigns.scenario))
