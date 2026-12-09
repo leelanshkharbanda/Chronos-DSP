@@ -1,6 +1,7 @@
 "use strict";
 
 import { pathHexColor } from "./shared.js";
+import { mountWaterfall } from "./waterfall.js";
 
 // ECharts theme, generated from scripts/tokens.json by `mix tokens`.
 // <generated: tokens>
@@ -368,6 +369,13 @@ export const DspCharts = {
     this._highlightedPdpIdx = null;
     this._pdpKey = null;
     this._chartBars = {};
+    this.waterfall = null;
+    this.waterfallOn = false;
+    try {
+      this.waterfallOn = localStorage.getItem("chronos.waterfall") === "1";
+    } catch (e) {
+      this.waterfallOn = false;
+    }
 
     const validModes = ["overview", "all", "constellation", "waveform", "spectrum", "pdp", "ber", "hf"];
     let restoredMode = null;
@@ -455,6 +463,36 @@ export const DspCharts = {
         }
         return;
       }
+      const waterfallBtn = event.target.closest("button[data-waterfall-toggle]");
+      if (waterfallBtn) {
+        this.waterfallOn = !this.waterfallOn;
+        try {
+          localStorage.setItem("chronos.waterfall", this.waterfallOn ? "1" : "0");
+        } catch (e) {}
+        waterfallBtn.setAttribute("aria-pressed", this.waterfallOn ? "true" : "false");
+        waterfallBtn.classList.toggle("is-active", this.waterfallOn);
+        const wfEl = document.getElementById("chart-spectrum-waterfall");
+        const specEl = document.getElementById("chart-spectrum");
+        if (wfEl) {
+          wfEl.hidden = !this.waterfallOn;
+          wfEl.style.visibility = this.waterfallOn ? "visible" : "hidden";
+        }
+        if (specEl) {
+          specEl.hidden = this.waterfallOn;
+          specEl.style.visibility = this.waterfallOn ? "hidden" : "visible";
+        }
+        if (this.waterfallOn) {
+          this.ensureWaterfall();
+          if (this.waterfall) this.waterfall.resize();
+          requestAnimationFrame(() => {
+            if (this.waterfall) this.waterfall.resize();
+            this.resizeVisible();
+          });
+        } else {
+          requestAnimationFrame(() => this.resizeVisible());
+        }
+        return;
+      }
       const expandBtn = event.target.closest("button[data-telemetry-expand]");
       if (expandBtn) {
         const telemetryEl = this.el.closest(".telemetry") || telemetryRoot;
@@ -528,6 +566,25 @@ export const DspCharts = {
       this.charts[id] = chart;
       chart.setOption(this.optionsFor(id), true);
     });
+
+    // Restore the persisted waterfall toggle state (if any) on load.
+    document.querySelectorAll("button[data-waterfall-toggle]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", this.waterfallOn ? "true" : "false");
+      btn.classList.toggle("is-active", this.waterfallOn);
+    });
+    if (this.waterfallOn) {
+      const wfEl = document.getElementById("chart-spectrum-waterfall");
+      const specEl = document.getElementById("chart-spectrum");
+      if (wfEl) {
+        wfEl.hidden = false;
+        wfEl.style.visibility = "visible";
+      }
+      if (specEl) {
+        specEl.hidden = true;
+        specEl.style.visibility = "hidden";
+      }
+    }
+    this.ensureWaterfall();
 
     this._boundPdpHover = (params) => {
       const d = params && params.data;
@@ -621,6 +678,7 @@ export const DspCharts = {
 
     if (typeof frame.tick === "number" && frame.tick <= this.lastTick) {
       this.history = [];
+      if (this.waterfall) this.waterfall.clear();
     }
     if (typeof frame.tick === "number") {
       this.lastTick = frame.tick;
@@ -765,8 +823,15 @@ export const DspCharts = {
       peakDb = spectrum[bestIdx][1];
       peak = [peakHz, peakDb];
     }
+    if (this.waterfallOn && !this._frozen) {
+      // Waterfall mode: stream the half-spectrum dB row straight into the
+      // spectrogram and skip the ECharts spectrum update below (the peak
+      // badge further down still updates from peakHz/peakDb).
+      if (!this.waterfall) this.ensureWaterfall();
+      if (this.waterfall) this.waterfall.push(spectrum.map((pt) => pt[1]));
+    }
     const spectrumEl = document.getElementById("chart-spectrum");
-    if (this.charts.spectrum && spectrumEl && spectrumEl.clientWidth >= 8) {
+    if (!this.waterfallOn && this.charts.spectrum && spectrumEl && spectrumEl.clientWidth >= 8) {
       const fMax = sampleRate / 2;
       this.charts.spectrum.setOption({
         xAxis: {
@@ -904,6 +969,20 @@ export const DspCharts = {
   // (SimServer.render_frame/1); the #sample-rate select is the live fallback —
   // a paused rate change pushes a fresh sim_frame and the rAF-deferred redraw
   // runs after LiveView patches the select to the same value.
+  ensureWaterfall() {
+    if (this.waterfall) return this.waterfall;
+    const el = document.getElementById("chart-spectrum-waterfall");
+    if (!el || typeof el.getContext !== "function") return null;
+    try {
+      this.waterfall = mountWaterfall(el);
+    } catch (e) {
+      this.waterfall = null;
+      return null;
+    }
+    if (this.waterfall && this.waterfall.resize) this.waterfall.resize();
+    return this.waterfall;
+  },
+
   resolveSampleRate(frame) {
     const fromFrame = Number(frame && frame.sample_rate);
     if (Number.isFinite(fromFrame) && fromFrame > 0) return fromFrame;
