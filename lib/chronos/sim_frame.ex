@@ -292,7 +292,10 @@ defmodule Chronos.SimFrame do
       link_budget_mode: opts |> Physics.link_budget_mode() |> to_string(),
       fspl_db: reference_fspl_db(world, opts),
       tx_gain_dbi: Physics.tx_gain_dbi(opts) * 1.0,
-      rx_gain_dbi: Physics.rx_gain_dbi(opts) * 1.0
+      rx_gain_dbi: Physics.rx_gain_dbi(opts) * 1.0,
+      tx_power_dbm: Physics.tx_power_dbm(opts),
+      carrier_freq_hz: Physics.carrier_freq_hz(opts),
+      cable_loss_db: Physics.cable_loss_db(opts) * 1.0
     }
   end
 
@@ -328,7 +331,8 @@ defmodule Chronos.SimFrame do
       normal: tuple_to_list(normal),
       attenuation_db: att,
       material: to_string(material),
-      loss_db: Material.reflection_loss_db(%{attenuation_db: att, material: material})
+      loss_db: Material.reflection_loss_db(%{attenuation_db: att, material: material}),
+      transmission_loss_db: Material.transmission_loss_db(%{material: material})
     }
   end
 
