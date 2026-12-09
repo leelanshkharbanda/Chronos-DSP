@@ -112,7 +112,7 @@
      fixed topbar and telemetry dock heights, fixed right rail width. */
   --topbar-h: 44px;
   --rail-w: 340px;
-  --dock-h: 212px;
+  --dock-h: 244px;
 }
 
 * {
@@ -342,6 +342,56 @@ form.phx-submit-loading button {
   min-height: 0;
 }
 
+/* Layout splitters: 7px drag tracks between the stage/dock and the
+   inspector rail. Hidden below the desktop breakpoint; the drag wiring
+   lives in app.js (data-splitter hooks) and writes --chronos-dock-h /
+   --chronos-rail-w on <html>. */
+.dock-splitter,
+.rail-splitter {
+  display: none;
+  flex: none;
+  background: var(--border-divider);
+  touch-action: none;
+  user-select: none;
+}
+
+.dock-splitter {
+  height: 7px;
+  cursor: row-resize;
+}
+
+.rail-splitter {
+  width: 7px;
+  cursor: col-resize;
+}
+
+.dock-splitter:hover,
+.dock-splitter:active,
+.dock-splitter:focus-visible,
+.dock-splitter.is-dragging,
+.rail-splitter:hover,
+.rail-splitter:active,
+.rail-splitter:focus-visible,
+.rail-splitter.is-dragging {
+  background: var(--accent-primary);
+}
+
+.dock-splitter:focus-visible,
+.rail-splitter:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+
+body.is-dock-dragging,
+body.is-dock-dragging * {
+  cursor: row-resize;
+}
+
+body.is-rail-dragging,
+body.is-rail-dragging * {
+  cursor: col-resize;
+}
+
 .panel {
   background: transparent;
   border: 0;
@@ -413,6 +463,62 @@ form.phx-submit-loading button {
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   white-space: nowrap;
+}
+
+/* Live link HUD: compact glass pill pinned to the scene stage; the dot
+   carries link quality at a glance (good / warn / bad / neutral). */
+.link-hud {
+  position: absolute;
+  bottom: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-ui);
+  border-radius: 999px;
+  background: var(--bg-a88);
+  backdrop-filter: blur(10px);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.link-hud[hidden] {
+  display: none;
+}
+
+.link-hud-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+
+.link-hud-dot[data-status="good"],
+.link-hud-dot.is-good {
+  background: var(--delta-good);
+}
+
+.link-hud-dot[data-status="warn"],
+.link-hud-dot.is-warn {
+  background: var(--series-warn);
+}
+
+.link-hud-dot[data-status="bad"],
+.link-hud-dot.is-bad {
+  background: var(--delta-bad);
+}
+
+.link-hud-dot[data-status="neutral"],
+.link-hud-dot.is-neutral {
+  background: var(--text-dim);
 }
 
 .scene-canvas {
@@ -1936,6 +2042,11 @@ dialog.cmdk .cmdk-input {
     overflow-x: clip;
   }
 
+  .dock-splitter,
+  .rail-splitter {
+    display: none;
+  }
+
   .topbar {
     height: auto;
     min-height: 44px;
@@ -1976,9 +2087,17 @@ dialog.cmdk .cmdk-input {
    shell never scrolls; each region owns its own overflow. */
 @media (min-width: 1080px) {
   .workspace {
-    grid-template-columns: minmax(0, 1fr) var(--rail-w);
+    grid-template-columns: minmax(0, 1fr) 7px var(--chronos-rail-w, var(--rail-w));
     gap: 0;
     align-items: stretch;
+  }
+
+  .rail-splitter {
+    display: block;
+  }
+
+  .dock-splitter {
+    display: none;
   }
 
   .workspace-main,
@@ -2022,6 +2141,10 @@ dialog.cmdk .cmdk-input {
 /* Viewport-locked studio: tall desktop windows (>=760px) get the pinned
    212px dock and 44px topbar; shorter windows keep the flowing layout. */
 @media (min-width: 1080px) and (min-height: 760px) {
+  .dock-splitter {
+    display: block;
+  }
+
   .shell {
     height: 100dvh;
     overflow: hidden;
@@ -2037,20 +2160,20 @@ dialog.cmdk .cmdk-input {
   .workspace {
     flex: 1;
     min-height: 0;
-    grid-template-columns: minmax(0, 1fr) var(--rail-w);
+    grid-template-columns: minmax(0, 1fr) 7px var(--chronos-rail-w, var(--rail-w));
     gap: 0;
   }
 
   .workspace-main {
     min-height: 0;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto var(--dock-h);
+    grid-template-rows: minmax(0, 1fr) auto 7px var(--chronos-dock-h, var(--dock-h));
     overflow: hidden;
   }
 
   .workspace-main[data-dock="expanded"],
   html[data-dock="expanded"] .workspace-main {
-    grid-template-rows: minmax(220px, 1fr) auto 46dvh;
+    grid-template-rows: minmax(220px, 1fr) auto 7px 46dvh;
   }
 
   .scene-panel {
@@ -2152,8 +2275,19 @@ dialog.cmdk .cmdk-input {
     display: flex;
   }
 
+  /* HF stays out of overview; it is available via its own single-chart
+     mode and in "all". */
+  .chart-grid[data-telemetry-mode="overview"] [data-chart="hf"] {
+    display: none;
+  }
+
+  /* Docked "all": six charts in a clean 3-col grid (two rows), wide
+     card included — no span, no overlap when the dock is at rest. */
   .chart-grid[data-telemetry-mode="all"] {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-rows: minmax(136px, auto);
+    overflow-y: auto;
+    align-content: start;
   }
 
   .chart-grid[data-telemetry-mode="all"] .chart-card-wide {
@@ -2164,7 +2298,8 @@ dialog.cmdk .cmdk-input {
   .chart-grid[data-telemetry-mode="waveform"] .chart-card,
   .chart-grid[data-telemetry-mode="spectrum"] .chart-card,
   .chart-grid[data-telemetry-mode="ber"] .chart-card,
-  .chart-grid[data-telemetry-mode="pdp"] .chart-card {
+  .chart-grid[data-telemetry-mode="pdp"] .chart-card,
+  .chart-grid[data-telemetry-mode="hf"] .chart-card {
     display: none;
   }
 
@@ -2172,7 +2307,8 @@ dialog.cmdk .cmdk-input {
   .chart-grid[data-telemetry-mode="waveform"] [data-chart="waveform"],
   .chart-grid[data-telemetry-mode="spectrum"] [data-chart="spectrum"],
   .chart-grid[data-telemetry-mode="ber"] [data-chart="ber"],
-  .chart-grid[data-telemetry-mode="pdp"] [data-chart="pdp"] {
+  .chart-grid[data-telemetry-mode="pdp"] [data-chart="pdp"],
+  .chart-grid[data-telemetry-mode="hf"] [data-chart="hf"] {
     display: flex;
     grid-column: 1 / -1;
   }
@@ -2197,9 +2333,11 @@ dialog.cmdk .cmdk-input {
     height: 100%;
   }
 
+  /* Expanded "all": six charts in a 3-column grid, rows sized to the
+     expanded dock with scroll as the fallback on shorter windows. */
   .telemetry[data-dock="expanded"] .chart-grid[data-telemetry-mode="all"],
   html[data-dock="expanded"] .telemetry .chart-grid[data-telemetry-mode="all"] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-auto-rows: 210px;
     align-content: start;
     overflow-y: auto;
@@ -2207,7 +2345,7 @@ dialog.cmdk .cmdk-input {
 
   .telemetry[data-dock="expanded"] .chart-grid[data-telemetry-mode="all"] .chart-card-wide,
   html[data-dock="expanded"] .telemetry .chart-grid[data-telemetry-mode="all"] .chart-card-wide {
-    grid-column: 1 / -1;
+    grid-column: auto;
   }
 
   .chart-card figcaption {
@@ -2305,6 +2443,80 @@ dialog.cmdk .cmdk-input {
 .config-disclosure > summary:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
+}
+
+/* Link-budget breakdown: compact two-column key/value grid inside the
+   RF disclosure, so the budget components line up for scanning. */
+.link-budget-breakdown {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 14px;
+  margin: 0;
+  padding: 8px 4px 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.link-budget-breakdown dt {
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.link-budget-breakdown dd {
+  margin: 0;
+  color: var(--text-primary);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Walk-test bar: sleek compact strip pinned to the bottom of the
+   telemetry dock; the canvas strip draws the recorded RSSI trace. */
+.walk-test {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-divider);
+  border-radius: 7px;
+  background: var(--bg-canvas);
+  font-size: 11px;
+}
+
+.walk-test-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.walk-strip {
+  flex: 1 1 80px;
+  min-width: 80px;
+  height: 28px;
+  display: block;
+  border: 1px solid var(--border-divider);
+  border-radius: 5px;
+  background: var(--bg-canvas);
+}
+
+.walk-test-hud {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 input[type="text"],
@@ -2418,6 +2630,14 @@ textarea {
     left: 8px;
     top: 38px;
     bottom: auto;
+  }
+
+  .walk-test {
+    flex-wrap: wrap;
+  }
+
+  .walk-test-hud {
+    white-space: normal;
   }
 }
 

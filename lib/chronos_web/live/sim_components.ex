@@ -62,6 +62,7 @@ defmodule ChronosWeb.SimComponents do
   attr(:view_mode, :string, required: true)
   attr(:show_first_run_cue, :boolean, required: true)
   attr(:tick, :integer, required: true)
+  attr(:frame, :map, default: nil)
 
   def scene_stage(assigns) do
     ~H"""
@@ -100,6 +101,15 @@ defmodule ChronosWeb.SimComponents do
       <p :if={@show_first_run_cue} class="first-run-cue" role="note">
         Drag TX or RX in 3D (Top-down to drag walls) · Press 1/2/3/F for camera views
       </p>
+
+      <div class="link-hud" data-link-hud>
+        <% health = link_health(@frame) %>
+        <span class="link-hud-dot" data-hud-dot></span>
+        <span>SNR <strong data-hud-snr><%= format_db(health.snr_db) %> dB</strong></span>
+        <span>Margin <strong data-hud-margin><%= format_db(health.margin_db) %> dB</strong></span>
+        <span>QPSK</span>
+        <span><strong data-hud-capacity><%= format_capacity(health.capacity_mbps) %></strong></span>
+      </div>
 
       <div
         id="sim-canvas"
@@ -215,12 +225,13 @@ defmodule ChronosWeb.SimComponents do
         <div class="telemetry-controls">
           <div class="telemetry-tabs" role="tablist" aria-label="Telemetry view">
             <button type="button" role="tab" class="telemetry-tab is-active" data-telemetry-tab="overview" aria-selected="true">Overview</button>
-            <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="all" aria-selected="false">All 5</button>
+            <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="all" aria-selected="false">All 6</button>
             <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="constellation" aria-selected="false">Constellation</button>
             <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="waveform" aria-selected="false">Waveform</button>
             <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="spectrum" aria-selected="false">Spectrum</button>
             <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="pdp" aria-selected="false">CIR</button>
             <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="ber" aria-selected="false">BER</button>
+            <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="hf" aria-selected="false">H(f)</button>
           </div>
           <button type="button" class="button ghost small" data-telemetry-freeze aria-pressed="false" title="Freeze ghost reference trace (T)">Freeze</button>
           <button type="button" class="button ghost small" data-telemetry-expand aria-pressed="false">Expand</button>
@@ -248,7 +259,13 @@ defmodule ChronosWeb.SimComponents do
           <figcaption><span>Power delay profile (CIR)</span><span class="chart-badge" data-chart-badge="pdp">CIR</span></figcaption>
           <div id="chart-pdp" class="chart"></div>
         </figure>
+        <figure class="chart-card" data-chart="hf">
+          <figcaption><span>Channel Freq Response |H(f)|</span><span class="chart-badge" data-chart-badge="hf">Bc —</span></figcaption>
+          <div id="chart-hf" class="chart"></div>
+        </figure>
       </div>
+
+      <div id="walk-test" class="walk-test" phx-update="ignore"><div class="walk-test-controls"><button type="button" class="button ghost small" data-walk-action="toggle" aria-pressed="false">Walk-Test</button><button type="button" class="button ghost small" data-walk-action="clear">Clear</button><button type="button" class="button ghost small" data-walk-action="export" disabled>CSV</button></div><canvas class="walk-strip" width="240" height="28" aria-label="Walk-test RSSI sparkline"></canvas><span class="walk-test-hud" data-walk-hud>Ready · drag RX or run orbit</span></div>
     </section>
     """
   end
@@ -381,14 +398,28 @@ defmodule ChronosWeb.SimComponents do
           </option>
         </select></span>
         <.field_message field_errors={@field_errors} field="link_budget" />
+        <% health = link_health(@frame) %>
         <p class="muted link-budget-readout">
           TX <%= format_gain(@tx_gain_dbi) %> dBi · RX <%= format_gain(@rx_gain_dbi) %> dBi
           <%= if @frame.metrics.link_budget_mode == "absolute" do %>
-            · RX <%= format_db(sample_power_dbm(@frame.metrics.received_power)) %> dBm · Noise <%= format_db(
-              Map.get(@frame.metrics, :noise_power_dbm)
-            ) %> dBm · SNR <%= format_db(sample_snr_db(@frame.metrics)) %> dB
+            · RX <%= format_db(health.rx_dbm) %> dBm · Noise <%= format_db(
+              health.noise_dbm
+            ) %> dBm · SNR <%= format_db(health.snr_db) %> dB
           <% end %>
         </p>
+        <dl class="link-budget-breakdown" data-link-budget-breakdown>
+          <div><dt>TX Power</dt><dd><%= format_gain(@frame.metrics.tx_power_dbm) %> dBm</dd></div>
+          <div><dt>Cable Loss</dt><dd><%= format_db(Map.get(@frame.metrics, :cable_loss_db)) %> dB</dd></div>
+          <div><dt>TX Gain</dt><dd><%= format_gain(Map.get(@frame.metrics, :tx_gain_dbi)) %> dBi</dd></div>
+          <div><dt>RX Gain</dt><dd><%= format_gain(Map.get(@frame.metrics, :rx_gain_dbi)) %> dBi</dd></div>
+          <div><dt>FSPL</dt><dd><%= format_db(Map.get(@frame.metrics, :fspl_db)) %> dB</dd></div>
+          <div><dt>Shadow Loss</dt><dd><%= format_db(Map.get(@frame.metrics, :shadow_loss_db)) %> dB</dd></div>
+          <div><dt>Coherent RX</dt><dd><%= rx_power_value(@frame.metrics) %> <%= rx_power_unit(@frame.metrics.link_budget_mode) %></dd></div>
+          <div><dt>Noise Floor</dt><dd><%= format_db(health.noise_dbm) %> dBm</dd></div>
+          <div><dt>Coherent SNR</dt><dd><%= format_db(health.snr_db) %> dB</dd></div>
+          <div><dt>Shannon Capacity</dt><dd><%= format_capacity(health.capacity_mbps) %></dd></div>
+          <div><dt>Link Margin</dt><dd><%= format_db(health.margin_db) %> dB</dd></div>
+        </dl>
       </form>
 
       <div class="control-group antenna-gains">
@@ -822,6 +853,81 @@ defmodule ChronosWeb.SimComponents do
     noise_dbm = Map.get(metrics, :noise_power_dbm)
 
     if is_number(rx_dbm) and is_number(noise_dbm), do: rx_dbm - noise_dbm, else: nil
+  end
+
+  # QPSK reference SNR threshold (10 dB). Mirrored as REQ_SNR_DB in
+  # priv/static/js/dsp_charts.js; keep the two in sync.
+  @req_snr_db 10.0
+
+  # Coherent link-health helper used by the RF breakdown and the HUD pill.
+  # Built only from coherent sample-derived values (sample_power_dbm/1,
+  # sample_snr_db/1) and the thermal noise floor -- never the incoherent
+  # metrics aggregate -- so SSR and the JS patch agree.
+  defp link_health(nil) do
+    %{
+      rx_dbm: nil,
+      noise_dbm: nil,
+      snr_db: nil,
+      margin_db: nil,
+      capacity_mbps: nil,
+      status: "neutral"
+    }
+  end
+
+  defp link_health(%{metrics: metrics}) when is_map(metrics) do
+    rx_dbm = sample_power_dbm(Map.get(metrics, :received_power))
+    noise_dbm = Map.get(metrics, :noise_power_dbm)
+    snr_db = sample_snr_db(metrics)
+    bandwidth_hz = Map.get(metrics, :bandwidth_hz)
+
+    margin_db = if is_number(snr_db), do: snr_db - @req_snr_db
+
+    capacity_mbps =
+      if is_number(noise_dbm) and is_number(bandwidth_hz) and bandwidth_hz > 0 and
+           is_number(Map.get(metrics, :received_power)) do
+        received_power = Map.get(metrics, :received_power)
+        noise_linear = :math.pow(10.0, (noise_dbm - 10.0) / 10.0)
+        signal_linear = max(received_power - noise_linear, 0.0)
+
+        if noise_linear > 0.0 do
+          snr_linear = signal_linear / noise_linear
+          bandwidth_hz / 1.0e6 * :math.log2(1.0 + snr_linear)
+        end
+      end
+
+    status =
+      cond do
+        is_nil(margin_db) -> "neutral"
+        margin_db >= 10.0 -> "good"
+        margin_db >= 0.0 -> "warn"
+        true -> "bad"
+      end
+
+    %{
+      rx_dbm: rx_dbm,
+      noise_dbm: noise_dbm,
+      snr_db: snr_db,
+      margin_db: margin_db,
+      capacity_mbps: capacity_mbps,
+      status: status
+    }
+  end
+
+  defp link_health(_frame) do
+    %{
+      rx_dbm: nil,
+      noise_dbm: nil,
+      snr_db: nil,
+      margin_db: nil,
+      capacity_mbps: nil,
+      status: "neutral"
+    }
+  end
+
+  defp format_capacity(nil), do: "— Mbps"
+
+  defp format_capacity(value) when is_number(value) do
+    "#{format_float(value, 2, "—")} Mbps"
   end
 
   defp link_budget_mode_label("normalized"), do: "Normalized"

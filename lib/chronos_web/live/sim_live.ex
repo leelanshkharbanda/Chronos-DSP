@@ -595,6 +595,8 @@ defmodule ChronosWeb.SimLive do
           <span class={["engine-badge", @nif_loaded && "is-native"]}>
             <%= if @nif_loaded, do: "Native NIF", else: "Reference fallback" %>
           </span>
+          <button type="button" class="button ghost small topbar-cmd-btn" data-action="snapshot-png" title="Save stage PNG snapshot">PNG</button>
+          <button type="button" class="button ghost small topbar-cmd-btn" data-action="copy-scene-json" title="Copy scene JSON to clipboard">JSON</button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="command-palette" title="Command palette (Cmd/Ctrl+K)">Commands <kbd>⌘K</kbd></button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="shortcuts" title="Keyboard shortcuts (?)">?</button>
         </div>
@@ -609,11 +611,14 @@ defmodule ChronosWeb.SimLive do
             view_mode={@view_mode}
             show_first_run_cue={@show_first_run_cue}
             tick={@frame.tick}
+            frame={@frame}
           />
           <.stats_strip frame={@frame} baseline={@baseline} />
+          <div class="dock-splitter" data-splitter="dock" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Resize telemetry dock" title="Drag to resize · double-click to reset"></div>
           <.telemetry_panel />
         </div>
 
+        <div class="rail-splitter" data-splitter="rail" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize inspector" title="Drag to resize · double-click to reset"></div>
         <aside class="side" id="inspector-rail">
           <div class="rail-tabs" role="tablist" aria-label="Inspector">
             <button type="button" role="tab" class="rail-tab is-active" data-rail-tab="controls" aria-selected="true">Controls</button>

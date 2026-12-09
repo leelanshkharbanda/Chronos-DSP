@@ -1,6 +1,8 @@
 // RF heatmap + live floor probe for the 3D propagation stage.
 // Extracted from three_scene.js; operates on the host ThreeScene object.
 
+import { heatMetricValue, normalizeHeatMetric } from "./shared.js";
+
 export function buildHeatmap(host, SCENE3D_COLORS) {
   const THREE = host.THREE;
   if (!THREE || !host.world) return;
@@ -67,10 +69,10 @@ export function buildHeatmap(host, SCENE3D_COLORS) {
     host.heatmapFloorEl = floorEl;
     host.heatProbeEl = probeEl;
     host.el.appendChild(legend);
-    paintHeatLegend(host, null, null);
+    paintHeatLegend(host, null, null, normalizeHeatMetric(host.heatMetric));
   }
 }
-export function paintHeatLegend(host, peak, floor) {
+export function paintHeatLegend(host, peak, floor, metric) {
   const canvas = host.heatmapLegendCanvas;
   if (!canvas || !host.heatmapLut) return;
   const ctx = canvas.getContext("2d");
@@ -92,8 +94,17 @@ export function paintHeatLegend(host, peak, floor) {
     }
   }
   ctx.putImageData(img, 0, 0);
-  if (host.heatmapPeakEl) host.heatmapPeakEl.textContent = peak != null && Number.isFinite(peak) ? peak.toFixed(1) + " dBm" : "";
-  if (host.heatmapFloorEl) host.heatmapFloorEl.textContent = floor != null && Number.isFinite(floor) ? floor.toFixed(1) + " dBm" : "";
+  const activeMetric = normalizeHeatMetric(metric !== undefined && metric !== null ? metric : host.heatMetric);
+  const label = activeMetric === "snr" ? "SNR" : activeMetric === "shadow" ? "Loss" : "RSSI";
+  const unit = activeMetric === "rssi" ? "dBm" : "dB";
+  const fmt = (value) => (value != null && Number.isFinite(Number(value)) ? Number(value).toFixed(1) + " " + unit : "");
+  if (host.heatmapPeakEl) host.heatmapPeakEl.textContent = fmt(peak);
+  if (host.heatmapFloorEl) host.heatmapFloorEl.textContent = floor != null && Number.isFinite(Number(floor)) ? label + " " + fmt(floor) : label;
+  if (host.heatmapLegendEl) {
+    host.heatmapLegendEl.dataset.heatMetric = activeMetric;
+    host.heatmapLegendEl.dataset.heatLabel = label;
+    host.heatmapLegendEl.dataset.heatUnit = unit;
+  }
 }
 export function updateHeatmapIfDirty(host) {
   if (!host.heatmapDirty || !host.heatmapOn || !host.THREE || !host.world) return;
@@ -105,11 +116,19 @@ export function updateHeatmapIfDirty(host) {
   const walls = frame.walls || [];
   const nodes = frame.nodes || [];
   const txNodes = nodes.filter((n) => n.type === "tx" && n.pos);
+  const metric = normalizeHeatMetric(host.heatMetric);
+  const metricsEarly = frame.metrics || frame.meta || {};
+  const bw = Number.isFinite(metricsEarly.bandwidth_hz) ? metricsEarly.bandwidth_hz : 20e6;
+  const noiseDbm = Number.isFinite(metricsEarly.noise_power_dbm)
+    ? metricsEarly.noise_power_dbm
+    : -174 + 10 * Math.log10(bw) + 7;
   host.heatmapHash = JSON.stringify([
     bounds.minX, bounds.minY, bounds.maxX, bounds.maxY,
     txNodes.map((n) => n.pos.join(",")),
     walls.map((w) => (w.vertices || []).map((v) => v.join(",")).join(";")),
-    host.dynamicRangeDb
+    host.dynamicRangeDb,
+    metric,
+    noiseDbm
   ]);
   if (host.heatmapMesh) {
     const w = Math.max(bounds.maxX - bounds.minX, 0.001);
@@ -144,6 +163,7 @@ export function updateHeatmapIfDirty(host) {
   host.heatTxGain = Number(txGain);
   host.heatRxGain = Number(rxGain);
   host.heatCableLoss = Number(cableLoss);
+  host.heatNoiseDbm = noiseDbm;
   const txFlat = [];
   txNodes.forEach((tx) => {
     txFlat.push(Number(tx.pos[0]) || 0, Number(tx.pos[1]) || 0, Number(tx.pos[2]) || 0);
@@ -152,11 +172,12 @@ export function updateHeatmapIfDirty(host) {
   const N = 64;
   const vals = new Float32Array(N * N);
   let peak = -Infinity;
+  let floorVal = Infinity;
   for (let row = 0; row < N; row += 1) {
     const y = bounds.minY + ((N - 1 - row) / (N - 1)) * (bounds.maxY - bounds.minY);
     for (let col = 0; col < N; col += 1) {
       const x = bounds.minX + (col / (N - 1)) * (bounds.maxX - bounds.minX);
-      let best = -Infinity;
+      let best = metric === "shadow" ? Infinity : -Infinity;
       txNodes.forEach((tx) => {
         const txX = Number(tx.pos[0]) || 0;
         const tyY = Number(tx.pos[1]) || 0;
@@ -175,16 +196,27 @@ export function updateHeatmapIfDirty(host) {
           const u = ((seg.ax - txX) * wallDy - (seg.ay - tyY) * wallDx) / denom;
           if (t > 0.02 && t < 0.98 && u > 0 && u < 1) wallLoss += seg.loss;
         });
-        const dbm = Number(txPower) + Number(txGain) + Number(rxGain) - Number(cableLoss) - fspl - wallLoss;
-        if (dbm > best) best = dbm;
+        const rssiDbm = Number(txPower) + Number(txGain) + Number(rxGain) - Number(cableLoss) - fspl - wallLoss;
+        const value = heatMetricValue({ rssiDbm, noiseDbm, fsplDb: fspl, wallLossDb: wallLoss }, metric);
+        if (metric === "shadow") {
+          if (value < best) best = value;
+        } else if (value > best) {
+          best = value;
+        }
       });
-      const v = txNodes.length ? best : -120;
+      const v = txNodes.length ? best : metric === "shadow" ? 0 : -120;
       vals[row * N + col] = v;
       if (v > peak) peak = v;
+      if (v < floorVal) floorVal = v;
     }
   }
   const dyn = host.dynamicRangeDb != null && Number.isFinite(Number(host.dynamicRangeDb)) ? Number(host.dynamicRangeDb) : -40;
-  const floor = Number.isFinite(peak) ? peak + dyn : -120;
+  let floor;
+  if (metric === "shadow") {
+    floor = Number.isFinite(floorVal) ? floorVal : 0;
+  } else {
+    floor = Number.isFinite(peak) ? peak + dyn : -120;
+  }
   for (let i = 0; i < N * N; i += 1) {
     const v = vals[i];
     const t = peak === floor ? 0 : Math.max(0, Math.min(1, (v - floor) / (peak - floor || 1)));
@@ -195,7 +227,10 @@ export function updateHeatmapIfDirty(host) {
     host.heatmapData[i * 4 + 3] = t <= 0.04 ? 0 : Math.round(((t - 0.04) / 0.96) * 185);
   }
   if (host.heatmapTexture) host.heatmapTexture.needsUpdate = true;
-  paintHeatLegend(host, Number.isFinite(peak) ? peak : null, Number.isFinite(floor) ? floor : null);
+  host.heatPeak = Number.isFinite(peak) ? peak : null;
+  host.heatFloor = Number.isFinite(floor) ? floor : null;
+  host.heatMetricActive = metric;
+  paintHeatLegend(host, host.heatPeak, host.heatFloor, metric);
 }
 export function updateFloorProbe(host, raycaster) {
   const el = host.heatProbeEl;
@@ -234,7 +269,9 @@ export function updateFloorProbe(host, raycaster) {
   const txs = host.heatTxFlat;
   const segs = host.heatWallSegs;
   const lam = host.heatLam;
-  let best = -Infinity;
+  const metric = normalizeHeatMetric(host.heatMetricActive || host.heatMetric);
+  const noiseDbm = Number.isFinite(host.heatNoiseDbm) ? host.heatNoiseDbm : -101;
+  let best = metric === "shadow" ? Infinity : -Infinity;
   let bestD = 0;
   let bestWalls = 0;
   for (let t = 0; t < txs.length; t += 3) {
@@ -262,9 +299,11 @@ export function updateFloorProbe(host, raycaster) {
         wallCount += 1;
       }
     }
-    const dbm = host.heatTxPower + host.heatTxGain + host.heatRxGain - host.heatCableLoss - fspl - wallLoss;
-    if (dbm > best) {
-      best = dbm;
+    const rssiDbm = host.heatTxPower + host.heatTxGain + host.heatRxGain - host.heatCableLoss - fspl - wallLoss;
+    const value = heatMetricValue({ rssiDbm, noiseDbm, fsplDb: fspl, wallLossDb: wallLoss }, metric);
+    const better = metric === "shadow" ? value < best : value > best;
+    if (better) {
+      best = value;
       bestD = d3d;
       bestWalls = wallCount;
     }
@@ -274,7 +313,9 @@ export function updateFloorProbe(host, raycaster) {
     el.hidden = true;
     return;
   }
-  el.textContent = "Probe " + best.toFixed(1) + " dBm \u00b7 " + bestD.toFixed(1) + "m \u00b7 " + bestWalls + "w";
+  const label = metric === "snr" ? "SNR" : metric === "shadow" ? "Loss" : "RSSI";
+  const unit = metric === "rssi" ? "dBm" : "dB";
+  el.textContent = "Probe " + label + " " + best.toFixed(1) + " " + unit + " \u00b7 " + bestD.toFixed(1) + "m \u00b7 " + bestWalls + "w";
   el.hidden = false;
 }
 export function hideFloorProbe(host) {

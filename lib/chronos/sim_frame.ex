@@ -76,9 +76,11 @@ defmodule Chronos.SimFrame do
 
   Metrics carry the link-budget readout alongside the rendered values:
   `link_budget_mode` (string), `fspl_db` (free-space path loss at the
-  first transmitter-receiver separation), and `tx_gain_dbi` / `rx_gain_dbi`.
+  first transmitter-receiver separation), `tx_gain_dbi` / `rx_gain_dbi`,
+  and `bandwidth_hz` (the effective noise bandwidth in Hz).
   In `:absolute` mode they also carry `received_power_dbm` (aggregate),
-  `noise_power_dbm`, `snr_db`, and the per-path lists
+  `noise_power_dbm`, `snr_db`, `shadow_loss_db` (the excess loss on the
+  strongest path beyond free-space loss), and the per-path lists
   `path_received_power_dbm` / `path_snr_db`.
   """
   @spec from_world(World.t(), keyword()) :: frame()
@@ -275,11 +277,50 @@ defmodule Chronos.SimFrame do
         received_power_dbm: aggregate_dbm,
         noise_power_dbm: noise_dbm,
         snr_db: Physics.snr_db(aggregate_dbm, opts),
+        shadow_loss_db: shadow_loss_db(paths, powers, opts),
         path_received_power_dbm: powers,
         path_snr_db: Enum.map(powers, &(&1 - noise_dbm))
       }
     else
       %{}
+    end
+  end
+
+  # Excess loss on the strongest path beyond the free-space reference:
+  # for the strongest path, the reference is
+  # `Physics.received_power_dbm(path_length, 0, opts)` at that path's
+  # geometric length; `shadow_loss_db` is reference minus the strongest
+  # path power, clamped at >= 0.0 so a LOS path with no excess loss reads
+  # 0.0 rather than a negative float artifact. Nil when there are no paths.
+  defp shadow_loss_db([], _powers, _opts), do: nil
+
+  defp shadow_loss_db(paths, powers, opts) do
+    case powers do
+      [] ->
+        nil
+
+      _ ->
+        strongest = Enum.max(powers)
+
+        # Pair each path power with its path so the reference is computed
+        # at the strongest path's own length, not a global max.
+        paired =
+          Enum.zip(paths, Enum.map(paths, &Physics.path_power_dbm(&1.gain, opts)))
+          |> Enum.reject(fn {_path, power} -> is_nil(power) end)
+
+        case paired do
+          [] ->
+            nil
+
+          _ ->
+            {strongest_path, _strongest_power} =
+              Enum.max_by(paired, fn {_path, power} -> power end)
+
+            reference =
+              Physics.received_power_dbm(Physics.path_length(strongest_path.points), 0, opts)
+
+            max(reference - strongest, 0.0)
+        end
     end
   end
 
@@ -295,7 +336,8 @@ defmodule Chronos.SimFrame do
       rx_gain_dbi: Physics.rx_gain_dbi(opts) * 1.0,
       tx_power_dbm: Physics.tx_power_dbm(opts),
       carrier_freq_hz: Physics.carrier_freq_hz(opts),
-      cable_loss_db: Physics.cable_loss_db(opts) * 1.0
+      cable_loss_db: Physics.cable_loss_db(opts) * 1.0,
+      bandwidth_hz: Physics.bandwidth_hz(opts) * 1.0
     }
   end
 

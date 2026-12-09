@@ -8,6 +8,11 @@ import { DspCharts } from "./js/dsp_charts.js";
 // button. Text inputs keep their native undo.
 const UndoKeys = {
   mounted() {
+    this.onFrame = (frame) => {
+      window.lastFrame = frame;
+      window.dispatchEvent(new CustomEvent("chronos:frame", { detail: frame }));
+    };
+    this.handleEvent("sim_frame", this.onFrame);
     this.onKeyDown = (event) => {
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
       if (event.key !== "z" && event.key !== "Z") return;
@@ -311,13 +316,15 @@ const COMMANDS = [
   // View and camera
   { id: "view-3d", title: "3D View", keywords: "view camera 3d three_d scene", run: () => ensureThreeDView() },
   { id: "view-2d", title: "Top-down 2D View", keywords: "view camera 2d top down two_d plan", run: () => activate(["phx-value-view", "data-view", "phx-value-mode"], ["top_down", "two_d", "2d"], ["set_view", "view", "view_mode"], ["top-down 2d view", "top-down", "2d view"]) },
-  { id: "camera-perspective", title: "Perspective", hint: "1", keywords: "camera perspective preset view", run: () => dispatchCamera("perspective") },
+  { id: "camera-iso", title: "Iso", hint: "1", keywords: "camera iso isometric perspective preset view", run: () => dispatchCamera("iso") },
   { id: "camera-top", title: "Top", hint: "2", keywords: "camera top preset view overhead", run: () => dispatchCamera("top") },
-  { id: "camera-isometric", title: "Isometric", hint: "3", keywords: "camera isometric preset view", run: () => dispatchCamera("isometric") },
-  { id: "camera-fit", title: "Fit", hint: "F", keywords: "camera fit preset frame view", run: () => dispatchCamera("fit") },
+  { id: "camera-side", title: "Side", hint: "3", keywords: "camera side preset view", run: () => dispatchCamera("side") },
+  { id: "camera-los", title: "LOS", hint: "4", keywords: "camera los line of sight preset view", run: () => dispatchCamera("los") },
+  { id: "camera-fit", title: "Fit", hint: "0", keywords: "camera fit preset frame view", run: () => dispatchCamera("fit") },
   // 3D layers
   { id: "layer-heatmap", title: "Toggle RF Heatmap", hint: "H", keywords: "layer rf heatmap toggle overlay", run: () => dispatchLayerToggle("heatmap", "RF Heatmap toggled") },
   { id: "layer-wavefront", title: "Toggle Wavefront Pulses", hint: "W", keywords: "layer wavefront pulses toggle overlay", run: () => dispatchLayerToggle("wavefront", "Wavefront Pulses toggled") },
+  { id: "layer-fresnel", title: "Toggle Fresnel Zones", hint: "F", keywords: "layer fresnel zones toggle overlay", run: () => dispatchLayerToggle("fresnel", "Fresnel zones toggled") },
   { id: "color-kind", title: "Color by Kind", keywords: "layer color by kind category", run: () => activate(["phx-value-color_by", "phx-value-color-by", "data-color-by", "phx-value-color"], "kind", ["set_color_by", "color_by", "set_color_mode", "color_mode"], ["color by kind", "kind"]) },
   { id: "color-gain", title: "Color by Gain", keywords: "layer color by gain power", run: () => activate(["phx-value-color_by", "phx-value-color-by", "data-color-by", "phx-value-color"], "gain", ["set_color_by", "color_by", "set_color_mode", "color_mode"], ["color by gain", "gain"]) },
   { id: "color-delay", title: "Color by Delay", keywords: "layer color by delay time", run: () => activate(["phx-value-color_by", "phx-value-color-by", "data-color-by", "phx-value-color"], "delay", ["set_color_by", "color_by", "set_color_mode", "color_mode"], ["color by delay", "delay"]) },
@@ -580,10 +587,12 @@ const SHORTCUT_ROWS = [
   ["⌘Z", "Undo"],
   ["H", "Toggle RF Heatmap"],
   ["W", "Toggle Wavefront Pulses"],
-  ["1", "Perspective camera"],
+  ["1", "Iso camera"],
   ["2", "Top camera"],
-  ["3", "Isometric camera"],
-  ["F", "Fit camera"],
+  ["3", "Side camera"],
+  ["4", "LOS camera"],
+  ["0", "Fit camera"],
+  ["F", "Toggle Fresnel zones"],
   ["T", "Freeze / Unfreeze telemetry trace"],
   ["?", "Show keyboard shortcuts"],
   ["Esc", "Close dialog"]
@@ -642,11 +651,16 @@ function openShortcuts() {
 document.addEventListener("click", (event) => {
   const actionButton = closestFrom(
     event.target,
-    '[data-action="command-palette"], [data-action="shortcuts"]'
+    '[data-action="command-palette"], [data-action="shortcuts"], [data-action="snapshot-png"], [data-action="copy-scene-json"]'
   );
   if (actionButton) {
-    if (actionButton.getAttribute("data-action") === "shortcuts") {
+    const action = actionButton.getAttribute("data-action");
+    if (action === "shortcuts") {
       openShortcuts();
+    } else if (action === "snapshot-png") {
+      snapshotStage();
+    } else if (action === "copy-scene-json") {
+      copySceneJson();
     } else {
       toggleCommandPalette();
     }
@@ -698,18 +712,654 @@ window.addEventListener("keydown", (event) => {
   } else if (lower === "t") {
     event.preventDefault();
     toggleTelemetryFreeze();
-  } else if (key === "1" || key === "2" || key === "3" || lower === "f") {
+  } else if (key === "1" || key === "2" || key === "3" || key === "4" || key === "0" || lower === "f") {
     const stage = document.getElementById("sim-3d");
     if (stage && (target === stage || (typeof stage.contains === "function" && stage.contains(target)))) {
       return;
     }
     event.preventDefault();
-    dispatchCamera(key === "1" ? "perspective" : key === "2" ? "top" : key === "3" ? "isometric" : "fit");
+    if (lower === "f") {
+      dispatchLayerToggle("fresnel", "Fresnel zones toggled");
+    } else if (key === "1") {
+      dispatchCamera("iso");
+    } else if (key === "2") {
+      dispatchCamera("top");
+    } else if (key === "3") {
+      dispatchCamera("side");
+    } else if (key === "4") {
+      dispatchCamera("los");
+    } else if (key === "0") {
+      dispatchCamera("fit");
+    }
   }
 });
 
+// --- Layout splitters (telemetry dock + inspector rail) ------------------
+// Drag state lives on <html> style custom properties (--chronos-dock-h /
+// --chronos-rail-w), which LiveView morphs never touch, and persists to
+// localStorage. Pointer drags are delegated so morphs that replace the
+// splitter node do not lose the wiring.
+
+let splittersWired = false;
+
+function clampLayoutValue(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function applyDockHeight(heightPx, persist) {
+  const max = Math.max(140, Math.round(window.innerHeight * 0.6));
+  const clamped = clampLayoutValue(Math.round(heightPx), 140, max);
+  document.documentElement.style.setProperty("--chronos-dock-h", `${clamped}px`);
+  if (persist) {
+    try {
+      window.localStorage.setItem("chronos.dockH", `${clamped}px`);
+    } catch (_error) {
+      // Storage unavailable; the in-page size still applies.
+    }
+  }
+  return clamped;
+}
+
+function applyRailWidth(widthPx, persist) {
+  const clamped = clampLayoutValue(Math.round(widthPx), 260, 520);
+  document.documentElement.style.setProperty("--chronos-rail-w", `${clamped}px`);
+  if (persist) {
+    try {
+      window.localStorage.setItem("chronos.railW", `${clamped}px`);
+    } catch (_error) {
+      // Storage unavailable; the in-page size still applies.
+    }
+  }
+  return clamped;
+}
+
+function currentVarPx(name, fallback) {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const parsed = parseFloat(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function exitDockExpanded() {
+  document.documentElement.removeAttribute("data-dock");
+  document.querySelectorAll('[data-dock="expanded"]').forEach((el) => {
+    el.removeAttribute("data-dock");
+  });
+  const expandBtn = document.querySelector("button[data-telemetry-expand]");
+  if (expandBtn) {
+    expandBtn.textContent = "Expand";
+    expandBtn.setAttribute("aria-pressed", "false");
+  }
+}
+
+function resetSplitterSize(kind) {
+  if (kind === "dock") {
+    document.documentElement.style.removeProperty("--chronos-dock-h");
+    try {
+      window.localStorage.removeItem("chronos.dockH");
+    } catch (_error) {}
+  } else {
+    document.documentElement.style.removeProperty("--chronos-rail-w");
+    try {
+      window.localStorage.removeItem("chronos.railW");
+    } catch (_error) {}
+  }
+  window.dispatchEvent(new Event("resize"));
+}
+
+function initLayoutSplitters() {
+  try {
+    const savedDock = window.localStorage.getItem("chronos.dockH");
+    if (savedDock) document.documentElement.style.setProperty("--chronos-dock-h", savedDock);
+  } catch (_error) {}
+  try {
+    const savedRail = window.localStorage.getItem("chronos.railW");
+    if (savedRail) document.documentElement.style.setProperty("--chronos-rail-w", savedRail);
+  } catch (_error) {}
+  if (splittersWired) return;
+  splittersWired = true;
+
+  let drag = null;
+
+  const onPointerDown = (event) => {
+    const splitter = closestFrom(event.target, "[data-splitter]");
+    if (!splitter) return;
+    const kind = splitter.getAttribute("data-splitter");
+    if (kind !== "dock" && kind !== "rail") return;
+    event.preventDefault();
+    if (kind === "dock") exitDockExpanded();
+    drag = {
+      kind,
+      startX: event.clientX,
+      startY: event.clientY,
+      startDock: currentVarPx("--chronos-dock-h", currentVarPx("--dock-h", 212)),
+      startRail: currentVarPx("--chronos-rail-w", currentVarPx("--rail-w", 340))
+    };
+    try {
+      splitter.setPointerCapture(event.pointerId);
+    } catch (_error) {}
+    splitter.classList.add("is-dragging");
+    document.body.classList.add(kind === "dock" ? "is-dock-dragging" : "is-rail-dragging");
+  };
+
+  const onPointerMove = (event) => {
+    if (!drag) return;
+    if (drag.kind === "dock") {
+      applyDockHeight(drag.startDock - (event.clientY - drag.startY), true);
+    } else {
+      applyRailWidth(drag.startRail - (event.clientX - drag.startX), true);
+    }
+  };
+
+  const endDrag = (event) => {
+    if (!drag) return;
+    const kind = drag.kind;
+    drag = null;
+    document
+      .querySelectorAll("[data-splitter].is-dragging")
+      .forEach((el) => el.classList.remove("is-dragging"));
+    document.body.classList.remove("is-dock-dragging", "is-rail-dragging");
+    const splitter = closestFrom(event.target, "[data-splitter]");
+    if (splitter && typeof splitter.releasePointerCapture === "function" && event.pointerId != null) {
+      try {
+        splitter.releasePointerCapture(event.pointerId);
+      } catch (_error) {}
+    }
+    void kind;
+    window.dispatchEvent(new Event("resize"));
+  };
+
+  document.addEventListener("pointerdown", onPointerDown);
+  document.addEventListener("pointermove", onPointerMove);
+  document.addEventListener("pointerup", endDrag);
+  document.addEventListener("pointercancel", endDrag);
+
+  document.addEventListener("dblclick", (event) => {
+    const splitter = closestFrom(event.target, "[data-splitter]");
+    if (!splitter) return;
+    const kind = splitter.getAttribute("data-splitter");
+    if (kind === "dock" || kind === "rail") resetSplitterSize(kind);
+  });
+
+  document.addEventListener("keydown", (event) => {
+    const splitter = closestFrom(event.target, "[data-splitter]");
+    if (!splitter) return;
+    const kind = splitter.getAttribute("data-splitter");
+    if (kind !== "dock" && kind !== "rail") return;
+    const step = event.shiftKey ? 32 : 8;
+    let handled = true;
+    if (kind === "dock") {
+      const current = currentVarPx("--chronos-dock-h", currentVarPx("--dock-h", 212));
+      if (event.key === "ArrowUp") {
+        exitDockExpanded();
+        applyDockHeight(current + step, true);
+      } else if (event.key === "ArrowDown") {
+        exitDockExpanded();
+        applyDockHeight(current - step, true);
+      } else if (event.key === "Home") applyDockHeight(140, true);
+      else if (event.key === "End") applyDockHeight(Math.round(window.innerHeight * 0.6), true);
+      else handled = false;
+    } else {
+      const current = currentVarPx("--chronos-rail-w", currentVarPx("--rail-w", 340));
+      if (event.key === "ArrowLeft") applyRailWidth(current + step, true);
+      else if (event.key === "ArrowRight") applyRailWidth(current - step, true);
+      else if (event.key === "Home") applyRailWidth(520, true);
+      else if (event.key === "End") applyRailWidth(260, true);
+      else handled = false;
+    }
+    if (handled) {
+      event.preventDefault();
+      window.dispatchEvent(new Event("resize"));
+    }
+  });
+}
+window.initLayoutSplitters = initLayoutSplitters;
+
+// --- Live RX walk-test recorder -------------------------------------------
+// Records coherent RSSI/SNR per frame while the receiver walks. Frames
+// arrive on window "chronos:frame" (bridged from the SimCanvas hook's
+// sim_frame); lastFrame is stored globally for snapshot filenames.
+
+let lastFrame = null;
+let walkRecording = false;
+let walkBuffer = [];
+let walkDistance = 0;
+let walkPrevRx = null;
+let walkWired = false;
+const WALK_CAPACITY = 6000;
+
+function walkFinite(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function frameRxPos(frame) {
+  const nodes = (frame && frame.nodes) || [];
+  const rx = nodes.find((node) => node.type === "rx") || nodes[1] || null;
+  if (!rx || !Array.isArray(rx.pos) || rx.pos.length < 3) return null;
+  const x = walkFinite(rx.pos[0]);
+  const y = walkFinite(rx.pos[1]);
+  const z = walkFinite(rx.pos[2]);
+  if (x === null || y === null || z === null) return null;
+  return { x, y, z };
+}
+
+// RSSI units follow the frame's link-budget mode (mirrors the server
+// readout): :absolute is calibrated dBm, :physical is a relative dB power
+// (10*log10 of the linear sample power), and :normalized carries the raw
+// linear power. Relative values must never be labeled dBm.
+function walkRssiUnit(mode) {
+  if (mode === "absolute") return "dBm";
+  if (mode === "physical") return "dB";
+  return "lin";
+}
+
+function walkSampleRssi(sample) {
+  if (!sample) return null;
+  if (sample.rssi !== null && sample.rssi !== undefined) return sample.rssi;
+  return sample.rssi_dbm !== null && sample.rssi_dbm !== undefined ? sample.rssi_dbm : null;
+}
+
+function walkCurrentUnit() {
+  for (let i = walkBuffer.length - 1; i >= 0; i -= 1) {
+    const sample = walkBuffer[i];
+    if (sample.rssi_unit) return sample.rssi_unit;
+    if (sample.link_budget_mode) return walkRssiUnit(sample.link_budget_mode);
+    if (sample.rssi_dbm !== null && sample.rssi_dbm !== undefined) return "dBm";
+  }
+  const frame = window.lastFrame || lastFrame;
+  const metrics = (frame && frame.metrics) || {};
+  return walkRssiUnit(metrics.link_budget_mode ? String(metrics.link_budget_mode) : "");
+}
+
+function formatWalkValue(value, unit) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return unit === "lin" ? String(parseFloat(value.toFixed(4))) : value.toFixed(1);
+}
+
+function coherentWalkSample(frame) {
+  const metrics = (frame && frame.metrics) || {};
+  const received = walkFinite(metrics.received_power);
+  const noiseDbm = walkFinite(metrics.noise_power_dbm);
+  const mode = metrics.link_budget_mode ? String(metrics.link_budget_mode) : "normalized";
+  const unit = walkRssiUnit(mode);
+  let rssi = null;
+  if (received !== null && received > 0) {
+    if (mode === "absolute") rssi = 10 + 10 * Math.log10(received);
+    else if (mode === "physical") rssi = 10 * Math.log10(received);
+    else rssi = received;
+  }
+  let snrDb = null;
+  if (unit === "dBm" && rssi !== null && noiseDbm !== null) snrDb = rssi - noiseDbm;
+  else if (walkFinite(metrics.snr_db) !== null) snrDb = walkFinite(metrics.snr_db);
+  const pos = frameRxPos(frame);
+  return {
+    tick: walkFinite(frame && frame.tick) != null ? Math.round(walkFinite(frame.tick)) : 0,
+    t_s: walkFinite(frame && frame.time_s) || 0,
+    rx_x: pos ? pos.x : 0,
+    rx_y: pos ? pos.y : 0,
+    rx_z: pos ? pos.z : 0,
+    rssi,
+    rssi_dbm: unit === "dBm" ? rssi : null,
+    rssi_unit: unit,
+    link_budget_mode: mode,
+    snr_db: snrDb,
+    ber: walkFinite(metrics.ber),
+    path_count: walkFinite(metrics.path_count),
+    dist_m: 0
+  };
+}
+
+function walkStats() {
+  const unit = walkCurrentUnit();
+  const rssis = walkBuffer
+    .map((s) => walkSampleRssi(s))
+    .filter((v) => v !== null && v !== undefined && Number.isFinite(v));
+  const snrs = walkBuffer.map((s) => s.snr_db).filter((v) => v !== null && Number.isFinite(v));
+  const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+  return {
+    count: walkBuffer.length,
+    unit,
+    rssiMin: rssis.length ? Math.min(...rssis) : null,
+    rssiAvg: avg(rssis),
+    rssiMax: rssis.length ? Math.max(...rssis) : null,
+    snrAvg: avg(snrs),
+    distance: walkDistance
+  };
+}
+
+function formatWalkDb(value) {
+  return value === null || value === undefined || !Number.isFinite(value)
+    ? "—"
+    : value.toFixed(1);
+}
+
+function syncWalkExportButton() {
+  const exportBtn = document.querySelector('#walk-test [data-walk-action="export"]');
+  if (exportBtn) exportBtn.disabled = walkBuffer.length === 0;
+}
+
+function updateWalkHud() {
+  const hud = document.querySelector("[data-walk-hud]");
+  syncWalkExportButton();
+  if (!hud) return;
+  const stats = walkStats();
+  const unit = stats.unit || "lin";
+  hud.textContent = `RSSI ${formatWalkValue(stats.rssiMin, unit)}/${formatWalkValue(
+    stats.rssiAvg,
+    unit
+  )}/${formatWalkValue(stats.rssiMax, unit)} ${unit} · SNR avg ${formatWalkDb(
+    stats.snrAvg
+  )} dB · walked ${stats.distance.toFixed(1)}m · ${stats.count} pts`;
+}
+
+function drawWalkSparkline() {
+  const root = document.getElementById("walk-test");
+  if (!root) return;
+  const canvas = root.querySelector(".walk-strip");
+  if (!canvas || typeof canvas.getContext !== "function") return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const styles = getComputedStyle(document.documentElement);
+  const cssVar = (name, fallback) => {
+    const value = styles.getPropertyValue(name).trim();
+    return value || fallback;
+  };
+  const lineColor = cssVar("--chronos-walk-line", cssVar("--accent-primary", cssVar("--cyan", "")));
+  const gridColor = cssVar("--chronos-walk-grid", cssVar("--border-subtle", cssVar("--border-divider", "")));
+  const textColor = cssVar("--chronos-walk-text", cssVar("--text-dim", cssVar("--muted", "")));
+  const bgColor = cssVar("--chronos-walk-bg", cssVar("--bg-canvas", cssVar("--bg", "")));
+
+  const width = canvas.clientWidth || canvas.width || 0;
+  const height = canvas.clientHeight || canvas.height || 0;
+  if (width < 8 || height < 8) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const targetW = Math.round(width * dpr);
+  const targetH = Math.round(height * dpr);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  if (bgColor) {
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(0, 0, width, height);
+  }
+  const values = walkBuffer
+    .map((s) => walkSampleRssi(s))
+    .filter((v) => v !== null && v !== undefined && Number.isFinite(v));
+  if (!values.length) return;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const pad = 3;
+  const plotH = Math.max(height - pad * 2, 1);
+  if (gridColor) {
+    ctx.strokeStyle = gridColor;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, pad + 0.5);
+    ctx.lineTo(width, pad + 0.5);
+    ctx.moveTo(0, height - pad - 0.5);
+    ctx.lineTo(width, height - pad - 0.5);
+    ctx.stroke();
+  }
+  if (lineColor) {
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = 1.5;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    values.forEach((value, index) => {
+      const x = values.length === 1 ? 0 : (index / (values.length - 1)) * (width - 1);
+      const y = pad + (1 - (value - min) / span) * plotH;
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+  if (textColor) {
+    ctx.fillStyle = textColor;
+    ctx.font = `11px ${cssVar("--font-mono", "monospace")}`;
+    ctx.textBaseline = "top";
+    ctx.fillText(`${formatWalkValue(min, walkCurrentUnit())} ${walkCurrentUnit()}`, 4, pad);
+  }
+}
+
+function clearWalkTest() {
+  walkBuffer = [];
+  walkDistance = 0;
+  walkPrevRx = null;
+  updateWalkHud();
+  syncWalkExportButton();
+  drawWalkSparkline();
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportWalkCsv() {
+  if (!walkBuffer.length) {
+    toast("Nothing recorded yet");
+    return;
+  }
+  const unit = walkCurrentUnit();
+  const rssiHeader = unit === "dBm" ? "rssi_dbm" : unit === "dB" ? "rssi_db" : "rssi_lin";
+  const header = `tick,t_s,rx_x,rx_y,rx_z,${rssiHeader},snr_db,ber,path_count,dist_m`;
+  const fmt = (value) => (value === null || value === undefined || !Number.isFinite(value) ? "" : value);
+  const rows = walkBuffer.map((s) =>
+    [s.tick, s.t_s, s.rx_x, s.rx_y, s.rx_z, walkSampleRssi(s), s.snr_db, s.ber, s.path_count, s.dist_m]
+      .map(fmt)
+      .join(",")
+  );
+  const csv = [header, ...rows].join("\n") + "\n";
+  const tickN = lastFrame && Number.isFinite(Number(lastFrame.tick)) ? Math.round(Number(lastFrame.tick)) : 0;
+  downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `chronos-walk-test-tick${tickN}.csv`);
+  toast("Walk-test CSV saved");
+}
+
+function setWalkRecording(next) {
+  walkRecording = Boolean(next);
+  const toggle = document.querySelector('#walk-test [data-walk-action="toggle"]');
+  if (toggle) {
+    toggle.setAttribute("aria-pressed", walkRecording ? "true" : "false");
+    toggle.textContent = walkRecording ? "Stop" : "Walk-Test";
+    toggle.classList.toggle("is-active", walkRecording);
+  }
+  if (walkRecording) walkPrevRx = frameRxPos(lastFrame);
+}
+
+function initWalkTest() {
+  if (walkWired) return;
+  walkWired = true;
+  window.addEventListener("chronos:frame", (event) => {
+    const frame = event.detail;
+    lastFrame = frame;
+    window.lastFrame = frame;
+    if (!walkRecording || !frame) return;
+    const sample = coherentWalkSample(frame);
+    const pos = frameRxPos(frame);
+    if (pos && walkPrevRx) {
+      const dx = pos.x - walkPrevRx.x;
+      const dy = pos.y - walkPrevRx.y;
+      const dz = pos.z - walkPrevRx.z;
+      walkDistance += Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+    if (pos) walkPrevRx = pos;
+    sample.dist_m = walkDistance;
+    walkBuffer.push(sample);
+    if (walkBuffer.length > WALK_CAPACITY) {
+      walkBuffer.splice(0, walkBuffer.length - WALK_CAPACITY);
+    }
+    syncWalkExportButton();
+    updateWalkHud();
+    drawWalkSparkline();
+  });
+  document.addEventListener("click", (event) => {
+    const root = document.getElementById("walk-test");
+    if (!root) return;
+    const btn = closestFrom(event.target, "[data-walk-action]");
+    if (!btn || !root.contains(btn)) return;
+    const action = btn.getAttribute("data-walk-action");
+    if (action === "toggle") {
+      setWalkRecording(!walkRecording);
+      toast(walkRecording ? "Walking… recording RX" : "Walk-test stopped");
+    } else if (action === "clear") {
+      clearWalkTest();
+      toast("Walk-test cleared");
+    } else if (action === "export") {
+      exportWalkCsv();
+    }
+  });
+  syncWalkExportButton();
+  updateWalkHud();
+  drawWalkSparkline();
+}
+window.initWalkTest = initWalkTest;
+
+// --- 1-click stage PNG snapshot + copy scene JSON -------------------------
+
+function isStageVisible(el) {
+  if (!el) return false;
+  if (el.hidden) return false;
+  if (el.classList.contains("hidden")) return false;
+  if (typeof window.getComputedStyle === "function") {
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  return true;
+}
+
+function frameTick() {
+  const frame = window.lastFrame || lastFrame;
+  const tick = frame && Number.isFinite(Number(frame.tick)) ? Number(frame.tick) : 0;
+  return Math.round(tick);
+}
+
+function snapshotStage() {
+  const stage3d = document.getElementById("sim-3d");
+  const canvasEl = document.getElementById("sim-canvas");
+  if (stage3d && isStageVisible(stage3d)) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const onReady = (event) => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener("chronos:snapshot-ready", onReady);
+        const blob = event.detail && event.detail.blob;
+        if (blob) {
+          downloadBlob(blob, `chronos-stage-tick${frameTick()}.png`);
+          toast("Stage PNG saved");
+        } else {
+          toast("Snapshot failed");
+        }
+        resolve(Boolean(blob));
+      };
+      window.addEventListener("chronos:snapshot-ready", onReady);
+      stage3d.dispatchEvent(new CustomEvent("chronos:snapshot", { bubbles: true }));
+      window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener("chronos:snapshot-ready", onReady);
+        toast("Snapshot timed out");
+        resolve(false);
+      }, 2000);
+    });
+  }
+  if (canvasEl && isStageVisible(canvasEl)) {
+    const canvas = canvasEl.querySelector("canvas");
+    if (canvas && typeof canvas.toBlob === "function") {
+      canvas.toBlob((blob) => {
+        if (blob) {
+          downloadBlob(blob, `chronos-stage-tick${frameTick()}.png`);
+          toast("Stage PNG saved");
+        } else {
+          toast("Snapshot failed");
+        }
+      }, "image/png");
+      return Promise.resolve(true);
+    }
+  }
+  toast("No visible stage");
+  return Promise.resolve(false);
+}
+
+function readTextValue(id) {
+  const el = document.getElementById(id);
+  if (!el) return "";
+  return "value" in el ? String(el.value || "") : String(el.textContent || "");
+}
+
+function copyTextWithFallback(text, successMessage) {
+  const done = () => toast(successMessage);
+  const fallback = () => {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (_error) {
+      ok = false;
+    }
+    textarea.remove();
+    if (ok) done();
+    else toast("Copy failed — select and copy manually");
+    return ok;
+  };
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallback());
+  } else {
+    fallback();
+  }
+}
+
+function parseConfigText(text) {
+  const out = {};
+  String(text || "")
+    .split(/\r?\n/)
+    .forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) return;
+      const eq = trimmed.indexOf("=");
+      if (eq === -1) return;
+      const key = trimmed.slice(0, eq).trim();
+      const value = trimmed.slice(eq + 1).trim();
+      if (key) out[key] = value;
+    });
+  return out;
+}
+
+function copySceneJson() {
+  const frame = window.lastFrame || lastFrame;
+  const payload = {
+    share_url: readTextValue("share-url") || window.location.href,
+    config: parseConfigText(readTextValue("config-export")),
+    scenario: frame && frame.scenario != null ? frame.scenario : readTextValue("scenario") || null,
+    tick: frameTick()
+  };
+  copyTextWithFallback(JSON.stringify(payload, null, 2), "Scene JSON copied");
+}
+
+window.snapshotStage = snapshotStage;
+window.copySceneJson = copySceneJson;
+
 function initStudioChrome() {
   initRailTabs();
+  initLayoutSplitters();
+  initWalkTest();
   buildCommandPalette();
   buildShortcutsDialog();
 }
