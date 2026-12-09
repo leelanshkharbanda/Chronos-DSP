@@ -440,11 +440,12 @@ export const ThreeScene = {
     this.onCanvasPointerDown = (event) => this.handleCanvasPointerDown(event);
     this.onCanvasPointerMove = (event) => this.handleCanvasPointerMove(event);
     this.onCanvasPointerUp = (event) => this.handleCanvasPointerUp(event);
+    this.onCanvasPointerCancel = (event) => this.handleCanvasPointerCancel(event);
     this.onCanvasWheel = () => this.cancelCameraTween();
     this.renderer.domElement.addEventListener("pointerdown", this.onCanvasPointerDown);
     this.renderer.domElement.addEventListener("pointermove", this.onCanvasPointerMove);
     this.renderer.domElement.addEventListener("pointerup", this.onCanvasPointerUp);
-    this.renderer.domElement.addEventListener("pointercancel", this.onCanvasPointerUp);
+    this.renderer.domElement.addEventListener("pointercancel", this.onCanvasPointerCancel);
     this.renderer.domElement.addEventListener("wheel", this.onCanvasWheel, { passive: true });
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.25));
@@ -941,6 +942,21 @@ export const ThreeScene = {
     if (this.reducedMotion) this.requestRender();
   },
 
+  reconcileHoveredPath() {
+    if (!this.hoveredPathKey) return;
+    const entry = this.paths.get(this.hoveredPathKey);
+    if (!entry || !entry.visible || entry.visible === false) {
+      this.setHoveredPath(null, null);
+      return;
+    }
+    const path = entry.pathData || entry.path || null;
+    if (!path) {
+      this.setHoveredPath(null, null);
+      return;
+    }
+    this.setHoveredPath(this.hoveredPathKey, path);
+  },
+
   pointerToNDC(event) {
     if (!this.renderer || !this.renderer.domElement) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -1119,6 +1135,18 @@ export const ThreeScene = {
     if (this.reducedMotion) this.requestRender();
   },
 
+  handleCanvasPointerCancel(event) {
+    const drag = this.dragState;
+    if (!drag) return;
+    if (drag.pointerId != null && event.pointerId != null && drag.pointerId !== event.pointerId) return;
+    this.dragState = null;
+    if (this.controls) this.controls.enabled = true;
+    if (this.frame && this.scene) {
+      this.syncNodes(this.frame.nodes || [], this.currentBounds || this.frameBounds(this.frame));
+    }
+    if (this.reducedMotion) this.requestRender();
+  },
+
   handleStageKeyDown(event) {
     if (!this.active) return;
     const tag = event.target && event.target.tagName;
@@ -1129,12 +1157,18 @@ export const ThreeScene = {
       (this.renderer && activeEl === this.renderer.domElement) ||
       (activeEl && this.el.contains(activeEl));
     if (!focused) return;
-    if (event.key === "Tab") {
+    if (event.key === "Tab") return;
+    if (event.key === "[" || event.key === "]" || event.key === "n" || event.key === "N") {
       const ids = this.nodeOrder && this.nodeOrder.length ? this.nodeOrder : Array.from(this.nodes.keys());
       if (!ids.length) return;
       const currentIndex = ids.indexOf(this.selectedNodeId);
-      const nextId = ids[(currentIndex + 1) % ids.length];
-      this.selectNode(nextId);
+      let nextIndex;
+      if (event.key === "]" || event.key === "N") {
+        nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % ids.length;
+      } else {
+        nextIndex = currentIndex < 0 ? ids.length - 1 : (currentIndex - 1 + ids.length) % ids.length;
+      }
+      this.selectNode(ids[nextIndex]);
       event.preventDefault();
       return;
     }
@@ -1184,7 +1218,10 @@ export const ThreeScene = {
     if (!allowed.includes(mode)) return;
     this.colorBy = mode;
     if (this.colorBySelect) this.colorBySelect.value = mode;
-    if (this.frame && this.scene) this.syncPaths(this.frame.paths || [], this.frameBounds(this.frame));
+    if (this.frame && this.scene) {
+      this.syncPaths(this.frame.paths || [], this.frameBounds(this.frame));
+      this.reconcileHoveredPath();
+    }
     if (this.reducedMotion) this.requestRender();
   },
 
@@ -1195,7 +1232,10 @@ export const ThreeScene = {
     this.dynamicRangeDb = clamp(gate, -80, 0);
     if (this.dynamicRangeInput) this.dynamicRangeInput.value = String(Math.abs(this.dynamicRangeDb));
     if (this.dynamicRangeValueEl) this.dynamicRangeValueEl.textContent = `${this.dynamicRangeDb} dB`;
-    if (this.frame && this.scene) this.syncPaths(this.frame.paths || [], this.frameBounds(this.frame));
+    if (this.frame && this.scene) {
+      this.syncPaths(this.frame.paths || [], this.frameBounds(this.frame));
+      this.reconcileHoveredPath();
+    }
     if (this.reducedMotion) this.requestRender();
   },
 
@@ -1265,13 +1305,14 @@ export const ThreeScene = {
       this.userOrbited = false;
       this.hasFramed = false;
     }
+    this.syncWalls(frame.walls || []);
+    this.syncPaths(frame.paths || [], bounds);
+    this.syncNodes(frame.nodes || [], bounds);
     if (!this.hasFramed) {
       this.frameCamera(bounds);
       this.hasFramed = true;
     }
-    this.syncWalls(frame.walls || []);
-    this.syncPaths(frame.paths || [], bounds);
-    this.syncNodes(frame.nodes || [], bounds);
+    this.reconcileHoveredPath();
     this.updateHud(frame.paths || []);
     if (this.reducedMotion) this.requestRender();
   },
@@ -1624,6 +1665,7 @@ export const ThreeScene = {
     });
     this.visiblePathCount = visibleCount;
     this.totalPathCount = totalCount;
+    this.reconcileHoveredPath();
   },
 
   disposePath(entry) {
@@ -1676,9 +1718,15 @@ export const ThreeScene = {
 
       entry.sphere.material = this.materials[type];
       entry.stem.material = this.materials[type];
-      const x = Number(node.pos[0]) || 0;
-      const y = Number(node.pos[1]) || 0;
-      const z = Number(node.pos[2]) || 0;
+      let x = Number(node.pos[0]) || 0;
+      let y = Number(node.pos[1]) || 0;
+      let z = Number(node.pos[2]) || 0;
+      const drag = this.dragState;
+      if (drag && drag.active && drag.id === node.id && drag.currentPos) {
+        x = Number(drag.currentPos[0]) || 0;
+        y = Number(drag.currentPos[1]) || 0;
+        z = Number(drag.currentPos[2]) || 0;
+      }
       entry.nodeId = node.id;
       entry.id = node.id;
       entry.type = type;
@@ -1748,7 +1796,9 @@ export const ThreeScene = {
     }
     if (this.renderer && this.renderer.domElement && this.onCanvasPointerUp) {
       this.renderer.domElement.removeEventListener("pointerup", this.onCanvasPointerUp);
-      this.renderer.domElement.removeEventListener("pointercancel", this.onCanvasPointerUp);
+    }
+    if (this.renderer && this.renderer.domElement && this.onCanvasPointerCancel) {
+      this.renderer.domElement.removeEventListener("pointercancel", this.onCanvasPointerCancel);
     }
     if (this.renderer && this.renderer.domElement && this.onCanvasWheel) {
       this.renderer.domElement.removeEventListener("wheel", this.onCanvasWheel);
