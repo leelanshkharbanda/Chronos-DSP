@@ -137,6 +137,21 @@ function makeLabelEl(text, kind) {
   return el;
 }
 
+// Default perspective framing: sleek ~32deg elevation, looking across the
+// corner walls toward RX (azimuth -55deg from +X, matching the old view dir
+// azimuth but at the tighter specified elevation).
+const DEFAULT_CAMERA_ELEVATION_DEG = 32;
+const DEFAULT_CAMERA_AZIMUTH_DEG = -55;
+function defaultCameraDirection(THREE) {
+  const elevation = (DEFAULT_CAMERA_ELEVATION_DEG * Math.PI) / 180;
+  const azimuth = (DEFAULT_CAMERA_AZIMUTH_DEG * Math.PI) / 180;
+  return new THREE.Vector3(
+    Math.cos(elevation) * Math.cos(azimuth),
+    Math.cos(elevation) * Math.sin(azimuth),
+    Math.sin(elevation)
+  ).normalize();
+}
+
 function buildStatisticalArc(points, statIndex, statTotal) {
   const a = points[0];
   const b = points[points.length - 1];
@@ -506,6 +521,7 @@ export const ThreeScene = {
     });
 
     this.sphereGeometry = this.trackGeometry(new THREE.SphereGeometry(1, 20, 14));
+    this.ringGeometry = this.trackGeometry(new THREE.RingGeometry(0.85, 1, 48));
     this.stemGeometry = this.trackGeometry(new THREE.CylinderGeometry(0.5, 0.5, 1, 8));
     this.glyphGeometries = {
       reflection: this.trackGeometry(new THREE.OctahedronGeometry(1)),
@@ -608,6 +624,70 @@ export const ThreeScene = {
     if (this.labelRenderer) {
       this.labelRenderer.render(this.scene, this.camera);
     }
+    this.resolveLabelOverlaps();
+  },
+
+  // Screen-space label repulsion: CSS2DRenderer stamps each label at its
+  // projected position, so labels at a wall corner (brick/concrete/tx1/rx1)
+  // can stack. Project every label with the camera, sort by screen Y, and
+  // push any label within 110px horizontally and 26px vertically of an
+  // already-placed one down via a CSS translateY offset (applied after the
+  // label render, and stripped/recomputed idempotently on each pass).
+  resolveLabelOverlaps() {
+    if (!this.camera || !this.THREE) return;
+    const labels = [];
+    const pushLabel = (label) => {
+      if (label && label.element) labels.push(label);
+    };
+    if (this.nodes) this.nodes.forEach((entry) => pushLabel(entry.label));
+    if (this.walls) this.walls.forEach((entry) => pushLabel(entry.label));
+    if (!labels.length) return;
+    if (this.camera.updateMatrixWorld) this.camera.updateMatrixWorld();
+    const clientWidth = this.el && this.el.clientWidth ? this.el.clientWidth : 0;
+    const clientHeight = this.el && this.el.clientHeight ? this.el.clientHeight : 0;
+    const width = Math.max(this.width || 0, clientWidth, 1);
+    const height = Math.max(this.height || 0, clientHeight, 1);
+    const vector = new this.THREE.Vector3();
+    const projected = [];
+    labels.forEach((label) => {
+      if (label.getWorldPosition) label.getWorldPosition(vector);
+      else if (label.position) vector.copy(label.position);
+      else return;
+      vector.project(this.camera);
+      if (!Number.isFinite(vector.x) || !Number.isFinite(vector.y) || !Number.isFinite(vector.z)) return;
+      if (vector.z > 1 || vector.z < -1) return;
+      projected.push({
+        element: label.element,
+        x: (vector.x * 0.5 + 0.5) * width,
+        y: (-vector.y * 0.5 + 0.5) * height,
+        offset: 0
+      });
+    });
+    projected.sort((a, b) => a.y - b.y);
+    const placed = [];
+    projected.forEach((item) => {
+      let conflict = true;
+      let guard = 0;
+      while (conflict && guard < 10) {
+        conflict = false;
+        guard += 1;
+        for (const other of placed) {
+          const otherY = other.y + other.offset;
+          if (Math.abs(item.x - other.x) < 110 && Math.abs(item.y + item.offset - otherY) < 26) {
+            item.offset = otherY + 26 - item.y;
+            conflict = true;
+          }
+        }
+      }
+      placed.push(item);
+    });
+    placed.forEach((item) => {
+      if (!item.element || !item.element.style) return;
+      const current = item.element.style.transform
+        ? String(item.element.style.transform).replace(/ translateY\([^)]*\)$/, "")
+        : "";
+      item.element.style.transform = item.offset ? `${current} translateY(${item.offset.toFixed(1)}px)` : current;
+    });
   },
 
   requestRender() {
@@ -718,7 +798,7 @@ export const ThreeScene = {
     const aspect = Math.max(this.camera.aspect || 1, 0.5);
     const halfFovH = Math.atan(Math.tan(halfFovV) * aspect);
     const limitingSin = Math.sin(Math.min(halfFovV, halfFovH));
-    return Math.max((sphere.radius / limitingSin) * 1.18, sphere.radius * 2.2);
+    return Math.max((sphere.radius / limitingSin) * 1.12, sphere.radius * 1.12);
   },
 
   applyCameraPlacement(center, direction, distance, animate) {
@@ -734,7 +814,7 @@ export const ThreeScene = {
     this.currentBounds = bounds;
     const sphere = this.computeWorldSphere() || this.computeBoundsSphere(bounds);
     const distance = this.fitDistanceForSphere(sphere);
-    const dir = new this.THREE.Vector3(0.55, -0.78, 0.62).normalize();
+    const dir = defaultCameraDirection(this.THREE);
     this.applyCameraPlacement(sphere.center.clone(), dir, distance, false);
   },
 
@@ -745,7 +825,7 @@ export const ThreeScene = {
     const sphere = this.computeWorldSphere() || this.computeBoundsSphere(bounds);
     const distance = this.fitDistanceForSphere(sphere);
     const currentDir = this.camera.position.clone().sub(this.controls.target);
-    const dir = currentDir.lengthSq() > 1e-9 ? currentDir.normalize() : new this.THREE.Vector3(0.55, -0.78, 0.62).normalize();
+    const dir = currentDir.lengthSq() > 1e-9 ? currentDir.normalize() : defaultCameraDirection(this.THREE);
     this.userOrbited = false;
     this.applyCameraPlacement(sphere.center.clone(), dir, distance, true);
     this.hasFramed = true;
@@ -769,7 +849,7 @@ export const ThreeScene = {
     } else if (preset === "isometric" || preset === "iso" || preset === "3") {
       dir = new this.THREE.Vector3(1, -1, 1).normalize();
     } else {
-      dir = new this.THREE.Vector3(0.55, -0.78, 0.62).normalize();
+      dir = defaultCameraDirection(this.THREE);
     }
     this.userOrbited = true;
     this.applyCameraPlacement(sphere.center.clone(), dir, distance, true);
@@ -884,6 +964,7 @@ export const ThreeScene = {
     entry.pos = [x, y, z];
     const radius = entry.radius || 0.2;
     if (entry.sphere) entry.sphere.position.set(x, y, z);
+    if (entry.ring) entry.ring.position.set(x, y, 0.01);
     if (entry.label) entry.label.position.set(x, y, z + radius + 0.25);
     if (entry.stem) {
       const length = Math.abs(z);
@@ -1314,6 +1395,7 @@ export const ThreeScene = {
     }
     this.reconcileHoveredPath();
     this.updateHud(frame.paths || []);
+    this.resolveLabelOverlaps();
     if (this.reducedMotion) this.requestRender();
   },
 
@@ -1488,10 +1570,48 @@ export const ThreeScene = {
       }
 
       if (entry.label) {
-        const topZ = Math.max(...vertices.map((v) => Number(v[2]) || 0));
+        const wallTopZ = Math.max(...vertices.map((v) => Number(v[2]) || 0));
         const cx = vertices.reduce((s, v) => s + (Number(v[0]) || 0), 0) / vertices.length;
         const cy = vertices.reduce((s, v) => s + (Number(v[1]) || 0), 0) / vertices.length;
-        entry.label.position.set(cx, cy, topZ + 0.15);
+        // Top-outer edge placement: move toward the outer end of the wall
+        // (vertex farthest from the scene centre) and outward along the wall
+        // normal, instead of clustering at the centroid/corner intersection.
+        const centerX = this.currentBounds ? this.currentBounds.cx : cx;
+        const centerY = this.currentBounds ? this.currentBounds.cy : cy;
+        let outer = vertices[0];
+        let outerDist = -1;
+        vertices.forEach((v) => {
+          const dx = (Number(v[0]) || 0) - centerX;
+          const dy = (Number(v[1]) || 0) - centerY;
+          const dist = dx * dx + dy * dy;
+          if (dist > outerDist) {
+            outerDist = dist;
+            outer = v;
+          }
+        });
+        const outerX = Number(outer[0]) || 0;
+        const outerY = Number(outer[1]) || 0;
+        let dirX = outerX - cx;
+        let dirY = outerY - cy;
+        const dirLen = Math.hypot(dirX, dirY);
+        if (dirLen > 1e-6) {
+          dirX /= dirLen;
+          dirY /= dirLen;
+        } else {
+          dirX = 1;
+          dirY = 0;
+        }
+        let labelX = cx + (outerX - cx) * 0.65;
+        let labelY = cy + (outerY - cy) * 0.65;
+        let normalX = -dirY;
+        let normalY = dirX;
+        if ((labelX - centerX) * normalX + (labelY - centerY) * normalY < 0) {
+          normalX = -normalX;
+          normalY = -normalY;
+        }
+        labelX += normalX * 0.35;
+        labelY += normalY * 0.35;
+        entry.label.position.set(labelX, labelY, wallTopZ + 0.35);
         const loss = wall.loss_db ?? wall.attenuation_db;
         const lossStr = loss != null ? ` · ${loss} dB` : "";
         entry.label.element.textContent = `${wall.material || wall.id}${lossStr}`;
@@ -1739,6 +1859,20 @@ export const ThreeScene = {
       entry.sphere.position.set(x, y, z);
       entry.sphere.scale.setScalar(radius);
 
+      if (!entry.ring) {
+        if (!this.ringGeometry) this.ringGeometry = this.trackGeometry(new THREE.RingGeometry(0.85, 1, 48));
+        entry.ring = new THREE.Mesh(this.ringGeometry, this.materials[type]);
+        entry.ring.userData = { kind: "ground-ring", nodeId: node.id, id: node.id };
+        if (entry.group) entry.group.add(entry.ring);
+      }
+      entry.ring.material = this.materials[type];
+      entry.ring.position.set(x, y, 0.01);
+      entry.ring.scale.setScalar(Math.max(radius * 1.7, 0.001));
+      if (entry.ring.userData) {
+        entry.ring.userData.nodeId = node.id;
+        entry.ring.userData.id = node.id;
+      }
+
       entry.label.position.set(x, y, z + radius + 0.25);
       entry.label.element.className = `scene-3d-label is-${type}`;
       entry.label.element.textContent = `${node.id} · z ${formatNumber(z)}m`;
@@ -1842,6 +1976,10 @@ export const ThreeScene = {
       if (this.world) this.world.remove(entry.group);
     });
     this.nodes.clear();
+    if (this.ringGeometry) {
+      this.releaseGeometry(this.ringGeometry);
+      this.ringGeometry = null;
+    }
     if (this.labelRenderer && this.labelRenderer.domElement.parentNode) {
       this.labelRenderer.domElement.parentNode.removeChild(this.labelRenderer.domElement);
     }
