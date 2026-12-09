@@ -129,7 +129,8 @@ body {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 
@@ -139,6 +140,7 @@ select {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 a:focus-visible,
 .button:focus-visible,
 .segment:focus-visible,
@@ -151,7 +153,8 @@ a:focus-visible,
 /* Disabled controls are muted and refuse the pointer. */
 button:disabled,
 input:disabled,
-select:disabled {
+select:disabled,
+textarea:disabled {
   cursor: not-allowed;
 }
 
@@ -244,7 +247,7 @@ form.phx-submit-loading button {
   align-items: center;
   gap: 7px;
   padding: 5px 9px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-divider);
   border-radius: 999px;
   background: var(--navy-a70);
   color: var(--muted);
@@ -306,7 +309,7 @@ form.phx-submit-loading button {
 .workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(350px, 0.85fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
   min-height: 0;
@@ -323,8 +326,8 @@ form.phx-submit-loading button {
   background:
     linear-gradient(180deg, var(--white-a02), transparent 38%),
     var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 1px solid var(--border-divider);
+  border-radius: 12px;
 }
 
 .scene-panel {
@@ -384,7 +387,7 @@ form.phx-submit-loading button {
 
 .tick {
   padding: 3px 7px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-divider);
   border-radius: 7px;
   color: var(--muted);
   font-family: var(--font-mono);
@@ -394,9 +397,8 @@ form.phx-submit-loading button {
 
 .scene-canvas {
   position: relative;
-  height: clamp(380px, 52vh, 560px);
-  min-height: 360px;
-  border: 1px solid var(--border);
+  height: clamp(460px, 58vh, 620px);
+  border: 1px solid var(--border-divider);
   border-radius: 12px;
   overflow: hidden;
   background: var(--bg);
@@ -413,9 +415,8 @@ form.phx-submit-loading button {
    the Canvas 2D view keeps the stage. */
 .scene-3d {
   position: relative;
-  height: clamp(380px, 52vh, 560px);
-  min-height: 360px;
-  border: 1px solid var(--border);
+  height: clamp(460px, 58vh, 620px);
+  border: 1px solid var(--border-divider);
   border-radius: 12px;
   overflow: hidden;
   background: var(--bg);
@@ -461,7 +462,7 @@ form.phx-submit-loading button {
   left: 10px;
   margin: 0;
   padding: 4px 9px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-divider);
   border-radius: 999px;
   background: var(--bg-a78);
   color: var(--muted);
@@ -547,7 +548,7 @@ form.phx-submit-loading button {
   top: 10px;
   right: 10px;
   appearance: none;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-ui);
   border-radius: 7px;
   padding: 3px 8px;
   background: var(--bg-a78);
@@ -586,7 +587,7 @@ form.phx-submit-loading button {
   max-width: calc(100% - 24px);
   margin: 0;
   padding: 7px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-divider);
   border-radius: 999px;
   background: var(--bg-a88);
   color: var(--muted);
@@ -609,6 +610,10 @@ form.phx-submit-loading button {
 }
 
 .legend {
+  border: 1px solid var(--border-divider);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--surface-panel-alt);
   display: flex;
   flex-wrap: wrap;
   gap: 6px 16px;
@@ -680,11 +685,15 @@ form.phx-submit-loading button {
 }
 
 .stat {
-  padding: 10px 11px;
-  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border: 1px solid var(--border-divider);
   border-radius: 12px;
-  background: var(--panel-2);
+  background: var(--surface-raised);
   min-width: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .stat > span:first-child {
@@ -698,7 +707,7 @@ form.phx-submit-loading button {
 
 .stat strong {
   display: block;
-  margin-top: 5px;
+  margin-top: 4px;
   font-family: var(--font-mono);
   font-size: clamp(15px, 1.35vw, 18px);
   font-weight: 600;
@@ -718,10 +727,11 @@ form.phx-submit-loading button {
 }
 
 .delta-badge {
-  display: inline-block;
-  margin-top: 6px;
+  display: inline-flex;
+  width: fit-content;
+  margin-top: 4px;
   padding: 2px 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-divider);
   border-radius: 999px;
   font-family: var(--font-mono);
   font-size: 12px;
@@ -755,7 +765,7 @@ form.phx-submit-loading button {
   display: inline-block;
   margin-top: 7px;
   padding: 2px 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-divider);
   border-radius: 999px;
   color: var(--muted);
   font-family: var(--font-mono);
@@ -767,15 +777,19 @@ form.phx-submit-loading button {
 
 .controls,
 .telemetry {
-  padding: 15px;
+  padding: 16px;
 }
 
 .edit-panel {
-  padding: 15px;
+  padding: 16px;
+}
+
+.config-panel {
+  padding: 16px;
 }
 
 .scenes-panel {
-  padding: 15px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -810,10 +824,10 @@ form.phx-submit-loading button {
 .scene-save-form input[type="text"] {
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 5px 8px;
-  background: var(--panel-2);
+  border: 1px solid var(--border-ui);
+  border-radius: 7px;
+  padding: 7px 10px;
+  background: var(--surface-raised);
   color: var(--text);
   font-size: 12px;
   font-family: var(--font-mono);
@@ -925,10 +939,10 @@ form.phx-submit-loading button {
 .field-row select {
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 5px 8px;
-  background: var(--panel-2);
+  border: 1px solid var(--border-ui);
+  border-radius: 7px;
+  padding: 7px 10px;
+  background: var(--surface-raised);
   color: var(--text);
   font-size: 12px;
 }
@@ -959,10 +973,10 @@ form.phx-submit-loading button {
 .control-group input[type="number"] {
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 5px 8px;
-  background: var(--panel-2);
+  border: 1px solid var(--border-ui);
+  border-radius: 7px;
+  padding: 7px 10px;
+  background: var(--surface-raised);
   color: var(--text);
   font-size: 12px;
 }
@@ -1004,10 +1018,10 @@ form.phx-submit-loading button {
   flex-direction: column;
   gap: 8px;
   margin-top: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-divider);
   border-radius: 10px;
-  padding: 10px;
-  background: var(--panel-2);
+  padding: 14px;
+  background: var(--surface-panel-alt);
 }
 
 .wall-card-head {
@@ -1063,18 +1077,24 @@ form.phx-submit-loading button {
   opacity: 0.55;
 }
 
+.node-z-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
 .button-row {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
   margin: 12px 0 2px;
 }
 
 .button {
   appearance: none;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-ui);
   border-radius: 9px;
-  padding: 7px 12px;
+  padding: 7px 10px;
   background: var(--slate-a06);
   color: var(--text);
   font-size: 12px;
@@ -1148,7 +1168,7 @@ form.phx-submit-loading button {
   gap: 2px;
   padding: 8px;
   background: var(--panel);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-ui);
   border-radius: 10px;
   box-shadow: 0 10px 30px var(--black-a45);
 }
@@ -1211,7 +1231,7 @@ form.phx-submit-loading button {
 
 .segment {
   appearance: none;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-ui);
   border-radius: 8px;
   padding: 5px 9px;
   background: transparent;
@@ -1257,10 +1277,10 @@ form.phx-submit-loading button {
 
 .chart-card {
   margin: 0;
-  padding: 8px 8px 6px;
-  border: 1px solid var(--border);
+  padding: 14px;
+  border: 1px solid var(--border-divider);
   border-radius: 10px;
-  background: var(--bg);
+  background: var(--surface-panel-alt);
   min-width: 0;
 }
 
@@ -1288,36 +1308,46 @@ form.phx-submit-loading button {
   gap: 12px;
   flex-wrap: wrap;
   padding: 12px 2px 2px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-divider);
   color: var(--muted);
   font-size: var(--text-label);
 }
 
-/* Viewport-first stage (v05/E1): on desktop the scene + stat row stay
-   sticky in view while the control rail and telemetry scroll independently. */
-@media (min-width: 1024px) {
-  .workspace-main {
-    position: sticky;
-    top: 0;
-    max-height: 100vh;
-    overflow-y: auto;
+@media (max-width: 1180px) {
+  .stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Desktop layout (UI1): the left column flows naturally so the 3D stage,
+   stat row, and all five telemetry charts stay visible with no clipping;
+   only the right rail is sticky and scrolls independently. */
+@media (min-width: 1080px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: 16px;
+    align-items: start;
   }
 
-  .workspace-main .scene-panel {
-    position: sticky;
-    top: 0;
-    z-index: 5;
+  .workspace-main,
+  .stage-column,
+  .main-column {
+    min-width: 0;
   }
 
   .scene-canvas,
   .scene-3d {
-    height: clamp(420px, 60vh, 680px);
-    min-height: 60vh;
+    height: clamp(460px, 58vh, 620px);
   }
 
-  .side {
-    max-height: 100vh;
+  .side,
+  .rail,
+  aside.sidebar {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 32px);
     overflow-y: auto;
+    padding-right: 4px;
   }
 
   .chart {
@@ -1328,17 +1358,31 @@ form.phx-submit-loading button {
   .chart-card {
     min-height: 240px;
   }
+
+  .telemetry-panel .chart-card {
+    min-height: 240px;
+  }
 }
 
-.rf-disclosure {
+.rf-disclosure,
+.config-disclosure {
   margin-top: 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-divider);
   border-radius: 10px;
-  padding: 8px 10px;
-  background: var(--panel-2);
+  padding: 8px;
+  background: var(--surface-panel);
 }
 
-.rf-disclosure > summary {
+.rf-disclosure > summary,
+.config-disclosure > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface-panel-alt);
+  border: 1px solid var(--border-ui);
+  border-radius: 8px;
+  padding: 9px 12px;
   cursor: pointer;
   color: var(--muted);
   font-size: var(--text-label);
@@ -1347,36 +1391,69 @@ form.phx-submit-loading button {
   text-transform: uppercase;
 }
 
-.rf-disclosure > summary:focus-visible {
+.rf-disclosure > summary::-webkit-details-marker,
+.config-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.rf-disclosure > summary::before,
+.config-disclosure > summary::before {
+  content: "▸";
+  flex: none;
+  color: var(--cyan);
+  font-size: var(--text-label);
+  line-height: 1;
+}
+
+.rf-disclosure[open] > summary::before,
+.config-disclosure[open] > summary::before {
+  content: "▾";
+}
+
+.rf-disclosure[open],
+.config-disclosure[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rf-disclosure > summary:focus-visible,
+.config-disclosure > summary:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
 
+input[type="text"],
+input[type="number"],
+select,
+textarea {
+  border: 1px solid var(--border-ui);
+  border-radius: 7px;
+  padding: 7px 10px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 12px;
+}
+
+textarea {
+  line-height: 1.5;
+}
+
 .first-run-cue {
   margin: 0;
-  padding: 6px 10px;
-  border: 1px solid var(--cyan-a30);
-  border-radius: 999px;
-  background: var(--cyan-soft);
-  color: var(--text-cyan-pale);
+  padding: 4px 9px;
+  border: 1px solid var(--border-divider);
+  border-radius: 7px;
+  background: var(--surface-panel-alt);
+  color: var(--muted);
   font-size: var(--text-label);
-  line-height: 1.5;
-  white-space: nowrap;
+  line-height: 1.45;
+  white-space: normal;
 }
 
 @media (max-width: 760px) {
   .first-run-cue {
     white-space: normal;
-  }
-}
-
-@media (max-width: 1180px) {
-  .workspace {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
