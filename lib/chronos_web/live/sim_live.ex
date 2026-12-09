@@ -53,6 +53,8 @@ defmodule ChronosWeb.SimLive do
     tx_gain_dbi = ApiParams.default_antenna_gain()
     rx_gain_dbi = ApiParams.default_antenna_gain()
     profile = Scenario.statistical_profile()
+    noise_figure_db = ApiParams.default_noise_figure_db()
+    bandwidth_hz = ApiParams.default_bandwidth_hz()
 
     initial_opts = [
       noise_power: @default_noise_power,
@@ -61,7 +63,9 @@ defmodule ChronosWeb.SimLive do
       tx_gain_dbi: tx_gain_dbi,
       rx_gain_dbi: rx_gain_dbi,
       delay_scale: delay_scale,
-      sample_rate: sample_rate
+      sample_rate: sample_rate,
+      noise_figure_db: noise_figure_db,
+      bandwidth_hz: bandwidth_hz
     ]
 
     frame = build_frame(scenario, initial_opts)
@@ -687,7 +691,9 @@ defmodule ChronosWeb.SimLive do
         link_budget: Keyword.fetch!(opts, :link_budget),
         tx_gain_dbi: Keyword.fetch!(opts, :tx_gain_dbi),
         rx_gain_dbi: Keyword.fetch!(opts, :rx_gain_dbi),
-        delay_scale: Keyword.fetch!(opts, :delay_scale)
+        delay_scale: Keyword.fetch!(opts, :delay_scale),
+        noise_figure_db: Keyword.fetch!(opts, :noise_figure_db),
+        bandwidth_hz: Keyword.fetch!(opts, :bandwidth_hz)
       ] ++ Scenario.channel_opts(scenario)
     )
   end
@@ -703,6 +709,8 @@ defmodule ChronosWeb.SimLive do
       rx_gain_dbi: Keyword.fetch!(opts, :rx_gain_dbi),
       delay_scale: Keyword.fetch!(opts, :delay_scale),
       sample_rate: Keyword.fetch!(opts, :sample_rate),
+      noise_figure_db: Keyword.fetch!(opts, :noise_figure_db),
+      bandwidth_hz: Keyword.fetch!(opts, :bandwidth_hz),
       owner: self()
     )
   end
@@ -715,7 +723,9 @@ defmodule ChronosWeb.SimLive do
       tx_gain_dbi: assigns.tx_gain_dbi,
       rx_gain_dbi: assigns.rx_gain_dbi,
       delay_scale: assigns.delay_scale,
-      sample_rate: assigns.sample_rate
+      sample_rate: assigns.sample_rate,
+      noise_figure_db: ApiParams.default_noise_figure_db(),
+      bandwidth_hz: ApiParams.default_bandwidth_hz()
     ]
   end
 

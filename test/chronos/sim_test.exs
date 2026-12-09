@@ -27,6 +27,7 @@ defmodule Chronos.SimTest do
 
     result =
       Sim.render(world, tx_bin,
+        link_budget: :normalized,
         sample_rate: 1_000.0,
         speed_of_light: 1_000.0,
         # One carrier cycle per sample period keeps the static carrier phase a
@@ -38,6 +39,15 @@ defmodule Chronos.SimTest do
 
     rx_bin = Map.fetch!(result, :rx1)
     assert [{0.0, 0.0}, {1.0, 0.0}, {0.0, 0.0}] == Packing.unpack_complex!(rx_bin)
+  end
+
+  test "render defaults to the absolute link budget" do
+    world = Chronos.Scenario.world("orbit")
+    tx_bin = Packing.pack_complex([{1.0, 0.0}, {0.0, 1.0}])
+    opts = [sample_rate: 48_000.0, noise_power: 0.01, seed: 3]
+
+    assert Sim.render(world, tx_bin, opts) ==
+             Sim.render(world, tx_bin, Keyword.put(opts, :link_budget, :absolute))
   end
 
   test "ber worsens as noise power increases" do
@@ -63,6 +73,7 @@ defmodule Chronos.SimTest do
     ber = fn noise_power ->
       rx_bin =
         Sim.render(world, tx_bin,
+          link_budget: :normalized,
           sample_rate: 48_000.0,
           speed_of_light: 299_792_458.0,
           noise_power: noise_power,
@@ -133,7 +144,14 @@ defmodule Chronos.SimTest do
     world
     |> World.nodes_by_type(:rx)
     |> Enum.each(fn rx ->
-      opts = [sample_rate: 48_000.0, noise_power: 0.01, seed: 3, max_paths: 64]
+      opts = [
+        link_budget: :normalized,
+        sample_rate: 48_000.0,
+        noise_power: 0.01,
+        seed: 3,
+        max_paths: 64
+      ]
+
       paths = Chronos.Channel.paths_for_rx!(world, rx.id, opts)
 
       assert Sim.render(world, tx_bin, opts, %{rx.id => paths}) ==

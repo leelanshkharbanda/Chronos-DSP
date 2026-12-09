@@ -233,11 +233,11 @@ defmodule ChronosWeb.SimLiveTest do
     assert view |> has_element?("button[phx-value-value='0.15'].is-active")
   end
 
-  test "link budget select defaults to normalized and switches to physical", %{conn: conn} do
+  test "link budget select defaults to absolute and switches to physical", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
     pause_and_drain(view)
 
-    assert view |> has_element?("#link-budget option[value='normalized'][selected]")
+    assert view |> has_element?("#link-budget option[value='absolute'][selected]")
     assert view |> has_element?("#link-budget option[value='physical']")
     assert view |> has_element?(".link-budget-readout", "TX 0.0 dBi · RX 0.0 dBi")
 
@@ -283,14 +283,14 @@ defmodule ChronosWeb.SimLiveTest do
     {:ok, view, _html} = live(conn, "/")
     pause_and_drain(view)
 
-    assert view |> has_element?(".stat .stat-unit", "linear")
-    assert view |> has_element?(".stat-chip", "Normalized")
-
-    render_change(view, "link_budget", %{"value" => "absolute"})
-    render_click(view, "step")
-    drain_frames(view)
     assert view |> has_element?(".stat .stat-unit", "dBm")
     assert view |> has_element?(".stat-chip", "Absolute")
+
+    render_change(view, "link_budget", %{"value" => "normalized"})
+    render_click(view, "step")
+    drain_frames(view)
+    assert view |> has_element?(".stat .stat-unit", "linear")
+    assert view |> has_element?(".stat-chip", "Normalized")
 
     render_change(view, "link_budget", %{"value" => "physical"})
     render_click(view, "step")
@@ -357,6 +357,22 @@ defmodule ChronosWeb.SimLiveTest do
     # The mode chip is only a label; the tile unit follows the active mode.
     assert view |> has_element?(".stat-chip", "Absolute")
     assert view |> has_element?(".stat .stat-unit", "dBm")
+  end
+
+  test "first paint defaults to absolute and the BER tile shows the SNR sub-line", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    assert view |> has_element?("#link-budget option[value='absolute'][selected]")
+    assert view |> has_element?(".stat-chip", "Absolute")
+
+    stats = stats_html(view)
+    assert stats =~ "SNR"
+    assert stats =~ "noise"
+
+    frame = current_frame(view)
+    assert frame.metrics.link_budget_mode == "absolute"
+    assert frame.metrics.ber > 0.0 and frame.metrics.ber < 0.5
   end
 
   test "switching scenario resets the tick and swaps the scene geometry", %{conn: conn} do
@@ -1227,6 +1243,8 @@ defmodule ChronosWeb.SimLiveTest do
     test "render within the shared range and are disabled in normalized mode", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
+      render_change(view, "link_budget", %{"value" => "normalized"})
+      drain_frames(view)
 
       for id <- ~w(tx-gain rx-gain) do
         assert view
@@ -1361,6 +1379,8 @@ defmodule ChronosWeb.SimLiveTest do
     test "noise pushes a fresh frame and updates the active level", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
+      render_change(view, "link_budget", %{"value" => "normalized"})
+      drain_frames(view)
 
       before = current_frame(view)
       stats_before = stats_html(view)

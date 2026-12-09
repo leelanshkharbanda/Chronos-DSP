@@ -39,15 +39,20 @@ defmodule ChronosWeb.SimulationControllerTest do
                "ber",
                "fspl_db",
                "link_budget_mode",
+               "noise_power_dbm",
                "path_count",
+               "path_received_power_dbm",
+               "path_snr_db",
                "received_power",
+               "received_power_dbm",
                "rx_gain_dbi",
                "rx_id",
+               "snr_db",
                "tx_gain_dbi"
              ]
 
     assert payload["metrics"]["rx_id"] == "rx1"
-    assert payload["metrics"]["link_budget_mode"] == "normalized"
+    assert payload["metrics"]["link_budget_mode"] == "absolute"
     assert payload["metrics"]["tx_gain_dbi"] == 0
     assert payload["metrics"]["rx_gain_dbi"] == 0
     assert is_number(payload["metrics"]["fspl_db"])
@@ -271,7 +276,7 @@ defmodule ChronosWeb.SimulationControllerTest do
   end
 
   test "tx_power scales received power consistently in the link budget", %{conn: conn} do
-    base = %{tick: 0, scenario: "open_field", noise_power: 0.0}
+    base = %{tick: 0, scenario: "open_field", noise_power: 0.0, link_budget: "normalized"}
     reference = conn |> post_json(Map.put(base, :tx_power, 10)) |> decode_payload()
     boosted = conn |> post_json(Map.put(base, :tx_power, 20)) |> decode_payload()
     cut = conn |> post_json(Map.put(base, :tx_power, 0)) |> decode_payload()
@@ -283,18 +288,22 @@ defmodule ChronosWeb.SimulationControllerTest do
     assert_in_delta cut["metrics"]["received_power"], rp / 10.0, rp * 1.0e-4
   end
 
-  test "the link_budget default matches explicit normalized exactly", %{conn: conn} do
+  test "the link_budget default matches explicit absolute exactly", %{conn: conn} do
     request = %{tick: 2, scenario: "orbit", seed: 42, noise_power: 0.05}
     default = conn |> post_json(request) |> decode_payload()
-    explicit = conn |> post_json(Map.put(request, :link_budget, "normalized")) |> decode_payload()
+    explicit = conn |> post_json(Map.put(request, :link_budget, "absolute")) |> decode_payload()
+
+    normalized =
+      conn |> post_json(Map.put(request, :link_budget, "normalized")) |> decode_payload()
 
     assert default["metrics"] == explicit["metrics"]
     assert default["dsp"] == explicit["dsp"]
-    assert default["metrics"]["link_budget_mode"] == "normalized"
+    assert default["metrics"]["link_budget_mode"] == "absolute"
+    assert normalized["metrics"]["link_budget_mode"] == "normalized"
   end
 
   test "link_budget physical selects the Friis terms", %{conn: conn} do
-    base = %{tick: 0, scenario: "open_field", noise_power: 0.0}
+    base = %{tick: 0, scenario: "open_field", noise_power: 0.0, link_budget: "normalized"}
 
     normalized = conn |> post_json(base) |> decode_payload()
     physical = conn |> post_json(Map.put(base, :link_budget, "physical")) |> decode_payload()

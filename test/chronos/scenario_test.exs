@@ -105,7 +105,7 @@ defmodule Chronos.ScenarioTest do
   test "orbit step moves the receiver along a curve and advances time" do
     world = Scenario.world("orbit")
     rx0 = World.node(world, :rx1)
-    dt = 0.25
+    dt = 10.0
 
     stepped = Scenario.step(world, "orbit", dt)
     rx1 = World.node(stepped, :rx1)

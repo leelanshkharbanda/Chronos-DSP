@@ -23,7 +23,7 @@ defmodule Chronos.SimServer do
   @default_seed 7
   @default_noise_power 0.01
   @default_tx_power 10
-  @default_link_budget Chronos.Channel.Physics.default_link_budget()
+  @default_link_budget :absolute
   @link_budget_modes Chronos.Channel.Physics.link_budget_modes()
   @antenna_gain_keys [:tx_gain_dbi, :rx_gain_dbi]
   @default_sample_rate SampleRate.default()
@@ -183,6 +183,18 @@ defmodule Chronos.SimServer do
       rx_gain_dbi: normalize_antenna_gain(Keyword.get(opts, :rx_gain_dbi)),
       delay_scale: normalize_delay_scale(Keyword.get(opts, :delay_scale)),
       sample_rate: normalize_sample_rate(Keyword.get(opts, :sample_rate)),
+      noise_figure_db:
+        normalize_noise_term(
+          Keyword.get(opts, :noise_figure_db),
+          Scenario.absolute_noise_opts()[:noise_figure_db],
+          Physics.noise_figure_range()
+        ),
+      bandwidth_hz:
+        normalize_noise_term(
+          Keyword.get(opts, :bandwidth_hz),
+          Scenario.absolute_noise_opts()[:bandwidth_hz],
+          Physics.bandwidth_range()
+        ),
       owner: Keyword.get(opts, :owner),
       started_at: System.monotonic_time()
     }
@@ -372,7 +384,9 @@ defmodule Chronos.SimServer do
           link_budget: state.link_budget,
           tx_gain_dbi: state.tx_gain_dbi,
           rx_gain_dbi: state.rx_gain_dbi,
-          delay_scale: state.delay_scale
+          delay_scale: state.delay_scale,
+          noise_figure_db: state.noise_figure_db,
+          bandwidth_hz: state.bandwidth_hz
         ] ++ Scenario.channel_opts(state.scenario)
       )
       # The live rate the frame was rendered at: the dashboard's PDP bins taps
@@ -468,6 +482,14 @@ defmodule Chronos.SimServer do
       Physics.default_antenna_gain_dbi()
     end
   end
+
+  defp normalize_noise_term(value, default, {minimum, maximum}) when is_number(value) do
+    if Physics.finite?(value) and value >= minimum and value <= maximum,
+      do: value * 1.0,
+      else: default
+  end
+
+  defp normalize_noise_term(_value, default, _range), do: default
 
   defp normalize_delay_scale(value) do
     if StatisticalTDL.valid_delay_scale?(value) do

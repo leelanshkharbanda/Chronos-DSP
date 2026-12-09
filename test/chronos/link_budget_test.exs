@@ -2,8 +2,8 @@ defmodule Chronos.LinkBudgetTest do
   @moduledoc """
   Friis link-budget terms behind the opt-in `:physical` mode (issue #63).
 
-  The default `:normalized` mode keeps the historical one-metre unit-gain
-  amplitude `1 / d`, so every existing render stays bit-identical. The
+  The `:normalized` mode keeps the historical one-metre unit-gain
+  amplitude `1 / d`; the simulator surfaces default to `:absolute`. The
   fixtures are the locked numbers from `docs/design/physics-depth.md` §3.
   """
   use ExUnit.Case, async: true
@@ -18,19 +18,22 @@ defmodule Chronos.LinkBudgetTest do
   defp amplitude_gain(dbi), do: :math.pow(10.0, dbi / 10.0)
   defp antenna_amplitude(gt, gr), do: :math.sqrt(amplitude_gain(gt) * amplitude_gain(gr))
 
-  test "the normalized default is bit-identical to an explicit :normalized render" do
+  test "the absolute default is bit-identical to an explicit :absolute render" do
     world = Scenario.world("orbit")
 
     default = SimFrame.metrics(world, @base_opts)
-    explicit = SimFrame.metrics(world, Keyword.put(@base_opts, :link_budget, :normalized))
+    explicit = SimFrame.metrics(world, Keyword.put(@base_opts, :link_budget, :absolute))
+    normalized = SimFrame.metrics(world, Keyword.put(@base_opts, :link_budget, :normalized))
 
     assert default == explicit
-    assert default.link_budget_mode == "normalized"
+    assert default.link_budget_mode == "absolute"
     assert default.tx_gain_dbi == 0.0
     assert default.rx_gain_dbi == 0.0
+    assert normalized.link_budget_mode == "normalized"
+    refute Map.has_key?(normalized, :snr_db)
 
     assert SimFrame.metrics_and_dsp(world, @base_opts) ==
-             SimFrame.metrics_and_dsp(world, Keyword.put(@base_opts, :link_budget, :normalized))
+             SimFrame.metrics_and_dsp(world, Keyword.put(@base_opts, :link_budget, :absolute))
   end
 
   test "normalized free-space amplitude is exactly the pre-#63 1/d" do

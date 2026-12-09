@@ -21,11 +21,14 @@ defmodule Chronos.SimFrameTest do
     assert Map.has_key?(frame.dsp, :waveform)
   end
 
-  test "metrics include the link-budget readout, defaulting to normalized" do
+  test "metrics include the link-budget readout, defaulting to absolute" do
     world = Chronos.Scenario.world("open_field")
     metrics = Chronos.SimFrame.metrics(world, tick: 0)
 
-    assert metrics.link_budget_mode == "normalized"
+    assert metrics.link_budget_mode == "absolute"
+    assert is_number(metrics.received_power_dbm)
+    assert is_number(metrics.noise_power_dbm)
+    assert is_number(metrics.snr_db)
     assert metrics.tx_gain_dbi == 0.0
     assert metrics.rx_gain_dbi == 0.0
     # First TX-RX separation is 4 m: FSPL(4 m) = FSPL(1 m) + 20 log10(4).

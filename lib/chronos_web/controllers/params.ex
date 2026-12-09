@@ -193,9 +193,26 @@ defmodule ChronosWeb.ApiParams do
   @spec link_budget_modes() :: [atom()]
   def link_budget_modes, do: @link_budget_modes
 
-  @doc "The default link-budget mode from `Chronos.Channel.Physics`."
-  @spec default_link_budget() :: atom()
-  def default_link_budget, do: Chronos.Channel.Physics.default_link_budget()
+  @doc """
+  The default link-budget mode for the web surfaces, `:absolute`.
+
+  The physics library keeps `:normalized` as its own default for direct
+  callers; the simulator surfaces default to `:absolute` so the rendered
+  samples and the dBm/SNR/BER readout are one physical chain on first paint.
+  `:normalized` stays available when explicitly requested.
+  """
+  @spec default_link_budget() :: :absolute
+  def default_link_budget, do: :absolute
+
+  @doc "The absolute-mode receiver noise figure (dB) the surfaces render with by default (`40.0`)."
+  @spec default_noise_figure_db() :: float()
+  def default_noise_figure_db,
+    do: Chronos.Scenario.absolute_noise_opts() |> Keyword.fetch!(:noise_figure_db)
+
+  @doc "The absolute-mode noise bandwidth (Hz) the surfaces render with by default (`100 MHz`)."
+  @spec default_bandwidth_hz() :: float()
+  def default_bandwidth_hz,
+    do: Chronos.Scenario.absolute_noise_opts() |> Keyword.fetch!(:bandwidth_hz)
 
   @doc """
   Validates a `link_budget` value from a JSON body or a LiveView form:

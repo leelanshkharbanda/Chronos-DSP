@@ -52,7 +52,7 @@ defmodule Chronos.SimServerSupervisorTest do
   end
 
   test "set_noise_power changes the rendered DSP output and clamps to 0..1" do
-    pid = start_sim(noise_power: 0.0)
+    pid = start_sim(noise_power: 0.0, link_budget: :normalized)
 
     assert {:ok, clean} = SimServer.next_frame(pid)
 
