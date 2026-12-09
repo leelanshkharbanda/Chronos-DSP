@@ -1,6 +1,6 @@
 "use strict";
 
-import { COLORS, clamp, formatNumber, niceStep } from "./shared.js";
+import { COLORS, clamp, formatNumber, niceStep, pathHexColor } from "./shared.js";
 
 // Drag editing constants matching Chronos.SceneEdit server-side.
 const HIT_RADIUS_PX = 12;
@@ -24,6 +24,104 @@ export function pointSegmentDistance(px, py, ax, ay, bx, by) {
 
 export function snapValue(value, step) {
   return Math.round(value / step) * step;
+}
+
+// --- Path hover inspection (v05/B7) -----------------------------------
+// Path hover is inspection-only: it never becomes a drag target. Node and
+// wall hits are tested first (see hitTest), so dragging keeps priority.
+
+export function finiteField(path, key) {
+  const value = path ? Number(path[key]) : NaN;
+  return Number.isFinite(value) ? value : null;
+}
+
+export function formatDopplerHz(path) {
+  const value = finiteField(path, "doppler_hz");
+  if (value === null) return "Doppler —";
+  const sign = value > 0 ? "+" : "";
+  return `Doppler ${sign}${formatNumber(value)} Hz`;
+}
+
+export function formatGainDb(path) {
+  const gain = finiteField(path, "gain");
+  if (gain === null || gain === 0) return "Gain —";
+  const db = 20 * Math.log10(Math.abs(gain));
+  if (!Number.isFinite(db)) return "Gain —";
+  return `Gain ${formatNumber(db)} dB`;
+}
+
+export function formatDelayNs(path) {
+  const delayS = finiteField(path, "delay_s");
+  if (delayS === null) return "Delay —";
+  return `Delay ${formatNumber(delayS * 1e9)} ns`;
+}
+
+export function formatBounceCount(path) {
+  const bounces = finiteField(path, "bounces");
+  if (bounces === null) return "Bounces —";
+  return `Bounces ${Math.round(bounces)}`;
+}
+
+export function pathHoverLines(path) {
+  const kind = path && path.kind ? String(path.kind) : "—";
+  return [
+    `Path · ${kind}`,
+    formatBounceCount(path),
+    formatDelayNs(path),
+    formatGainDb(path),
+    formatDopplerHz(path)
+  ];
+}
+
+// Closest point (in screen px) on a path's polyline to (px, py). Statistical
+// TDL paths are drawn fanned as a quadratic curve, so they are hit-tested
+// against that same curve rather than the straight TX->RX chord.
+export function closestPointOnPath(px, py, screenPoints, path, statIndex = -1, statTotal = 0) {
+  if (!screenPoints || screenPoints.length < 2) return null;
+
+  if (path && path.kind === "statistical" && statTotal > 1 && screenPoints.length >= 2) {
+    const [ax, ay] = screenPoints[0];
+    const [bx, by] = screenPoints[screenPoints.length - 1];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len = Math.max(Math.hypot(dx, dy), 1);
+    const nx = -dy / len;
+    const ny = dx / len;
+    const spread = (statIndex - (statTotal - 1) / 2) * Math.min(24, Math.max(10, len * 0.08));
+    const cx = (ax + bx) / 2 + nx * spread;
+    const cy = (ay + by) / 2 + ny * spread;
+    let best = null;
+    let bestD2 = Infinity;
+    for (let step = 0; step <= 24; step += 1) {
+      const t = step / 24;
+      const mt = 1 - t;
+      const x = mt * mt * ax + 2 * mt * t * cx + t * t * bx;
+      const y = mt * mt * ay + 2 * mt * t * cy + t * t * by;
+      const d2 = dist2(px, py, x, y);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = [x, y];
+      }
+    }
+    return best ? { point: best, distance: Math.sqrt(bestD2) } : null;
+  }
+
+  let best = null;
+  let bestDistance = Infinity;
+  for (let i = 0; i + 1 < screenPoints.length; i += 1) {
+    const a = screenPoints[i];
+    const b = screenPoints[i + 1];
+    const distance = pointSegmentDistance(px, py, a[0], a[1], b[0], b[1]);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      const abx = b[0] - a[0];
+      const aby = b[1] - a[1];
+      const len2 = abx * abx + aby * aby;
+      const t = len2 > 0 ? clamp(((px - a[0]) * abx + (py - a[1]) * aby) / len2, 0, 1) : 0;
+      best = [a[0] + abx * t, a[1] + aby * t];
+    }
+  }
+  return best ? { point: best, distance: bestDistance } : null;
 }
 
 function mixHex(hexA, hexB, t) {
@@ -662,8 +760,100 @@ export const SimCanvas = {
         ctx.closePath();
         ctx.stroke();
       }
+    } else if (hit.kind === "path") {
+      this.drawPathHover(ctx, view, hit);
     }
 
+    ctx.restore();
+  },
+
+  drawPathHover(ctx, view, hit) {
+    const frame = this.frame;
+    const path = (frame.paths || [])[hit.index];
+    if (!path || !Array.isArray(path.points) || path.points.length < 2) return;
+
+    const points = path.points.map(view.project);
+
+    // Rebuild the fanned curve for statistical TDL paths so the highlight
+    // follows the drawn line, matching hitTest's closest-point search.
+    const annotated = annotateStatisticalPaths(frame.paths || []);
+    const { statIndex, statTotal } = annotated[hit.index] || { statIndex: -1, statTotal: 0 };
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    if (path.kind === "statistical" && statTotal > 1) {
+      const [ax, ay] = points[0];
+      const [bx, by] = points[points.length - 1];
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len = Math.max(Math.hypot(dx, dy), 1);
+      const nx = -dy / len;
+      const ny = dx / len;
+      const spread = (statIndex - (statTotal - 1) / 2) * Math.min(24, Math.max(10, len * 0.08));
+      ctx.moveTo(ax, ay);
+      ctx.quadraticCurveTo((ax + bx) / 2 + nx * spread, (ay + by) / 2 + ny * spread, bx, by);
+    } else {
+      ctx.moveTo(points[0][0], points[0][1]);
+      points.slice(1).forEach(([x, y]) => ctx.lineTo(x, y));
+    }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = pathHexColor(path.kind);
+    ctx.lineWidth = 4.5;
+    ctx.globalAlpha = 0.95;
+    ctx.stroke();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.6;
+    ctx.globalAlpha = 0.95;
+    ctx.stroke();
+    ctx.restore();
+
+    // Readout anchored at the closest path point to the pointer (falling back
+    // to the first midpoint), offset into free space and clamped on-canvas.
+    const anchor =
+      hit.point ||
+      closestPointOnPath(
+        points[0][0],
+        points[0][1],
+        points,
+        path,
+        statIndex,
+        statTotal
+      );
+    const [ax, ay] = anchor ? anchor.point || anchor : points[0];
+    const lines = pathHoverLines(path);
+    const canvasW = this.width || this.canvas.clientWidth || 0;
+    const canvasH = this.height || this.canvas.clientHeight || 0;
+
+    ctx.save();
+    ctx.font = "600 11px ui-monospace, SFMono-Regular, monospace";
+    const textW = Math.max(...lines.map((line) => ctx.measureText(line).width));
+    const lineH = 15;
+    const padX = 8;
+    const padY = 6;
+    const boxW = textW + padX * 2;
+    const boxH = lines.length * lineH + padY * 2 - 4;
+
+    let bx = ax + 14;
+    let by = ay - boxH - 10;
+    if (bx + boxW > canvasW - 4) bx = ax - boxW - 14;
+    if (by < 4) by = ay + 14;
+    bx = clamp(bx, 4, Math.max(4, canvasW - boxW - 4));
+    by = clamp(by, 4, Math.max(4, canvasH - boxH - 4));
+
+    ctx.fillStyle = "rgba(11, 15, 20, 0.92)";
+    ctx.strokeStyle = pathHexColor(path.kind);
+    ctx.lineWidth = 1;
+    ctx.fillRect(bx, by, boxW, boxH);
+    ctx.strokeRect(bx, by, boxW, boxH);
+    ctx.fillStyle = COLORS.text;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    lines.forEach((line, i) => {
+      ctx.fillText(line, bx + padX, by + padY + i * lineH);
+    });
     ctx.restore();
   },
 
@@ -790,6 +980,23 @@ export const SimCanvas = {
         }
       }
     });
+    if (best) return best;
+
+    // Paths last: inspection-only hover. Node/wall (draggable) targets above
+    // always win, and onPointerDown ignores path hits, so this never starts
+    // a drag or captures the pointer.
+    best = null;
+    bestDistance = HIT_RADIUS_PX;
+    const annotated = annotateStatisticalPaths(frame.paths || []);
+    annotated.forEach(({ path, statIndex, statTotal }, index) => {
+      if (!path || !Array.isArray(path.points) || path.points.length < 2) return;
+      const screenPoints = path.points.map(view.project);
+      const closest = closestPointOnPath(px, py, screenPoints, path, statIndex, statTotal);
+      if (closest && closest.distance <= bestDistance) {
+        bestDistance = closest.distance;
+        best = { kind: "path", index, point: closest.point };
+      }
+    });
     return best;
   },
 
@@ -798,7 +1005,8 @@ export const SimCanvas = {
     if (!this.frame || !this.view || this.drag) return;
     const [px, py] = this.pointerPos(event);
     const target = this.hitTest(px, py);
-    if (!target) return;
+    // Path hover is inspection-only: never start a drag (or capture) from it.
+    if (!target || target.kind === "path") return;
 
     const [wx, wy] = this.view.unproject(px, py);
     const drag = { target, preview: null, pointerId: event.pointerId };
@@ -837,8 +1045,13 @@ export const SimCanvas = {
     if (!this.drag) {
       if (this.canvas && event.pointerType === "mouse") {
         const hit = this.hitTest(px, py);
-        const key = hit ? `${hit.kind}:${hit.id}:${hit.index ?? ""}` : "";
-        this.canvas.style.cursor = hit ? "grab" : "";
+        const key = hit
+          ? hit.kind === "path"
+            ? `path:${hit.index}`
+            : `${hit.kind}:${hit.id}:${hit.index ?? ""}`
+          : "";
+        // Paths are not draggable, so they keep the default cursor.
+        this.canvas.style.cursor = hit && hit.kind !== "path" ? "grab" : "";
         if (key !== this.hoverKey) {
           this.hoverKey = key;
           this.hover = hit;

@@ -24,6 +24,7 @@ defmodule ChronosWeb.SimLiveTest do
     assert length(walls) == 2
     assert length(paths) >= 2
     assert Enum.any?(paths, &(&1.kind == "los"))
+    assert Enum.all?(paths, &(&1.doppler_hz != nil))
     assert metrics.path_count >= 2
   end
 
@@ -924,6 +925,121 @@ defmodule ChronosWeb.SimLiveTest do
       # Drag editing (#34) stays wired alongside the height cues.
       assert body =~ "commit_geometry"
       assert body =~ "hitTest"
+    end
+
+    # v05/B7: hovering a 2D path shows kind/bounces/delay/gain/Doppler while
+    # node/wall hits keep drag priority. Exercised headlessly with node,
+    # driving the real hook against a stub canvas/context (same pattern as
+    # the isometric test below) and capturing the readout fillText calls.
+    test "sim_canvas.js path hover shows kind, bounces, delay, gain dB and Doppler without stealing drag" do
+      body = build_conn() |> get("/assets/js/sim_canvas.js") |> response(200)
+      assert body =~ "doppler_hz"
+      assert body =~ "drawPathHover"
+      assert body =~ "pathHoverLines"
+
+      if node = System.find_executable("node") do
+        script = ~S"""
+        import { pathToFileURL } from "url";
+
+        const texts = [];
+        const ctx = {
+          save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+          quadraticCurveTo() {}, fill() {}, stroke() {}, arc() {}, setLineDash() {}, clearRect() {},
+          setTransform() {}, fillRect() {}, strokeRect() {}, roundRect() {},
+          measureText(t) { return { width: String(t).length * 7 }; },
+          fillText(t) { texts.push(String(t)); }
+        };
+        const canvas = {
+          width: 0, height: 0, offsetParent: {}, style: {},
+          getContext() { return ctx; },
+          getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 400 }; },
+          addEventListener() {}, removeEventListener() {}, setAttribute() {},
+          setPointerCapture() {}, hasPointerCapture() { return false; }, releasePointerCapture() {}
+        };
+        globalThis.window = { liveHooks: null, addEventListener() {}, removeEventListener() {}, devicePixelRatio: 1 };
+        globalThis.document = { querySelector() { return null; }, getElementById() { return null; } };
+        globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+        globalThis.requestAnimationFrame = () => 1;
+        globalThis.cancelAnimationFrame = () => {};
+
+        const { SimCanvas } = await import(pathToFileURL("priv/static/js/sim_canvas.js").href);
+        const hook = Object.create(SimCanvas);
+        hook.el = { clientWidth: 800, clientHeight: 400, dataset: { view: "top_down", snap: "false" }, querySelector: () => canvas };
+        hook.handleEvent = () => {};
+        const pushed = [];
+        hook.pushEvent = (name, payload) => pushed.push([name, payload]);
+        hook.mounted();
+        // Top-down frame: LOS path along y=0 from tx(-2,0) to rx(2,0),
+        // plus a wall far from the hover point and nodes at the ends.
+        hook.frame = {
+          bounds: { min: [-5, -5], max: [5, 5] },
+          nodes: [
+            { id: "tx1", type: "tx", pos: [-2, 0, 0] },
+            { id: "rx1", type: "rx", pos: [2, 0, 0] }
+          ],
+          walls: [{ id: "w1", vertices: [[-1, 3, 0], [1, 3, 0], [1, 4, 0], [-1, 4, 0]], attenuation_db: 3, material: "concrete" }],
+          paths: [
+            { kind: "los", bounces: 0, points: [[-2, 0, 0], [2, 0, 0]], gain: 0.5, delay_s: 12.5e-9, doppler_hz: -42.5 },
+            { kind: "reflection", bounces: 1, points: [[-2, 0, 0], [0, 3, 0], [2, 0, 0]], gain: 0.1, delay_s: 20e-9, doppler_hz: 7.25 }
+          ]
+        };
+        hook.view = hook.computeView(hook.frame, 800, 400);
+
+        // Hit-test the midpoint of the LOS segment: a path hit, not a node/wall.
+        const [mx, my] = hook.view.project([0, 0, 0]);
+        const hit = hook.hitTest(mx, my);
+        if (!hit || hit.kind !== "path") throw new Error(`expected path hit at midpoint, got ${JSON.stringify(hit)}`);
+        if (hit.index !== 0) throw new Error(`expected closest path (los, index 0), got index ${hit.index}`);
+
+        // Hover state via the real pointer-move path, then draw.
+        hook.hover = hit;
+        hook.hoverKey = `path:${hit.index}`;
+        hook.draw();
+        const joined = texts.join("\n");
+        for (const needle of ["Path · los", "Bounces 0", "Delay", "ns", "Gain", "dB", "Doppler -42.5 Hz"]) {
+          if (!joined.includes(needle)) throw new Error(`readout missing ${JSON.stringify(needle)}; got:\n${joined}`);
+        }
+        // gain 0.5 -> 20*log10(0.5) = -6.02 dB
+        if (!joined.includes("Gain -6.02 dB")) throw new Error(`expected Gain -6.02 dB; got:\n${joined}`);
+
+        // Defensive formatting for a legacy path missing/non-finite fields.
+        texts.length = 0;
+        hook.hover = { kind: "path", index: 0, point: [mx, my] };
+        const realPath = hook.frame.paths[0];
+        hook.frame.paths[0] = { kind: "los", points: realPath.points };
+        try { hook.drawPathHover(ctx, hook.view, hook.hover); } finally { hook.frame.paths[0] = realPath; }
+        const legacy = texts.join("\n");
+        if (!legacy.includes("Bounces —") || !legacy.includes("Delay —") || !legacy.includes("Gain —") || !legacy.includes("Doppler —")) {
+          throw new Error(`legacy readout should degrade to dashes; got:\n${legacy}`);
+        }
+
+        // Node priority: hovering exactly on the transmitter still hits the node.
+        const [tx, ty] = hook.view.project([-2, 0, 0]);
+        const nodeHit = hook.hitTest(tx, ty);
+        if (!nodeHit || nodeHit.kind !== "node") throw new Error(`expected node priority, got ${JSON.stringify(nodeHit)}`);
+
+        // Pointer-down on a path must not start a drag or capture.
+        hook.onPointerDown({ pointerType: "mouse", button: 0, pointerId: 9, clientX: mx, clientY: my, preventDefault() {} });
+        if (hook.drag) throw new Error("path pointerdown must not start a drag");
+
+        // Pointer-down on the node still starts a draggable drag.
+        hook.onPointerDown({ pointerType: "mouse", button: 0, pointerId: 10, clientX: tx, clientY: ty, preventDefault() {} });
+        if (!hook.drag || hook.drag.target.kind !== "node") throw new Error("node pointerdown should start a node drag");
+        hook.cancelDrag();
+        if (hook.drag) throw new Error("cancelDrag should clear the drag");
+        if (pushed.length !== 0) throw new Error(`no commit should be pushed, got ${JSON.stringify(pushed)}`);
+
+        // Pointer leave clears hover.
+        hook.hover = hit; hook.hoverKey = "path:0";
+        hook.onPointerLeave();
+        if (hook.hover !== null || hook.hoverKey !== "") throw new Error("pointer leave should clear path hover");
+        """
+
+        {out, status} =
+          System.cmd(node, ["--input-type=module", "-e", script], stderr_to_stdout: true)
+
+        assert status == 0, "Node path-hover verification failed:\n#{out}"
+      end
     end
 
     # Acceptance for v05/B4: an out-of-range field edit clamps to the
