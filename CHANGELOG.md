@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-10
+
+### Changed
+
+- Zero-bundler 3D ES module decomposition: extracted `priv/static/js/three_heatmap.js` and `priv/static/js/three_pulses.js` from `three_scene.js` (-446 lines).
+- CSS cleanup & responsive polish: removed dead legacy `.export-*` CSS rules, fixed docked `All 5` 5-column chart grid, and polished tablet (`820x1180`) and mobile (`390x844`) studio layouts with zero horizontal overflow.
+
+### Fixed
+
+- Deferred hidden ECharts initialization and Command Palette `phx-value-id`/`phx-value-mode` fixes.
+
+### Added
+
+- Added reusable Playwright prove-it-works E2E suite (`scripts/e2e_studio.mjs`, 31/31 assertions, 0 console errors) and updated `README.md` with Studio Workspace & Keyboard Shortcuts docs.
+
 ## [0.6.0] - 2026-12-10
 
 ### Changed
