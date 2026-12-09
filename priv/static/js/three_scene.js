@@ -1324,13 +1324,12 @@ export const ThreeScene = {
     if (this.craftControlsEl || !this.el) return;
     const wrap = document.createElement("div");
     wrap.className = "scene-3d-craft-hud";
-    wrap.style.cssText =
-      "position:absolute;top:10px;right:10px;z-index:6;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:min(94%,540px);padding:6px 8px;border:1px solid var(--border-ui);border-radius:10px;background:var(--surface-overlay);color:var(--text-primary);font:11px system-ui,sans-serif;";
-    const controlStyle = "background:var(--bg-a78);color:var(--text-primary);border:1px solid var(--border-ui);border-radius:6px;padding:2px 6px;font:11px system-ui,sans-serif;";
+    const colorGroup = document.createElement("div");
+    colorGroup.className = "scene-3d-craft-group";
     const colorLabel = document.createElement("label");
     colorLabel.textContent = "Color";
     const select = document.createElement("select");
-    select.style.cssText = controlStyle;
+    select.className = "scene-3d-craft-select";
     select.title = "Color paths by kind, gain, delay, or Doppler";
     [["kind", "Kind"], ["gain", "Gain"], ["delay", "Delay"], ["doppler", "Doppler"]].forEach(([value, label]) => {
       const option = document.createElement("option");
@@ -1340,34 +1339,41 @@ export const ThreeScene = {
     });
     select.value = this.colorBy || "kind";
     select.addEventListener("change", () => this.setColorBy(select.value));
+    colorGroup.appendChild(colorLabel);
+    colorGroup.appendChild(select);
+    wrap.appendChild(colorGroup);
+    const gateGroup = document.createElement("div");
+    gateGroup.className = "scene-3d-craft-group";
     const gateLabel = document.createElement("label");
     gateLabel.textContent = "Gate";
     const range = document.createElement("input");
     range.type = "range";
+    range.className = "scene-3d-craft-range";
     range.min = "10";
     range.max = "80";
     range.step = "5";
     range.value = String(Math.abs(this.dynamicRangeDb != null ? this.dynamicRangeDb : -40));
     range.title = "Dynamic-range gate in dB below the strongest path";
-    range.style.cssText = "width:84px;accent-color:var(--accent-primary);";
     range.addEventListener("input", () => this.setDynamicRangeDb(-Number(range.value)));
     const gateValue = document.createElement("span");
+    gateValue.className = "scene-3d-craft-val";
     gateValue.textContent = `${this.dynamicRangeDb} dB`;
-    gateValue.style.cssText = "min-width:42px;color:var(--text-secondary);";
-    wrap.appendChild(colorLabel);
-    wrap.appendChild(select);
-    wrap.appendChild(gateLabel);
-    wrap.appendChild(range);
-    wrap.appendChild(gateValue);
-    [["perspective", "1 Perspective", "Perspective view (1)"], ["top", "2 Top", "Top-down view (2)"], ["isometric", "3 Iso", "Isometric view (3)"], ["fit", "F Fit", "Fit view (F)"]].forEach(([preset, text, title]) => {
+    gateGroup.appendChild(gateLabel);
+    gateGroup.appendChild(range);
+    gateGroup.appendChild(gateValue);
+    wrap.appendChild(gateGroup);
+    const presets = document.createElement("div");
+    presets.className = "scene-3d-craft-presets";
+    [["perspective", "1", "Perspective view (1)"], ["top", "2", "Top-down view (2)"], ["isometric", "3", "Isometric view (3)"], ["fit", "Fit", "Fit view (F)"]].forEach(([preset, text, title]) => {
       const button = document.createElement("button");
       button.type = "button";
+      button.className = "scene-3d-craft-btn";
       button.textContent = text;
       button.title = title;
-      button.style.cssText = controlStyle + "cursor:pointer;";
       button.addEventListener("click", () => this.setViewPreset(preset));
-      wrap.appendChild(button);
+      presets.appendChild(button);
     });
+    wrap.appendChild(presets);
     this.colorBySelect = select;
     this.dynamicRangeInput = range;
     this.dynamicRangeValueEl = gateValue;
