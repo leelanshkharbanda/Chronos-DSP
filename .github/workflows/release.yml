@@ -16,8 +16,15 @@ env:
   IMAGE: ghcr.io/leelanshkharbanda/chronos-dsp
 
 jobs:
+  # CI gate: reuse the CI workflow so a tag that has not passed the same
+  # Elixir/OTP and Rust checks as `master` cannot publish anything.
+  ci:
+    name: CI gate
+    uses: ./.github/workflows/ci.yml
+
   docker:
     name: Build and push image
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -87,32 +94,53 @@ jobs:
           docker pull --platform linux/amd64 "${IMAGE}:${GITHUB_REF_NAME}"
           bin/smoke "${IMAGE}:${GITHUB_REF_NAME}"
 
+  # GitHub only allows github, needs, vars and inputs in jobs.<job_id>.if, so
+  # `secrets` cannot be tested directly on the deploy job. This tiny gate job
+  # reads the secret and exposes the answer as an output, which the deploy job
+  # keys off below. Without a token the deploy job is SKIPPED, not green.
+  fly-token:
+    name: Check Fly token
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      deploy: ${{ steps.check.outputs.deploy }}
+
+    steps:
+      - name: Check FLY_API_TOKEN
+        id: check
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          if [ -n "${FLY_API_TOKEN}" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            echo "FLY_API_TOKEN is set: the Fly deploy job will run."
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "FLY_API_TOKEN is not set: the Fly deploy job is skipped, not successful."
+          fi
+
   fly:
     name: Deploy to Fly.io
-    needs: docker
+    needs: [docker, fly-token]
+    if: needs.fly-token.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
     steps:
       - name: Checkout
-        if: env.FLY_API_TOKEN != ''
         uses: actions/checkout@v4
 
       - name: Set up flyctl
-        if: env.FLY_API_TOKEN != ''
         uses: superfly/flyctl-actions/setup-flyctl@master
 
       - name: Deploy
-        if: env.FLY_API_TOKEN != ''
         run: flyctl deploy --remote-only
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
   github-release:
     name: Create GitHub Release
-    needs: [docker, smoke]
+    needs: [ci, docker, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write

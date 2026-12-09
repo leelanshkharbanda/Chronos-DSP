@@ -302,6 +302,30 @@ defmodule Chronos.Channel.Physics do
   end
 
   @doc """
+  Linear complex-noise power the renderer injects for `opts`.
+
+  The sample chain is calibrated to the link budget's transmit reference: a
+  unit-amplitude symbol is `10 dBm`, so a mean complex power `P` is
+  `10 + 10 log10(P)` dBm. In `:absolute` mode the injected noise is the
+  receiver's thermal floor plus noise figure, `noise_power_dbm/1`, converted
+  into that same linear sample domain:
+
+      10 ** ((noise_power_dbm(opts) - 10) / 10)
+
+  Passing this scalar to the renderer makes the noise it injects equal to the
+  readout's `noise_power_dbm/1`. In `:normalized` and `:physical` modes there
+  is no dBm noise readout, so the historical raw `:noise_power` linear scalar
+  (default `0.0`) is returned unchanged and existing renders stay identical.
+  """
+  @spec render_noise_power(opts()) :: float()
+  def render_noise_power(opts) do
+    case link_budget_mode(opts) do
+      :absolute -> opts |> noise_power_dbm() |> dbm_to_sample_power()
+      _ -> Keyword.get(opts, :noise_power, 0.0) * 1.0
+    end
+  end
+
+  @doc """
   Received power in dBm for a free-space path,
   `Pt + Gt + Gr - FSPL - cable_loss`, with no extra path loss.
 
@@ -347,6 +371,49 @@ defmodule Chronos.Channel.Physics do
   end
 
   def path_power_dbm(_gain, _opts), do: nil
+
+  @doc """
+  Linear sample-domain amplitude the renderer packs for a path `gain` so the
+  rendered samples match the absolute dBm readout.
+
+  `path_power_dbm/2` is the single calibration shared by the readout and the
+  renderer: it attributes `10 + 20 log10(amp)` dBm to a path, where `amp` is
+  the packed amplitude. In `:absolute` mode this returns the linear form of
+  that exact readout,
+
+      10 ** ((path_power_dbm(gain, opts) - 10) / 20)
+        = |gain| / |global_gain| * 10 ** (-cable_loss_db(opts) / 20),
+
+  so the packed gain already carries the receiver cable loss (and the
+  readout's global-gain normalization) and the samples measure the per-path
+  power the readout reports. Deriving the packed amplitude from the readout
+  itself keeps the two chains from drifting. In `:normalized` and
+  `:physical` modes there is no dBm readout to align to, so `gain` is
+  returned unchanged and existing renders stay bit-identical. A `nil` readout
+  (zero gain or a non-positive/non-finite global gain) packs the original
+  gain.
+  """
+  @spec render_path_gain(number(), opts()) :: number()
+  def render_path_gain(gain, opts) when is_number(gain) do
+    if link_budget_mode(opts) == :absolute do
+      case path_power_dbm(gain, opts) do
+        nil -> gain
+        dbm -> dbm_to_sample_amplitude(dbm)
+      end
+    else
+      gain
+    end
+  end
+
+  def render_path_gain(gain, _opts), do: gain
+
+  # dBm -> linear mean complex sample power. A unit-amplitude symbol is the
+  # 10 dBm transmit reference, so dBm = 10 + 10 log10(power).
+  defp dbm_to_sample_power(dbm), do: :math.pow(10.0, (dbm - @default_tx_power_dbm) / 10.0)
+
+  # dBm -> linear sample amplitude. dBm = 10 + 20 log10(amplitude).
+  defp dbm_to_sample_amplitude(dbm),
+    do: :math.pow(10.0, (dbm - @default_tx_power_dbm) / 20.0)
 
   @doc """
   Sums powers given in dBm by converting each to mW, adding, and converting

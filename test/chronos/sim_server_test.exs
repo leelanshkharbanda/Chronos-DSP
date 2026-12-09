@@ -7,7 +7,7 @@ defmodule Chronos.SimServerTest do
   alias Chronos.World
 
   test "emits frames with increasing tick" do
-    {:ok, pid} = Chronos.SimServer.start_link(seed: 7, tick_ms: 10)
+    {:ok, pid} = Chronos.SimServer.start_link(seed: 7)
     {:ok, frame1} = Chronos.SimServer.next_frame(pid)
     {:ok, frame2} = Chronos.SimServer.next_frame(pid)
     assert frame1.tick == 0
@@ -16,7 +16,7 @@ defmodule Chronos.SimServerTest do
 
   describe "update_world/2 (drag commits, #34)" do
     test "replaces the world, recomputes bounds and marks the session custom" do
-      {:ok, pid} = SimServer.start_link(seed: 7, tick_ms: 10)
+      {:ok, pid} = SimServer.start_link(seed: 7)
       {:ok, original, _bounds} = SimServer.get_world(pid)
 
       edited =
@@ -35,7 +35,7 @@ defmodule Chronos.SimServerTest do
     end
 
     test "edited worlds step by velocity, not scenario kinematics" do
-      {:ok, pid} = SimServer.start_link(seed: 7, tick_ms: 10)
+      {:ok, pid} = SimServer.start_link(seed: 7)
       {:ok, world, _bounds} = SimServer.get_world(pid)
       # Park the receiver with zero velocity; the orbit must not reclaim it.
       {:ok, edited} = World.move_node(world, :rx1, {2.5, 2.5, 0.0}, {0.0, 0.0, 0.0})
@@ -48,7 +48,7 @@ defmodule Chronos.SimServerTest do
     end
 
     test "reset restores the pre-edit baseline and the scenario stepping" do
-      {:ok, pid} = SimServer.start_link(seed: 7, tick_ms: 10)
+      {:ok, pid} = SimServer.start_link(seed: 7)
       {:ok, baseline, _bounds} = SimServer.get_world(pid)
       {:ok, edited} = World.move_node(baseline, :tx1, {1.0, 1.0, 0.0}, {0.0, 0.0, 0.0})
       assert :ok = SimServer.update_world(pid, edited)
@@ -67,7 +67,7 @@ defmodule Chronos.SimServerTest do
     end
 
     test "rejects non-world values without touching the session" do
-      {:ok, pid} = SimServer.start_link(seed: 7, tick_ms: 10)
+      {:ok, pid} = SimServer.start_link(seed: 7)
       {:ok, before_world, before_bounds} = SimServer.get_world(pid)
       assert {:error, :invalid_world} = SimServer.update_world(pid, %{not: "a world"})
       assert {:ok, ^before_world, ^before_bounds} = SimServer.get_world(pid)
@@ -75,11 +75,171 @@ defmodule Chronos.SimServerTest do
 
     test "custom-start sessions keep their baseline across reset" do
       custom = Scenario.world("open_field")
-      {:ok, pid} = SimServer.start_link(world: custom, seed: 7, tick_ms: 10)
+      {:ok, pid} = SimServer.start_link(world: custom, seed: 7)
       {:ok, edited} = World.move_node(custom, :tx1, {1.0, 1.0, 0.0}, {0.0, 0.0, 0.0})
       assert :ok = SimServer.update_world(pid, edited)
       assert :ok = SimServer.reset(pid)
       assert {:ok, ^custom, _bounds} = SimServer.get_world(pid)
+    end
+
+    test "dropped_node/2 identifies only a single zero-velocity node change" do
+      world = Scenario.world("orbit")
+
+      # A dropped (zeroed) node is pinned...
+      {:ok, dropped} = World.move_node(world, :rx1, {2.5, 2.5, 0.0}, {0.0, 0.0, 0.0})
+      assert SimServer.dropped_node(world, dropped) == :rx1
+
+      # ...a moving one is not (an undo restoring its kinematics must resume)...
+      {:ok, moving} = World.move_node(world, :rx1, {2.5, 2.5, 0.0}, {0.1, 0.2, 0.0})
+      assert SimServer.dropped_node(world, moving) == nil
+
+      # ...and neither is a wall edit, a no-op, or a multi-node replace.
+      {:ok, wall} = World.set_wall_material(world, :wall_x, :metal)
+      assert SimServer.dropped_node(world, wall) == nil
+      assert SimServer.dropped_node(world, world) == nil
+
+      {:ok, both} =
+        with {:ok, one} <- World.move_node(world, :rx1, {1.0, 1.0, 0.0}, {0.0, 0.0, 0.0}),
+             do: World.move_node(one, :tx1, {1.0, 1.0, 0.0}, {0.0, 0.0, 0.0})
+
+      assert SimServer.dropped_node(world, both) == nil
+    end
+  end
+
+  # The orbit scenario is the default: the receiver circles {2.4, 0.0} on an
+  # ellipse with radii 1.6/1.8. Editing anything that is NOT the receiver must
+  # leave that motion alone (#71).
+  describe "edits keep non-dragged nodes on their scenario kinematics" do
+    @orbit_center {2.4, 0.0}
+    @orbit_rx 1.6
+    @orbit_ry 1.8
+
+    # Normalized ellipse radius: 1.0 exactly on the orbit at any angle.
+    defp orbit_radius([x, y | _rest]) do
+      dx = (x - elem(@orbit_center, 0)) / @orbit_rx
+      dy = (y - elem(@orbit_center, 1)) / @orbit_ry
+      :math.sqrt(dx * dx + dy * dy)
+    end
+
+    defp rx_pos(pid) do
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+      World.node(world, :rx1).pos
+    end
+
+    defp tick(pid, count) do
+      for _ <- 1..count//1 do
+        {:ok, frame} = SimServer.next_frame(pid)
+        Enum.find(frame.nodes, &(&1.id == "rx1")).pos
+      end
+    end
+
+    # The orbit turns at 0.02 rad/s on a 0.1 s tick, so 200 ticks sweep 0.4 rad
+    # and 50 ticks sweep 0.1 rad; the default requires 75% of that sweep rather
+    # than a fixed angle, which kept its strength under the old 0.55 rad/s rate.
+    defp assert_on_orbit(positions) do
+      min_angle = 0.75 * length(positions) * 0.1 * 0.02
+      # Inside the scenario viewport at every tick...
+      bounds = Scenario.bounds("orbit")
+
+      for pos <- positions do
+        Chronos.TestHelpers.assert_position_in_bounds(pos, bounds)
+      end
+
+      # ...and on the orbit: the normalized radius stays 1 at every tick, which
+      # linear velocity stepping cannot do (it walks a straight line, so the
+      # radius drifts away from the ellipse).
+      for radius <- Enum.map(positions, &orbit_radius/1) do
+        assert_in_delta radius, 1.0, 1.0e-6
+      end
+
+      # The receiver advances along the orbit (one short, forward step per
+      # tick), so its angle keeps increasing instead of stalling or reversing.
+      deltas =
+        positions
+        |> Enum.map(&angle/1)
+        |> Enum.chunk_every(2, 1, :discard)
+        |> Enum.map(&wrap_delta/1)
+
+      for delta <- deltas do
+        assert delta > 0.0 and delta < :math.pi()
+      end
+
+      assert Enum.sum(deltas) > min_angle
+    end
+
+    defp angle([x, y | _rest]) do
+      :math.atan2(y - elem(@orbit_center, 1), x - elem(@orbit_center, 0))
+    end
+
+    # Forward angular step, unwrapped into [0, 2pi).
+    defp wrap_delta([from, to]) do
+      delta = to - from
+      delta = if delta < 0, do: delta + 2.0 * :math.pi(), else: delta
+      if delta >= 2.0 * :math.pi(), do: delta - 2.0 * :math.pi(), else: delta
+    end
+
+    test "after a WALL material edit the receiver stays on its orbit" do
+      {:ok, pid} = SimServer.start_link(seed: 7)
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+      {:ok, edited} = World.set_wall_material(world, :wall_x, :metal)
+      assert :ok = SimServer.update_world(pid, edited)
+
+      assert_on_orbit(tick(pid, 200))
+    end
+
+    test "after a NODE edit of tx1 the receiver stays on its orbit" do
+      {:ok, pid} = SimServer.start_link(seed: 7)
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+      {:ok, edited} = World.move_node(world, :tx1, {0.5, 0.5, 0.0}, {0.0, 0.0, 0.0})
+      assert :ok = SimServer.update_world(pid, edited)
+
+      assert_on_orbit(tick(pid, 200))
+
+      # The edited node itself is preserved, not reclaimed by a scenario step.
+      {:ok, after_edit, _bounds} = SimServer.get_world(pid)
+      assert World.node(after_edit, :tx1).pos == {0.5, 0.5, 0.0}
+    end
+
+    test "a DRAGGED receiver is still pinned where it was dropped" do
+      {:ok, pid} = SimServer.start_link(seed: 7)
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+      {:ok, edited} = World.move_node(world, :rx1, {2.5, 2.5, 0.0}, {0.0, 0.0, 0.0})
+      assert :ok = SimServer.update_world(pid, edited)
+
+      # Every later tick keeps the drop point (#34), while the orbit clock runs.
+      for pos <- tick(pid, 20), do: assert(pos == [2.5, 2.5, 0.0])
+    end
+
+    test "reset after an edit resumes the orbit for every node" do
+      {:ok, pid} = SimServer.start_link(seed: 7)
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+      {:ok, edited} = World.move_node(world, :rx1, {2.5, 2.5, 0.0}, {0.0, 0.0, 0.0})
+      assert :ok = SimServer.update_world(pid, edited)
+      assert rx_pos(pid) == {2.5, 2.5, 0.0}
+
+      assert :ok = SimServer.reset(pid)
+      assert_on_orbit(tick(pid, 50))
+    end
+
+    test "orbit ticks preserve an edited receiver elevation (z)" do
+      {:ok, pid} = SimServer.start_link(seed: 7)
+      {:ok, world, _bounds} = SimServer.get_world(pid)
+
+      # Raise the receiver without pinning it (keep the orbit velocity), so
+      # the orbit keeps moving rx1 in x/y but must not snap z back to 0.0.
+      {_x, _y, _z} = World.node(world, :rx1).pos
+      rx_vel = World.node(world, :rx1).vel
+      pos = {_x, _y, 2.5}
+      {:ok, edited} = World.move_node(world, :rx1, pos, rx_vel)
+      assert :ok = SimServer.update_world(pid, edited)
+      assert rx_pos(pid) == pos
+
+      for frame_pos <- tick(pid, 10) do
+        assert List.last(frame_pos) == 2.5
+      end
+
+      {_wx, _wy, wz} = rx_pos(pid)
+      assert wz == 2.5
     end
   end
 
@@ -105,7 +265,7 @@ defmodule Chronos.SimServerTest do
       frame.metrics
     end
 
-    test "defaults to normalized and matches an explicit :normalized session" do
+    test "defaults to absolute and matches an explicit :absolute session" do
       {:ok, pid} = SimServer.start_link(world: static_link_world(), seed: 7, noise_power: 0.0)
 
       {:ok, explicit} =
@@ -113,15 +273,23 @@ defmodule Chronos.SimServerTest do
           world: static_link_world(),
           seed: 7,
           noise_power: 0.0,
-          link_budget: :normalized
+          link_budget: :absolute
         )
 
-      assert frame_metrics(pid) == frame_metrics(explicit)
-      assert frame_metrics(pid).link_budget_mode == "normalized"
+      metrics = frame_metrics(pid)
+      assert metrics == frame_metrics(explicit)
+      assert metrics.link_budget_mode == "absolute"
     end
 
     test "switching to physical applies the Friis terms to the next frame" do
-      {:ok, pid} = SimServer.start_link(world: static_link_world(), seed: 7, noise_power: 0.0)
+      {:ok, pid} =
+        SimServer.start_link(
+          world: static_link_world(),
+          seed: 7,
+          noise_power: 0.0,
+          link_budget: :normalized
+        )
+
       normalized = frame_metrics(pid)
 
       assert :ok = SimServer.set_link_budget(pid, :physical)
@@ -139,7 +307,14 @@ defmodule Chronos.SimServerTest do
     end
 
     test "rejects unknown modes without touching the session" do
-      {:ok, pid} = SimServer.start_link(world: static_link_world(), seed: 7, noise_power: 0.0)
+      {:ok, pid} =
+        SimServer.start_link(
+          world: static_link_world(),
+          seed: 7,
+          noise_power: 0.0,
+          link_budget: :normalized
+        )
+
       before = frame_metrics(pid)
 
       for value <- [:bogus, "physical", nil] do
@@ -149,7 +324,7 @@ defmodule Chronos.SimServerTest do
       assert frame_metrics(pid) == before
     end
 
-    test "unknown start options fall back to normalized" do
+    test "unknown start options fall back to absolute" do
       {:ok, pid} =
         SimServer.start_link(
           world: static_link_world(),
@@ -158,7 +333,49 @@ defmodule Chronos.SimServerTest do
           link_budget: :bogus
         )
 
-      assert frame_metrics(pid).link_budget_mode == "normalized"
+      assert frame_metrics(pid).link_budget_mode == "absolute"
+    end
+
+    test "default orbit first paint BER is non-degenerate and stable over 20 ticks" do
+      {:ok, pid} = SimServer.start_link(scenario: "orbit", seed: 1)
+
+      frames =
+        for _tick <- 1..20 do
+          {:ok, frame} = SimServer.next_frame(pid)
+          frame
+        end
+
+      bers = Enum.map(frames, & &1.metrics.ber)
+
+      assert Enum.all?(frames, &(&1.metrics.link_budget_mode == "absolute"))
+      assert Enum.all?(bers, &(&1 > 0.0 and &1 < 0.5))
+      assert Enum.max(bers) - Enum.min(bers) < 0.05
+      assert Enum.all?(frames, &(&1.metrics.snr_db > 0.0))
+
+      # RF edits move the operating point: cutting TX power worsens BER and a
+      # quiet receiver (low noise figure/bandwidth) cleans it up.
+      {:ok, tx0} = SimServer.start_link(scenario: "orbit", seed: 1, tx_power: 0)
+      {:ok, tx0_frame} = SimServer.next_frame(tx0)
+      assert tx0_frame.metrics.ber > hd(bers)
+
+      {:ok, quiet} =
+        SimServer.start_link(
+          scenario: "orbit",
+          seed: 1,
+          noise_figure_db: 5.0,
+          bandwidth_hz: 48_000.0
+        )
+
+      {:ok, quiet_frame} = SimServer.next_frame(quiet)
+      assert quiet_frame.metrics.ber < hd(bers)
+
+      # Geometry edits move it too: removing the walls drops the reflections
+      # and cleans the link up.
+      {:ok, bare} = SimServer.start_link(scenario: "orbit", seed: 1)
+      {:ok, bare_world, _bounds} = SimServer.get_world(bare)
+      :ok = SimServer.update_world(bare, %{bare_world | walls: %{}})
+      {:ok, bare_frame} = SimServer.next_frame(bare)
+      assert bare_frame.metrics.ber < hd(bers)
     end
 
     test "survives reset and scenario switches (a render option, not geometry)" do
@@ -313,7 +530,10 @@ defmodule Chronos.SimServerTest do
 
     defp static_sim(opts \\ []) do
       SimServer.start_link(
-        Keyword.merge([world: static_world(), seed: 7, noise_power: 0.0], opts)
+        Keyword.merge(
+          [world: static_world(), seed: 7, noise_power: 0.0, link_budget: :normalized],
+          opts
+        )
       )
     end
 
@@ -387,7 +607,14 @@ defmodule Chronos.SimServerTest do
 
   describe "set antenna gains (#70)" do
     test "default to 0 dBi and only change physical-mode power" do
-      {:ok, pid} = SimServer.start_link(world: static_link_world(), seed: 7, noise_power: 0.0)
+      {:ok, pid} =
+        SimServer.start_link(
+          world: static_link_world(),
+          seed: 7,
+          noise_power: 0.0,
+          link_budget: :normalized
+        )
+
       normalized = frame_metrics(pid)
 
       assert normalized.tx_gain_dbi == 0.0

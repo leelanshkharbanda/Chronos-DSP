@@ -2,20 +2,23 @@
 
 import { clamp, formatNumber } from "./shared.js";
 
+// three.js palette, generated from scripts/tokens.json by `mix tokens`.
+// <generated: tokens>
 const SCENE3D_COLORS = {
-  background: 0x0b0f14,
-  grid: 0x1e293b,
-  gridStrong: 0x334155,
+  background: 0x0d1016,
+  grid: 0x2a3446,
+  gridStrong: 0x667694,
   wall: 0x94a3b8,
   wallEdge: 0xcbd5e1,
-  tx: 0x22d3ee,
+  tx: 0x38bdf8,
   rx: 0xfb923c,
-  los: 0x22d3ee,
+  los: 0x38bdf8,
   reflection: 0xfb923c,
   diffraction: 0xa78bfa,
   transmission: 0xf472b6,
   statistical: 0x38bdf8
 };
+// </generated: tokens>
 
 function pathColor3d(kind) {
   if (kind === "reflection") return SCENE3D_COLORS.reflection;
@@ -23,6 +26,59 @@ function pathColor3d(kind) {
   if (kind === "transmission") return SCENE3D_COLORS.transmission;
   if (kind === "statistical") return SCENE3D_COLORS.statistical;
   return SCENE3D_COLORS.los;
+}
+
+function normalizePathKind(kind) {
+  return kind === "reflection" || kind === "diffraction" || kind === "transmission" || kind === "statistical"
+    ? kind
+    : "los";
+}
+
+function firstFiniteField(path, keys) {
+  if (!path) return null;
+  for (const key of keys) {
+    const v = path[key];
+    if (v != null && Number.isFinite(Number(v))) return Number(v);
+  }
+  return null;
+}
+
+function pathGainDb(path) {
+  return firstFiniteField(path, ["gain_db", "gainDb", "gain_dB", "path_gain_db", "power_db", "powerDb", "gain_dbm", "gain"]);
+}
+
+function pathDelayNs(path) {
+  const keys = ["excess_delay_ns", "excessDelayNs", "delay_ns", "delayNs", "tau_ns", "excess_delay", "delay"];
+  if (!path) return null;
+  for (const key of keys) {
+    const v = path[key];
+    if (v != null && Number.isFinite(Number(v))) {
+      const n = Number(v);
+      if (key.includes("ns") || key.includes("Ns")) return n;
+      return Math.abs(n) < 0.01 && n !== 0 ? n * 1e9 : n;
+    }
+  }
+  return null;
+}
+
+function pathDopplerHz(path) {
+  return firstFiniteField(path, ["doppler_hz", "dopplerHz", "doppler_shift_hz", "doppler", "fd_hz", "frequency_shift_hz"]);
+}
+
+function rampColorHex(THREE, stops, t) {
+  const clamped = clamp(t, 0, 1);
+  const color = new THREE.Color(stops[0][1]);
+  for (let i = 1; i < stops.length; i += 1) {
+    const [pos, hex] = stops[i];
+    const prevPos = stops[i - 1][0];
+    if (clamped <= pos) {
+      const span = Math.max(pos - prevPos, 1e-9);
+      const local = clamp((clamped - prevPos) / span, 0, 1);
+      color.lerpColors(new THREE.Color(stops[i - 1][1]), new THREE.Color(hex), local);
+      return color.getHex();
+    }
+  }
+  return stops[stops.length - 1][1];
 }
 
 function gridStepFor(span) {
@@ -71,9 +127,12 @@ function loadThreeModules() {
   return threeModules;
 }
 
+// Label contract (app.css): base .scene-3d-label plus exactly one modifier
+// per kind — .is-tx / .is-rx for nodes, .is-wall for walls. Keep these kind
+// strings in sync with syncNodes ("tx"/"rx") and syncWalls ("wall").
 function makeLabelEl(text, kind) {
   const el = document.createElement("div");
-  el.className = `scene-3d-label scene-3d-label-${kind}`;
+  el.className = `scene-3d-label is-${kind}`;
   el.textContent = text;
   return el;
 }
@@ -137,6 +196,12 @@ export const ThreeScene = {
     this.previousMode =
       this.el.dataset.view && this.el.dataset.view !== "three_d" ? this.el.dataset.view : "top_down";
     this.pixelRatio = clamp(window.devicePixelRatio || 1, 1, 2.5);
+    this.reducedMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.motionQuery = null;
+    this.onMotionChange = null;
+    this.renderQueued = false;
     this.raf = null;
     this.observer = null;
     this.width = 1;
@@ -145,6 +210,16 @@ export const ThreeScene = {
     this.nodes = new Map();
     this.walls = new Map();
     this.paths = new Map();
+    this.selectedNodeId = null;
+    this.nodeOrder = [];
+    this.dragState = null;
+    this.firstRunCueDismissed = false;
+    this.hoveredPathKey = null;
+    this.pathReadoutEl = null;
+    this.hoverReadoutEl = null;
+    this.zHandle = null;
+    this.zStem = null;
+    this.raycaster = null;
     this.materials = {};
     this.geometries = new Set();
     this.note = this.el.querySelector(".scene-3d-note");
@@ -152,6 +227,22 @@ export const ThreeScene = {
     this.hudEl = this.el.querySelector(".scene-3d-hud");
     this.loadingEl = this.el.querySelector(".scene-3d-loading");
     this.resetButton = this.el.querySelector(".scene-3d-reset");
+    this.colorBy = "kind";
+    this.dynamicRangeDb = -40;
+    this.cameraTween = null;
+    this.craftControlsEl = null;
+    this.colorBySelect = null;
+    this.dynamicRangeInput = null;
+    this.dynamicRangeValueEl = null;
+    this.currentBounds = null;
+    this.visiblePathCount = null;
+    this.totalPathCount = 0;
+    this.el.tabIndex = 0;
+    this.el.setAttribute("tabindex", "0");
+    this.el.setAttribute("role", "application");
+    this.el.setAttribute("aria-label", "Interactive 3D propagation stage");
+    this.onStageKeyDown = (event) => this.handleStageKeyDown(event);
+    this.el.addEventListener("keydown", this.onStageKeyDown);
 
     this.onResize = this.onResize.bind(this);
     this.handleEvent("sim_frame", (frame) => {
@@ -159,6 +250,20 @@ export const ThreeScene = {
       if (this.active) this.syncFrame(frame);
     });
     this.handleEvent("view_mode", ({ mode }) => this.setMode(mode));
+    if (typeof window.matchMedia === "function") {
+      this.motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+      this.reducedMotion = this.motionQuery.matches;
+      this.onMotionChange = (event) => {
+        this.reducedMotion = event.matches;
+        this.applyReducedMotion();
+        this.requestRender();
+      };
+      if (this.motionQuery.addEventListener) {
+        this.motionQuery.addEventListener("change", this.onMotionChange);
+      } else if (this.motionQuery.addListener) {
+        this.motionQuery.addListener(this.onMotionChange);
+      }
+    }
     if (this.el.dataset.view === "three_d") this.setMode("three_d");
   },
 
@@ -290,6 +395,7 @@ export const ThreeScene = {
 
   init() {
     const THREE = this.THREE;
+    if (!THREE) return;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     this.pixelRatio = clamp(window.devicePixelRatio || 1, 1, 2.5);
@@ -309,10 +415,10 @@ export const ThreeScene = {
     this.camera.up.set(0, 0, 1);
 
     this.controls = new this.OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
+    this.controls.enableDamping = !this.reducedMotion;
     this.controls.dampingFactor = 0.08;
     this.controls.screenSpacePanning = true;
-    this.controls.minPolarAngle = 0.05;
+    this.controls.minPolarAngle = 0; // top-down preset uses a 0.001 rad polar epsilon
     this.controls.maxPolarAngle = Math.PI / 2 - 0.02;
 
     this.viewHelper = new this.ViewHelper(this.camera, this.renderer.domElement);
@@ -320,12 +426,27 @@ export const ThreeScene = {
     this.viewHelper.location = { top: null, bottom: 26, right: 6, left: null };
 
     this.onControlsStart = () => {
+      this.cancelCameraTween();
       this.userOrbited = true;
       if (this.hint) this.hint.classList.add("is-faded");
     };
     this.controls.addEventListener("start", this.onControlsStart);
+    this.onControlsChange = () => this.requestRender();
+    this.controls.addEventListener("change", this.onControlsChange);
     this.onResetView = () => this.resetView();
     if (this.resetButton) this.resetButton.addEventListener("click", this.onResetView);
+    this.renderer.domElement.tabIndex = 0;
+    this.raycaster = new THREE.Raycaster();
+    this.onCanvasPointerDown = (event) => this.handleCanvasPointerDown(event);
+    this.onCanvasPointerMove = (event) => this.handleCanvasPointerMove(event);
+    this.onCanvasPointerUp = (event) => this.handleCanvasPointerUp(event);
+    this.onCanvasPointerCancel = (event) => this.handleCanvasPointerCancel(event);
+    this.onCanvasWheel = () => this.cancelCameraTween();
+    this.renderer.domElement.addEventListener("pointerdown", this.onCanvasPointerDown);
+    this.renderer.domElement.addEventListener("pointermove", this.onCanvasPointerMove);
+    this.renderer.domElement.addEventListener("pointerup", this.onCanvasPointerUp);
+    this.renderer.domElement.addEventListener("pointercancel", this.onCanvasPointerCancel);
+    this.renderer.domElement.addEventListener("wheel", this.onCanvasWheel, { passive: true });
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.25));
     const key = new THREE.DirectionalLight(0xffffff, 2.0);
@@ -341,11 +462,11 @@ export const ThreeScene = {
     this.materials.wall = new THREE.MeshStandardMaterial({
       color: SCENE3D_COLORS.wall,
       transparent: true,
-      opacity: 0.3,
+      opacity: 0.24,
+      depthWrite: false,
       side: THREE.DoubleSide,
       roughness: 0.8,
-      metalness: 0.1,
-      depthWrite: false
+      metalness: 0.1
     });
     this.materials.wallEdge = new THREE.LineBasicMaterial({
       color: SCENE3D_COLORS.wallEdge,
@@ -386,6 +507,38 @@ export const ThreeScene = {
 
     this.sphereGeometry = this.trackGeometry(new THREE.SphereGeometry(1, 20, 14));
     this.stemGeometry = this.trackGeometry(new THREE.CylinderGeometry(0.5, 0.5, 1, 8));
+    this.glyphGeometries = {
+      reflection: this.trackGeometry(new THREE.OctahedronGeometry(1)),
+      diffraction: this.trackGeometry(new THREE.TetrahedronGeometry(1)),
+      transmission: this.trackGeometry(new THREE.BoxGeometry(1.4, 1.4, 1.4))
+    };
+    this.glyphMaterials = {
+      reflection: new THREE.MeshStandardMaterial({ color: SCENE3D_COLORS.reflection, emissive: SCENE3D_COLORS.reflection, emissiveIntensity: 0.45, roughness: 0.35 }),
+      diffraction: new THREE.MeshStandardMaterial({ color: SCENE3D_COLORS.diffraction, emissive: SCENE3D_COLORS.diffraction, emissiveIntensity: 0.45, roughness: 0.35 }),
+      transmission: new THREE.MeshStandardMaterial({ color: SCENE3D_COLORS.transmission, emissive: SCENE3D_COLORS.transmission, emissiveIntensity: 0.45, roughness: 0.35 })
+    };
+    this.materials["glyph-reflection"] = this.glyphMaterials.reflection;
+    this.materials["glyph-diffraction"] = this.glyphMaterials.diffraction;
+    this.materials["glyph-transmission"] = this.glyphMaterials.transmission;
+
+    this.materials.zHandle = new THREE.MeshStandardMaterial({
+      color: SCENE3D_COLORS.tx,
+      emissive: SCENE3D_COLORS.tx,
+      emissiveIntensity: 0.9,
+      roughness: 0.3
+    });
+    this.zHandle = new THREE.Mesh(this.trackGeometry(new THREE.OctahedronGeometry(0.35)), this.materials.zHandle);
+    this.zHandle.name = "zHandle";
+    this.zHandle.userData = { kind: "z-handle", handle: "z" };
+    this.zHandle.visible = false;
+    this.world.add(this.zHandle);
+    this.zStem = new THREE.Mesh(this.trackGeometry(new THREE.CylinderGeometry(0.03, 0.03, 1, 8)), this.materials.zHandle);
+    this.zStem.rotation.x = Math.PI / 2;
+    this.zStem.visible = false;
+    this.world.add(this.zStem);
+    this.buildPathReadout();
+
+    this.buildCraftControls();
 
     this.observer = new ResizeObserver(this.onResize);
     this.observer.observe(this.el);
@@ -421,23 +574,76 @@ export const ThreeScene = {
     if (this.active && !this.userOrbited && this.frame) {
       this.frameCamera(this.frameBounds(this.frame));
     }
+    if (this.reducedMotion && this.active) this.requestRender();
+  },
+
+  // Reduced-motion (D4): strictly on-demand rendering. While the OS asks for
+  // reduced motion, no idle rAF loop runs; a frame is drawn only when the
+  // simulation frame, a resize, a controls `change`, or a pointer interaction
+  // demands one. The single transient rAF in `requestRender` places the
+  // current view immediately (and lets one damped step settle), so there are
+  // zero idle rAF frames between demands.
+  applyReducedMotion() {
+    if (!this.controls) return;
+    this.controls.enableDamping = !this.reducedMotion;
+    if (this.controls.autoRotate !== undefined) {
+      this.controls.autoRotate = false;
+    }
+    if (this.reducedMotion) {
+      if (this.raf) cancelAnimationFrame(this.raf);
+      this.raf = null;
+    } else if (this.active) {
+      this.start();
+    }
+  },
+
+  renderScene() {
+    if (!this.active || !this.renderer || !this.scene || !this.camera) return;
+    this.renderer.clear();
+    this.renderer.render(this.scene, this.camera);
+    if (this.viewHelper) {
+      this.viewHelper.center.copy(this.controls.target);
+      this.viewHelper.render(this.renderer);
+    }
+    if (this.labelRenderer) {
+      this.labelRenderer.render(this.scene, this.camera);
+    }
+  },
+
+  requestRender() {
+    if (!this.reducedMotion || !this.active) return;
+    if (this.renderQueued) return;
+    this.renderQueued = true;
+    this.raf = requestAnimationFrame(() => {
+      this.renderQueued = false;
+      this.raf = null;
+      if (!this.reducedMotion) {
+        this.start();
+        return;
+      }
+      this.updateCameraTween();
+      if (this.controls) this.controls.update();
+      this.renderScene();
+    });
   },
 
   start() {
+    if (this.reducedMotion) {
+      this.requestRender();
+      return;
+    }
     if (this.raf) return;
     const loop = () => {
       this.raf = requestAnimationFrame(loop);
       if (!this.active) return;
+      if (this.reducedMotion) {
+        this.raf = null;
+        this.requestRender();
+        return;
+      }
+      this.updateCameraTween();
       this.controls.update();
-      this.renderer.clear();
-      this.renderer.render(this.scene, this.camera);
-      if (this.viewHelper) {
-        this.viewHelper.center.copy(this.controls.target);
-        this.viewHelper.render(this.renderer);
-      }
-      if (this.labelRenderer) {
-        this.labelRenderer.render(this.scene, this.camera);
-      }
+      this.renderScene();
     };
     this.raf = requestAnimationFrame(loop);
   },
@@ -489,37 +695,609 @@ export const ThreeScene = {
     };
   },
 
-  frameCamera(bounds) {
+  computeBoundsSphere(bounds) {
+    const THREE = this.THREE;
+    if (!THREE) return null;
+    const center = new THREE.Vector3(bounds.cx, bounds.cy, bounds.cz * 0.5);
+    const radius = Math.max(Math.hypot(bounds.spanX / 2, bounds.spanY / 2, bounds.spanZ / 2), bounds.span * 0.5, 0.5);
+    return new THREE.Sphere(center, radius);
+  },
+
+  computeWorldSphere() {
+    if (!this.world || !this.THREE) return null;
+    const THREE = this.THREE;
+    const box = new THREE.Box3().setFromObject(this.world);
+    if (box.isEmpty()) return null;
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    if (!sphere || !Number.isFinite(sphere.radius) || sphere.radius <= 0) return null;
+    return sphere;
+  },
+
+  fitDistanceForSphere(sphere) {
     const halfFovV = (this.camera.fov * Math.PI) / 360;
     const aspect = Math.max(this.camera.aspect || 1, 0.5);
     const halfFovH = Math.atan(Math.tan(halfFovV) * aspect);
     const limitingSin = Math.sin(Math.min(halfFovV, halfFovH));
-    const radius = Math.hypot(bounds.spanX / 2, bounds.spanY / 2, bounds.spanZ / 2);
-    const distance = Math.max((radius / limitingSin) * 1.08, bounds.span * 1.1);
+    return Math.max((sphere.radius / limitingSin) * 1.18, sphere.radius * 2.2);
+  },
 
-    // Direction unit vector matching isometric-like angle without right-edge clipping.
-    const dirLen = Math.hypot(0.55, -0.78, 0.62);
-    const dx = (0.55 / dirLen) * distance;
-    const dy = (-0.78 / dirLen) * distance;
-    const dz = (0.62 / dirLen) * distance;
+  applyCameraPlacement(center, direction, distance, animate) {
+    const dir = direction.clone().normalize();
+    const position = center.clone().add(dir.multiplyScalar(distance));
+    this.controls.minDistance = Math.max(distance * 0.06, 0.1);
+    this.controls.maxDistance = distance * 8;
+    this.tweenCameraTo(position, center.clone(), animate);
+  },
 
-    this.controls.target.set(bounds.cx, bounds.cy, bounds.cz * 0.5);
-    this.camera.position.set(bounds.cx + dx, bounds.cy + dy, bounds.cz * 0.5 + dz);
-    this.controls.minDistance = bounds.span * 0.2;
-    this.controls.maxDistance = bounds.span * 6;
-    this.controls.update();
+  frameCamera(bounds) {
+    if (!this.controls || !this.camera) return;
+    this.currentBounds = bounds;
+    const sphere = this.computeWorldSphere() || this.computeBoundsSphere(bounds);
+    const distance = this.fitDistanceForSphere(sphere);
+    const dir = new this.THREE.Vector3(0.55, -0.78, 0.62).normalize();
+    this.applyCameraPlacement(sphere.center.clone(), dir, distance, false);
+  },
+
+  fitView() {
+    if (!this.controls || !this.camera) return;
+    const bounds = this.frameBounds(this.frame);
+    this.currentBounds = bounds;
+    const sphere = this.computeWorldSphere() || this.computeBoundsSphere(bounds);
+    const distance = this.fitDistanceForSphere(sphere);
+    const currentDir = this.camera.position.clone().sub(this.controls.target);
+    const dir = currentDir.lengthSq() > 1e-9 ? currentDir.normalize() : new this.THREE.Vector3(0.55, -0.78, 0.62).normalize();
+    this.userOrbited = false;
+    this.applyCameraPlacement(sphere.center.clone(), dir, distance, true);
+    this.hasFramed = true;
+    if (this.reducedMotion) this.requestRender();
+  },
+
+  setViewPreset(preset) {
+    if (!this.controls || !this.camera) return;
+    if (preset === "fit" || preset === "f" || preset === "F") {
+      this.fitView();
+      return;
+    }
+    const bounds = this.frameBounds(this.frame);
+    this.currentBounds = bounds;
+    const sphere = this.computeWorldSphere() || this.computeBoundsSphere(bounds);
+    const distance = this.fitDistanceForSphere(sphere);
+    let dir;
+    if (preset === "top" || preset === "top_down" || preset === "top-down" || preset === "2") {
+      const polarEpsilon = 0.001;
+      dir = new this.THREE.Vector3(0, -Math.sin(polarEpsilon), Math.cos(polarEpsilon));
+    } else if (preset === "isometric" || preset === "iso" || preset === "3") {
+      dir = new this.THREE.Vector3(1, -1, 1).normalize();
+    } else {
+      dir = new this.THREE.Vector3(0.55, -0.78, 0.62).normalize();
+    }
+    this.userOrbited = true;
+    this.applyCameraPlacement(sphere.center.clone(), dir, distance, true);
+    if (this.reducedMotion) this.requestRender();
   },
 
   resetView() {
-    if (!this.controls) return;
-    this.userOrbited = false;
-    this.frameCamera(this.frameBounds(this.frame));
-    this.hasFramed = true;
+    this.fitView();
+  },
+
+  tweenCameraTo(position, target, animate) {
+    if (!this.camera || !this.controls) return;
+    this.cancelCameraTween();
+    if (!animate || this.reducedMotion) {
+      this.camera.position.copy(position);
+      this.controls.target.copy(target);
+      this.controls.update();
+      return;
+    }
+    this.cameraTween = {
+      startedAt: performance.now(),
+      duration: 600,
+      fromPosition: this.camera.position.clone(),
+      toPosition: position.clone(),
+      fromTarget: this.controls.target.clone(),
+      toTarget: target.clone()
+    };
+    this.controls.enabled = false;
+    if (this.active) this.start();
+  },
+
+  updateCameraTween() {
+    if (!this.cameraTween || !this.camera || !this.controls) return false;
+    const tween = this.cameraTween;
+    const t = clamp((performance.now() - tween.startedAt) / tween.duration, 0, 1);
+    const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    this.camera.position.lerpVectors(tween.fromPosition, tween.toPosition, eased);
+    this.controls.target.lerpVectors(tween.fromTarget, tween.toTarget, eased);
+    if (t >= 1) {
+      this.cameraTween = null;
+      this.controls.enabled = true;
+    } else {
+      this.camera.lookAt(this.controls.target);
+    }
+    return true;
+  },
+
+  cancelCameraTween() {
+    if (this.cameraTween) {
+      this.cameraTween = null;
+      if (this.controls) this.controls.enabled = true;
+    }
+  },
+
+
+  dismissFirstRunCue() {
+    if (this.firstRunCueDismissed) return;
+    this.firstRunCueDismissed = true;
+    this.pushEvent("dismiss_first_run_cue", {});
+  },
+
+  currentNodeData(id) {
+    const entry = id != null ? this.nodes.get(id) : null;
+    if (entry && entry.pos) return { id, pos: entry.pos.slice(), entry };
+    const frameNode = ((this.frame && this.frame.nodes) || []).find((n) => String(n.id) === String(id));
+    if (frameNode && frameNode.pos) {
+      return {
+        id: frameNode.id,
+        pos: [Number(frameNode.pos[0]) || 0, Number(frameNode.pos[1]) || 0, Number(frameNode.pos[2]) || 0],
+        entry: null
+      };
+    }
+    return null;
+  },
+
+  selectNode(id) {
+    this.selectedNodeId = id != null ? id : null;
+    this.updateZHandle();
+    if (this.reducedMotion) this.requestRender();
+  },
+
+  updateZHandle() {
+    if (!this.zHandle) return;
+    const entry = this.selectedNodeId != null ? this.nodes.get(this.selectedNodeId) : null;
+    if (!entry || !entry.pos) {
+      this.zHandle.visible = false;
+      if (this.zStem) this.zStem.visible = false;
+      return;
+    }
+    const x = entry.pos[0];
+    const y = entry.pos[1];
+    const z = entry.pos[2];
+    const radius = entry.radius || 0.2;
+    const offset = Math.max(1.0, radius * 6);
+    this.zHandle.position.set(x, y, z + offset);
+    this.zHandle.scale.setScalar(clamp(radius * 5, 1, 2.5));
+    this.zHandle.userData.nodeId = this.selectedNodeId;
+    this.zHandle.userData.id = this.selectedNodeId;
+    this.zHandle.visible = true;
+    if (this.zStem) {
+      this.zStem.position.set(x, y, z + offset / 2);
+      this.zStem.scale.set(1, offset, 1);
+      this.zStem.userData.nodeId = this.selectedNodeId;
+      this.zStem.userData.id = this.selectedNodeId;
+      this.zStem.visible = true;
+    }
+  },
+
+  moveNodeVisual(id, x, y, z) {
+    const entry = this.nodes.get(id);
+    if (!entry) return;
+    entry.pos = [x, y, z];
+    const radius = entry.radius || 0.2;
+    if (entry.sphere) entry.sphere.position.set(x, y, z);
+    if (entry.label) entry.label.position.set(x, y, z + radius + 0.25);
+    if (entry.stem) {
+      const length = Math.abs(z);
+      entry.stem.visible = length > radius * 0.5;
+      if (entry.stem.visible) {
+        entry.stem.position.set(x, y, z / 2);
+        entry.stem.scale.set(radius * 0.35, length, radius * 0.35);
+      }
+    }
+    this.updateZHandle();
+  },
+
+  buildPathReadout() {
+    if (this.pathReadoutEl || !this.el) return;
+    const el = document.createElement("div");
+    el.className = "scene-3d-path-readout";
+    el.style.cssText =
+      "position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:7;display:none;padding:4px 10px;border-radius:999px;border:1px solid var(--border-ui);background:var(--surface-overlay);color:var(--text-primary);font:11px system-ui,sans-serif;pointer-events:none;white-space:nowrap;";
+    el.hidden = true;
+    this.pathReadoutEl = el;
+    this.el.appendChild(el);
+  },
+
+  pathReadoutText(path) {
+    const kind = normalizePathKind(path && path.kind);
+    const bouncesValue = firstFiniteField(path, ["bounces", "bounce_count", "num_bounces", "reflection_count", "bounceCount"]);
+    const bounces =
+      bouncesValue != null ? Math.round(bouncesValue) : Math.max(((path && path.points) || []).length - 2, 0);
+    const delay = pathDelayNs(path);
+    const gain = pathGainDb(path);
+    const doppler = pathDopplerHz(path);
+    const fmt = (v) => (v == null ? "—" : formatNumber(v));
+    return `${kind} \u00b7 ${bounces} bounces \u00b7 ${fmt(delay)} ns \u00b7 ${fmt(gain)} dB \u00b7 ${fmt(doppler)} Hz`;
+  },
+
+  setHoveredPath(key, path) {
+    this.hoveredPathKey = key || null;
+    this.paths.forEach((entry, k) => {
+      if (!entry.material) return;
+      const base = entry.baseOpacity != null ? entry.baseOpacity : entry.material.opacity;
+      entry.material.opacity = !key ? base : k === key ? 1 : 0.22;
+      if (entry.material.emissiveIntensity !== undefined) {
+        entry.material.emissiveIntensity = key && k === key ? 0.85 : 0.38;
+      }
+    });
+    if (this.pathReadoutEl) {
+      if (key && path) {
+        this.pathReadoutEl.textContent = this.pathReadoutText(path);
+        this.pathReadoutEl.style.display = "";
+        this.pathReadoutEl.hidden = false;
+      } else {
+        this.pathReadoutEl.style.display = "none";
+        this.pathReadoutEl.hidden = true;
+      }
+    }
+    if (this.reducedMotion) this.requestRender();
+  },
+
+  reconcileHoveredPath() {
+    if (!this.hoveredPathKey) return;
+    const entry = this.paths.get(this.hoveredPathKey);
+    if (!entry || !entry.visible || entry.visible === false) {
+      this.setHoveredPath(null, null);
+      return;
+    }
+    const path = entry.pathData || entry.path || null;
+    if (!path) {
+      this.setHoveredPath(null, null);
+      return;
+    }
+    this.setHoveredPath(this.hoveredPathKey, path);
+  },
+
+  pointerToNDC(event) {
+    if (!this.renderer || !this.renderer.domElement) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      y: -(((event.clientY - rect.top) / rect.height) * 2 - 1)
+    };
+  },
+
+  castRay(event) {
+    if (!this.raycaster || !this.camera) return null;
+    const ndc = this.pointerToNDC(event);
+    if (!ndc) return null;
+    this.raycaster.setFromCamera(new this.THREE.Vector2(ndc.x, ndc.y), this.camera);
+    return this.raycaster;
+  },
+
+  handleCanvasPointerDown(event) {
+    this.cancelCameraTween();
+    if (this.renderer && this.renderer.domElement) {
+      try {
+        this.renderer.domElement.focus();
+      } catch (_error) {}
+      if (event.pointerId != null && this.renderer.domElement.setPointerCapture) {
+        try {
+          this.renderer.domElement.setPointerCapture(event.pointerId);
+        } catch (_error) {}
+      }
+    }
+    this.dismissFirstRunCue();
+    if (!this.active || !this.camera || !this.scene) return;
+    if (event.button != null && event.button !== 0) return;
+    const raycaster = this.castRay(event);
+    if (!raycaster) return;
+    const handleTargets = [];
+    if (this.zHandle && this.zHandle.visible) handleTargets.push(this.zHandle);
+    if (this.zStem && this.zStem.visible) handleTargets.push(this.zStem);
+    if (handleTargets.length && raycaster.intersectObjects(handleTargets, false).length && this.selectedNodeId != null) {
+      const data = this.currentNodeData(this.selectedNodeId);
+      if (!data) return;
+      const nx = data.pos[0];
+      const ny = data.pos[1];
+      const nz = data.pos[2];
+      const normal = new this.THREE.Vector3(this.camera.position.x - nx, this.camera.position.y - ny, 0);
+      if (normal.lengthSq() < 1e-9) normal.set(0, -1, 0);
+      normal.normalize();
+      const plane = new this.THREE.Plane().setFromNormalAndCoplanarPoint(
+        normal,
+        new this.THREE.Vector3(nx, ny, nz)
+      );
+      const hitPoint = new this.THREE.Vector3(nx, ny, nz);
+      raycaster.ray.intersectPlane(plane, hitPoint);
+      this.dragState = {
+        kind: "z",
+        id: this.selectedNodeId,
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        moved: false,
+        active: true,
+        plane,
+        offsetZ: hitPoint.z - nz,
+        startPos: data.pos.slice(),
+        currentPos: data.pos.slice()
+      };
+      if (this.controls) this.controls.enabled = false;
+      event.preventDefault();
+      return;
+    }
+    const spheres = [];
+    this.nodes.forEach((entry) => {
+      if (entry.sphere) spheres.push(entry.sphere);
+    });
+    const hits = spheres.length ? raycaster.intersectObjects(spheres, false) : [];
+    if (!hits.length) return;
+    const hitObject = hits[0].object;
+    const id = hitObject.userData.nodeId != null ? hitObject.userData.nodeId : hitObject.userData.id;
+    const data = this.currentNodeData(id);
+    if (!data) return;
+    this.selectNode(id);
+    const nx = data.pos[0];
+    const ny = data.pos[1];
+    const nz = data.pos[2];
+    const plane = new this.THREE.Plane(new this.THREE.Vector3(0, 0, 1), -nz);
+    const hitPoint = new this.THREE.Vector3(nx, ny, nz);
+    raycaster.ray.intersectPlane(plane, hitPoint);
+    this.dragState = {
+      kind: "xy",
+      id,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      moved: false,
+      active: false,
+      plane,
+      offsetX: nx - hitPoint.x,
+      offsetY: ny - hitPoint.y,
+      startPos: data.pos.slice(),
+      currentPos: data.pos.slice()
+    };
+  },
+
+  handleCanvasPointerMove(event) {
+    if (this.dragState) {
+      const drag = this.dragState;
+      if (drag.pointerId != null && event.pointerId != null && drag.pointerId !== event.pointerId) return;
+      if (drag.kind === "xy" && !drag.active) {
+        const dist = Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY);
+        if (dist < 4) return;
+        drag.active = true;
+        drag.moved = true;
+        if (this.controls) this.controls.enabled = false;
+      } else {
+        drag.moved = true;
+      }
+      const raycaster = this.castRay(event);
+      if (!raycaster) return;
+      const point = new this.THREE.Vector3();
+      if (!raycaster.ray.intersectPlane(drag.plane, point)) return;
+      if (drag.kind === "xy") {
+        const nx = point.x + drag.offsetX;
+        const ny = point.y + drag.offsetY;
+        drag.currentPos = [nx, ny, drag.startPos[2]];
+        this.moveNodeVisual(drag.id, nx, ny, drag.startPos[2]);
+      } else {
+        const z = clamp(point.z - drag.offsetZ, -5, 10);
+        drag.currentPos = [drag.startPos[0], drag.startPos[1], z];
+        this.moveNodeVisual(drag.id, drag.startPos[0], drag.startPos[1], z);
+      }
+      if (this.reducedMotion) this.requestRender();
+      return;
+    }
+    if (!this.active || event.buttons) return;
+    const raycaster = this.castRay(event);
+    if (!raycaster) return;
+    const meshes = [];
+    this.paths.forEach((entry) => {
+      if (entry.group && entry.group.visible) {
+        entry.group.traverse((object) => {
+          if (object.isMesh) meshes.push(object);
+        });
+      }
+    });
+    const hits = meshes.length ? raycaster.intersectObjects(meshes, false) : [];
+    if (!hits.length) {
+      if (this.hoveredPathKey) this.setHoveredPath(null, null);
+      return;
+    }
+    const key = hits[0].object.userData.pathKey;
+    const entry = key != null ? this.paths.get(key) : null;
+    if (!entry) {
+      if (this.hoveredPathKey) this.setHoveredPath(null, null);
+      return;
+    }
+    const path = entry.pathData || entry.path || null;
+    if (key !== this.hoveredPathKey) this.setHoveredPath(key, path);
+  },
+
+  handleCanvasPointerUp(event) {
+    const drag = this.dragState;
+    if (!drag) return;
+    if (drag.pointerId != null && event.pointerId != null && drag.pointerId !== event.pointerId) return;
+    this.dragState = null;
+    if (this.controls) this.controls.enabled = true;
+    if (!drag.moved) return;
+    if (drag.kind === "xy") {
+      const pos = drag.currentPos || drag.startPos;
+      const x = Number(pos[0]) || 0;
+      const y = Number(pos[1]) || 0;
+      this.pushEvent("commit_geometry", { kind: "node", id: drag.id, pos: [x, y] });
+    } else if (drag.kind === "z") {
+      const z = clamp(Number((drag.currentPos || drag.startPos)[2]) || 0, -5, 10);
+      this.pushEvent("set_node_z", { id: drag.id, value: String(z) });
+    }
+    if (this.reducedMotion) this.requestRender();
+  },
+
+  handleCanvasPointerCancel(event) {
+    const drag = this.dragState;
+    if (!drag) return;
+    if (drag.pointerId != null && event.pointerId != null && drag.pointerId !== event.pointerId) return;
+    this.dragState = null;
+    if (this.controls) this.controls.enabled = true;
+    if (this.frame && this.scene) {
+      this.syncNodes(this.frame.nodes || [], this.currentBounds || this.frameBounds(this.frame));
+    }
+    if (this.reducedMotion) this.requestRender();
+  },
+
+  handleStageKeyDown(event) {
+    if (!this.active) return;
+    const tag = event.target && event.target.tagName;
+    if (tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA") return;
+    const activeEl = document.activeElement;
+    const focused =
+      activeEl === this.el ||
+      (this.renderer && activeEl === this.renderer.domElement) ||
+      (activeEl && this.el.contains(activeEl));
+    if (!focused) return;
+    if (event.key === "Tab") return;
+    if (event.key === "[" || event.key === "]" || event.key === "n" || event.key === "N") {
+      const ids = this.nodeOrder && this.nodeOrder.length ? this.nodeOrder : Array.from(this.nodes.keys());
+      if (!ids.length) return;
+      const currentIndex = ids.indexOf(this.selectedNodeId);
+      let nextIndex;
+      if (event.key === "]" || event.key === "N") {
+        nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % ids.length;
+      } else {
+        nextIndex = currentIndex < 0 ? ids.length - 1 : (currentIndex - 1 + ids.length) % ids.length;
+      }
+      this.selectNode(ids[nextIndex]);
+      event.preventDefault();
+      return;
+    }
+    if (this.selectedNodeId != null) {
+      const step = 0.25;
+      if (
+        event.key === "ArrowLeft" ||
+        event.key === "ArrowRight" ||
+        event.key === "ArrowUp" ||
+        event.key === "ArrowDown"
+      ) {
+        const data = this.currentNodeData(this.selectedNodeId);
+        if (data) {
+          let nx = data.pos[0];
+          let ny = data.pos[1];
+          if (event.key === "ArrowLeft") nx -= step;
+          if (event.key === "ArrowRight") nx += step;
+          if (event.key === "ArrowUp") ny += step;
+          if (event.key === "ArrowDown") ny -= step;
+          this.moveNodeVisual(this.selectedNodeId, nx, ny, data.pos[2]);
+          this.pushEvent("commit_geometry", { kind: "node", id: this.selectedNodeId, pos: [nx, ny] });
+          event.preventDefault();
+          return;
+        }
+      } else if (event.key === "PageUp" || event.key === "PageDown") {
+        const data = this.currentNodeData(this.selectedNodeId);
+        if (data) {
+          const z = clamp(data.pos[2] + (event.key === "PageUp" ? step : -step), -5, 10);
+          this.moveNodeVisual(this.selectedNodeId, data.pos[0], data.pos[1], z);
+          this.pushEvent("set_node_z", { id: this.selectedNodeId, value: String(z) });
+          event.preventDefault();
+          return;
+        }
+      }
+    }
+    let handled = true;
+    if (event.key === "1") this.setViewPreset("perspective");
+    else if (event.key === "2") this.setViewPreset("top");
+    else if (event.key === "3") this.setViewPreset("isometric");
+    else if (event.key === "f" || event.key === "F") this.fitView();
+    else handled = false;
+    if (handled) event.preventDefault();
+  },
+
+  setColorBy(mode) {
+    const allowed = ["kind", "gain", "delay", "doppler"];
+    if (!allowed.includes(mode)) return;
+    this.colorBy = mode;
+    if (this.colorBySelect) this.colorBySelect.value = mode;
+    if (this.frame && this.scene) {
+      this.syncPaths(this.frame.paths || [], this.frameBounds(this.frame));
+      this.reconcileHoveredPath();
+    }
+    if (this.reducedMotion) this.requestRender();
+  },
+
+  setDynamicRangeDb(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return;
+    const gate = numeric > 0 ? -numeric : numeric;
+    this.dynamicRangeDb = clamp(gate, -80, 0);
+    if (this.dynamicRangeInput) this.dynamicRangeInput.value = String(Math.abs(this.dynamicRangeDb));
+    if (this.dynamicRangeValueEl) this.dynamicRangeValueEl.textContent = `${this.dynamicRangeDb} dB`;
+    if (this.frame && this.scene) {
+      this.syncPaths(this.frame.paths || [], this.frameBounds(this.frame));
+      this.reconcileHoveredPath();
+    }
+    if (this.reducedMotion) this.requestRender();
+  },
+
+  buildCraftControls() {
+    if (this.craftControlsEl || !this.el) return;
+    const wrap = document.createElement("div");
+    wrap.className = "scene-3d-craft-hud";
+    wrap.style.cssText =
+      "position:absolute;top:10px;right:10px;z-index:6;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:min(94%,540px);padding:6px 8px;border:1px solid var(--border-ui);border-radius:10px;background:var(--surface-overlay);color:var(--text-primary);font:11px system-ui,sans-serif;";
+    const controlStyle = "background:var(--bg-a78);color:var(--text-primary);border:1px solid var(--border-ui);border-radius:6px;padding:2px 6px;font:11px system-ui,sans-serif;";
+    const colorLabel = document.createElement("label");
+    colorLabel.textContent = "Color";
+    const select = document.createElement("select");
+    select.style.cssText = controlStyle;
+    select.title = "Color paths by kind, gain, delay, or Doppler";
+    [["kind", "Kind"], ["gain", "Gain"], ["delay", "Delay"], ["doppler", "Doppler"]].forEach(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      select.appendChild(option);
+    });
+    select.value = this.colorBy || "kind";
+    select.addEventListener("change", () => this.setColorBy(select.value));
+    const gateLabel = document.createElement("label");
+    gateLabel.textContent = "Gate";
+    const range = document.createElement("input");
+    range.type = "range";
+    range.min = "10";
+    range.max = "80";
+    range.step = "5";
+    range.value = String(Math.abs(this.dynamicRangeDb != null ? this.dynamicRangeDb : -40));
+    range.title = "Dynamic-range gate in dB below the strongest path";
+    range.style.cssText = "width:84px;accent-color:var(--accent-primary);";
+    range.addEventListener("input", () => this.setDynamicRangeDb(-Number(range.value)));
+    const gateValue = document.createElement("span");
+    gateValue.textContent = `${this.dynamicRangeDb} dB`;
+    gateValue.style.cssText = "min-width:42px;color:var(--text-secondary);";
+    wrap.appendChild(colorLabel);
+    wrap.appendChild(select);
+    wrap.appendChild(gateLabel);
+    wrap.appendChild(range);
+    wrap.appendChild(gateValue);
+    [["perspective", "1 Perspective", "Perspective view (1)"], ["top", "2 Top", "Top-down view (2)"], ["isometric", "3 Iso", "Isometric view (3)"], ["fit", "F Fit", "Fit view (F)"]].forEach(([preset, text, title]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = text;
+      button.title = title;
+      button.style.cssText = controlStyle + "cursor:pointer;";
+      button.addEventListener("click", () => this.setViewPreset(preset));
+      wrap.appendChild(button);
+    });
+    this.colorBySelect = select;
+    this.dynamicRangeInput = range;
+    this.dynamicRangeValueEl = gateValue;
+    this.craftControlsEl = wrap;
+    this.el.appendChild(wrap);
   },
 
   syncFrame(frame) {
     if (!this.scene) return;
     const bounds = this.frameBounds(frame);
+    this.currentBounds = bounds;
     const key = [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY].join(":");
     if (key !== this.boundsKey) {
       this.boundsKey = key;
@@ -527,14 +1305,16 @@ export const ThreeScene = {
       this.userOrbited = false;
       this.hasFramed = false;
     }
+    this.syncWalls(frame.walls || []);
+    this.syncPaths(frame.paths || [], bounds);
+    this.syncNodes(frame.nodes || [], bounds);
     if (!this.hasFramed) {
       this.frameCamera(bounds);
       this.hasFramed = true;
     }
-    this.syncWalls(frame.walls || []);
-    this.syncPaths(frame.paths || []);
-    this.syncNodes(frame.nodes || [], bounds);
+    this.reconcileHoveredPath();
     this.updateHud(frame.paths || []);
+    if (this.reducedMotion) this.requestRender();
   },
 
   updateHud(paths) {
@@ -545,11 +1325,14 @@ export const ThreeScene = {
       return acc;
     }, {});
     const parts = Object.entries(counts).map(([kind, count]) => `${count} ${kind}`);
-    this.hudEl.textContent = parts.length ? parts.join(" · ") : "0 paths";
+    const visiblePart =
+      this.visiblePathCount != null ? ` \u00b7 ${this.visiblePathCount}/${this.totalPathCount || paths.length} visible` : "";
+    this.hudEl.textContent = (parts.length ? parts.join(" \u00b7 ") : "0 paths") + visiblePart;
   },
 
   syncGrid(bounds) {
     const THREE = this.THREE;
+    if (!THREE || !this.world) return;
     if (this.grid) {
       this.world.remove(this.grid);
       this.grid.traverse((object) => {
@@ -609,7 +1392,7 @@ export const ThreeScene = {
     const normalLength = Math.hypot(nx, ny, nz);
     const fan = [];
 
-    if (normalLength > 1e-9) {
+    if (normalLength > 1e-9 && THREE) {
       nx /= normalLength;
       ny /= normalLength;
       nz /= normalLength;
@@ -662,6 +1445,7 @@ export const ThreeScene = {
 
   syncWalls(walls) {
     const THREE = this.THREE;
+    if (!THREE || !this.world) return;
     const seen = new Set();
 
     walls.forEach((wall) => {
@@ -681,10 +1465,10 @@ export const ThreeScene = {
         entry.geometry = this.trackGeometry(new THREE.BufferGeometry());
         entry.geometry.setAttribute("position", new THREE.Float32BufferAttribute(fan, 3));
         entry.geometry.computeVertexNormals();
+        entry.fan = fan.slice();
         entry.mesh = new THREE.Mesh(entry.geometry, this.materials.wall);
 
-        entry.edgeGeometry = this.trackGeometry(new THREE.BufferGeometry());
-        entry.edgeGeometry.setAttribute("position", new THREE.Float32BufferAttribute(edges, 3));
+        entry.edgeGeometry = this.trackGeometry(new THREE.EdgesGeometry(entry.geometry, 15));
         entry.edge = new THREE.LineSegments(entry.edgeGeometry, this.materials.wallEdge);
 
         entry.label = new this.CSS2DObject(makeLabelEl("", "wall"));
@@ -692,12 +1476,15 @@ export const ThreeScene = {
         this.world.add(entry.mesh);
         this.world.add(entry.edge);
         this.world.add(entry.label);
-      } else {
+      } else if (!entry.fan || entry.fan.length !== fan.length || fan.some((value, i) => value !== entry.fan[i])) {
         entry.geometry.attributes.position.array.set(fan);
         entry.geometry.attributes.position.needsUpdate = true;
         entry.geometry.computeVertexNormals();
-        entry.edgeGeometry.attributes.position.array.set(edges);
-        entry.edgeGeometry.attributes.position.needsUpdate = true;
+        entry.fan = fan.slice();
+        const oldEdgeGeometry = entry.edgeGeometry;
+        entry.edgeGeometry = this.trackGeometry(new THREE.EdgesGeometry(entry.geometry, 15));
+        if (entry.edge) entry.edge.geometry = entry.edgeGeometry;
+        if (oldEdgeGeometry && oldEdgeGeometry !== entry.edgeGeometry) this.releaseGeometry(oldEdgeGeometry);
       }
 
       if (entry.label) {
@@ -733,61 +1520,142 @@ export const ThreeScene = {
     entry.count = 0;
   },
 
-  syncPaths(paths) {
+  syncPaths(paths, boundsArg) {
     const THREE = this.THREE;
+    if (!this.world || !THREE) return;
+    const bounds = boundsArg || this.currentBounds || this.frameBounds(this.frame);
+    const span = bounds.span || 10;
+    const maxRadius = clamp(span * 0.0075, 0.015, 0.22);
+    const gains = paths.map((path) => pathGainDb(path));
+    const finiteGains = gains.filter((g) => g != null && Number.isFinite(g));
+    const maxGain = finiteGains.length ? Math.max(...finiteGains) : null;
+    const delays = paths.map((path) => pathDelayNs(path));
+    const finiteDelays = delays.filter((d) => d != null && Number.isFinite(d));
+    const maxDelay = finiteDelays.length ? Math.max(...finiteDelays, 0) : 0;
+    const dopplers = paths.map((path) => pathDopplerHz(path));
+    const finiteDopplers = dopplers.filter((d) => d != null && Number.isFinite(d));
+    const maxAbsDoppler = finiteDopplers.length ? Math.max(...finiteDopplers.map((d) => Math.abs(d)), 0) : 0;
     const seen = new Set();
-    const statTotal = paths.filter((p) => p.kind === "statistical").length;
+    const statTotal = paths.filter((path) => normalizePathKind(path.kind) === "statistical").length;
     let statSeen = 0;
+    let visibleCount = 0;
+    let totalCount = 0;
 
     paths.forEach((path, index) => {
       const points = path.points || [];
       if (points.length < 2) return;
-      const kind =
-        path.kind === "reflection" ||
-        path.kind === "diffraction" ||
-        path.kind === "transmission" ||
-        path.kind === "statistical"
-          ? path.kind
-          : "los";
+      totalCount += 1;
+      const kind = normalizePathKind(path.kind);
       const key = `${index}:${kind}`;
       seen.add(key);
 
       let positions;
+      let isStatArc = false;
       if (kind === "statistical" && statTotal > 1) {
         positions = buildStatisticalArc(points, statSeen, statTotal);
         statSeen += 1;
+        isStatArc = true;
       } else {
         positions = [];
-        points.forEach((p) => positions.push(Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0));
+        points.forEach((pt) => positions.push(Number(pt[0]) || 0, Number(pt[1]) || 0, Number(pt[2]) || 0));
       }
 
-      const vertexCount = positions.length / 3;
+      const gain = gains[index];
+      const relGain = gain != null && maxGain != null ? gain - maxGain : 0;
+      const gatePass = gain == null || maxGain == null || relGain >= (this.dynamicRangeDb != null ? this.dynamicRangeDb : -40);
+      if (gatePass) visibleCount += 1;
+      const radius = maxRadius * clamp(Math.pow(10, relGain / 40), 0.18, 1);
+
+      let colorHex;
+      if (this.colorBy === "gain") {
+        const t = clamp(1 + relGain / 60, 0, 1);
+        colorHex = rampColorHex(THREE, [[0, 0x334155], [0.45, 0x2563eb], [0.75, 0x06b6d4], [1, 0xf59e0b]], t);
+      } else if (this.colorBy === "delay") {
+        const delay = delays[index];
+        const t = delay != null && maxDelay > 0 ? clamp(delay / maxDelay, 0, 1) : 0;
+        colorHex = rampColorHex(THREE, [[0, 0x22d3ee], [0.5, 0xa78bfa], [1, 0xfb923c]], t);
+      } else if (this.colorBy === "doppler") {
+        const fd = dopplers[index] || 0;
+        const t = maxAbsDoppler > 0 ? clamp(fd / maxAbsDoppler, -1, 1) : 0;
+        colorHex = rampColorHex(THREE, [[0, 0x3b82f6], [0.5, 0x22d3ee], [1, 0xfb923c]], (t + 1) / 2);
+      } else {
+        colorHex = pathColor3d(kind);
+      }
+
+      const vectorPoints = [];
+      for (let i = 0; i < positions.length; i += 3) {
+        vectorPoints.push(new THREE.Vector3(positions[i], positions[i + 1], positions[i + 2]));
+      }
+
+      const signature = [kind, colorHex, radius.toFixed(5), this.colorBy || "kind", positions.join(",")].join("|");
       let entry = this.paths.get(key);
       if (!entry) {
-        entry = { line: null, geometry: null, count: 0, positions: null };
+        entry = { group: null, material: null, geometries: [], glyphs: [], signature: null, positions: null, count: 0 };
         this.paths.set(key, entry);
       }
 
-      const changed =
-        !entry.positions ||
-        entry.positions.length !== positions.length ||
-        positions.some((value, i) => value !== entry.positions[i]);
-
-      if (!entry.line || entry.count !== vertexCount) {
+      if (entry.signature !== signature) {
         this.disposePath(entry);
-        entry.geometry = this.trackGeometry(new THREE.BufferGeometry());
-        entry.geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-        entry.line = new THREE.Line(entry.geometry, this.materials[kind]);
-        entry.count = vertexCount;
+        entry.group = new THREE.Group();
+        entry.material = new THREE.MeshStandardMaterial({
+          color: colorHex,
+          emissive: colorHex,
+          emissiveIntensity: 0.38,
+          roughness: 0.35,
+          metalness: 0.05,
+          transparent: true,
+          opacity: kind === "los" ? 0.96 : 0.88
+        });
+        const addTube = (curve) => {
+          const geometry = this.trackGeometry(new THREE.TubeGeometry(curve, isStatArc ? 32 : 1, radius, 8, false));
+          entry.geometries.push(geometry);
+          const tubeMesh = new THREE.Mesh(geometry, entry.material);
+          tubeMesh.userData.pathKey = key;
+          tubeMesh.userData.pathKind = kind;
+          entry.group.add(tubeMesh);
+        };
+        if (isStatArc) {
+          if (vectorPoints.length >= 2) addTube(new THREE.CatmullRomCurve3(vectorPoints, false));
+        } else {
+          for (let i = 0; i < vectorPoints.length - 1; i += 1) {
+            if (vectorPoints[i].distanceTo(vectorPoints[i + 1]) > 1e-9) {
+              addTube(new THREE.LineCurve3(vectorPoints[i], vectorPoints[i + 1]));
+            }
+          }
+        }
+        if (kind !== "statistical" && kind !== "los" && this.glyphGeometries && this.glyphMaterials) {
+          const glyphGeometry = this.glyphGeometries[kind];
+          const glyphMaterial = this.glyphMaterials[kind];
+          if (glyphGeometry && glyphMaterial) {
+            const glyphScale = Math.max(radius * 2.6, span * 0.022);
+            for (let i = 1; i < points.length - 1; i += 1) {
+              const glyph = new THREE.Mesh(glyphGeometry, glyphMaterial);
+              glyph.userData.pathKey = key;
+              glyph.userData.pathKind = kind;
+              glyph.position.set(Number(points[i][0]) || 0, Number(points[i][1]) || 0, Number(points[i][2]) || 0);
+              glyph.scale.setScalar(kind === "transmission" ? glyphScale * 0.85 : glyphScale);
+              if (kind === "diffraction") glyph.rotation.set(0.6, 0.4, 0.2);
+              entry.glyphs.push(glyph);
+              entry.group.add(glyph);
+            }
+          }
+        }
+        entry.signature = signature;
+        entry.pathData = path;
+        entry.path = path;
+        entry.kind = kind;
+        entry.pathKey = key;
+        entry.baseOpacity = kind === "los" ? 0.96 : 0.88;
         entry.positions = positions.slice();
-        this.world.add(entry.line);
-        if (entry.line.material.isLineDashedMaterial) this.updateLineDistances(entry.geometry);
-      } else if (changed) {
-        entry.geometry.attributes.position.array.set(positions);
-        entry.geometry.attributes.position.needsUpdate = true;
-        entry.positions = positions.slice();
-        if (entry.line.material.isLineDashedMaterial) this.updateLineDistances(entry.geometry);
+        entry.count = vectorPoints.length;
+        this.world.add(entry.group);
       }
+      entry.pathData = path;
+      entry.path = path;
+      entry.kind = kind;
+      entry.pathKey = key;
+      if (entry.group) entry.group.visible = gatePass;
+      entry.visible = gatePass;
     });
 
     this.paths.forEach((entry, key) => {
@@ -795,44 +1663,36 @@ export const ThreeScene = {
       this.disposePath(entry);
       this.paths.delete(key);
     });
-  },
-
-  updateLineDistances(geometry) {
-    const THREE = this.THREE;
-    const position = geometry.attributes.position;
-    if (!position) return;
-    let attribute = geometry.attributes.lineDistance;
-    if (!attribute || attribute.count !== position.count) {
-      attribute = new THREE.BufferAttribute(new Float32Array(position.count), 1);
-      geometry.setAttribute("lineDistance", attribute);
-    }
-    const distances = attribute.array;
-    let distance = 0;
-    for (let i = 0; i < position.count; i += 1) {
-      if (i > 0) {
-        const dx = position.getX(i) - position.getX(i - 1);
-        const dy = position.getY(i) - position.getY(i - 1);
-        const dz = position.getZ(i) - position.getZ(i - 1);
-        distance += Math.sqrt(dx * dx + dy * dy + dz * dz);
-      }
-      distances[i] = distance;
-    }
-    attribute.needsUpdate = true;
+    this.visiblePathCount = visibleCount;
+    this.totalPathCount = totalCount;
+    this.reconcileHoveredPath();
   },
 
   disposePath(entry) {
     if (!entry) return;
+    if (entry.group && this.world) this.world.remove(entry.group);
     if (entry.line && this.world) this.world.remove(entry.line);
-    this.releaseGeometry(entry.geometry);
+    (entry.geometries || []).forEach((geometry) => this.releaseGeometry(geometry));
+    if (entry.geometry) this.releaseGeometry(entry.geometry);
+    if (entry.material) {
+      entry.material.dispose();
+      entry.material = null;
+    }
+    entry.group = null;
     entry.line = null;
     entry.geometry = null;
+    entry.geometries = [];
+    entry.glyphs = [];
     entry.count = 0;
     entry.positions = null;
+    entry.signature = null;
   },
 
   syncNodes(nodes, bounds) {
     const THREE = this.THREE;
+    if (!THREE || !this.world) return;
     const seen = new Set();
+    this.nodeOrder = nodes.filter((node) => node.pos).map((node) => node.id);
     const radius = Math.max(bounds.span * 0.018, 0.04);
 
     nodes.forEach((node) => {
@@ -845,6 +1705,8 @@ export const ThreeScene = {
         entry = { group: new THREE.Group(), sphere: null, stem: null, label: null };
         entry.sphere = new THREE.Mesh(this.sphereGeometry, this.materials[type]);
         entry.stem = new THREE.Mesh(this.stemGeometry, this.materials[type]);
+        entry.sphere.userData = { kind: "node", nodeId: node.id, id: node.id };
+        entry.stem.userData = { kind: "node", nodeId: node.id, id: node.id };
         entry.stem.rotation.x = Math.PI / 2;
         entry.label = new this.CSS2DObject(makeLabelEl("", type));
         entry.group.add(entry.sphere);
@@ -856,13 +1718,29 @@ export const ThreeScene = {
 
       entry.sphere.material = this.materials[type];
       entry.stem.material = this.materials[type];
-      const x = Number(node.pos[0]) || 0;
-      const y = Number(node.pos[1]) || 0;
-      const z = Number(node.pos[2]) || 0;
+      let x = Number(node.pos[0]) || 0;
+      let y = Number(node.pos[1]) || 0;
+      let z = Number(node.pos[2]) || 0;
+      const drag = this.dragState;
+      if (drag && drag.active && drag.id === node.id && drag.currentPos) {
+        x = Number(drag.currentPos[0]) || 0;
+        y = Number(drag.currentPos[1]) || 0;
+        z = Number(drag.currentPos[2]) || 0;
+      }
+      entry.nodeId = node.id;
+      entry.id = node.id;
+      entry.type = type;
+      entry.pos = [x, y, z];
+      entry.radius = radius;
+      if (entry.sphere) {
+        entry.sphere.userData.nodeId = node.id;
+        entry.sphere.userData.id = node.id;
+      }
       entry.sphere.position.set(x, y, z);
       entry.sphere.scale.setScalar(radius);
 
       entry.label.position.set(x, y, z + radius + 0.25);
+      entry.label.element.className = `scene-3d-label is-${type}`;
       entry.label.element.textContent = `${node.id} · z ${formatNumber(z)}m`;
 
       const length = Math.abs(z);
@@ -878,6 +1756,8 @@ export const ThreeScene = {
       this.world.remove(entry.group);
       this.nodes.delete(id);
     });
+    if (this.selectedNodeId != null && !seen.has(this.selectedNodeId)) this.selectedNodeId = null;
+    this.updateZHandle();
   },
 
   destroyed() {
@@ -885,14 +1765,72 @@ export const ThreeScene = {
     this.active = false;
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = null;
+    this.renderQueued = false;
+    if (this.motionQuery && this.onMotionChange) {
+      if (this.motionQuery.removeEventListener) {
+        this.motionQuery.removeEventListener("change", this.onMotionChange);
+      } else if (this.motionQuery.removeListener) {
+        this.motionQuery.removeListener(this.onMotionChange);
+      }
+    }
+    this.motionQuery = null;
+    this.onMotionChange = null;
     if (this.observer) this.observer.disconnect();
     this.observer = null;
     if (this.controls && this.onControlsStart) {
       this.controls.removeEventListener("start", this.onControlsStart);
     }
+    if (this.controls && this.onControlsChange) {
+      this.controls.removeEventListener("change", this.onControlsChange);
+    }
     if (this.resetButton && this.onResetView) {
       this.resetButton.removeEventListener("click", this.onResetView);
     }
+    if (this.el && this.onStageKeyDown) this.el.removeEventListener("keydown", this.onStageKeyDown);
+    this.cancelCameraTween();
+    if (this.renderer && this.renderer.domElement && this.onCanvasPointerDown) {
+      this.renderer.domElement.removeEventListener("pointerdown", this.onCanvasPointerDown);
+    }
+    if (this.renderer && this.renderer.domElement && this.onCanvasPointerMove) {
+      this.renderer.domElement.removeEventListener("pointermove", this.onCanvasPointerMove);
+    }
+    if (this.renderer && this.renderer.domElement && this.onCanvasPointerUp) {
+      this.renderer.domElement.removeEventListener("pointerup", this.onCanvasPointerUp);
+    }
+    if (this.renderer && this.renderer.domElement && this.onCanvasPointerCancel) {
+      this.renderer.domElement.removeEventListener("pointercancel", this.onCanvasPointerCancel);
+    }
+    if (this.renderer && this.renderer.domElement && this.onCanvasWheel) {
+      this.renderer.domElement.removeEventListener("wheel", this.onCanvasWheel);
+    }
+    if (this.craftControlsEl && this.craftControlsEl.parentNode) {
+      this.craftControlsEl.parentNode.removeChild(this.craftControlsEl);
+    }
+    this.craftControlsEl = null;
+    this.colorBySelect = null;
+    this.dynamicRangeInput = null;
+    this.dynamicRangeValueEl = null;
+    if (this.pathReadoutEl && this.pathReadoutEl.parentNode) {
+      this.pathReadoutEl.parentNode.removeChild(this.pathReadoutEl);
+    }
+    this.pathReadoutEl = null;
+    if (this.hoverReadoutEl && this.hoverReadoutEl.parentNode) {
+      this.hoverReadoutEl.parentNode.removeChild(this.hoverReadoutEl);
+    }
+    this.hoverReadoutEl = null;
+    if (this.zHandle) {
+      if (this.world) this.world.remove(this.zHandle);
+      this.releaseGeometry(this.zHandle.geometry);
+      this.zHandle = null;
+    }
+    if (this.zStem) {
+      if (this.world) this.world.remove(this.zStem);
+      this.releaseGeometry(this.zStem.geometry);
+      this.zStem = null;
+    }
+    this.hoveredPathKey = null;
+    this.dragState = null;
+    this.selectedNodeId = null;
     if (this.controls) this.controls.dispose();
     if (this.viewHelper) this.viewHelper.dispose();
     this.viewHelper = null;

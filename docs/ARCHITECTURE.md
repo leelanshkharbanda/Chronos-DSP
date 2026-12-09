@@ -81,9 +81,12 @@ tick are UI-local state.
 1. `SimLive` starts a `SimServer` with a scenario id, seed `7`, tick interval,
    and noise power.
 2. On each tick, `SimServer.next_frame/1` calls `SimFrame.from_world/2` for the
-   current world, then advances it by `tick_ms / 1000` seconds — via the
-   scenario's kinematics for an unedited built-in, or `World.step/2` (linear
-   velocity) once the world has been edited.
+   current world, then advances it by `tick_ms / 1000` seconds via the
+   scenario's kinematics. An edit pins only the node it dropped (held at the
+   pointer's release point through `World.hold/3`); every other node keeps its
+   scenario motion, so editing a wall or another node never switches the world
+   to `World.step/2` (linear velocity). A session started from an explicit world
+   has no scenario baseline and steps by velocity.
 3. `SimFrame`:
    - computes display paths directly from `Channel` (LOS lines, reflection,
      diffraction, and transmission polylines);
@@ -187,8 +190,9 @@ tick are UI-local state.
   `version=2` appends the link-budget ones.
 - Frequency selectivity is available through the statistical TDL profiles and
   the high-sample-rate mode (see [physics-depth.md](design/physics-depth.md)).
-  The opt-in `ThreeScene` hook renders the world in full 3D (#72); editing
-  stays on the height-aware 2D projection (ADR 0002).
+  The opt-in `ThreeScene` hook renders the world in full 3D (#72); v0.5 moves
+  editing to the 3D stage (ADR 0006), and until it lands editing is on the
+  height-aware 2D projection.
 
 ## DSP contract
 
@@ -288,7 +292,9 @@ changing the event contract.
   not a calibrated full-3D UTD. The built-in scenarios use one transmitter and
   one receiver, though `World` and `Channel` support multiple nodes.
 - The page renders a height-aware top-down projection: Z affects geometry, path
-  delays, and node/wall height cues, but the layout stays planar (ADR 0002).
+  delays, and node/wall height cues, but the layout stays planar. v0.5 moves
+  editing to the 3D stage (ADR 0006); until it lands, editing is on the 2D
+  canvas.
 - The physical link-budget mode is relative: the one-metre normalization is
   calibrated to the 10 dBm default, so its output is not an absolute dBm
   reference. The `absolute` mode adds the dBm/noise/SNR readout, but its

@@ -1,6 +1,6 @@
 # Interactive editing stays a 2D XY projection with height cues
 
-Status: accepted
+Status: superseded by [ADR 0006](0006-3d-primary-interactive-stage.md)
 
 The physics world is 3D — nodes, walls, and paths all carry z, and the
 `sim_frame` contract already delivers it — but the dashboard renders a

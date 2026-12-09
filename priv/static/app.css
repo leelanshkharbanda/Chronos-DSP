@@ -1,25 +1,109 @@
 :root {
-  --bg-deep: #070a0f;
-  --bg: #0b0f14;
-  --panel: #101826;
-  --panel-2: #0d1420;
-  --border: #1e293b;
-  --border-strong: #263449;
-  --text: #e2e8f0;
-  --muted: #8b9bb1;
-  /* Four-step type scale: caption / label / body / metric. */
-  --text-caption: 10px;
+  /* <generated: tokens> */
+  --accent-primary: #38bdf8;
+  --accent-warm: #fb923c;
+  --base-black: #000000;
+  --base-white: #ffffff;
+  --bg-canvas: #0d1016;
+  --bg-deep: #0a0d13;
+  --border-slate: #667694;
+  --border-strong: #667694;
+  --border-subtle: #2a3446;
+  --border-tooltip: #667694;
+  --border-ui: #667694;
+  --delta-bad: #fb7185;
+  --delta-good: #34d399;
+  --neutral-slate: #94a3b8;
+  --neutral-slate-light: #cbd5e1;
+  --series-alt: #a78bfa;
+  --series-indigo: #818cf8;
+  --series-pink: #f472b6;
+  --series-sky: #38bdf8;
+  --series-warn: #fbbf24;
+  --surface-overlay: #1c2331;
+  --surface-panel: #141923;
+  --surface-panel-alt: #10141d;
+  --surface-raised: #1c2331;
+  --surface-tooltip: #1c2331;
+  --text-canvas: #cbd5e1;
+  --text-cyan-light: #67e8f9;
+  --text-cyan-pale: #a5f3fc;
+  --text-dim: #8392aa;
+  --text-ink: #05181d;
+  --text-mint: #a7f3d0;
+  --text-primary: #eef2f7;
+  --text-rose-pale: #fecaca;
+  --text-secondary: #9daac0;
+  --text-sky-pale: #bae6fd;
+  --amber-a70: rgba(251, 191, 36, 0.7);
+  --bg-a72: rgba(13, 16, 22, 0.72);
+  --bg-a78: rgba(13, 16, 22, 0.78);
+  --bg-a88: rgba(13, 16, 22, 0.88);
+  --bg-a92: rgba(13, 16, 22, 0.92);
+  --black-a45: rgba(0, 0, 0, 0.45);
+  --cyan-a08: rgba(56, 189, 248, 0.08);
+  --cyan-a10: rgba(56, 189, 248, 0.1);
+  --cyan-a16: rgba(56, 189, 248, 0.16);
+  --cyan-a30: rgba(56, 189, 248, 0.3);
+  --cyan-a40: rgba(56, 189, 248, 0.4);
+  --cyan-a45: rgba(56, 189, 248, 0.45);
+  --cyan-a85: rgba(56, 189, 248, 0.85);
+  --cyan-soft: rgba(56, 189, 248, 0.12);
+  --green-a08: rgba(52, 211, 153, 0.08);
+  --green-a12: rgba(52, 211, 153, 0.12);
+  --green-a35: rgba(52, 211, 153, 0.35);
+  --indigo-a10: rgba(129, 140, 248, 0.1);
+  --navy-a70: rgba(28, 35, 49, 0.7);
+  --orange-a06: rgba(251, 146, 60, 0.06);
+  --orange-a12: rgba(251, 146, 60, 0.12);
+  --orange-a40: rgba(251, 146, 60, 0.4);
+  --overlay-a85: rgba(28, 35, 49, 0.85);
+  --primary-a70: rgba(238, 242, 247, 0.7);
+  --red-a08: rgba(251, 113, 133, 0.08);
+  --red-a35: rgba(251, 113, 133, 0.35);
+  --slate-a06: rgba(148, 163, 184, 0.06);
+  --slate-a09: rgba(148, 163, 184, 0.09);
+  --slate-a12: rgba(148, 163, 184, 0.12);
+  --slate-a18: rgba(148, 163, 184, 0.18);
+  --slate-a22: rgba(148, 163, 184, 0.22);
+  --slate-a25: rgba(148, 163, 184, 0.25);
+  --slate-a35: rgba(148, 163, 184, 0.35);
+  --slate-light-a85: rgba(203, 213, 225, 0.85);
+  --white-a02: rgba(255, 255, 255, 0.02);
+  /* </generated: tokens> */
+
+  /* Short aliases the stylesheet already uses; each points at a token.
+     Interactive edges (inputs, buttons, segmented controls, focus rings)
+     resolve to the WCAG AA >= 3:1 `--border-ui` token, never the subtle
+     structural divider; text on those controls keeps >= 4.5:1 (see
+     test/format/token_sync_test.exs). */
+  --bg: var(--bg-canvas);
+  --panel: var(--surface-panel);
+  --panel-2: var(--surface-panel-alt);
+  --border: var(--border-ui);
+  --border-divider: var(--border-subtle);
+  --text: var(--text-primary);
+  --muted: var(--text-secondary);
+  --cyan: var(--accent-primary);
+  --orange: var(--accent-warm);
+  --green: var(--delta-good);
+  --red: var(--delta-bad);
+
+  /* Four-step type scale: caption / label / body / metric. The 11px floor
+     applies to every step — caption and label both sit at 11px. */
+  --text-caption: 11px;
   --text-label: 11px;
   --text-body: 13px;
   --text-metric: 20px;
-  --cyan: #22d3ee;
-  --cyan-soft: rgba(34, 211, 238, 0.12);
-  --orange: #fb923c;
-  --green: #34d399;
-  --red: #f87171;
   --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
   --radius: 16px;
+
+  /* Motion tokens (D4): the only durations/easings interactive controls
+     transition with. The reduced-motion block below zeroes both. */
+  --motion-fast: 140ms;
+  --motion-base: 220ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 * {
@@ -34,8 +118,8 @@ body {
   margin: 0;
   min-height: 100vh;
   background:
-    radial-gradient(1200px 700px at 12% -10%, rgba(34, 211, 238, 0.08), transparent 60%),
-    radial-gradient(900px 600px at 105% 10%, rgba(251, 146, 60, 0.06), transparent 55%),
+    radial-gradient(1200px 700px at 12% -10%, var(--cyan-a08), transparent 60%),
+    radial-gradient(900px 600px at 105% 10%, var(--orange-a06), transparent 55%),
     var(--bg-deep);
   color: var(--text);
   font-family: var(--font-sans);
@@ -49,13 +133,51 @@ select {
   font: inherit;
 }
 
-button:focus-visible {
-  outline: 2px solid var(--cyan);
+/* Every interactive control carries the same focus ring: a 2px
+   --accent-primary outline. The component selectors restate it so the
+   contract is explicit next to each control group. */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible,
+.button:focus-visible,
+.segment:focus-visible,
+.scene-3d-reset:focus-visible,
+.export-menu a:focus-visible {
+  outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
 
+/* Disabled controls are muted and refuse the pointer. */
+button:disabled,
+input:disabled,
+select:disabled {
+  cursor: not-allowed;
+}
+
+/* LiveView in-flight states: dim and lock the originating control (and,
+   for a submitting form, its fields) instead of adding a spinner. */
+button.phx-click-loading,
+button.phx-submit-loading,
+input.phx-click-loading,
+input.phx-submit-loading,
+select.phx-click-loading,
+select.phx-submit-loading,
+a.phx-click-loading,
+a.phx-submit-loading,
+.button.phx-click-loading,
+.segment.phx-click-loading,
+.scene-3d-reset.phx-click-loading,
+form.phx-submit-loading input,
+form.phx-submit-loading select,
+form.phx-submit-loading button {
+  opacity: 0.55;
+  pointer-events: none;
+  cursor: wait;
+}
+
 ::selection {
-  background: rgba(34, 211, 238, 0.3);
+  background: var(--cyan-a30);
 }
 
 .shell {
@@ -89,10 +211,10 @@ button:focus-visible {
   flex: 0 0 auto;
   border-radius: 11px;
   background:
-    conic-gradient(from 210deg, var(--cyan), #818cf8, var(--orange), var(--cyan));
+    conic-gradient(from 210deg, var(--cyan), var(--series-indigo), var(--orange), var(--cyan));
   box-shadow:
-    0 0 0 1px rgba(148, 163, 184, 0.18),
-    0 10px 30px rgba(34, 211, 238, 0.16);
+    0 0 0 1px var(--slate-a18),
+    0 10px 30px var(--cyan-a16);
 }
 
 .brand h1 {
@@ -124,7 +246,7 @@ button:focus-visible {
   padding: 5px 9px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.7);
+  background: var(--navy-a70);
   color: var(--muted);
   font-size: var(--text-label);
   font-weight: 600;
@@ -140,20 +262,20 @@ button:focus-visible {
 }
 
 .status.is-live {
-  color: #a7f3d0;
-  border-color: rgba(52, 211, 153, 0.35);
-  background: rgba(52, 211, 153, 0.08);
+  color: var(--text-mint);
+  border-color: var(--green-a35);
+  background: var(--green-a08);
 }
 
 .status.is-live .status-dot {
   background: var(--green);
-  box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.12);
+  box-shadow: 0 0 0 4px var(--green-a12);
   animation: pulse 2.4s ease-in-out infinite;
 }
 
 .engine-badge.is-native {
-  color: #67e8f9;
-  border-color: rgba(34, 211, 238, 0.3);
+  color: var(--text-cyan-light);
+  border-color: var(--cyan-a30);
   background: var(--cyan-soft);
 }
 
@@ -176,9 +298,9 @@ button:focus-visible {
 }
 
 .banner-error {
-  color: #fecaca;
-  border-color: rgba(248, 113, 113, 0.35);
-  background: rgba(248, 113, 113, 0.08);
+  color: var(--text-rose-pale);
+  border-color: var(--red-a35);
+  background: var(--red-a08);
 }
 
 .workspace {
@@ -199,7 +321,7 @@ button:focus-visible {
 
 .panel {
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent 38%),
+    linear-gradient(180deg, var(--white-a02), transparent 38%),
     var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -309,11 +431,11 @@ button:focus-visible {
 .scene-3d-label {
   padding: 1px 6px;
   border-radius: 999px;
-  background: rgba(11, 15, 20, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: var(--bg-a78);
+  border: 1px solid var(--slate-a25);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-caption);
   font-weight: 600;
   white-space: nowrap;
   transform: translate(-50%, -100%);
@@ -321,12 +443,12 @@ button:focus-visible {
 
 .scene-3d-label.is-tx {
   color: var(--cyan);
-  border-color: rgba(34, 211, 238, 0.4);
+  border-color: var(--cyan-a40);
 }
 
 .scene-3d-label.is-rx {
   color: var(--orange);
-  border-color: rgba(251, 146, 60, 0.4);
+  border-color: var(--orange-a40);
 }
 
 .scene-3d-label.is-wall {
@@ -341,7 +463,7 @@ button:focus-visible {
   padding: 4px 9px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: rgba(11, 15, 20, 0.78);
+  background: var(--bg-a78);
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -391,12 +513,12 @@ button:focus-visible {
   margin: 0;
   padding: 3px 7px;
   border-radius: 6px;
-  background: rgba(11, 15, 20, 0.72);
+  background: var(--bg-a72);
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: var(--text-label);
   pointer-events: none;
-  transition: opacity 600ms ease;
+  transition: opacity var(--motion-base) var(--ease-out);
 }
 
 .scene-3d-hint.is-faded {
@@ -428,7 +550,7 @@ button:focus-visible {
   border: 1px solid var(--border-strong);
   border-radius: 7px;
   padding: 3px 8px;
-  background: rgba(11, 15, 20, 0.78);
+  background: var(--bg-a78);
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -437,7 +559,19 @@ button:focus-visible {
 
 .scene-3d-reset:hover {
   color: var(--text);
-  border-color: #334155;
+  border-color: var(--border-slate);
+}
+
+.scene-3d-reset:active {
+  color: var(--text);
+  background: var(--slate-a12);
+  transform: translateY(1px);
+}
+
+.scene-3d-reset:disabled {
+  opacity: 0.45;
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
 .scene-3d-reset[hidden] {
@@ -454,7 +588,7 @@ button:focus-visible {
   padding: 7px 12px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: rgba(11, 15, 20, 0.88);
+  background: var(--bg-a88);
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: var(--text-label);
@@ -471,7 +605,7 @@ button:focus-visible {
   transform: none;
   max-width: 100%;
   border-radius: 999px;
-  background: rgba(11, 15, 20, 0.88);
+  background: var(--bg-a88);
 }
 
 .legend {
@@ -529,7 +663,7 @@ button:focus-visible {
 
 .swatch.wall {
   border-radius: 0;
-  background: #64748b;
+  background: var(--text-dim);
 }
 
 .side {
@@ -583,6 +717,39 @@ button:focus-visible {
   letter-spacing: 0;
 }
 
+.delta-badge {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.delta-badge.is-good {
+  color: var(--delta-good);
+  border-color: var(--delta-good);
+}
+
+.delta-badge.is-bad {
+  color: var(--delta-bad);
+  border-color: var(--delta-bad);
+}
+
+.delta-badge.is-neutral {
+  color: var(--muted);
+}
+
+.scenario-cue {
+  margin: 8px 0 0;
+  line-height: 1.45;
+}
+
 /* The link-budget mode is a label, not a headline metric. */
 .stat-chip {
   display: inline-block;
@@ -623,15 +790,15 @@ button:focus-visible {
 }
 
 .scene-state.is-dirty {
-  color: #fbbf24;
+  color: var(--series-warn);
 }
 
 .dirty-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #fbbf24;
-  box-shadow: 0 0 6px rgba(251, 191, 36, 0.7);
+  background: var(--series-warn);
+  box-shadow: 0 0 6px var(--amber-a70);
   flex: none;
 }
 
@@ -652,15 +819,26 @@ button:focus-visible {
   font-family: var(--font-mono);
 }
 
+.scene-save-form input[type="text"]:hover,
+.scene-save-form input[type="text"]:active {
+  border-color: var(--border-slate);
+}
+
 .scene-save-form input[type="text"]:focus-visible {
-  outline: 2px solid var(--cyan);
-  outline-offset: 1px;
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.scene-save-form input[type="text"]:disabled {
+  opacity: 0.5;
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
 .banner-info {
-  color: #a7f3d0;
-  border-color: rgba(52, 211, 153, 0.35);
-  background: rgba(52, 211, 153, 0.08);
+  color: var(--text-mint);
+  border-color: var(--green-a35);
+  background: var(--green-a08);
 }
 
 .scene-list {
@@ -708,9 +886,14 @@ button:focus-visible {
   cursor: pointer;
 }
 
+.slider-row input[type="range"]:hover,
+.slider-row input[type="range"]:active {
+  accent-color: var(--text-cyan-pale);
+}
+
 .slider-row input[type="range"]:disabled {
   opacity: 0.45;
-  cursor: default;
+  cursor: not-allowed;
 }
 
 .slider-value {
@@ -750,10 +933,58 @@ button:focus-visible {
   font-size: 12px;
 }
 
+.field-row input[type="number"]:hover,
+.field-row select:hover,
+.field-row input[type="number"]:active,
+.field-row select:active {
+  border-color: var(--border-slate);
+}
+
 .field-row input[type="number"]:focus-visible,
 .field-row select:focus-visible {
-  outline: 2px solid var(--cyan);
-  outline-offset: 1px;
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.field-row input[type="number"]:disabled,
+.field-row select:disabled {
+  opacity: 0.5;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+/* Selects and number inputs rendered directly in control groups (sample
+   rate, link budget, delay scale) share the field-row treatment. */
+.control-group select,
+.control-group input[type="number"] {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.control-group select:hover,
+.control-group input[type="number"]:hover,
+.control-group select:active,
+.control-group input[type="number"]:active {
+  border-color: var(--border-slate);
+}
+
+.control-group select:focus-visible,
+.control-group input[type="number"]:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.control-group select:disabled,
+.control-group input[type="number"]:disabled {
+  opacity: 0.5;
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
 .wall-head {
@@ -798,7 +1029,8 @@ button:focus-visible {
 
 .button:disabled {
   opacity: 0.45;
-  cursor: default;
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
 .checkbox-row {
@@ -816,6 +1048,21 @@ button:focus-visible {
   cursor: pointer;
 }
 
+.checkbox-row input[type="checkbox"]:hover,
+.checkbox-row input[type="checkbox"]:active {
+  accent-color: var(--text-cyan-pale);
+}
+
+.checkbox-row input[type="checkbox"]:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.checkbox-row:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .button-row {
   display: flex;
   gap: 8px;
@@ -828,20 +1075,20 @@ button:focus-visible {
   border: 1px solid var(--border-strong);
   border-radius: 9px;
   padding: 7px 12px;
-  background: rgba(148, 163, 184, 0.06);
+  background: var(--slate-a06);
   color: var(--text);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   transition:
-    background 140ms ease,
-    border-color 140ms ease,
-    transform 140ms ease;
+    background var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out);
 }
 
 .button:hover {
-  background: rgba(148, 163, 184, 0.12);
-  border-color: #334155;
+  background: var(--slate-a12);
+  border-color: var(--border-slate);
 }
 
 .button:active {
@@ -851,11 +1098,11 @@ button:focus-visible {
 .button.primary {
   background: var(--cyan);
   border-color: transparent;
-  color: #05181d;
+  color: var(--text-ink);
 }
 
 .button.primary:hover {
-  background: #67e8f9;
+  background: var(--text-cyan-light);
 }
 
 .button.ghost {
@@ -864,9 +1111,25 @@ button:focus-visible {
 }
 
 .button.is-active {
-  color: #a5f3fc;
-  border-color: rgba(34, 211, 238, 0.45);
+  color: var(--text-cyan-pale);
+  border-color: var(--cyan-a45);
   background: var(--cyan-soft);
+}
+
+/* Inline SVG transport/stage icons (D4): 14px, stroke follows the control's
+   text color via `stroke="currentColor"` in the markup. */
+.button,
+.segment,
+.scene-3d-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 
 /* Export CSV dropdown (#37): anchored to its control-bar button. */
@@ -887,7 +1150,7 @@ button:focus-visible {
   background: var(--panel);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 10px 30px var(--black-a45);
 }
 
 .export-menu a {
@@ -901,7 +1164,12 @@ button:focus-visible {
 
 .export-menu a:hover {
   background: var(--cyan-soft);
-  color: #a5f3fc;
+  color: var(--text-cyan-pale);
+}
+
+.export-menu a:active {
+  background: var(--cyan-a16);
+  color: var(--text-cyan-pale);
 }
 
 .export-note {
@@ -952,9 +1220,9 @@ button:focus-visible {
   font-weight: 600;
   cursor: pointer;
   transition:
-    color 140ms ease,
-    border-color 140ms ease,
-    background 140ms ease;
+    color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    background var(--motion-fast) var(--ease-out);
 }
 
 .segment:hover {
@@ -962,9 +1230,21 @@ button:focus-visible {
   border-color: var(--border-strong);
 }
 
+.segment:active {
+  color: var(--text);
+  background: var(--slate-a12);
+  transform: translateY(1px);
+}
+
+.segment:disabled {
+  opacity: 0.45;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
 .segment.is-active {
-  color: #a5f3fc;
-  border-color: rgba(34, 211, 238, 0.45);
+  color: var(--text-cyan-pale);
+  border-color: var(--accent-primary);
   background: var(--cyan-soft);
 }
 
@@ -1011,6 +1291,83 @@ button:focus-visible {
   border-top: 1px solid var(--border);
   color: var(--muted);
   font-size: var(--text-label);
+}
+
+/* Viewport-first stage (v05/E1): on desktop the scene + stat row stay
+   sticky in view while the control rail and telemetry scroll independently. */
+@media (min-width: 1024px) {
+  .workspace-main {
+    position: sticky;
+    top: 0;
+    max-height: 100vh;
+    overflow-y: auto;
+  }
+
+  .workspace-main .scene-panel {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+
+  .scene-canvas,
+  .scene-3d {
+    height: clamp(420px, 60vh, 680px);
+    min-height: 60vh;
+  }
+
+  .side {
+    max-height: 100vh;
+    overflow-y: auto;
+  }
+
+  .chart {
+    height: 240px;
+    min-height: 240px;
+  }
+
+  .chart-card {
+    min-height: 240px;
+  }
+}
+
+.rf-disclosure {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+}
+
+.rf-disclosure > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--text-label);
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.rf-disclosure > summary:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.first-run-cue {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--cyan-a30);
+  border-radius: 999px;
+  background: var(--cyan-soft);
+  color: var(--text-cyan-pale);
+  font-size: var(--text-label);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .first-run-cue {
+    white-space: normal;
+  }
 }
 
 @media (max-width: 1180px) {
@@ -1069,11 +1426,23 @@ button:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+  }
+
+  html {
+    scroll-behavior: auto;
+  }
+
   *,
   *::before,
   *::after {
     animation-duration: 0.001ms !important;
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -33,6 +33,11 @@ A catalogued wall substance with reflection, transmission, and diffraction
 losses in dB.
 _Avoid_: surface type, wall kind
 
+**Scene model**:
+The projection-independent representation of a world and its paths that feeds
+both the 3D stage and the 2D top-down renderer.
+_Avoid_: scene graph, view model, render data
+
 **Knife-edge diffraction**:
 The ITU-R P.526 single knife-edge model, the default for paths bending around
 wall edges; true UTD is an opt-in model.
@@ -91,16 +96,49 @@ disconnect.
 _Avoid_: user, connection (in domain prose)
 
 **Tick**:
-One simulation step advancing 0.1 s of simulation time; the wall-clock interval
-is clamped to 20–2000 ms.
+One simulation step advancing 0.1 s of simulation time; the dashboard's
+wall-clock interval between ticks is fixed at 100 ms (there is no speed
+control). `Chronos.Timestep` is the single source of truth for both values.
 
 **Frame**:
 One rendered snapshot at a tick: paths, DSP samples, and metrics.
 
 **Height-aware 2D**:
 A top-down XY rendering that conveys z through visual cues while keeping the
-layout planar.
+layout planar; the WebGL2 fallback and optional toggle once v0.5 makes 3D the
+primary stage (ADR 0006).
 _Avoid_: 2.5D, pseudo-3D
+
+**3D stage**:
+The primary three.js viewport (`ThreeScene`) where the world is viewed, and
+edited in 3D once ADR 0006 lands; the 2D top-down Canvas is its fallback and
+optional toggle.
+_Avoid_: viewer, canvas, renderer (when the stage is meant)
+
+**View preset**:
+A named camera framing of the 3D stage: `1` Perspective, `2` Top-Down, `3`
+Isometric-angle, and `F` Fit, which frames the world's bounds.
+_Avoid_: camera mode, view angle
+
+**Color-by mode**:
+What a path stroke encodes in the 3D stage: Path Kind, Gain dB, Delay ns, or
+Doppler Hz.
+_Avoid_: color scheme, palette, heatmap
+
+**Dynamic-range gate**:
+A display-only dB window that hides paths below a threshold relative to the
+strongest path; it never changes the simulation.
+_Avoid_: culling, filter (unqualified), path cap
+
+**Vertex glyph**:
+The marker drawn at a path interaction point, shaped by kind: reflection,
+diffraction, or transmission.
+_Avoid_: marker, vertex icon
+
+**Focus and context**:
+Emphasizing the hovered path with a per-path readout while the rest of the
+scene stays visible, dimmed rather than removed.
+_Avoid_: highlight, selection (for hover)
 
 **Transmit power**:
 The transmitter's output power in dBm, scaling every path gain relative to the

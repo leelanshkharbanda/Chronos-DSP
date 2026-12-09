@@ -19,8 +19,19 @@ defmodule Chronos.Scenario do
   @orbit_center {2.4, 0.0}
   @orbit_rx 1.6
   @orbit_ry 1.8
-  @orbit_omega 0.55
+  # Slow angular rate: at 0.1 s/tick the receiver moves ~2 mm per tick, so
+  # consecutive frames stay in the same multipath geometry. The earlier
+  # 0.55 rad/s swept the geometry fast enough that first-paint BER jumped
+  # between clean and fully scrambled frames.
+  @orbit_omega 0.02
   @orbit_phase 0.0
+  # Absolute-mode receiver noise terms for the first-paint operating point:
+  # a 100 MHz noise bandwidth at a 40 dB noise figure puts the thermal floor
+  # at -54 dBm, roughly 10 dB below the orbit receiver's ~-43 dBm, so BER
+  # lands in a readable band instead of pinned at zero. Illustrative
+  # instrument settings, not a receiver specification.
+  @absolute_noise_figure_db 40.0
+  @absolute_bandwidth_hz 100_000_000.0
   @default_bounds %{min: {-3.0, -3.0}, max: {4.4, 3.0}}
   # The one M.1225 profile the statistical scenario exposes (#65). The profile
   # catalogue lives in Chronos.Channel.StatisticalTDL.
@@ -30,26 +41,37 @@ defmodule Chronos.Scenario do
     %{
       id: "orbit",
       name: "Orbit + corner walls",
-      description: "A receiver orbits in front of two reflective walls."
+      description: "A receiver orbits in front of two reflective walls.",
+      cue: "Receiver orbits behind two walls; watch reflected paths shift BER and Doppler."
     },
     %{
       id: "open_field",
       name: "Open field",
-      description: "Line-of-sight only; useful as a clean baseline."
+      description: "Line-of-sight only; useful as a clean baseline.",
+      cue: "Unobstructed line of sight; distance alone sets free-space path loss."
     },
     %{
       id: "statistical_tdl",
       name: "Statistical TDL (Indoor A)",
       description:
-        "ITU-R M.1225 statistical tapped-delay-line channel; delay scaling is illustrative, not a calibration."
+        "ITU-R M.1225 statistical tapped-delay-line channel; delay scaling is illustrative, not a calibration.",
+      cue: "ITU-R M.1225 Indoor A tapped delay line; raise sample rate to resolve taps."
     }
   ]
 
   @type id :: String.t()
 
   @doc "Returns the scenario catalogue used by the UI."
-  @spec list() :: [%{id: id(), name: String.t(), description: String.t()}]
+  @spec list() :: [%{id: id(), name: String.t(), description: String.t(), cue: String.t()}]
   def list, do: @scenarios
+
+  @doc "Returns the observation cue for a scenario id."
+  @spec cue(id() | atom()) :: String.t()
+  def cue(id) do
+    Enum.find_value(@scenarios, fn scenario ->
+      if scenario.id == normalize(id), do: scenario.cue
+    end) || ""
+  end
 
   @doc "Returns the default scenario id."
   @spec default_id() :: id()
@@ -62,6 +84,19 @@ defmodule Chronos.Scenario do
   @doc "The M.1225 profile used by the `statistical_tdl` scenario."
   @spec statistical_profile() :: atom()
   def statistical_profile, do: @statistical_profile
+
+  @doc """
+  The absolute-mode receiver noise terms the default surfaces render with.
+
+  The `orbit` scenario is the first paint, so its noise figure and noise
+  bandwidth are part of its tuning: callers merge these under any explicit
+  `:noise_figure_db` / `:bandwidth_hz` option, so an explicit request (the
+  JSON API, a test) still wins.
+  """
+  @spec absolute_noise_opts() :: keyword()
+  def absolute_noise_opts do
+    [noise_figure_db: @absolute_noise_figure_db, bandwidth_hz: @absolute_bandwidth_hz]
+  end
 
   @doc """
   Returns the channel options a scenario implies.
@@ -122,7 +157,13 @@ defmodule Chronos.Scenario do
     time_s = world.time_s + dt
     angle = @orbit_phase + time_s * @orbit_omega
 
-    case World.move_node(world, :rx1, orbit_position(angle), orbit_velocity(angle)) do
+    z =
+      case World.node(world, :rx1) do
+        %World.Node{pos: {_x, _y, z}} -> z
+        _ -> 0.0
+      end
+
+    case World.move_node(world, :rx1, orbit_position(angle, z), orbit_velocity(angle)) do
       {:ok, moved} -> %{moved | time_s: time_s}
       {:error, :unknown_node} -> World.step(world, dt)
     end
@@ -172,9 +213,9 @@ defmodule Chronos.Scenario do
     })
   end
 
-  defp orbit_position(angle) do
+  defp orbit_position(angle, z \\ 0.0) do
     {cx, cy} = @orbit_center
-    {cx + @orbit_rx * :math.cos(angle), cy + @orbit_ry * :math.sin(angle), 0.0}
+    {cx + @orbit_rx * :math.cos(angle), cy + @orbit_ry * :math.sin(angle), z}
   end
 
   defp orbit_velocity(angle) do

@@ -37,7 +37,7 @@ a deterministic pure-Elixir reference implementation otherwise.
   WebGL2-gated with Canvas 2D as the fallback), and vendored ECharts panels
   for constellation, waveform, spectrum, and BER history. No PixiJS, no CDN,
   no frontend build step.
-- **Controls**: play/pause, single step, reset, speed (0.5x/1x/2x/5x), noise
+- **Controls**: play/pause, single step, reset, noise
   (off/low/medium/high), scenario switching (`orbit`, `open_field`,
   `statistical_tdl`), a sample-rate select (48 kHz default, 10 MHz, 100 MHz),
   a link-budget select (`normalized` default, `physical`, `absolute`), TX/RX
@@ -86,15 +86,16 @@ measurement. The default link budget
 is normalized (`1/d`, unit gain at one metre); an opt-in `physical` mode
 applies the Friis wavelength and antenna-gain terms (see
 [Link budget](#link-budget)). The material losses are illustrative rather than
-calibrated measurements. Height is real in 3D and height-aware in 2D, but the
-3D view is a viewer only: editing stays on the 2D canvas (ADR 0002). The
+calibrated measurements. Height is real in 3D and height-aware in 2D. v0.5
+moves editing to the 3D stage (ADR 0006); until it lands, editing is on the 2D
+canvas. The
 signal chain is QPSK over a complex baseband block; there is no OFDM or FEC.
 
 ## Architecture
 
 ```text
 Browser
-  LiveView events (toggle / step / reset / speed / noise / scenario / view)
+  LiveView events (toggle / step / reset / noise / scenario / view)
   Canvas 2D scene (top-down / isometric) + optional WebGL2 3D scene
   ECharts telemetry
           │
@@ -118,18 +119,29 @@ The Rust NIF is compiled and copied into `priv/native/` by Rustler during
 
 ## Quickstart
 
+Prebuilt container image:
+
+```bash
+docker run --rm -p 4000:4000 -e SECRET_KEY_BASE="$(openssl rand -base64 48)" ghcr.io/leelanshkharbanda/chronos-dsp:latest
+```
+
+Open <http://localhost:4000>. Building from local source instead:
+
 Requirements:
 
 - Erlang/OTP 28.3.1 and Elixir 1.19.5-otp-28 (see `.tool-versions`; the project
-  declares `elixir: "~> 1.15"`).
-- Rust 1.89+ (the crate uses the 2021 edition and a Cargo lockfile v4).
+  declares `elixir: "~> 1.15"`). The Docker image builds against Erlang 28.3.3,
+  the closest published 28.3.x patch; see
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+- Rust 1.89.0 (pinned in `.tool-versions` and CI; the crate uses the 2021
+  edition and a Cargo lockfile v4).
 - [asdf](https://asdf-vm.com/) or [mise](https://mise.jdx.dev/).
 
 ```bash
 git clone https://github.com/leelanshkharbanda/Chronos-DSP.git
 cd Chronos-DSP
 asdf install        # or: mise install
-bin/setup           # deps + native debug build
+bin/setup           # toolchains + mix deps.get/compile + cargo build
 mix phx.server
 ```
 
@@ -161,13 +173,19 @@ overrides). The body must be `application/json` and at most 1 MB.
 | `sample_rate` | number | 1,000–100,000,000 | `48000` |
 | `noise_power` | number | 0–1 | `0.01` |
 | `tx_power` | integer | 0–30 dBm | `10` |
-| `link_budget` | string | `normalized`, `physical`, `absolute` | `normalized` |
+| `link_budget` | string | `normalized`, `physical`, `absolute` | `absolute` |
 | `tx_gain_dbi` | number | -10–30 dBi | `0` |
 | `rx_gain_dbi` | number | -10–30 dBi | `0` |
 | `noise_figure_db` | number | 0–100 dB | `5` |
 | `bandwidth_hz` | number | 1–1e12 Hz | `sample_rate` |
 | `cable_loss_db` | number | 0–1000 dB | `2` |
 | `delay_scale` | number | 0.1–1000 | `1.0` |
+
+The dashboard, the WebSocket subscribe and this JSON endpoint share one seed
+default, `1`, defined once in `ChronosWeb.ApiParams.default_seed/0`. It matches
+the engine's documented default (`Chronos.Sim.render/3`, `Chronos.SimFrame`,
+`Chronos.Channel.StatisticalTDL`), so the browser and the CLI/JSON contract see
+the same noisy channel realization.
 
 `delay_scale` applies only to `statistical_tdl` (it is rejected for the
 geometric scenarios). It multiplies the M.1225 profile's excess tap delays and
@@ -203,6 +221,9 @@ connection:
 ```json
 {"op": "subscribe", "scenario": "orbit", "tick_ms": 100}
 ```
+
+`scenario` (default `orbit`), `tick_ms` (20–2000, default 100), `seed`
+(0–4,294,967,295), `sample_rate`, `noise_power`, and `tx_power` are optional.
 
 The socket replies `{"type":"subscribed",...}`, then one
 `{"type":"frame", ...}` per tick (the same frame as the dashboard, with a
@@ -316,26 +337,28 @@ Metrics and history CSV share a versioned column contract, selected by the
 
 | `version` | Columns |
 | --- | --- |
-| `1` (default) | `tick,time_s,rx_id,path_count,received_power,ber` |
+| `3` (default) | the version 2 columns followed by `rx_power_dbm,noise_power_dbm,snr_db` |
+| `1` | `tick,time_s,rx_id,path_count,received_power,ber` |
 | `2` | the version 1 columns followed by `link_budget_mode,fspl_db,tx_gain_dbi,rx_gain_dbi` |
 
-Omitting `version` is the same as `version=1`, so existing consumers keep the
-legacy columns byte-identically. Version 2 appends the link-budget readout
-that `Chronos.SimFrame.metrics/2` reports for the same request (the active
-mode, the free-space path loss at the first transmitter-receiver separation,
-and the antenna gains in dBi) after the legacy columns, so a v2 consumer can
-still read the v1 prefix positionally. The absolute-mode dBm fields
-(`received_power_dbm`, `noise_power_dbm`, `snr_db`) are not part of version 2
-and remain available in the JSON API response. Any other `version` value
-returns 400. Samples CSV columns are always `index,re,im`.
+Omitting `version` is the same as `version=3`. Version 1 (`version=1`) keeps the
+legacy columns byte-identically, and version 2 (`version=2`) appends the
+link-budget readout that `Chronos.SimFrame.metrics/2` reports for the same
+request (the active mode, the free-space path loss at the first
+transmitter-receiver separation, and the antenna gains in dBi) after the
+legacy columns, so a v2 consumer can still read the v1 prefix positionally.
+Version 3 (the default) appends the absolute-mode dBm fields
+`rx_power_dbm,noise_power_dbm,snr_db` after the version 2 columns. Any other
+`version` value returns 400. Samples CSV columns are always `index,re,im`.
 
 ```bash
 curl -s 'localhost:4000/api/export/history?from=0&to=50&step=5&scenario=orbit' \
   -H 'accept: text/csv'
 ```
 
-The dashboard Export menu links to these endpoints with `version=2` and the active
-`link_budget`, `tx_gain_dbi`, `rx_gain_dbi`, and `sample_rate`. Scene-snapshot
+The dashboard Export menu links to these endpoints with the active
+`link_budget`, `tx_gain_dbi`, `rx_gain_dbi`, and `sample_rate` (version 3 is
+the default). Scene-snapshot
 export for custom-edited worlds remains a planned follow-up.
 
 ## Named scenes

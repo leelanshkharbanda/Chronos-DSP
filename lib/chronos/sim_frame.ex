@@ -57,7 +57,7 @@ defmodule Chronos.SimFrame do
     * `:noise_power` - complex noise power (default `0.01`)
     * `:tx_power` - transmit power in dBm, integer `0..30` (default `10`);
       scales the rendered signal, not the noise
-    * `:link_budget` - `:normalized` (default), `:physical`, or `:absolute`;
+    * `:link_budget` - `:normalized`, `:physical`, or `:absolute` (default);
       selects the channel's free-space amplitude mode. `:absolute` uses the
       physical Friis spreading and adds the dBm readout
     * `:tx_gain_dbi` / `:rx_gain_dbi` - antenna gains in dBi (default `0`),
@@ -65,7 +65,8 @@ defmodule Chronos.SimFrame do
     * `:noise_figure_db` - receiver noise figure in dB (default `5.0`),
       `:bandwidth_hz` - noise bandwidth in Hz (default: `:sample_rate`), and
       `:cable_loss_db` - cable loss in dB (default `2.0`); the absolute-mode
-      noise and received-power terms
+      noise and received-power terms. The dashboard surfaces pass their own
+      tuned defaults (`Chronos.Scenario.absolute_noise_opts/0`)
     * `:channel_model` - `:geometric` (default) or
       `{:statistical, profile}`; selects the ITU-R M.1225 TDL channel
     * `:delay_scale` - multiplier on the statistical profile's excess tap
@@ -165,7 +166,7 @@ defmodule Chronos.SimFrame do
         noise_power: noise_power,
         seed: seed + tick,
         tx_power: tx_power,
-        link_budget: Keyword.get(opts, :link_budget, :normalized),
+        link_budget: Keyword.get(opts, :link_budget, :absolute),
         tx_gain_dbi: Keyword.get(opts, :tx_gain_dbi, 0.0),
         rx_gain_dbi: Keyword.get(opts, :rx_gain_dbi, 0.0)
       ] ++
@@ -174,7 +175,9 @@ defmodule Chronos.SimFrame do
           :delay_scale,
           :noise_figure_db,
           :bandwidth_hz,
-          :cable_loss_db
+          :cable_loss_db,
+          :max_bounces,
+          :diffraction_model
         ])
 
     build_metrics(world, render_opts, cache)
@@ -253,7 +256,7 @@ defmodule Chronos.SimFrame do
   end
 
   # Absolute-power readout (#69): only the :absolute mode adds these fields, so
-  # the normalized default and :physical metrics maps stay unchanged. Per-path
+  # the :normalized and :physical metrics maps stay unchanged. Per-path
   # powers come from each path's amplitude gain (which already carries the
   # Friis spreading, antenna gains, transmit power, and material losses); the
   # aggregate is the mW sum converted back to dBm.
@@ -329,13 +332,21 @@ defmodule Chronos.SimFrame do
     }
   end
 
-  defp encode_path(%{points: points, kind: kind, bounces: bounces, gain: gain, delay_s: delay_s}) do
+  defp encode_path(%{
+         points: points,
+         kind: kind,
+         bounces: bounces,
+         gain: gain,
+         delay_s: delay_s,
+         doppler_hz: doppler_hz
+       }) do
     %{
       points: Enum.map(points, &tuple_to_list/1),
       kind: to_string(kind),
       bounces: bounces,
       gain: gain,
-      delay_s: delay_s
+      delay_s: delay_s,
+      doppler_hz: doppler_hz
     }
   end
 

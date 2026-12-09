@@ -14,7 +14,7 @@ defmodule Chronos.TxPowerTest do
   alias Chronos.Sim
   alias Chronos.SimFrame
 
-  @base_opts [tick: 0, seed: 7, sample_rate: 48_000.0]
+  @base_opts [tick: 0, seed: 7, sample_rate: 48_000.0, link_budget: :normalized]
 
   defp world, do: Scenario.world("open_field")
 

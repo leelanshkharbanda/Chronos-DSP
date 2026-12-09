@@ -17,3 +17,6 @@ mix deps.compile
   cd native/chronos_dsp
   cargo build
 )
+
+mix compile
+mix run --no-start -e 'IO.inspect(Chronos.DSP.nif_loaded?(), label: "DSP NIF loaded")'

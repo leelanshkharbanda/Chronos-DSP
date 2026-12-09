@@ -112,7 +112,14 @@ defmodule Chronos.Channel.MultiBounce do
   @doc false
   @spec sequence_stream(list(wall()), pos_integer()) :: Enumerable.t()
   defp sequence_stream(walls, max_bounces) do
-    Stream.flat_map(1..max_bounces, fn order -> ordered_combinations(walls, order) end)
+    wall_ids = Enum.map(walls, & &1.id)
+    effective_max = min(max_bounces, length(wall_ids))
+
+    if effective_max >= 1 do
+      Stream.flat_map(1..effective_max, fn order -> ordered_combinations(walls, order) end)
+    else
+      []
+    end
   end
 
   @doc false

@@ -5,11 +5,62 @@ defmodule ChronosWeb.SimComponents do
   use Phoenix.Component
 
   alias Chronos.Scenario
-  alias Phoenix.LiveView.JS
+  alias Chronos.Timestep
+
+  # Inline transport/stage icons (D4): crisp 14x14 stroke icons that inherit
+  # the control's text color via `stroke="currentColor"`. Each renders
+  # `aria-hidden="true"` because the adjacent label names the action.
+  defp play_icon(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 2.5 L11 7 L4 11.5 Z" fill="currentColor" stroke="none" /></svg>
+    """
+  end
+
+  defp pause_icon(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 2.5 V11.5 M10 2.5 V11.5" /></svg>
+    """
+  end
+
+  defp step_icon(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 2.5 L8.5 7 L3 11.5 Z" fill="currentColor" stroke="none" /><path d="M10.5 2.5 V11.5" /></svg>
+    """
+  end
+
+  defp reset_icon(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 7 A5 5 0 1 1 10.2 3.1" /><path d="M10.2 1.8 V4.6 H7.4" /></svg>
+    """
+  end
+
+  defp undo_icon(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5.5 3 L2.5 6 L5.5 9" /><path d="M2.5 6 H8.5 A3.5 3.5 0 0 1 8.5 13 H6" transform="translate(0 -1.5)" /></svg>
+    """
+  end
+
+  defp redo_icon(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8.5 3 L11.5 6 L8.5 9" /><path d="M11.5 6 H5.5 A3.5 3.5 0 0 0 5.5 13 H8" transform="translate(0 -1.5)" /></svg>
+    """
+  end
+
+  defp icon_3d(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M7 1.5 L12 4.2 V9.8 L7 12.5 L2 9.8 V4.2 Z" /><path d="M2 4.2 L7 7 L12 4.2 M7 7 V12.5" /></svg>
+    """
+  end
+
+  defp icon_2d(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2.5" width="10" height="9" /><path d="M2 5.5 H12 M5.5 5.5 V11.5" /></svg>
+    """
+  end
 
   attr(:scenario, :string, required: true)
   attr(:view_mode, :string, required: true)
-  attr(:snap_to_grid, :boolean, required: true)
+  attr(:show_first_run_cue, :boolean, required: true)
   attr(:tick, :integer, required: true)
 
   def scene_stage(assigns) do
@@ -20,26 +71,11 @@ defmodule ChronosWeb.SimComponents do
           <h2>Scene</h2>
           <p><%= scenario_name(@scenario) %></p>
         </div>
+        <p :if={@show_first_run_cue} class="first-run-cue" role="note">
+          Drag TX or RX in 3D (Top-down to drag walls) · Press 1/2/3/F for camera views
+        </p>
         <div class="scene-head-meta">
           <div class="segmented view-toggle" role="group" aria-label="Canvas view">
-            <button
-              class={["segment", @view_mode == "top_down" && "is-active"]}
-              phx-click="view_mode"
-              phx-value-mode="top_down"
-              aria-pressed={to_string(@view_mode == "top_down")}
-              title="Top-down XY view"
-            >
-              Top-down
-            </button>
-            <button
-              class={["segment", @view_mode == "isometric" && "is-active"]}
-              phx-click="view_mode"
-              phx-value-mode="isometric"
-              aria-pressed={to_string(@view_mode == "isometric")}
-              title="2:1 isometric view with painter's-algorithm depth sorting"
-            >
-              Isometric
-            </button>
             <button
               class={["segment", @view_mode == "three_d" && "is-active"]}
               phx-click="view_mode"
@@ -47,10 +83,21 @@ defmodule ChronosWeb.SimComponents do
               aria-pressed={to_string(@view_mode == "three_d")}
               title="Freely orbitable 3D view (WebGL2; falls back to Canvas 2D)"
             >
+              <.icon_3d />
               3D
             </button>
+            <button
+              class={["segment", @view_mode == "top_down" && "is-active"]}
+              phx-click="view_mode"
+              phx-value-mode="top_down"
+              aria-pressed={to_string(@view_mode == "top_down")}
+              title="Top-down XY view"
+            >
+              <.icon_2d />
+              Top-down
+            </button>
           </div>
-          <span class="tick">tick <%= @tick %></span>
+          <span class="tick"><%= Timestep.readout(@tick) %></span>
         </div>
       </div>
 
@@ -59,8 +106,8 @@ defmodule ChronosWeb.SimComponents do
         class="scene-canvas"
         phx-hook="SimCanvas"
         phx-update="ignore"
-        data-snap={@snap_to_grid}
         data-view={@view_mode}
+        hidden={@view_mode == "three_d"}
       >
         <canvas aria-label={view_canvas_label(@view_mode)}></canvas>
       </div>
@@ -71,7 +118,7 @@ defmodule ChronosWeb.SimComponents do
         phx-hook="ThreeScene"
         phx-update="ignore"
         data-view={@view_mode}
-        hidden
+        hidden={@view_mode != "three_d"}
       >
         <p class="scene-3d-hud" hidden></p>
         <p class="scene-3d-hint" aria-hidden="true">
@@ -94,6 +141,7 @@ defmodule ChronosWeb.SimComponents do
   end
 
   attr(:frame, :map, required: true)
+  attr(:baseline, :any, default: nil)
 
   def stats_strip(assigns) do
     ~H"""
@@ -101,10 +149,27 @@ defmodule ChronosWeb.SimComponents do
       <div class="stat">
         <span>Paths</span>
         <strong><%= @frame.metrics.path_count %></strong>
+        <.delta_badge
+          :if={@baseline}
+          delta={@frame.metrics.path_count - @baseline.path_count}
+          polarity={:higher_better}
+          format={&format_count_delta/1}
+        />
       </div>
       <div class="stat">
         <span>BER</span>
         <strong><%= format_ber(@frame.metrics.ber) %></strong>
+        <.delta_badge
+          :if={@baseline}
+          delta={@frame.metrics.ber - @baseline.ber}
+          polarity={:lower_better}
+          format={&format_ber_delta/1}
+        />
+        <span :if={@frame.metrics.link_budget_mode == "absolute"} class="muted">
+          SNR <%= format_db(sample_snr_db(@frame.metrics)) %> dB · noise <%= format_db(
+            Map.get(@frame.metrics, :noise_power_dbm)
+          ) %> dBm
+        </span>
       </div>
       <div class="stat">
         <span>RX power</span>
@@ -113,6 +178,12 @@ defmodule ChronosWeb.SimComponents do
             @frame.metrics.link_budget_mode
           ) %></span>
         </strong>
+        <.delta_badge
+          :if={@baseline}
+          delta={rx_power_delta_db(@frame.metrics, @baseline)}
+          polarity={:higher_better}
+          format={&format_power_delta/1}
+        />
       </div>
       <div class="stat">
         <span>Link budget</span>
@@ -166,17 +237,12 @@ defmodule ChronosWeb.SimComponents do
     """
   end
 
+  attr(:field_errors, :map, required: true)
   attr(:running, :boolean, required: true)
-  attr(:speed_ms, :integer, required: true)
-  attr(:speeds, :list, required: true)
   attr(:noise_power, :float, required: true)
   attr(:noise_levels, :list, required: true)
   attr(:scenario, :string, required: true)
   attr(:scenarios, :list, required: true)
-  attr(:delay_scale, :float, required: true)
-  attr(:delay_scale_range, :any, required: true)
-  attr(:tdl_profile, :atom, required: true)
-  attr(:tdl_rms_delay_spread_ns, :float, required: true)
   attr(:sample_rate, :float, required: true)
   attr(:sample_rates, :list, required: true)
   attr(:link_budget, :atom, required: true)
@@ -185,105 +251,46 @@ defmodule ChronosWeb.SimComponents do
   attr(:rx_gain_dbi, :float, required: true)
   attr(:antenna_gain_range, :any, required: true)
   attr(:frame, :map, required: true)
+  attr(:baseline, :any, default: nil)
   attr(:undo_stack, :list, required: true)
   attr(:scene_dirty, :boolean, required: true)
-  attr(:snap_to_grid, :boolean, required: true)
-  attr(:custom_world, :boolean, required: true)
-  attr(:export_menu_open, :boolean, required: true)
-  attr(:export_links, :list, required: true)
 
   def controls_panel(assigns) do
     ~H"""
     <section class="panel controls">
       <div class="panel-head compact">
         <h2>Controls</h2>
-        <span class="muted"><%= speed_label(@speeds, @speed_ms) %></span>
+        <span class="muted">0.1 s / tick</span>
       </div>
 
       <div class="button-row">
         <button class="button primary" phx-click="toggle">
-          <%= if @running, do: "Pause", else: "Play" %>
+          <%= if @running do %>
+            <.pause_icon />Pause
+          <% else %>
+            <.play_icon />Play
+          <% end %>
         </button>
-        <button class="button" phx-click="step">Step</button>
-        <button class="button ghost" phx-click="reset">Reset</button>
-        <div
-          class="export-control"
-          phx-click-away={
-            @export_menu_open &&
-              (JS.push("close_export_menu") |> JS.focus(to: "#export-trigger"))
-          }
-        >
-          <button
-            id="export-trigger"
-            class={["button ghost", @export_menu_open && "is-active"]}
-            phx-click="toggle_export_menu"
-            aria-expanded={to_string(@export_menu_open)}
-            title="Export CSV from the built-in scenario"
-          >
-            Export CSV
-          </button>
-          <div
-            :if={@export_menu_open}
-            class="export-menu"
-            phx-window-keydown={JS.push("close_export_menu") |> JS.focus(to: "#export-trigger")}
-            phx-key="Escape"
-          >
-            <a :for={link <- @export_links} href={link.href} download={link.file}>
-              <%= link.label %>
-            </a>
-            <p :if={@custom_world} class="export-note is-warning">
-              This world has been edited — export reflects the built-in
-              <%= scenario_name(@scenario) %> scenario, not your edits.
-            </p>
-            <p class="export-note">
-              CSV re-simulates the scenario at 0.1 s/tick with the live seed,
-              TX power and sample rate; noise is fixed by the export API (0.01).
-            </p>
-            <p :if={@scenario == "statistical_tdl"} class="export-note">
-              Export uses the default delay scale (1.0); the delay-scale
-              control is not an export parameter in this slice.
-            </p>
-          </div>
-        </div>
+        <button class="button" phx-click="step"><.step_icon />Step</button>
+        <button class="button ghost" phx-click="reset"><.reset_icon />Reset</button>
         <button
           class="button ghost"
           phx-click="undo"
           disabled={@undo_stack == []}
           title="Undo the last edit (Ctrl/Cmd+Z)"
         >
-          Undo
+          <.undo_icon />Undo
         </button>
         <button
           class="button ghost"
           phx-click="revert_to_saved"
           disabled={not @scene_dirty}
-          title="Restore the last saved/loaded snapshot"
+          title="Revert to baseline snapshot"
         >
-          Revert to saved
+          <.redo_icon />Revert
         </button>
-        <button
-          class={["button ghost", @snap_to_grid && "is-active"]}
-          phx-click="toggle_snap"
-          aria-pressed={to_string(@snap_to_grid)}
-          title="Snap canvas drags to the drawn grid"
-        >
-          Snap grid
-        </button>
-      </div>
-
-      <div class="control-group">
-        <span class="control-label">Speed</span>
-        <div class="segmented" role="group" aria-label="Speed">
-          <button
-            :for={speed <- @speeds}
-            class={["segment", @speed_ms == speed.ms && "is-active"]}
-            phx-click="speed"
-            phx-value-ms={speed.ms}
-            aria-pressed={to_string(@speed_ms == speed.ms)}
-          >
-            <%= speed.label %>
-          </button>
-        </div>
+        <button :if={!@baseline} class="button ghost" phx-click="pin_baseline">Pin baseline</button>
+        <button :if={@baseline} class="button ghost" phx-click="clear_baseline">Clear baseline</button>
       </div>
 
       <div class="control-group">
@@ -295,10 +302,14 @@ defmodule ChronosWeb.SimComponents do
             phx-click="noise"
             phx-value-value={noise.value}
             aria-pressed={to_string(@noise_power == noise.value)}
+            disabled={@link_budget == :absolute}
           >
             <%= noise.label %>
           </button>
         </div>
+        <p :if={@link_budget == :absolute} class="muted">
+          Absolute mode uses the thermal noise floor (NF/BW); switch link budget to Normalized or Physical to vary linear noise.
+        </p>
       </div>
 
       <div class="control-group">
@@ -315,43 +326,24 @@ defmodule ChronosWeb.SimComponents do
             <%= scenario.name %>
           </button>
         </div>
+        <p class="scenario-cue muted"><%= scenario_cue(@scenario) %></p>
       </div>
 
-      <div :if={@scenario == "statistical_tdl"} class="control-group tdl-controls">
-        <label class="control-label" for="delay-scale">Delay scale</label>
-        <form class="slider-row" onsubmit="return false;">
-          <input
-            type="number"
-            id="delay-scale"
-            name="value"
-            min={format_scale(elem(@delay_scale_range, 0))}
-            max={format_scale(elem(@delay_scale_range, 1))}
-            step="0.1"
-            value={format_scale(@delay_scale)}
-            phx-change="delay_scale"
-            phx-debounce="150"
-          />
-          <span class="slider-value">×<%= format_scale(@delay_scale) %></span>
-        </form>
-        <p id="tdl-readout" class="muted tdl-readout">
-          <%= tdl_profile_label(@tdl_profile) %> profile · rms delay spread <%= format_ns(
-            @tdl_rms_delay_spread_ns * @delay_scale
-          ) %> ns
-        </p>
-        <p class="muted tdl-note">Illustrative time scaling - not a calibration.</p>
-      </div>
+      <details class="rf-disclosure">
+        <summary>Advanced RF</summary>
 
       <form class="control-group" onsubmit="return false;">
         <label class="control-label" for="sample-rate">Sample rate</label>
         <select id="sample-rate" name="value" phx-change="sample_rate">
           <option
-            :for={rate <- @sample_rates}
+            :for={rate <- sample_rate_options(@sample_rate, @sample_rates)}
             value={sample_rate_value(rate)}
             selected={@sample_rate == rate}
           >
             <%= sample_rate_label(rate) %>
           </option>
         </select>
+        <.field_message field_errors={@field_errors} field="sample_rate" />
         <p class="muted sample-rate-note">
           48 kHz is flat for indoor multipath (T_s &gt;&gt; delay spread);
           10/100 MHz resolve taps into distinct samples. Higher rates shorten
@@ -370,12 +362,13 @@ defmodule ChronosWeb.SimComponents do
             <%= link_budget_label(mode) %>
           </option>
         </select>
+        <.field_message field_errors={@field_errors} field="link_budget" />
         <p class="muted link-budget-readout">
           TX <%= format_gain(@tx_gain_dbi) %> dBi · RX <%= format_gain(@rx_gain_dbi) %> dBi
           <%= if @frame.metrics.link_budget_mode == "absolute" do %>
-            · RX <%= format_db(Map.get(@frame.metrics, :received_power_dbm)) %> dBm · Noise <%= format_db(
+            · RX <%= format_db(sample_power_dbm(@frame.metrics.received_power)) %> dBm · Noise <%= format_db(
               Map.get(@frame.metrics, :noise_power_dbm)
-            ) %> dBm · SNR <%= format_db(Map.get(@frame.metrics, :snr_db)) %> dB
+            ) %> dBm · SNR <%= format_db(sample_snr_db(@frame.metrics)) %> dB
           <% end %>
         </p>
       </form>
@@ -398,6 +391,7 @@ defmodule ChronosWeb.SimComponents do
           />
           <span class="slider-value"><%= format_gain(@tx_gain_dbi) %> dBi</span>
         </form>
+        <.field_message field_errors={@field_errors} field="tx_gain_dbi" />
         <form class="slider-row" onsubmit="return false;">
           <label class="slider-label" for="rx-gain">RX</label>
           <input
@@ -414,104 +408,68 @@ defmodule ChronosWeb.SimComponents do
           />
           <span class="slider-value"><%= format_gain(@rx_gain_dbi) %> dBi</span>
         </form>
+        <.field_message field_errors={@field_errors} field="rx_gain_dbi" />
         <p class="muted antenna-gain-note">
           Gains apply in physical and absolute modes (Friis Gt/Gr) and are
           disabled in normalized mode, where the path model uses unit gain
           at one metre (1/d).
         </p>
       </div>
+      </details>
     </section>
     """
   end
 
-  attr(:scenes, :list, required: true)
-  attr(:max_scenes, :integer, required: true)
-  attr(:scene_dirty, :boolean, required: true)
-  attr(:scene_name_input, :string, required: true)
-  attr(:scene_message, :any, default: nil)
+  attr(:share_url, :string, required: true)
+  attr(:config_text, :string, required: true)
+  attr(:config_input, :string, required: true)
+  attr(:field_errors, :map, required: true)
 
-  def scenes_panel(assigns) do
+  def config_panel(assigns) do
     ~H"""
-    <section class="panel scenes-panel" aria-label="Saved scenes">
-      <div class="panel-head compact">
-        <h2>Scenes</h2>
-        <span class="muted scene-count"><%= length(@scenes) %>/<%= @max_scenes %> scenes</span>
-      </div>
+    <section class="panel config-panel" aria-label="Share and import config">
+      <details class="config-disclosure">
+        <summary>Share / Import Config</summary>
 
-      <span class={["scene-state", @scene_dirty && "is-dirty"]}>
-        <span :if={@scene_dirty} class="dirty-dot" aria-hidden="true"></span>
-        <%= if @scene_dirty,
-          do: "Dirty — live world differs from the last snapshot",
-          else: "Clean — matches the last saved/loaded snapshot" %>
-      </span>
+        <div class="control-group">
+          <label class="control-label" for="share-url">Share URL</label>
+          <input
+            type="text"
+            id="share-url"
+            value={@share_url}
+            readonly
+            aria-label="Share URL"
+          />
+          <button class="button ghost" type="button" phx-click="copy_share_url">
+            Copy share URL
+          </button>
+        </div>
 
-      <form id="scene-save" phx-submit="save_scene" class="scene-save-form">
-        <input
-          type="text"
-          id="scene-name"
-          name="name"
-          value={@scene_name_input}
-          phx-change="set_scene_name"
-          phx-debounce="200"
-          maxlength="64"
-          placeholder="scene-name"
-          aria-label="Scene name"
-          autocomplete="off"
-        />
-        <button class="button primary" type="submit">Save scene</button>
-      </form>
+        <div class="control-group">
+          <label class="control-label" for="config-export">Config</label>
+          <textarea id="config-export" readonly rows="11" aria-label="Exported config"><%= @config_text %></textarea>
+        </div>
 
-      <p
-        :if={@scene_message}
-        class={[
-          "banner",
-          @scene_message.kind == :error && "banner-error",
-          @scene_message.kind == :info && "banner-info"
-        ]}
-        role={if @scene_message.kind == :error, do: "alert", else: "status"}
-      >
-        <%= @scene_message.text %>
-      </p>
-
-      <div class="control-group">
-        <span class="control-label">Load a scene (replaces the current world)</span>
-        <p :if={@scenes == []} class="muted empty-note">
-          No saved scenes yet. Save the current world to create one.
-        </p>
-        <ul :if={@scenes != []} class="scene-list">
-          <li :for={name <- @scenes} class="scene-row">
-            <button
-              class="button ghost scene-load"
-              phx-click="load_scene"
-              phx-value-name={name}
-              title={"Load #{name} — replaces the current world"}
-            >
-              <%= name %>
-            </button>
-            <button
-              class="button ghost small"
-              phx-click="delete_scene"
-              phx-value-name={name}
-              aria-label={"Delete #{name}"}
-              title={"Delete #{name}"}
-            >
-              Delete
-            </button>
-          </li>
-        </ul>
-      </div>
-
-      <p class="muted eviction-note">
-        Capped at <%= @max_scenes %> scenes; when full, the oldest scene (by
-        modification time) is evicted first. Scenes are ephemeral — they
-        vanish on redeploy.
-      </p>
+        <form id="config-import-form" phx-submit="import_config" class="control-group">
+          <label class="control-label" for="config-import">Import config</label>
+          <textarea
+            id="config-import"
+            name="config"
+            rows="11"
+            placeholder="Paste a config (key=value lines)"
+            aria-label="Import config"
+          ><%= @config_input %></textarea>
+          <.field_message field_errors={@field_errors} field="config" />
+          <button class="button primary" type="submit">Import config</button>
+        </form>
+      </details>
     </section>
     """
   end
 
   attr(:panel, :map, required: true)
   attr(:materials, :list, required: true)
+  attr(:field_errors, :map, required: true)
 
   def editing_panel(assigns) do
     ~H"""
@@ -537,31 +495,30 @@ defmodule ChronosWeb.SimComponents do
           />
           <span class="slider-value"><%= @panel.tx_power %> dBm</span>
         </form>
+        <.field_message field_errors={@field_errors} field="tx_power" />
       </div>
 
       <div class="control-group">
         <span class="control-label">Node height (z)</span>
-        <form
-          :for={node <- @panel.nodes}
-          class="field-row"
-          phx-value-id={node.id}
-          onsubmit="return false;"
-        >
-          <label for={"node-z-#{node.id}"}><%= node.id %></label>
-          <input
-            type="number"
-            id={"node-z-#{node.id}"}
-            name="value"
-            min="-5"
-            max="5"
-            step="0.1"
-            value={format_z(node.z)}
-            phx-change="set_node_z"
-            phx-value-id={node.id}
-            phx-debounce="300"
-          />
-          <span class="muted">m</span>
-        </form>
+        <div :for={node <- @panel.nodes}>
+          <form class="field-row" phx-value-id={node.id} onsubmit="return false;">
+            <label for={"node-z-#{node.id}"}><%= node.id %></label>
+            <input
+              type="number"
+              id={"node-z-#{node.id}"}
+              name="value"
+              min="-5"
+              max="5"
+              step="0.1"
+              value={format_z(node.z)}
+              phx-change="set_node_z"
+              phx-value-id={node.id}
+              phx-debounce="300"
+            />
+            <span class="muted">m</span>
+          </form>
+          <.field_message field_errors={@field_errors} field={"node_z-#{node.id}"} />
+        </div>
       </div>
 
       <div class="control-group">
@@ -611,6 +568,7 @@ defmodule ChronosWeb.SimComponents do
               </option>
             </select>
           </form>
+          <.field_message field_errors={@field_errors} field={"material-#{wall.id}"} />
 
           <form phx-value-id={wall.id} onsubmit="return false;">
             <label class="checkbox-row" for={"wall-auto-#{wall.id}"}>
@@ -646,6 +604,7 @@ defmodule ChronosWeb.SimComponents do
               <%= if wall.auto, do: "auto · #{wall.material_reflection_db} dB", else: "#{wall.attenuation_db} dB" %>
             </span>
           </form>
+          <.field_message field_errors={@field_errors} field={"wall_att-#{wall.id}"} />
 
           <form class="field-row" phx-value-id={wall.id} onsubmit="return false;">
             <label for={"wall-z-#{wall.id}"}>Height (z)</label>
@@ -663,14 +622,38 @@ defmodule ChronosWeb.SimComponents do
             />
             <span class="muted">m</span>
           </form>
+          <.field_message field_errors={@field_errors} field={"wall_z-#{wall.id}"} />
         </div>
       </div>
     </section>
     """
   end
 
+  attr(:field_errors, :map, required: true)
+  attr(:field, :string, required: true)
+
+  # One field-level validation message (the same error channel as the banner,
+  # narrowed to the field that rejected the input). Rendered with the existing
+  # banner typography so no new style surface is needed.
+  def field_message(assigns) do
+    assigns = assign(assigns, :message, Map.get(assigns.field_errors, assigns.field))
+
+    ~H"""
+    <p :if={@message} class="field-message banner-error" role="alert" id={"#{@field}-error"}>
+      <%= @message %>
+    </p>
+    """
+  end
+
   def sample_rate_value(rate) when is_number(rate) do
     :erlang.float_to_binary(rate * 1.0, [:compact, decimals: 6])
+  end
+
+  # The presets, plus the live rate when it is not one of them (an out-of-range
+  # edit is clamped to the range bound, which may fall between presets). The
+  # select must be able to show the value the server actually holds.
+  defp sample_rate_options(current, presets) do
+    if current in presets, do: presets, else: [current | presets]
   end
 
   def scenario_name(id), do: Scenario.name(id)
@@ -681,11 +664,87 @@ defmodule ChronosWeb.SimComponents do
     end) || ""
   end
 
-  def view_footer("isometric"), do: "Isometric view · 2:1 projection"
+  def scenario_cue(id) do
+    Enum.find_value(Scenario.list(), fn scenario ->
+      if scenario.id == id, do: Map.get(scenario, :cue, "")
+    end) || ""
+  end
+
+  attr(:delta, :any, required: true)
+  attr(:polarity, :atom, required: true)
+  attr(:format, :any, required: true)
+
+  defp delta_badge(assigns) do
+    {glyph, signed, klass} = delta_display(assigns.delta, assigns.polarity, assigns.format)
+    assigns = assign(assigns, glyph: glyph, signed: signed, klass: klass)
+
+    ~H"""
+    <span class={["delta-badge", @klass]}><%= @glyph %> <%= @signed %></span>
+    """
+  end
+
+  defp delta_display(delta, polarity, format_fun)
+       when is_number(delta) and is_function(format_fun, 1) do
+    cond do
+      delta == 0 or delta == 0.0 ->
+        {"·", format_fun.(0), "is-neutral"}
+
+      delta > 0 ->
+        klass = if polarity == :higher_better, do: "is-good", else: "is-bad"
+        {"▲", format_fun.(delta), klass}
+
+      true ->
+        klass = if polarity == :higher_better, do: "is-bad", else: "is-good"
+        {"▼", format_fun.(delta), klass}
+    end
+  end
+
+  defp delta_display(_delta, _polarity, _format_fun), do: {"·", "—", "is-neutral"}
+
+  defp format_ber_delta(delta) when is_number(delta) do
+    sign = if delta > 0, do: "+", else: ""
+    "#{sign}#{:erlang.float_to_binary(delta * 1.0, decimals: 4)}"
+  end
+
+  defp format_power_delta(nil), do: "— dB"
+
+  defp format_power_delta(delta) when is_number(delta) do
+    sign = if delta > 0, do: "+", else: ""
+    "#{sign}#{:erlang.float_to_binary(delta * 1.0, decimals: 1)} dB"
+  end
+
+  defp format_count_delta(delta) when is_number(delta) do
+    sign = if delta > 0, do: "+", else: ""
+    "#{sign}#{delta}"
+  end
+
+  # RX-power delta in the tile's display unit: dB difference for the absolute /
+  # physical modes (both log), signed linear difference otherwise. Prefers the
+  # incoherent dBm aggregate when present, else the coherent sample power.
+  defp rx_power_delta_db(metrics, baseline) do
+    current =
+      Map.get(metrics, :rx_power_dbm) || sample_power_dbm(Map.get(metrics, :received_power))
+
+    base =
+      Map.get(baseline, :rx_power_dbm) ||
+        sample_power_dbm(Map.get(baseline, :received_power))
+
+    cond do
+      is_number(current) and is_number(base) ->
+        current - base
+
+      is_number(Map.get(metrics, :received_power)) and
+          is_number(Map.get(baseline, :received_power)) ->
+        Map.get(metrics, :received_power) - Map.get(baseline, :received_power)
+
+      true ->
+        nil
+    end
+  end
+
   def view_footer("three_d"), do: "3D view · free orbit (WebGL2)"
   def view_footer(_mode), do: "Top-down view · XY projection"
 
-  defp view_canvas_label("isometric"), do: "Isometric view of the simulated scene"
   defp view_canvas_label("three_d"), do: "3D view of the simulated scene"
   defp view_canvas_label(_mode), do: "Top-down view of the simulated scene"
 
@@ -701,8 +760,15 @@ defmodule ChronosWeb.SimComponents do
 
   defp format_power(value), do: format_float(value, 4, "—")
 
+  # The headline RX power is always the coherent, sample-derived
+  # `received_power` (`Metrics.received_power/1` of the rendered block). In
+  # absolute mode it is shown in the link budget's dBm calibration. The
+  # incoherent per-path mW aggregate (`received_power_dbm`) and its SNR stay
+  # in the metrics map for the JSON API and the one-chain spec, but the stat
+  # row and its sub-line do not present them as a competing headline: coherent
+  # multipath fading can separate the complex sample sum from the mW sum.
   defp rx_power_value(%{link_budget_mode: "absolute"} = metrics) do
-    format_db(Map.get(metrics, :received_power_dbm))
+    format_db(sample_power_dbm(metrics.received_power))
   end
 
   defp rx_power_value(%{link_budget_mode: "physical"} = metrics) do
@@ -714,6 +780,29 @@ defmodule ChronosWeb.SimComponents do
   defp rx_power_unit("absolute"), do: "dBm"
   defp rx_power_unit("physical"), do: "dB"
   defp rx_power_unit(_mode), do: "linear"
+
+  # Coherent sample power in dBm. The sample chain is calibrated to the link
+  # budget's transmit reference: a unit-amplitude symbol is 10 dBm, so a mean
+  # complex sample power P is 10 + 10 log10(P) dBm -- the same calibration
+  # `Physics.path_power_dbm/2` applies per path. Returns nil for no signal so
+  # the tile renders the same em dash as a missing readout.
+  defp sample_power_dbm(power) when is_number(power) and power > 0,
+    do: 10.0 + 10.0 * :math.log10(power)
+
+  defp sample_power_dbm(_), do: nil
+
+  # Coherent sample-derived SNR for the absolute sub-line: the coherent RX
+  # power above minus the thermal noise the renderer injects (the same
+  # `noise_power_dbm` source the A2 unification aligned the chain on). This is
+  # the coherent counterpart of the incoherent aggregate `snr_db`; the tile
+  # and the sub-line both bind to these sample-derived headline values, so the
+  # two displays are literally the same number rather than two aggregates.
+  defp sample_snr_db(metrics) do
+    rx_dbm = sample_power_dbm(Map.get(metrics, :received_power))
+    noise_dbm = Map.get(metrics, :noise_power_dbm)
+
+    if is_number(rx_dbm) and is_number(noise_dbm), do: rx_dbm - noise_dbm, else: nil
+  end
 
   defp link_budget_mode_label("normalized"), do: "Normalized"
   defp link_budget_mode_label("physical"), do: "Physical"
@@ -730,17 +819,6 @@ defmodule ChronosWeb.SimComponents do
   defp format_scale(value) when is_number(value),
     do: :erlang.float_to_binary(value * 1.0, [:compact, decimals: 3])
 
-  defp format_scale(_value), do: "1.0"
-
-  defp format_ns(value), do: format_float(value, 1, "—")
-
-  defp tdl_profile_label(profile) do
-    profile
-    |> to_string()
-    |> String.split("_")
-    |> Enum.map_join(" ", &String.capitalize/1)
-  end
-
   defp link_budget_label(:normalized), do: "Normalized (1/d)"
   defp link_budget_label(:physical), do: "Physical (Friis)"
   defp link_budget_label(:absolute), do: "Absolute (dBm + noise)"
@@ -749,8 +827,5 @@ defmodule ChronosWeb.SimComponents do
   defp sample_rate_label(48_000.0), do: "48 kHz (default)"
   defp sample_rate_label(10_000_000.0), do: "10 MHz (high rate)"
   defp sample_rate_label(100_000_000.0), do: "100 MHz (high rate)"
-
-  defp speed_label(speeds, ms) do
-    Enum.find_value(speeds, "#{ms} ms", fn speed -> if speed.ms == ms, do: speed.label end)
-  end
+  defp sample_rate_label(rate), do: "#{format_scale(rate / 1000)} kHz (clamped)"
 end

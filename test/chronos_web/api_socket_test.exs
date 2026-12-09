@@ -92,6 +92,183 @@ defmodule ChronosWeb.ApiSocketTest do
     assert stopped == %{"type" => "stopped"}
   end
 
+  describe "subscribe option parity with POST /api/simulate" do
+    test "defaults fill every option in the ack" do
+      state = connected_state()
+      {ack, state} = subscribe(state)
+
+      assert ack["seed"] == ChronosWeb.ApiParams.default_seed()
+      assert ack["sample_rate"] == ChronosWeb.ApiParams.default_sample_rate()
+      assert ack["noise_power"] == 0.01
+      assert ack["tx_power"] == ChronosWeb.ApiParams.default_tx_power()
+      assert ack["link_budget"] == "absolute"
+      assert ack["tx_gain_dbi"] == ChronosWeb.ApiParams.default_antenna_gain()
+      assert ack["rx_gain_dbi"] == ChronosWeb.ApiParams.default_antenna_gain()
+      assert ack["noise_figure_db"] == ChronosWeb.ApiParams.default_noise_figure_db()
+      assert ack["bandwidth_hz"] == ChronosWeb.ApiParams.default_sample_rate()
+      assert ack["cable_loss_db"] == ChronosWeb.ApiParams.default_cable_loss_db()
+      assert ack["delay_scale"] == ChronosWeb.ApiParams.default_delay_scale()
+      assert ack["max_bounces"] == ChronosWeb.ApiParams.default_max_bounces()
+      assert ack["diffraction_model"] == "knife_edge"
+      assert ack["channel_model"] == "geometric"
+
+      {_stopped, _state} = stop(state)
+    end
+
+    test "explicit options round-trip into the ack and the first frame" do
+      state = connected_state()
+
+      {ack, state} =
+        subscribe(state, %{
+          "scenario" => "orbit",
+          "seed" => 7,
+          "sample_rate" => 10_000_000,
+          "noise_power" => 0.05,
+          "tx_power" => 20,
+          "link_budget" => "normalized",
+          "tx_gain_dbi" => 5.0,
+          "rx_gain_dbi" => -2.5,
+          "noise_figure_db" => 9.0,
+          "bandwidth_hz" => 20_000_000,
+          "cable_loss_db" => 4.5,
+          "max_bounces" => 1,
+          "diffraction_model" => "utd",
+          "channel_model" => "geometric"
+        })
+
+      assert ack["seed"] == 7
+      assert ack["sample_rate"] == 10_000_000.0
+      assert ack["noise_power"] == 0.05
+      assert ack["tx_power"] == 20
+      assert ack["link_budget"] == "normalized"
+      assert ack["tx_gain_dbi"] == 5.0
+      assert ack["rx_gain_dbi"] == -2.5
+      assert ack["noise_figure_db"] == 9.0
+      assert ack["bandwidth_hz"] == 20_000_000.0
+      assert ack["cable_loss_db"] == 4.5
+      assert ack["max_bounces"] == 1
+      assert ack["diffraction_model"] == "utd"
+      assert ack["channel_model"] == "geometric"
+
+      {frame, state} = next_frame(state)
+      assert frame["sample_rate"] == 10_000_000.0
+      assert frame["metrics"]["link_budget_mode"] == "normalized"
+      assert frame["metrics"]["tx_gain_dbi"] == 5.0
+      assert frame["metrics"]["rx_gain_dbi"] == -2.5
+      # max_bounces: 1 admits no second-order reflection paths.
+      assert Enum.all?(frame["paths"], &(&1["bounces"] <= 1))
+
+      {_stopped, _state} = stop(state)
+    end
+
+    test "bandwidth defaults to the requested sample rate, not the global default" do
+      state = connected_state()
+      {ack, state} = subscribe(state, %{"sample_rate" => 48_000})
+
+      assert ack["bandwidth_hz"] == 48_000.0
+
+      {_stopped, _state} = stop(state)
+    end
+
+    test "invalid new options are rejected before a session starts" do
+      state = connected_state()
+
+      invalid = [
+        %{"link_budget" => "bogus"},
+        %{"tx_gain_dbi" => 31.0},
+        %{"rx_gain_dbi" => -11.0},
+        %{"noise_figure_db" => 101.0},
+        %{"bandwidth_hz" => 0},
+        %{"cable_loss_db" => -1},
+        %{"max_bounces" => 0},
+        %{"max_bounces" => 5},
+        %{"max_bounces" => 100},
+        %{"max_bounces" => 1.5},
+        %{"diffraction_model" => "bogus"},
+        %{"channel_model" => "bogus"},
+        %{"channel_model" => "statistical:bogus"},
+        %{"sample_rate" => "48000"},
+        %{"tx_power" => 31}
+      ]
+
+      for params <- invalid do
+        {resp, state} = error(state, Jason.encode!(Map.put(params, "op", "subscribe")))
+        assert resp["code"] == "invalid_subscribe", inspect(params)
+        assert state.session == nil
+      end
+    end
+
+    test "delay_scale is accepted only with the statistical_tdl scenario" do
+      state = connected_state()
+
+      {resp, state} =
+        error(state, Jason.encode!(%{"op" => "subscribe", "delay_scale" => 2.0}))
+
+      assert resp["code"] == "invalid_subscribe"
+      assert resp["message"] =~ "delay_scale"
+
+      {ack, state} =
+        subscribe(state, %{
+          "scenario" => "statistical_tdl",
+          "delay_scale" => 2.0
+        })
+
+      assert ack["type"] == "subscribed"
+      assert ack["delay_scale"] == 2.0
+      # A bare statistical_tdl subscribe implies the scenario channel, so
+      # the ack reports the effective model (same as POST /api/simulate).
+      assert ack["channel_model"] == "statistical:indoor_a"
+
+      {frame, state} = next_frame(state)
+      assert Enum.all?(frame["paths"], &(&1["kind"] == "statistical"))
+
+      {_stopped, _state} = stop(state)
+    end
+
+    test "an explicit statistical channel model replaces the geometric paths" do
+      state = connected_state()
+
+      {ack, state} =
+        subscribe(state, %{
+          "scenario" => "orbit",
+          "channel_model" => "statistical:pedestrian_a"
+        })
+
+      assert ack["channel_model"] == "statistical:pedestrian_a"
+
+      {frame, state} = next_frame(state)
+      assert length(frame["paths"]) == 4
+      assert Enum.all?(frame["paths"], &(&1["kind"] == "statistical"))
+
+      {_stopped, _state} = stop(state)
+    end
+
+    test "cable loss shifts the absolute received power decibel-for-decibel" do
+      state = connected_state()
+
+      {_ack, state} =
+        subscribe(state, %{"link_budget" => "absolute", "cable_loss_db" => 2.0})
+
+      {frame_lo, state} = next_frame(state)
+      {_stopped, state} = stop(state)
+
+      {ack, state} =
+        subscribe(state, %{"link_budget" => "absolute", "cable_loss_db" => 10.0})
+
+      assert ack["cable_loss_db"] == 10.0
+
+      {frame_hi, state} = next_frame(state)
+      assert frame_hi["metrics"]["link_budget_mode"] == "absolute"
+      assert frame_lo["metrics"]["noise_power_dbm"] == frame_hi["metrics"]["noise_power_dbm"]
+
+      assert_in_delta frame_hi["metrics"]["received_power_dbm"],
+                      frame_lo["metrics"]["received_power_dbm"] - 8.0,
+                      1.0e-6
+
+      {_stopped, _state} = stop(state)
+    end
+  end
+
   test "a malformed subscribe is a structured error and does not start a session" do
     state = connected_state()
 

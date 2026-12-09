@@ -1,33 +1,14 @@
 defmodule ChronosWeb.SimLiveUndoExportTest do
-  # The endpoint, the global SimSupervisor and the scene-dir Application env
-  # are shared state.
+  # The endpoint and the global SimSupervisor are shared state. v0.5 (E2c):
+  # the scene store, dirty dot and export menu are gone; `scene_dirty`
+  # tracks the session-local baseline that `import_config` (or reset /
+  # scenario switch) re-establishes, and the old "Revert to saved" button
+  # now reads "Revert" while dirty.
   use ChronosWeb.ConnCase, async: false
 
   import ChronosWeb.LiveViewHelpers
 
-  alias Chronos.SceneStore
-
-  setup do
-    dir =
-      Path.join(
-        System.tmp_dir!(),
-        "chronos-undo-export-#{System.unique_integer([:positive])}"
-      )
-
-    previous_dir = Application.fetch_env(:chronos, :scene_dir)
-    Application.put_env(:chronos, :scene_dir, dir)
-
-    on_exit(fn ->
-      case previous_dir do
-        {:ok, value} -> Application.put_env(:chronos, :scene_dir, value)
-        :error -> Application.delete_env(:chronos, :scene_dir)
-      end
-
-      File.rm_rf!(dir)
-    end)
-
-    {:ok, dir: dir}
-  end
+  alias Chronos.RunState
 
   describe "undo (#37)" do
     test "renders a disabled Undo button that enables after an edit", %{conn: conn} do
@@ -47,13 +28,12 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       pause_reset_drain(view)
 
       drag_tx1(view, [1.5, -0.5])
-      assert view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == true
 
       render_click(view, "undo")
       assert_push_event(view, "sim_frame", %{nodes: nodes})
       assert Enum.find(nodes, &(&1.id == "tx1")).pos == [0.0, 0.0, 0.0]
-      # Back to the baseline geometry: the dirty dot clears and the stack empties.
-      refute view |> has_element?(".dirty-dot")
+      # Back to the baseline geometry: clean again, stack emptied.
       assert assigns(view).undo_stack == []
       assert assigns(view).scene_dirty == false
       assert view |> has_element?("button[phx-click='undo'][disabled]")
@@ -76,20 +56,20 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       assert length(walls) == 2
       assert Enum.find(walls, &(&1.id == "wall_x")).material == "metal"
       assert Enum.find(nodes, &(&1.id == "tx1")).pos == [1.5, -0.5, 0.0]
-      assert view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == true
 
       # Pop the material change: brick returns, the drag remains.
       render_click(view, "undo")
       assert_push_event(view, "sim_frame", %{walls: walls, nodes: nodes})
       assert Enum.find(walls, &(&1.id == "wall_x")).material == "brick"
       assert Enum.find(nodes, &(&1.id == "tx1")).pos == [1.5, -0.5, 0.0]
-      assert view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == true
 
       # Pop the drag: fully clean again.
       render_click(view, "undo")
       assert_push_event(view, "sim_frame", %{nodes: nodes})
       assert Enum.find(nodes, &(&1.id == "tx1")).pos == [0.0, 0.0, 0.0]
-      refute view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == false
       assert assigns(view).undo_stack == []
     end
 
@@ -98,7 +78,7 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       pause_reset_drain(view)
 
       # Park the receiver (a drag commit zeroes velocity, #34) and re-baseline
-      # via save, so the edit/undo cycles below cannot drift away from the
+      # via import, so the edit/undo cycles below cannot drift away from the
       # baseline through custom stepping between renders.
       render_click(view, "commit_geometry", %{
         "kind" => "node",
@@ -107,8 +87,8 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       })
 
       assert_push_event(view, "sim_frame", %{nodes: _})
-      view |> form("form#scene-save", %{"name" => "undo_park"}) |> render_submit()
-      refute view |> has_element?(".dirty-dot")
+      rebaseline(view)
+      assert assigns(view).scene_dirty == false
 
       render_change(view, "set_wall_attenuation", %{"id" => "wall_x", "value" => "25"})
       assert_push_event(view, "sim_frame", %{walls: _})
@@ -140,8 +120,55 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       assert length(walls) == 2
       assert Enum.any?(walls, &(&1.id == "wall_y"))
 
-      refute view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == false
       assert assigns(view).undo_stack == []
+    end
+
+    test "undo back to the baseline re-derives a clean panel state", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_reset_drain(view)
+
+      # An imported baseline, then an edit away from it: dirty, Revert enabled.
+      drag_tx1(view, [1.5, -0.5])
+      rebaseline(view)
+      assert assigns(view).scene_dirty == false
+      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Revert")
+
+      drag_tx1(view, [2.5, 1.0])
+      assert assigns(view).scene_dirty == true
+      refute view |> has_element?("button[phx-click='revert_to_saved'][disabled]")
+      assert view |> has_element?("button[phx-click='revert_to_saved']", "Revert")
+
+      # Undo lands exactly on the baseline: clean, Revert disabled again.
+      render_click(view, "undo")
+      assert_push_event(view, "sim_frame", %{nodes: nodes})
+      assert Enum.find(nodes, &(&1.id == "tx1")).pos == [1.5, -0.5, 0.0]
+      assert assigns(view).scene_dirty == false
+      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Revert")
+    end
+
+    test "undo that leaves earlier edits re-derives a dirty panel state", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_reset_drain(view)
+
+      # Two edits from the baseline: undoing one is still off the baseline.
+      drag_tx1(view, [1.5, -0.5])
+      drag_tx1(view, [2.5, 1.0])
+      assert assigns(view).scene_dirty == true
+
+      render_click(view, "undo")
+      assert_push_event(view, "sim_frame", %{nodes: nodes})
+      assert Enum.find(nodes, &(&1.id == "tx1")).pos == [1.5, -0.5, 0.0]
+      # Prior edit still differs from the baseline: stays dirty.
+      assert assigns(view).scene_dirty == true
+      refute view |> has_element?("button[phx-click='revert_to_saved'][disabled]")
+      assert view |> has_element?("button[phx-click='revert_to_saved']", "Revert")
+
+      # The last undo returns to the baseline and clears it again.
+      render_click(view, "undo")
+      assert_push_event(view, "sim_frame", %{nodes: nodes})
+      assert Enum.find(nodes, &(&1.id == "tx1")).pos == [0.0, 0.0, 0.0]
+      assert assigns(view).scene_dirty == false
     end
 
     test "the stack caps at 50 entries and drops the oldest beyond the cap", %{conn: conn} do
@@ -189,7 +216,7 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       assert view |> has_element?(".scene-panel .tick", "tick 0")
     end
 
-    test "reset clears the undo stack", %{conn: conn} do
+    test "reset clears the undo stack and the dirty state", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_reset_drain(view)
 
@@ -197,43 +224,53 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       render_change(view, "set_wall_material", %{"id" => "wall_x", "value" => "metal"})
       assert_push_event(view, "sim_frame", %{walls: _})
       assert length(assigns(view).undo_stack) == 2
+      assert assigns(view).scene_dirty == true
 
       render_click(view, "reset")
       assert_push_event(view, "sim_frame", %{tick: 0})
       assert assigns(view).undo_stack == []
+      assert assigns(view).scene_dirty == false
       assert view |> has_element?("button[phx-click='undo'][disabled]")
 
       render_click(view, "undo")
       refute_receive {_, {:push_event, "sim_frame", _}}, 50
     end
 
-    test "switching scenario clears the undo stack", %{conn: conn} do
+    test "switching scenario clears the undo stack and the dirty state", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_reset_drain(view)
 
       drag_tx1(view, [1.5, -0.5])
       assert length(assigns(view).undo_stack) == 1
+      assert assigns(view).scene_dirty == true
 
       render_click(view, "scenario", %{"id" => "open_field"})
       assert_push_event(view, "sim_frame", %{tick: 0})
       assert assigns(view).undo_stack == []
+      assert assigns(view).scene_dirty == false
       assert view |> has_element?("button[phx-click='undo'][disabled]")
     end
 
-    test "save and load clear the undo stack", %{conn: conn} do
+    test "import clears the undo stack and re-baselines", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_reset_drain(view)
 
       drag_tx1(view, [1.5, -0.5])
       assert length(assigns(view).undo_stack) == 1
+      assert assigns(view).scene_dirty == true
 
-      view |> form("form#scene-save", %{"name" => "undo_lab"}) |> render_submit()
+      baseline_text = bumped_seed_text(assigns(view).config_text)
+      import_config(view, baseline_text)
+      drain_frames(view)
+      assert tx1_pos(view) == [1.5, -0.5, 0.0]
       assert assigns(view).undo_stack == []
+      assert assigns(view).scene_dirty == false
 
       drag_tx1(view, [2.0, 2.0])
       assert length(assigns(view).undo_stack) == 1
 
-      render_click(view, "load_scene", %{"name" => "undo_lab"})
+      # Re-importing the earlier baseline restores it and clears the stack.
+      import_config(view, baseline_text)
       assert_push_event(view, "sim_frame", %{nodes: nodes})
       assert Enum.find(nodes, &(&1.id == "tx1")).pos == [1.5, -0.5, 0.0]
       assert assigns(view).undo_stack == []
@@ -261,74 +298,78 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
     end
   end
 
-  describe "revert to saved (#37)" do
+  describe "revert baseline (#37)" do
     test "renders a disabled Revert button that enables while dirty", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
 
-      assert view
-             |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Revert to saved")
+      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Revert")
 
       pause_reset_drain(view)
       drag_tx1(view, [1.5, -0.5])
       refute view |> has_element?("button[phx-click='revert_to_saved'][disabled]")
+      assert view |> has_element?("button[phx-click='revert_to_saved']", "Revert")
     end
 
-    test "revert restores the starting scenario world when nothing was saved", %{conn: conn} do
+    test "revert restores the starting scenario world when nothing was imported", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_reset_drain(view)
 
       drag_tx1(view, [1.5, -0.5])
       render_change(view, "set_wall_material", %{"id" => "wall_x", "value" => "metal"})
       assert_push_event(view, "sim_frame", %{walls: _})
-      assert view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == true
 
       render_click(view, "revert_to_saved")
       assert_push_event(view, "sim_frame", %{nodes: nodes, walls: walls})
       assert Enum.find(nodes, &(&1.id == "tx1")).pos == [0.0, 0.0, 0.0]
       assert Enum.find(walls, &(&1.id == "wall_x")).material == "brick"
-      refute view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == false
       assert assigns(view).undo_stack == []
-      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]")
+      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Revert")
     end
 
-    test "revert restores the last saved snapshot, not the scenario", %{conn: conn} do
+    test "revert restores the imported baseline, not the scenario", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_reset_drain(view)
 
       drag_tx1(view, [1.5, -0.5])
-      view |> form("form#scene-save", %{"name" => "rev_lab"}) |> render_submit()
-      refute view |> has_element?(".dirty-dot")
+      rebaseline(view)
+      assert assigns(view).scene_dirty == false
 
       drag_tx1(view, [2.5, 1.0])
       render_click(view, "add_wall")
       assert_push_event(view, "sim_frame", %{walls: _})
-      assert view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == true
       assert length(assigns(view).undo_stack) == 2
 
       render_click(view, "revert_to_saved")
       assert_push_event(view, "sim_frame", %{nodes: nodes, walls: walls})
       assert Enum.find(nodes, &(&1.id == "tx1")).pos == [1.5, -0.5, 0.0]
       assert length(walls) == 2
-      refute view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == false
       assert assigns(view).undo_stack == []
     end
 
-    test "revert after load restores the loaded snapshot", %{conn: conn} do
+    test "revert after import restores the imported world", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_reset_drain(view)
 
-      :ok = SceneStore.save(stored_scene("rev_load", [2.0, 1.0, 0.0]))
-      render_click(view, "load_scene", %{"name" => "rev_load"})
-      assert_push_event(view, "sim_frame", %{nodes: nodes})
-      assert Enum.find(nodes, &(&1.id == "tx1")).pos == [2.0, 1.0, 0.0]
+      # Import a config carrying the dragged world (with a changed scalar):
+      # that import becomes the baseline revert returns to.
+      drag_tx1(view, [2.0, 1.0])
+      {:ok, state} = RunState.from_text(assigns(view).config_text)
+      import_config(view, RunState.to_text(%{state | seed: 7}))
+      drain_frames(view)
+      assert tx1_pos(view) == [2.0, 1.0, 0.0]
+      assert assigns(view).scene_dirty == false
 
       drag_tx1(view, [0.5, 0.5])
-      assert view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == true
 
       render_click(view, "revert_to_saved")
       assert_push_event(view, "sim_frame", %{nodes: nodes})
       assert Enum.find(nodes, &(&1.id == "tx1")).pos == [2.0, 1.0, 0.0]
-      refute view |> has_element?(".dirty-dot")
+      assert assigns(view).scene_dirty == false
       assert assigns(view).undo_stack == []
     end
 
@@ -344,126 +385,29 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       drag_tx1(view, [1.5, -0.5])
       render_click(view, "undo")
       assert_push_event(view, "sim_frame", %{nodes: _})
-      refute view |> has_element?(".dirty-dot")
-      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]")
+      assert assigns(view).scene_dirty == false
+      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Revert")
 
       render_click(view, "revert_to_saved")
       refute_receive {_, {:push_event, "sim_frame", _}}, 50
     end
   end
 
-  describe "export CSV menu (#37)" do
-    test "renders the Export CSV control in the control bar; menu toggles", %{conn: conn} do
+  describe "export API (v0.5)" do
+    test "no export control in the UI; the metrics endpoint serves CSV v3", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
 
-      assert view
-             |> has_element?(
-               ".controls .button-row button[phx-click='toggle_export_menu'][aria-expanded='false']",
-               "Export CSV"
-             )
-
+      refute view |> has_element?(".export-control")
       refute view |> has_element?(".export-menu")
+      refute view |> has_element?(".export-note")
 
-      html = render_click(view, "toggle_export_menu")
-      assert html =~ "export-menu"
-      assert view |> has_element?(".export-menu")
-      assert view |> has_element?("button[phx-click='toggle_export_menu'][aria-expanded='true']")
+      body =
+        conn
+        |> put_req_header("accept", "text/csv")
+        |> get("/api/export/metrics")
+        |> response(200)
 
-      for label <- ["Metrics (current tick)", "History (ticks 0–100)", "Samples (current tick)"] do
-        assert view |> has_element?(".export-menu a", label)
-      end
-
-      render_click(view, "toggle_export_menu")
-      refute view |> has_element?(".export-menu")
-    end
-
-    test "menu closes on click-away/Escape bindings and keeps the trigger", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/")
-
-      render_click(view, "toggle_export_menu")
-      assert view |> has_element?(".export-control[phx-click-away]")
-      assert view |> has_element?(".export-menu[phx-window-keydown][phx-key='Escape']")
-      assert view |> has_element?("button#export-trigger[aria-expanded='true']")
-
-      render_click(view, "close_export_menu")
-      refute view |> has_element?(".export-menu")
-      assert view |> has_element?("button#export-trigger[aria-expanded='false']")
-    end
-
-    test "menu links carry the live scenario/seed/tx_power/tick params", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/")
-      pause_reset_drain(view)
-      render_click(view, "toggle_export_menu")
-
-      links = menu_links(view)
-
-      assert %{"scenario" => "orbit", "seed" => "7", "tx_power" => "10", "ticks" => "0"} =
-               query(links["metrics"])
-
-      assert %{"from" => "0", "to" => "100", "step" => "1", "scenario" => "orbit", "seed" => "7"} =
-               query(links["history"])
-
-      assert %{"ticks" => "0", "limit" => "128", "tx_power" => "10"} = query(links["samples"])
-
-      # Live opts flow into the links: TX power, tick and scenario.
-      render_change(view, "set_tx_power", %{"value" => "20"})
-      assert query(menu_links(view)["metrics"])["tx_power"] == "20"
-
-      render_click(view, "step")
-      assert_push_event(view, "sim_frame", %{tick: 1})
-      assert query(menu_links(view)["metrics"])["ticks"] == "1"
-      assert query(menu_links(view)["samples"])["ticks"] == "1"
-
-      render_click(view, "scenario", %{"id" => "open_field"})
-      assert_push_event(view, "sim_frame", %{tick: 0})
-      links = menu_links(view)
-      assert query(links["metrics"])["scenario"] == "open_field"
-      assert query(links["history"])["scenario"] == "open_field"
-      assert query(links["samples"])["scenario"] == "open_field"
-    end
-
-    test "an edited world shows the custom-world note; reset clears it", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/")
-      pause_reset_drain(view)
-      render_click(view, "toggle_export_menu")
-
-      refute view |> has_element?(".export-note.is-warning")
-      assert view |> has_element?(".export-note")
-
-      drag_tx1(view, [1.5, -0.5])
-      assert view |> has_element?(".export-note.is-warning")
-      html = render(view)
-      assert html =~ "not your edits"
-      assert html =~ "Orbit + corner walls"
-      # The links stay available — labelled as the built-in scenario export.
-      assert map_size(menu_links(view)) == 3
-
-      render_click(view, "reset")
-      assert_push_event(view, "sim_frame", %{tick: 0})
-      refute view |> has_element?(".export-note.is-warning")
-      assert map_size(menu_links(view)) == 3
-    end
-
-    test "menu links hit the live export endpoints and return CSV", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/")
-      pause_reset_drain(view)
-      render_change(view, "set_tx_power", %{"value" => "20"})
-      render_click(view, "toggle_export_menu")
-
-      links = menu_links(view)
-      csv_conn = put_req_header(conn, "accept", "text/csv")
-
-      metrics = csv_conn |> get(links["metrics"]) |> response(200)
-      assert String.starts_with?(metrics, "tick,time_s,rx_id,path_count,received_power,ber")
-
-      history = csv_conn |> get(links["history"]) |> response(200)
-      assert String.starts_with?(history, "tick,time_s,rx_id,path_count,received_power,ber")
-      # from=0..to=100 step=1 → 101 rows + header.
-      assert length(String.split(history, "\n", trim: true)) == 102
-
-      samples = csv_conn |> get(links["samples"]) |> response(200)
-      assert String.starts_with?(samples, "index,re,im")
-      assert length(String.split(samples, "\n", trim: true)) == 129
+      assert body =~ "rx_power_dbm,noise_power_dbm,snr_db"
     end
   end
 
@@ -482,32 +426,28 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
     drain_frames(view)
   end
 
-  # The three menu hrefs keyed by endpoint, parsed out of the rendered HTML.
-  defp menu_links(view) do
+  defp import_config(view, config_text) do
     view
-    |> render()
-    |> Floki.parse_document!()
-    |> Floki.find(".export-menu a")
-    |> Floki.attribute("href")
-    |> Map.new(fn href ->
-      [path, _query] = String.split(href, "?", parts: 2)
-      {Path.basename(path), href}
-    end)
+    |> form("form#config-import-form", %{"config" => config_text})
+    |> render_submit()
   end
 
-  defp query(href) do
-    [_path, query] = String.split(href, "?", parts: 2)
-    URI.decode_query(query)
+  defp tx1_pos(view) do
+    {:ok, world, _bounds} = Chronos.SimServer.get_world(assigns(view).sim)
+    Chronos.World.node(world, :tx1).pos |> Tuple.to_list()
   end
 
-  defp stored_scene(name, tx_pos) do
-    %{
-      "name" => name,
-      "nodes" => [
-        %{"id" => "tx1", "type" => "tx", "pos" => tx_pos, "vel" => [0.0, 0.0, 0.0]},
-        %{"id" => "rx1", "type" => "rx", "pos" => [3.0, 0.0, 0.0], "vel" => [0.0, 0.0, 0.0]}
-      ],
-      "walls" => []
-    }
+  # Re-baseline at the current live world by round-tripping its config text
+  # through RunState and importing it back. An identical config imports as a
+  # no-op, so bump the seed scalar to force the import to be processed; the
+  # world itself is unchanged, and the import may not push a frame, so drain.
+  defp rebaseline(view) do
+    import_config(view, bumped_seed_text(assigns(view).config_text))
+    drain_frames(view)
+  end
+
+  defp bumped_seed_text(config_text) do
+    {:ok, state} = RunState.from_text(config_text)
+    RunState.to_text(%{state | seed: state.seed + 1})
   end
 end

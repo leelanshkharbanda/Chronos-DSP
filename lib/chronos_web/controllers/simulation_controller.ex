@@ -7,11 +7,11 @@ defmodule ChronosWeb.SimulationController do
 
   alias Chronos.Scenario
   alias Chronos.SimFrame
+  alias Chronos.Timestep
   alias ChronosWeb.ApiParams
   alias ChronosWeb.ApiParams.JSONParser
 
   @default_scenario "orbit"
-  @default_seed 1
   @max_tick 1_000_000
   @default_sample_rate ApiParams.default_sample_rate()
   @default_noise_power 0.01
@@ -21,7 +21,8 @@ defmodule ChronosWeb.SimulationController do
   Runs a built-in scenario and returns its metrics and DSP snapshot.
 
   `tick` must be an integer from `0` through `1_000_000`, and `seed` must be
-  an integer from `0` through `4_294_967_295` (default `1`). Values outside
+  an integer from `0` through `4_294_967_295` (default `1`, the shared
+  `ChronosWeb.ApiParams.default_seed/0`). Values outside
   those ranges return a `400` response with a JSON error. `sample_rate` is an
   optional finite number from 1 kHz through 100 MHz (default 48 kHz),
   validated by `ChronosWeb.ApiParams.validate_sample_rate/1`: 48 kHz is flat
@@ -72,7 +73,7 @@ defmodule ChronosWeb.SimulationController do
 
     world =
       if options.tick > 0 do
-        Scenario.step(world, options.scenario, 0.1 * options.tick)
+        Scenario.step(world, options.scenario, Timestep.dt_seconds() * options.tick)
       else
         world
       end
@@ -200,7 +201,7 @@ defmodule ChronosWeb.SimulationController do
     end
   end
 
-  defp validate_seed(params), do: ApiParams.validate_seed(params, @default_seed)
+  defp validate_seed(params), do: ApiParams.validate_seed(params, ApiParams.default_seed())
 
   defp validate_sample_rate(params) do
     ApiParams.validate_sample_rate(Map.get(params, "sample_rate", @default_sample_rate))

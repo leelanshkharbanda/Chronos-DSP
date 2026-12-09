@@ -2,6 +2,7 @@ defmodule Chronos.ChannelScenarioTest do
   use ExUnit.Case, async: true
 
   alias Chronos.Channel
+  alias Chronos.Channel.Physics
   alias Chronos.Scenario
   alias Chronos.SimFrame
   alias Chronos.World
@@ -22,6 +23,36 @@ defmodule Chronos.ChannelScenarioTest do
     assert length(frame.paths) >= 2
     assert Enum.any?(frame.paths, &(&1.kind == "los"))
     assert Enum.any?(frame.paths, &(&1.kind == "reflection"))
+  end
+
+  # v05/B7: the frame must carry per-path Doppler sourced from the Path
+  # struct, and the moving orbit receiver makes at least one path non-zero.
+  test "orbit frame paths carry finite per-path Doppler with a non-zero value" do
+    world = Scenario.world("orbit")
+
+    frame = SimFrame.from_world(world, tick: 0, seed: 7)
+
+    assert frame.paths != []
+
+    for path <- frame.paths do
+      assert Map.has_key?(path, :doppler_hz),
+             "every encoded frame path must include doppler_hz: #{inspect(path)}"
+
+      assert is_number(path.doppler_hz)
+      assert Physics.finite?(path.doppler_hz)
+    end
+
+    assert Enum.any?(frame.paths, &(abs(&1.doppler_hz) > 0.0)),
+           "expected at least one orbit path with non-zero Doppler, got: #{inspect(Enum.map(frame.paths, & &1.doppler_hz))}"
+  end
+
+  test "frame Doppler matches the channel Path Doppler for the same world" do
+    world = Scenario.world("orbit")
+
+    channel_paths = Channel.paths_for_rx!(world, :rx1, max_paths: 64)
+    frame = SimFrame.from_world(world, tick: 0, seed: 7)
+
+    assert Enum.map(frame.paths, & &1.doppler_hz) == Enum.map(channel_paths, & &1.doppler_hz)
   end
 
   test "open field only has the direct path" do

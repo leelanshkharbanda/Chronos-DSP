@@ -92,7 +92,8 @@ product depth and performance, not scaffolding.
    ([spec](../design/interactive-editing.md)): height-aware 2D now — z shown
    through node size/color and wall labels, edited via a panel field. The
    physics lock (#21) kept that mode; the isometric Canvas toggle (#71) and
-   full 3D (#72) have since shipped, while editing stays 2D (ADR 0002). The
+   full 3D (#72) have since shipped. v0.5 moves editing to the 3D stage
+   (ADR 0006); until it lands, editing is on the 2D canvas. The
    3D viewer uses the vendored three.js r185 escape hatch (WebGL2-gated,
    Canvas 2D fallback) per `docs/research/3d-rendering.md` (branch
    `research/3d-rendering`). ECharts GL rejected.

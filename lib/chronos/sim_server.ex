@@ -16,17 +16,19 @@ defmodule Chronos.SimServer do
   alias Chronos.Scenario
   alias Chronos.Scene
   alias Chronos.SimFrame
+  alias Chronos.Timestep
 
   alias Chronos.World
 
-  @default_tick_ms 100
   @default_seed 7
   @default_noise_power 0.01
   @default_tx_power 10
-  @default_link_budget Chronos.Channel.Physics.default_link_budget()
+  @default_link_budget :absolute
   @link_budget_modes Chronos.Channel.Physics.link_budget_modes()
   @antenna_gain_keys [:tx_gain_dbi, :rx_gain_dbi]
   @default_sample_rate SampleRate.default()
+  @diffraction_models [:knife_edge, :utd]
+  @channel_model_profiles Chronos.Channel.StatisticalTDL.profiles()
   @call_timeout 10_000
 
   @doc "Starts a simulation process."
@@ -43,10 +45,6 @@ defmodule Chronos.SimServer do
   @doc "Resets the world and tick counter."
   @spec reset(pid()) :: :ok
   def reset(pid), do: GenServer.call(pid, :reset, @call_timeout)
-
-  @doc "Changes the tick interval in milliseconds (clamped to 20..2000)."
-  @spec set_tick_ms(pid(), integer()) :: :ok | {:error, :invalid_value}
-  def set_tick_ms(pid, tick_ms), do: GenServer.call(pid, {:set_tick_ms, tick_ms}, @call_timeout)
 
   @doc "Changes the noise power (clamped to 0.0..1.0)."
   @spec set_noise_power(pid(), number()) :: :ok | {:error, :invalid_value}
@@ -142,9 +140,11 @@ defmodule Chronos.SimServer do
   baseline captured at session start, so `reset/1` still rewinds to the world
   the session began with (slice #37 refines revert semantics).
 
-  Once a world is edited, ticking uses `Chronos.World.step/2` (linear velocity)
-  instead of the scenario kinematics, which would otherwise overwrite dragged
-  positions every tick. `reset/1` restores the original stepping mode.
+  Editing only pins the node the edit actually moved: every other node keeps
+  the scenario's kinematics (the orbit) on later ticks, so editing a wall or a
+  second node never switches the whole world to linear velocity stepping. A
+  session started from an explicit world has no scenario kinematics to keep
+  and steps by velocity as before. `reset/1` clears the pinned node.
   """
   @spec update_world(pid(), World.t()) :: :ok | {:error, :invalid_world}
   def update_world(pid, world), do: GenServer.call(pid, {:update_world, world}, @call_timeout)
@@ -171,11 +171,13 @@ defmodule Chronos.SimServer do
       scenario: scenario,
       custom_world: custom_world?,
       baseline_custom_world: custom_world?,
+      # The node an edit pinned (velocity stepping for it alone); nil means
+      # every node follows the scenario kinematics.
+      held_node: nil,
       world: world,
       initial_world: world,
       bounds: bounds,
       initial_bounds: bounds,
-      tick_ms: clamp(Keyword.get(opts, :tick_ms, @default_tick_ms), 20, 2_000),
       noise_power: clamp(Keyword.get(opts, :noise_power, @default_noise_power), 0.0, 1.0),
       tx_power: clamp(Keyword.get(opts, :tx_power, @default_tx_power), 0, 30),
       link_budget: normalize_link_budget(Keyword.get(opts, :link_budget, @default_link_budget)),
@@ -183,6 +185,32 @@ defmodule Chronos.SimServer do
       rx_gain_dbi: normalize_antenna_gain(Keyword.get(opts, :rx_gain_dbi)),
       delay_scale: normalize_delay_scale(Keyword.get(opts, :delay_scale)),
       sample_rate: normalize_sample_rate(Keyword.get(opts, :sample_rate)),
+      noise_figure_db:
+        normalize_noise_term(
+          Keyword.get(opts, :noise_figure_db),
+          Scenario.absolute_noise_opts()[:noise_figure_db],
+          Physics.noise_figure_range()
+        ),
+      bandwidth_hz:
+        normalize_noise_term(
+          Keyword.get(opts, :bandwidth_hz),
+          Scenario.absolute_noise_opts()[:bandwidth_hz],
+          Physics.bandwidth_range()
+        ),
+      cable_loss_db:
+        normalize_noise_term(
+          Keyword.get(opts, :cable_loss_db),
+          Physics.default_cable_loss_db(),
+          Physics.cable_loss_range()
+        ),
+      # Channel passthroughs (WebSocket subscribe parity with POST
+      # /api/simulate): forwarded to every frame render. Defaults match
+      # Chronos.Channel (geometric channel, 2 bounces, knife-edge
+      # diffraction); the scenario's implied channel model still applies
+      # unless the caller pinned one explicitly.
+      channel_model: normalize_channel_model(opts),
+      max_bounces: normalize_max_bounces(Keyword.get(opts, :max_bounces)),
+      diffraction_model: normalize_diffraction_model(Keyword.get(opts, :diffraction_model)),
       owner: Keyword.get(opts, :owner),
       started_at: System.monotonic_time()
     }
@@ -239,12 +267,24 @@ defmodule Chronos.SimServer do
        | tick: 0,
          world: world,
          bounds: state.initial_bounds,
-         custom_world: state.baseline_custom_world
+         custom_world: state.baseline_custom_world,
+         held_node: nil
      }}
   end
 
   def handle_call({:update_world, %World{} = world}, _from, state) do
-    {:reply, :ok, %{state | world: world, bounds: Scene.bounds(world), custom_world: true}}
+    # Only a node the edit dropped is pinned to velocity stepping; every other
+    # node keeps the scenario kinematics (a wall or panel edit pins nothing).
+    held_node = if state.baseline_custom_world, do: nil, else: dropped_node(state.world, world)
+
+    {:reply, :ok,
+     %{
+       state
+       | world: world,
+         bounds: Scene.bounds(world),
+         custom_world: true,
+         held_node: held_node
+     }}
   end
 
   def handle_call({:update_world, _world}, _from, state) do
@@ -253,14 +293,6 @@ defmodule Chronos.SimServer do
 
   def handle_call(:get_world, _from, state) do
     {:reply, {:ok, state.world, state.bounds}, state}
-  end
-
-  def handle_call({:set_tick_ms, tick_ms}, _from, state) when is_number(tick_ms) do
-    {:reply, :ok, %{state | tick_ms: clamp(tick_ms, 20, 2_000)}}
-  end
-
-  def handle_call({:set_tick_ms, _value}, _from, state) do
-    {:reply, {:error, :invalid_value}, state}
   end
 
   def handle_call({:set_noise_power, noise_power}, _from, state) when is_number(noise_power) do
@@ -338,6 +370,7 @@ defmodule Chronos.SimServer do
        | scenario: scenario,
          custom_world: false,
          baseline_custom_world: false,
+         held_node: nil,
          tick: 0,
          world: world,
          initial_world: world,
@@ -355,8 +388,8 @@ defmodule Chronos.SimServer do
 
   defp render_frame(state) do
     frame =
-      SimFrame.from_world(
-        state.world,
+      state.world
+      |> SimFrame.from_world(
         [
           tick: state.tick,
           seed: state.seed,
@@ -367,9 +400,18 @@ defmodule Chronos.SimServer do
           link_budget: state.link_budget,
           tx_gain_dbi: state.tx_gain_dbi,
           rx_gain_dbi: state.rx_gain_dbi,
-          delay_scale: state.delay_scale
-        ] ++ Scenario.channel_opts(state.scenario)
+          delay_scale: state.delay_scale,
+          noise_figure_db: state.noise_figure_db,
+          bandwidth_hz: state.bandwidth_hz,
+          cable_loss_db: state.cable_loss_db,
+          max_bounces: state.max_bounces,
+          diffraction_model: state.diffraction_model
+        ] ++ channel_opts(state)
       )
+      # The live rate the frame was rendered at: the dashboard's PDP bins taps
+      # to the receiver's sample grid from this, and the pushed frame carries
+      # the rate end-to-end (set_sample_rate/2 -> renderer/NIF -> client).
+      |> Map.put(:sample_rate, state.sample_rate)
 
     {:ok, frame}
   rescue
@@ -383,21 +425,102 @@ defmodule Chronos.SimServer do
   end
 
   defp advance(state) do
-    dt = state.tick_ms / 1_000.0
-    # Edited worlds step by node velocity only: scenario kinematics (the orbit)
-    # would otherwise snap dragged nodes back to their scripted positions.
+    dt = Timestep.dt_seconds()
+    # An edit only pins the node the user actually moved: every other node keeps
+    # the scenario's kinematics (the orbit), so editing a wall or a second node
+    # never switches the whole world to linear velocity stepping. A session
+    # started from an explicit world has no scenario baseline to keep, so it
+    # stays on velocity stepping exactly as before.
     world =
-      if state.custom_world,
-        do: World.step(state.world, dt),
-        else: Scenario.step(state.world, state.scenario, dt)
+      cond do
+        state.baseline_custom_world ->
+          World.step(state.world, dt)
+
+        is_nil(state.held_node) ->
+          Scenario.step(state.world, state.scenario, dt)
+
+        true ->
+          state.world
+          |> Scenario.step(state.scenario, dt)
+          |> World.hold([state.held_node], state.world)
+      end
 
     %{state | tick: state.tick + 1, world: world}
+  end
+
+  @doc false
+  # The single node an edit dropped: its position changed and it was left with
+  # zero velocity (the drag-commit semantics of `Chronos.SceneEdit`), so later
+  # ticks must not move it off the pointer's drop point. Returns nil when the
+  # edit touched no node (a wall/material/panel edit, which keeps every node on
+  # its scenario kinematics), when several nodes changed (undo/load/snapshot
+  # replaces), or when the moved node kept a non-zero velocity (an undo that
+  # restores a node's kinematics must resume them, not pin it).
+  @spec dropped_node(World.t(), World.t()) :: term() | nil
+  def dropped_node(%World{} = before, %World{} = edited) do
+    ids =
+      MapSet.union(MapSet.new(Map.keys(before.nodes)), MapSet.new(Map.keys(edited.nodes)))
+
+    changed =
+      ids
+      |> Enum.filter(fn id ->
+        World.node(before, id) != World.node(edited, id)
+      end)
+      |> Enum.sort()
+
+    case changed do
+      [id] ->
+        case World.node(edited, id) do
+          # A zero velocity (either signed zero) means the pointer dropped it.
+          %World.Node{vel: vel} -> if vel == {0.0, 0.0, 0.0}, do: id, else: nil
+          nil -> nil
+        end
+
+      _none_or_many ->
+        nil
+    end
   end
 
   defp normalize_scenario(scenario) do
     id = to_string(scenario)
     if id in Scenario.ids(), do: id, else: Scenario.default_id()
   end
+
+  # The effective channel model for a session: an explicit `:channel_model`
+  # start option wins; otherwise the scenario implies one
+  # (`statistical_tdl` -> `{:statistical, :indoor_a}`, everything else
+  # geometric), matching how POST /api/simulate appends
+  # `Scenario.channel_opts/1` after its render opts.
+  defp channel_opts(state) do
+    case state.channel_model do
+      nil -> Scenario.channel_opts(state.scenario)
+      model -> [channel_model: model]
+    end
+  end
+
+  defp normalize_channel_model(opts) do
+    case Keyword.fetch(opts, :channel_model) do
+      {:ok, :geometric} ->
+        :geometric
+
+      {:ok, {:statistical, profile}} when profile in @channel_model_profiles ->
+        {:statistical, profile}
+
+      {:ok, _other} ->
+        nil
+
+      :error ->
+        nil
+    end
+  end
+
+  defp normalize_max_bounces(value) when is_integer(value) and value >= 1 and value <= 4,
+    do: value
+
+  defp normalize_max_bounces(_value), do: 2
+
+  defp normalize_diffraction_model(model) when model in @diffraction_models, do: model
+  defp normalize_diffraction_model(_model), do: :knife_edge
 
   defp normalize_link_budget(mode) when mode in @link_budget_modes, do: mode
   defp normalize_link_budget(_mode), do: @default_link_budget
@@ -414,6 +537,14 @@ defmodule Chronos.SimServer do
       Physics.default_antenna_gain_dbi()
     end
   end
+
+  defp normalize_noise_term(value, default, {minimum, maximum}) when is_number(value) do
+    if Physics.finite?(value) and value >= minimum and value <= maximum,
+      do: value * 1.0,
+      else: default
+  end
+
+  defp normalize_noise_term(_value, default, _range), do: default
 
   defp normalize_delay_scale(value) do
     if StatisticalTDL.valid_delay_scale?(value) do
