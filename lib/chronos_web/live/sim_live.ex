@@ -641,7 +641,7 @@ defmodule ChronosWeb.SimLive do
             scene_dirty={@scene_dirty}
           />
           </div>
-          <div class="rail-page" data-rail-page="share" hidden>
+          <div class="rail-page" data-rail-page="share">
           <.config_panel
             share_url={@share_url}
             config_text={@config_text}
@@ -649,7 +649,7 @@ defmodule ChronosWeb.SimLive do
             field_errors={@field_errors}
           />
           </div>
-          <div class="rail-page" data-rail-page="scene" hidden>
+          <div class="rail-page" data-rail-page="scene">
           <.editing_panel panel={@panel} materials={@materials} field_errors={@field_errors} />
           </div>
         </aside>
