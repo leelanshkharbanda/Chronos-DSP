@@ -8,8 +8,9 @@ defmodule ChronosWeb.ExportController do
   `ChronosWeb.ApiParams.parse_query_integer/5`, and `sample_rate` by
   `ChronosWeb.ApiParams.parse_query_float/5`; errors use the same uniform
   `{"error": message}` JSON shape as the rest of the JSON API. The metrics and
-  history exports take `version` (`1` default, or `2` for the link-budget
-  columns); see `Chronos.Export.metrics_csv/2`.
+  history exports take `version` (`3` default, `1` legacy, `2` link-budget
+  columns, `3` adds `rx_power_dbm,noise_power_dbm,snr_db`); see
+  `Chronos.Export.metrics_csv/2`.
   """
 
   use Phoenix.Controller
@@ -48,11 +49,17 @@ defmodule ChronosWeb.ExportController do
   optional `sample_rate` is a finite number from 1 kHz through 100 MHz
   (default 48 kHz): 48 kHz is flat for indoor multipath, while high rates
   resolve path delays into distinct taps at proportionally more NIF work.
-  `statistical_tdl` uses the default delay scale (`1.0`): `delay_scale` is not
-  an export query parameter in this slice, so exports always use the
-  tabulated M.1225 delays.
+  The optional `noise_power` is a number in `0.0..1.0` (default `0.01`); in
+  `:absolute` mode the injected noise follows the thermal floor (see
+  `Chronos.Channel.Physics.render_noise_power/1`), while in `:normalized` /
+  `:physical` it is the raw scalar. The optional `link_budget`, `noise_figure_db`,
+  bandwidth_hz still apply, with absolute-mode defaults from
+  `Chronos.Scenario.absolute_noise_opts/0`. The optional `delay_scale` is
+  validated by `ChronosWeb.ApiParams` and is only accepted with
+  `scenario=statistical_tdl` (otherwise `400`).
 
-  `version` selects the CSV column contract: `1` (default) is the legacy
+  `version` selects the CSV column contract: `3` (default) appends
+  `rx_power_dbm,noise_power_dbm,snr_db` after the v2 columns, `1` is the legacy
   columns, `2` appends the link-budget columns; any other value is rejected.
   """
   @spec metrics(Plug.Conn.t(), map()) :: Plug.Conn.t()
@@ -78,9 +85,10 @@ defmodule ChronosWeb.ExportController do
   100) with `to >= from`; `step` (1..#{@max_ticks}, default 1) selects every
   nth tick. At most #{@max_history_rows} rows are emitted. The world is stepped
   incrementally from `from`, so the cost is bounded by `to` rather than
-  re-simulating from zero for every row. `seed`, `scenario`, `tx_power`, and
-  `sample_rate` match the single-frame endpoints; `version` selects the CSV
-  column contract (`1` default, `2` for the link-budget columns).
+  re-simulating from zero for every row. `seed`, `scenario`, `tx_power`,
+  `sample_rate`, `noise_power`, `delay_scale`, `link_budget`, `noise_figure_db`,
+  and `bandwidth_hz` match the single-frame endpoints; `version` selects the CSV
+  column contract (`3` default, `1` legacy, `2` link-budget columns).
   """
   @spec history(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def history(conn, params) do
@@ -107,8 +115,8 @@ defmodule ChronosWeb.ExportController do
   optional `scenario` is one of the built-in ids (`orbit` default), `limit`
   must be between 1 and 512, `tx_power` is an integer between 0 and 30
   dBm (default #{@default_tx_power}), and `sample_rate` is a finite number
-  from 1 kHz through 100 MHz (default 48 kHz). As with the metrics endpoints,
-  `statistical_tdl` exports use the default delay scale.
+  from 1 kHz through 100 MHz (default 48 kHz). `noise_power` and `delay_scale`
+  match the metrics endpoints; `delay_scale` requires `statistical_tdl`.
   """
   @spec samples(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def samples(conn, params) do
@@ -123,7 +131,7 @@ defmodule ChronosWeb.ExportController do
         world
         |> Sim.render(
           tx_block,
-          [noise_power: @noise_power, seed: seed] ++ opts ++ Scenario.channel_opts(scenario)
+          [seed: seed] ++ opts ++ Scenario.channel_opts(scenario)
         )
         |> Map.fetch!(rx.id)
 
@@ -147,7 +155,8 @@ defmodule ChronosWeb.ExportController do
          {:ok, tx_power} <-
            ApiParams.parse_query_integer(params, "tx_power", @default_tx_power, min_tx, max_tx),
          {:ok, sample_rate} <- parse_sample_rate(params),
-         {:ok, channel_opts} <- parse_channel_query_opts(params, sample_rate, tx_power) do
+         {:ok, channel_opts} <-
+           parse_channel_query_opts(params, sample_rate, tx_power, scenario) do
       {:ok, ticks, seed, scenario, channel_opts}
     end
   end
@@ -163,21 +172,26 @@ defmodule ChronosWeb.ExportController do
          {:ok, tx_power} <-
            ApiParams.parse_query_integer(params, "tx_power", @default_tx_power, min_tx, max_tx),
          {:ok, sample_rate} <- parse_sample_rate(params),
-         {:ok, channel_opts} <- parse_channel_query_opts(params, sample_rate, tx_power),
+         {:ok, channel_opts} <-
+           parse_channel_query_opts(params, sample_rate, tx_power, scenario),
          :ok <- validate_history_range(from, to, step) do
       {:ok, from, to, step, seed, scenario, channel_opts}
     end
   end
 
-  defp parse_channel_query_opts(params, sample_rate, tx_power) do
+  defp parse_channel_query_opts(params, sample_rate, tx_power, scenario) do
     {min_gain, max_gain} = ApiParams.antenna_gain_range()
     {min_nf, max_nf} = ApiParams.noise_figure_range()
     {min_bw, max_bw} = ApiParams.bandwidth_range()
     {min_cl, max_cl} = ApiParams.cable_loss_range()
+    {min_ds, max_ds} = ApiParams.delay_scale_range()
 
     default_link = Atom.to_string(ApiParams.default_link_budget())
 
-    with {:ok, link_budget} <-
+    with {:ok, noise_power} <-
+           ApiParams.parse_query_float(params, "noise_power", @noise_power, 0.0, 1.0),
+         {:ok, delay_scale} <- parse_delay_scale(params, scenario, min_ds, max_ds),
+         {:ok, link_budget} <-
            ApiParams.validate_link_budget(Map.get(params, "link_budget", default_link)),
          {:ok, tx_gain_dbi} <-
            ApiParams.parse_query_float(
@@ -199,12 +213,18 @@ defmodule ChronosWeb.ExportController do
            ApiParams.parse_query_float(
              params,
              "noise_figure_db",
-             Chronos.Channel.Physics.default_noise_figure_db(),
+             Scenario.absolute_noise_opts()[:noise_figure_db],
              min_nf,
              max_nf
            ),
          {:ok, bandwidth_hz} <-
-           ApiParams.parse_query_float(params, "bandwidth_hz", sample_rate, min_bw, max_bw),
+           ApiParams.parse_query_float(
+             params,
+             "bandwidth_hz",
+             Scenario.absolute_noise_opts()[:bandwidth_hz],
+             min_bw,
+             max_bw
+           ),
          {:ok, cable_loss_db} <-
            ApiParams.parse_query_float(
              params,
@@ -216,6 +236,8 @@ defmodule ChronosWeb.ExportController do
       {:ok,
        [
          sample_rate: sample_rate,
+         noise_power: noise_power,
+         delay_scale: delay_scale,
          tx_power: tx_power,
          link_budget: link_budget,
          tx_gain_dbi: tx_gain_dbi,
@@ -224,6 +246,28 @@ defmodule ChronosWeb.ExportController do
          bandwidth_hz: bandwidth_hz,
          cable_loss_db: cable_loss_db
        ]}
+    end
+  end
+
+  defp parse_delay_scale(params, scenario, minimum, maximum) do
+    case Map.fetch(params, "delay_scale") do
+      :error when scenario == "statistical_tdl" ->
+        {:ok, ApiParams.default_delay_scale()}
+
+      :error ->
+        {:ok, ApiParams.default_delay_scale()}
+
+      {:ok, _value} when scenario != "statistical_tdl" ->
+        {:error, "delay_scale is only supported by the statistical_tdl scenario"}
+
+      {:ok, _value} ->
+        ApiParams.parse_query_float(
+          params,
+          "delay_scale",
+          ApiParams.default_delay_scale(),
+          minimum,
+          maximum
+        )
     end
   end
 
@@ -259,7 +303,7 @@ defmodule ChronosWeb.ExportController do
   end
 
   defp parse_metrics_version(params) do
-    ApiParams.parse_query_integer(params, "version", 1, 1, 2)
+    ApiParams.parse_query_integer(params, "version", 3, 1, 3)
   end
 
   defp parse_scenario(params), do: ApiParams.validate_scenario(params, "orbit")
@@ -268,8 +312,7 @@ defmodule ChronosWeb.ExportController do
     metrics =
       SimFrame.metrics(
         world,
-        [tick: tick, seed: seed, noise_power: @noise_power] ++
-          channel_opts ++ Scenario.channel_opts(scenario)
+        [tick: tick, seed: seed] ++ channel_opts ++ Scenario.channel_opts(scenario)
       )
 
     Map.merge(metrics, %{tick: tick, time_s: world.time_s})

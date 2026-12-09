@@ -6,7 +6,8 @@ defmodule Chronos.Export do
   @metrics_header_v1 "tick,time_s,rx_id,path_count,received_power,ber"
   @metrics_header_v2 @metrics_header_v1 <>
                        ",link_budget_mode,fspl_db,tx_gain_dbi,rx_gain_dbi"
-  @metrics_versions [1, 2]
+  @metrics_header_v3 @metrics_header_v2 <> ",rx_power_dbm,noise_power_dbm,snr_db"
+  @metrics_versions [1, 2, 3]
   @samples_header "index,re,im"
 
   @doc """
@@ -23,7 +24,7 @@ defmodule Chronos.Export do
   a missing receiver id is emitted as an empty field, and missing link-budget
   fields default to an empty mode and zero decibels.
   """
-  @spec metrics_csv(list(map()), 1 | 2) :: String.t()
+  @spec metrics_csv(list(map()), 1 | 2 | 3) :: String.t()
   def metrics_csv(metrics, version \\ 1) when is_list(metrics) do
     header = metrics_header(version)
 
@@ -37,6 +38,7 @@ defmodule Chronos.Export do
 
   defp metrics_header(1), do: @metrics_header_v1
   defp metrics_header(2), do: @metrics_header_v2
+  defp metrics_header(3), do: @metrics_header_v3
 
   defp metrics_header(version) do
     raise ArgumentError,
@@ -80,6 +82,34 @@ defmodule Chronos.Export do
       ",",
       format_number(metric_value(metric, :rx_gain_dbi, 0.0), 6)
     ]
+  end
+
+  defp version_fields(metric, 3) do
+    {rx_power_dbm, noise_power_dbm, snr_db} = v3_power_fields(metric)
+
+    version_fields(metric, 2) ++
+      [
+        ",",
+        escape_field(rx_power_dbm),
+        ",",
+        escape_field(noise_power_dbm),
+        ",",
+        escape_field(snr_db)
+      ]
+  end
+
+  defp v3_power_fields(metric) do
+    mode = metric_value(metric, :link_budget_mode, nil)
+    received_power = Map.get(metric, :received_power)
+    noise_power_dbm = Map.get(metric, :noise_power_dbm)
+
+    if mode == "absolute" and is_number(received_power) and received_power > 0 and
+         is_number(noise_power_dbm) do
+      rx_dbm = 10.0 + 10.0 * :math.log10(received_power)
+      {rx_dbm, noise_power_dbm, rx_dbm - noise_power_dbm}
+    else
+      {"", "", ""}
+    end
   end
 
   @doc """
