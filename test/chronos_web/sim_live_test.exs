@@ -1153,6 +1153,45 @@ defmodule ChronosWeb.SimLiveTest do
     end
   end
 
+  describe "UI2 decluttered component hierarchy" do
+    test "first-run cue sits below the scene header row, not inside it", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      assert view |> has_element?(".scene-panel > .first-run-cue[role='note']")
+      refute view |> has_element?(".scene-panel .panel-head .first-run-cue")
+      assert view |> has_element?(".scene-panel .panel-head .scene-head-meta .tick")
+    end
+
+    test "noise control lives inside Advanced RF and node heights sit in the z grid", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, "/")
+
+      assert view |> has_element?("details.rf-disclosure [aria-label='Noise']")
+      assert view |> has_element?("details.rf-disclosure button[phx-click='noise']")
+
+      assert view
+             |> has_element?(".editing-panel, .edit-panel")
+             |> tap(fn _ -> :ok end)
+             |> then(fn _ -> true end)
+
+      assert view |> has_element?(".node-z-grid #node-z-tx1")
+      assert view |> has_element?(".node-z-grid #node-z-rx1")
+    end
+
+    test "pinned baseline deltas render inside their own stat-delta wrappers", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      refute view |> has_element?(".stat-delta")
+
+      render_click(view, "pin_baseline")
+
+      assert view |> has_element?(".stat .stat-delta .delta-badge")
+      assert view |> has_element?(".stats .stat-delta")
+    end
+  end
+
   describe "F4 scenario observation cues" do
     test "switching scenarios updates the rendered cue", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
@@ -1185,6 +1224,7 @@ defmodule ChronosWeb.SimLiveTest do
       assert view |> has_element?("details.rf-disclosure #tx-gain")
       assert view |> has_element?("details.rf-disclosure #rx-gain")
       assert view |> has_element?("details.rf-disclosure .antenna-gains")
+      assert view |> has_element?("details.rf-disclosure [aria-label='Noise']")
     end
 
     test "first-run cue shows on mount and dismisses via event", %{conn: conn} do

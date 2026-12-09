@@ -71,9 +71,6 @@ defmodule ChronosWeb.SimComponents do
           <h2>Scene</h2>
           <p><%= scenario_name(@scenario) %></p>
         </div>
-        <p :if={@show_first_run_cue} class="first-run-cue" role="note">
-          Drag TX or RX in 3D (Top-down to drag walls) · Press 1/2/3/F for camera views
-        </p>
         <div class="scene-head-meta">
           <div class="segmented view-toggle" role="group" aria-label="Canvas view">
             <button
@@ -100,6 +97,9 @@ defmodule ChronosWeb.SimComponents do
           <span class="tick"><%= Timestep.readout(@tick) %></span>
         </div>
       </div>
+      <p :if={@show_first_run_cue} class="first-run-cue" role="note">
+        Drag TX or RX in 3D (Top-down to drag walls) · Press 1/2/3/F for camera views
+      </p>
 
       <div
         id="sim-canvas"
@@ -149,22 +149,24 @@ defmodule ChronosWeb.SimComponents do
       <div class="stat">
         <span>Paths</span>
         <strong><%= @frame.metrics.path_count %></strong>
-        <.delta_badge
-          :if={@baseline}
-          delta={@frame.metrics.path_count - @baseline.path_count}
-          polarity={:higher_better}
-          format={&format_count_delta/1}
-        />
+        <div :if={@baseline} class="stat-delta">
+          <.delta_badge
+            delta={@frame.metrics.path_count - @baseline.path_count}
+            polarity={:higher_better}
+            format={&format_count_delta/1}
+          />
+        </div>
       </div>
       <div class="stat">
         <span>BER</span>
         <strong><%= format_ber(@frame.metrics.ber) %></strong>
-        <.delta_badge
-          :if={@baseline}
-          delta={@frame.metrics.ber - @baseline.ber}
-          polarity={:lower_better}
-          format={&format_ber_delta/1}
-        />
+        <div :if={@baseline} class="stat-delta">
+          <.delta_badge
+            delta={@frame.metrics.ber - @baseline.ber}
+            polarity={:lower_better}
+            format={&format_ber_delta/1}
+          />
+        </div>
         <span :if={@frame.metrics.link_budget_mode == "absolute"} class="muted">
           SNR <%= format_db(sample_snr_db(@frame.metrics)) %> dB · noise <%= format_db(
             Map.get(@frame.metrics, :noise_power_dbm)
@@ -178,12 +180,13 @@ defmodule ChronosWeb.SimComponents do
             @frame.metrics.link_budget_mode
           ) %></span>
         </strong>
-        <.delta_badge
-          :if={@baseline}
-          delta={rx_power_delta_db(@frame.metrics, @baseline)}
-          polarity={:higher_better}
-          format={&format_power_delta/1}
-        />
+        <div :if={@baseline} class="stat-delta">
+          <.delta_badge
+            delta={rx_power_delta_db(@frame.metrics, @baseline)}
+            polarity={:higher_better}
+            format={&format_power_delta/1}
+          />
+        </div>
       </div>
       <div class="stat">
         <span>Link budget</span>
@@ -294,25 +297,6 @@ defmodule ChronosWeb.SimComponents do
       </div>
 
       <div class="control-group">
-        <span class="control-label">Noise</span>
-        <div class="segmented" role="group" aria-label="Noise">
-          <button
-            :for={noise <- @noise_levels}
-            class={["segment", @noise_power == noise.value && "is-active"]}
-            phx-click="noise"
-            phx-value-value={noise.value}
-            aria-pressed={to_string(@noise_power == noise.value)}
-            disabled={@link_budget == :absolute}
-          >
-            <%= noise.label %>
-          </button>
-        </div>
-        <p :if={@link_budget == :absolute} class="muted">
-          Absolute mode uses the thermal noise floor (NF/BW); switch link budget to Normalized or Physical to vary linear noise.
-        </p>
-      </div>
-
-      <div class="control-group">
         <span class="control-label">Scenario</span>
         <div class="segmented wrap" role="group" aria-label="Scenario">
           <button
@@ -331,6 +315,25 @@ defmodule ChronosWeb.SimComponents do
 
       <details class="rf-disclosure">
         <summary>Advanced RF</summary>
+
+      <div class="control-group">
+        <span class="control-label">Noise</span>
+        <div class="segmented" role="group" aria-label="Noise">
+          <button
+            :for={noise <- @noise_levels}
+            class={["segment", @noise_power == noise.value && "is-active"]}
+            phx-click="noise"
+            phx-value-value={noise.value}
+            aria-pressed={to_string(@noise_power == noise.value)}
+            disabled={@link_budget == :absolute}
+          >
+            <%= noise.label %>
+          </button>
+        </div>
+        <p :if={@link_budget == :absolute} class="muted">
+          Absolute mode uses the thermal noise floor (NF/BW); switch link budget to Normalized or Physical to vary linear noise.
+        </p>
+      </div>
 
       <form class="control-group" onsubmit="return false;">
         <label class="control-label" for="sample-rate">Sample rate</label>
@@ -500,24 +503,26 @@ defmodule ChronosWeb.SimComponents do
 
       <div class="control-group">
         <span class="control-label">Node height (z)</span>
-        <div :for={node <- @panel.nodes}>
-          <form class="field-row" phx-value-id={node.id} onsubmit="return false;">
-            <label for={"node-z-#{node.id}"}><%= node.id %></label>
-            <input
-              type="number"
-              id={"node-z-#{node.id}"}
-              name="value"
-              min="-5"
-              max="5"
-              step="0.1"
-              value={format_z(node.z)}
-              phx-change="set_node_z"
-              phx-value-id={node.id}
-              phx-debounce="300"
-            />
-            <span class="muted">m</span>
-          </form>
-          <.field_message field_errors={@field_errors} field={"node_z-#{node.id}"} />
+        <div class="node-z-grid">
+          <div :for={node <- @panel.nodes}>
+            <form class="field-row" phx-value-id={node.id} onsubmit="return false;">
+              <label for={"node-z-#{node.id}"}><%= node.id %></label>
+              <input
+                type="number"
+                id={"node-z-#{node.id}"}
+                name="value"
+                min="-5"
+                max="5"
+                step="0.1"
+                value={format_z(node.z)}
+                phx-change="set_node_z"
+                phx-value-id={node.id}
+                phx-debounce="300"
+              />
+              <span class="muted">m</span>
+            </form>
+            <.field_message field_errors={@field_errors} field={"node_z-#{node.id}"} />
+          </div>
         </div>
       </div>
 
