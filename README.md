@@ -250,9 +250,11 @@ curl -s localhost:4000/api/simulate \
 
 The response is `{tick, time_s, metrics, dsp}`: `metrics` carries `ber`,
 `path_count`, `received_power`, `rx_id`, `link_budget_mode`, `fspl_db`,
-`tx_gain_dbi`, and `rx_gain_dbi`; in `absolute` mode it also carries
-`received_power_dbm`, `noise_power_dbm`, `snr_db`, and the per-path lists
-`path_received_power_dbm` / `path_snr_db`; `dsp` carries `constellation`
+`tx_gain_dbi`, `rx_gain_dbi`, and `bandwidth_hz`; in `absolute` mode it
+also carries `received_power_dbm`, `noise_power_dbm`, `snr_db`,
+`shadow_loss_db` (excess loss on the strongest path beyond free-space
+loss), and the per-path lists `path_received_power_dbm` / `path_snr_db`;
+`dsp` carries `constellation`
 (128 `[re, im]` pairs), `waveform` (128 real samples), and `spectrum` (64
 magnitudes). Errors use a uniform `{"error": message}` JSON shape for 400,
 404, 406, and 413; browsers that send `Accept: text/html` still receive HTML
@@ -321,6 +323,10 @@ amplitude and reports a dBm budget:
 - Thermal noise: `N = -174 dBm/Hz + 10 log10(B_hz) + NF`, using the
   room-temperature (290 K) noise floor.
 - SNR: `Pr - N`, per path (`path_snr_db`) and aggregate (`snr_db`).
+- Shadow loss: `shadow_loss_db` is the strongest path's excess loss beyond
+  the free-space reference (`Pr` at that path's geometric length), clamped
+  at `>= 0.0` dB; `nil` when there are no paths. `bandwidth_hz` carries the
+  effective noise bandwidth used for `N`.
 
 The options are `:noise_figure_db` (default `5`, range `0..100`),
 `:bandwidth_hz` (default: `:sample_rate`, range `1..1e12`), and

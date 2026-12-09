@@ -121,6 +121,125 @@ function buildPdpData(paths, sampleRate) {
   return { unit, items, axisMax, yMax, spread: spanScaled, rmsSpread };
 }
 
+// Coherence-bandwidth |H(f)| response. The server's path phase is not sent
+// on the wire, so the phase is reconstructed from the raw delay: 128-point
+// DFT over [-B/2, +B/2] with phi = wrap(-2*pi*fc*tau) + pi*(bounces % 2),
+// then H(df) = sum(gain * exp(j*phi) * exp(-j*2*pi*df*tau)). The curve is
+// normalized to its peak in dB and clamped at -40 dB. sigmaTau is the
+// unbinned power-weighted RMS delay spread; bcHz = 1 / (5 * sigmaTau).
+function wrapPhase(angle) {
+  const twoPi = 2 * Math.PI;
+  let wrapped = angle % twoPi;
+  if (wrapped > Math.PI) wrapped -= twoPi;
+  if (wrapped < -Math.PI) wrapped += twoPi;
+  return wrapped === 0 ? 0 : wrapped;
+}
+
+export function buildHfData(paths, carrierHz, bandwidthHz) {
+  const points = 128;
+  const fc = Number(carrierHz) || 2.4e9;
+  const bw = Number(bandwidthHz) || 48000;
+  const list = Array.isArray(paths) ? paths : [];
+
+  // Power-weighted RMS delay spread (unbinned): weights are |gain|^2.
+  let totalPower = 0;
+  let firstMoment = 0;
+  let secondMoment = 0;
+  for (const path of list) {
+    const gainAbs = Math.abs(Number(path && path.gain) || 0);
+    const power = gainAbs * gainAbs;
+    if (power <= 0) continue;
+    const tau = Number(path && path.delay_s) || 0;
+    totalPower += power;
+    firstMoment += power * tau;
+    secondMoment += power * tau * tau;
+  }
+  let sigmaTau = 0;
+  if (totalPower > 0) {
+    const meanTau = firstMoment / totalPower;
+    const meanTau2 = secondMoment / totalPower;
+    sigmaTau = Math.sqrt(Math.max(0, meanTau2 - meanTau * meanTau));
+  }
+  const bcHz = sigmaTau > 0 ? 1 / (5 * sigmaTau) : Infinity;
+
+  const taps = list.map((path) => {
+    const gain = Number(path && path.gain) || 0;
+    const tau = Number(path && path.delay_s) || 0;
+    const bounces = Math.trunc(Number(path && path.bounces) || 0);
+    const phi = wrapPhase(-2 * Math.PI * fc * tau) + Math.PI * (bounces % 2);
+    return { gain, tau, phi };
+  });
+
+  const rawMagnitudes = [];
+  for (let i = 0; i < points; i++) {
+    const df = -bw / 2 + (bw * i) / (points - 1);
+    let re = 0;
+    let im = 0;
+    for (const tap of taps) {
+      const angle = tap.phi - 2 * Math.PI * df * tap.tau;
+      re += tap.gain * Math.cos(angle);
+      im += tap.gain * Math.sin(angle);
+    }
+    rawMagnitudes.push(Math.sqrt(re * re + im * im));
+  }
+
+  const peak = rawMagnitudes.length ? Math.max(...rawMagnitudes) : 0;
+  const items = rawMagnitudes.map((mag, i) => {
+    const df = -bw / 2 + (bw * i) / (points - 1);
+    let db = -40;
+    if (peak > 0 && mag > 0) {
+      db = 20 * Math.log10(mag / peak);
+      if (!Number.isFinite(db) || db < -40) db = -40;
+      if (db > 0) db = 0;
+    }
+    return [df, Number(db.toFixed(2))];
+  });
+
+  return { items, bcHz, sigmaTau };
+}
+
+// QPSK reference SNR threshold (10 dB). Mirrored as @req_snr_db in
+// lib/chronos_web/live/sim_components.ex; keep the two in sync.
+const REQ_SNR_DB = 10.0;
+
+export function linkHealth(frame) {
+  const metrics = (frame && frame.metrics) || {};
+  const receivedPower = Number(metrics.received_power);
+  const rxDbm =
+    Number.isFinite(receivedPower) && receivedPower > 0
+      ? 10.0 + 10.0 * Math.log10(receivedPower)
+      : null;
+  const noiseDbm = Number(metrics.noise_power_dbm);
+  const noise = Number.isFinite(noiseDbm) ? noiseDbm : null;
+  const snrDb = rxDbm != null && noise != null ? rxDbm - noise : null;
+  const bandwidthHz = Number(metrics.bandwidth_hz);
+  const bandwidth =
+    Number.isFinite(bandwidthHz) && bandwidthHz > 0 ? bandwidthHz : null;
+
+  const marginDb = snrDb != null ? snrDb - REQ_SNR_DB : null;
+  let capacityMbps = null;
+  if (snrDb != null && bandwidth != null) {
+    capacityMbps =
+      (bandwidth / 1.0e6) * Math.log2(1.0 + Math.pow(10.0, snrDb / 10.0));
+  }
+
+  let status = "neutral";
+  if (marginDb != null) {
+    if (marginDb >= 10.0) status = "good";
+    else if (marginDb >= 0.0) status = "warn";
+    else status = "bad";
+  }
+
+  return {
+    rx_dbm: rxDbm,
+    noise_dbm: noise,
+    snr_db: snrDb,
+    margin_db: marginDb,
+    capacity_mbps: capacityMbps,
+    status
+  };
+}
+
 const FONT = {
   // Tabular figures keep tooltip numbers from jittering as values change.
   fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
@@ -210,7 +329,7 @@ export const DspCharts = {
     this._pdpKey = null;
     this._chartBars = {};
 
-    const validModes = ["overview", "all", "constellation", "waveform", "spectrum", "pdp", "ber"];
+    const validModes = ["overview", "all", "constellation", "waveform", "spectrum", "pdp", "ber", "hf"];
     let restoredMode = null;
     try {
       const stored = localStorage.getItem("chronos.telemetryMode");
@@ -269,6 +388,9 @@ export const DspCharts = {
           const ghostS = this.charts.spectrum;
           const ghostSE = document.getElementById("chart-spectrum");
           if (ghostS && ghostSE && ghostSE.clientWidth >= 8) ghostS.setOption({ series: [{}, { data: this._frozen.spectrum }] });
+          const ghostHf = this.charts.hf;
+          const ghostHfE = document.getElementById("chart-hf");
+          if (this._frozen.hf && ghostHf && ghostHfE && ghostHfE.clientWidth >= 8) ghostHf.setOption({ series: [{}, { data: this._frozen.hf }] });
           freezeBtn.setAttribute("aria-pressed", "true");
           freezeBtn.classList.add("is-active");
           freezeBtn.textContent = "Unfreeze";
@@ -283,6 +405,9 @@ export const DspCharts = {
           const ghostS = this.charts.spectrum;
           const ghostSE = document.getElementById("chart-spectrum");
           if (ghostS && ghostSE && ghostSE.clientWidth >= 8) ghostS.setOption({ series: [{}, { data: [] }] });
+          const ghostHf = this.charts.hf;
+          const ghostHfE = document.getElementById("chart-hf");
+          if (ghostHf && ghostHfE && ghostHfE.clientWidth >= 8) ghostHf.setOption({ series: [{}, { data: [] }] });
           freezeBtn.setAttribute("aria-pressed", "false");
           freezeBtn.classList.remove("is-active");
           freezeBtn.textContent = "Freeze";
@@ -351,7 +476,7 @@ export const DspCharts = {
       return;
     }
 
-    ["constellation", "waveform", "spectrum", "ber", "pdp"].forEach((id) => {
+    ["constellation", "waveform", "spectrum", "ber", "pdp", "hf"].forEach((id) => {
       const el = document.getElementById(`chart-${id}`);
       if (!el) return;
       if (el.clientWidth < 8 || el.clientHeight < 8) {
@@ -389,7 +514,7 @@ export const DspCharts = {
 
     if (typeof ResizeObserver !== "undefined") {
       this.observers = [];
-      ["constellation", "waveform", "spectrum", "ber", "pdp"].forEach((id) => {
+      ["constellation", "waveform", "spectrum", "ber", "pdp", "hf"].forEach((id) => {
         const el = document.getElementById(`chart-${id}`);
         if (!el) return;
         const observer = new ResizeObserver((entries) => {
@@ -427,7 +552,7 @@ export const DspCharts = {
   },
 
   resizeVisible() {
-    ["constellation", "waveform", "spectrum", "ber", "pdp"].forEach((id) => {
+    ["constellation", "waveform", "spectrum", "ber", "pdp", "hf"].forEach((id) => {
       const el = document.getElementById(`chart-${id}`);
       if (!el) return;
       if (el.clientWidth < 8 || el.clientHeight < 8) return;
@@ -451,6 +576,7 @@ export const DspCharts = {
   },
 
   onFrame(frame) {
+    window.dispatchEvent(new CustomEvent("chronos:frame", { detail: frame }));
     if (!this.charts || !window.echarts) return;
 
     if (typeof frame.tick === "number" && frame.tick <= this.lastTick) {
@@ -494,6 +620,13 @@ export const DspCharts = {
     ]);
     const ber = decimateHistory(this.history, 200).map((entry) => [entry.tick, entry.ber]);
     const pdp = buildPdpData(frame.paths || [], sampleRate);
+    const metricsForHf = frame.metrics || {};
+    const carrierHz = Number(metricsForHf.carrier_freq_hz) || 2.4e9;
+    const bandwidthHz =
+      Number.isFinite(Number(metricsForHf.bandwidth_hz)) && Number(metricsForHf.bandwidth_hz) > 0
+        ? Number(metricsForHf.bandwidth_hz)
+        : sampleRate;
+    const hf = buildHfData(frame.paths || [], carrierHz, bandwidthHz);
     this._sampleRate = sampleRate;
     this.currentSampleRate = sampleRate;
     this._pdpUnit = pdp.unit;
@@ -646,6 +779,42 @@ export const DspCharts = {
         });
       }
     }
+    const hfEl = document.getElementById("chart-hf");
+    if (this.charts.hf && hfEl && hfEl.clientWidth >= 8) {
+      this.charts.hf.setOption({
+        xAxis: { min: -bandwidthHz / 2, max: bandwidthHz / 2 },
+        series: [{ data: hf.items }, { data: this._frozen ? this._frozen.hf : [] }]
+      });
+    }
+    // Floating Link-Health HUD patch (SSR values are replaced per frame).
+    {
+      const hudHealth = linkHealth(frame);
+      const hud = document.querySelector("[data-link-hud]");
+      if (hud) {
+        const dot = hud.querySelector("[data-hud-dot]");
+        if (dot) {
+          dot.dataset.hudStatus = hudHealth.status;
+          dot.setAttribute("data-status", hudHealth.status);
+        }
+        const snrEl = hud.querySelector("[data-hud-snr]");
+        if (snrEl) {
+          snrEl.textContent =
+            hudHealth.snr_db != null ? `${hudHealth.snr_db.toFixed(2)} dB` : "— dB";
+        }
+        const marginEl = hud.querySelector("[data-hud-margin]");
+        if (marginEl) {
+          marginEl.textContent =
+            hudHealth.margin_db != null ? `${hudHealth.margin_db.toFixed(2)} dB` : "— dB";
+        }
+        const capEl = hud.querySelector("[data-hud-capacity]");
+        if (capEl) {
+          capEl.textContent =
+            hudHealth.capacity_mbps != null
+              ? `${hudHealth.capacity_mbps.toFixed(2)} Mbps`
+              : "— Mbps";
+        }
+      }
+    }
     // Live badges.
     if (this.badges) {
       if (this.badges.constellation) this.badges.constellation.textContent = evmPct != null ? "QPSK \u00b7 EVM " + evmPct.toFixed(1) + "%" : "QPSK";
@@ -669,6 +838,12 @@ export const DspCharts = {
       if (this.badges.pdp) {
         const pathsLen = (frame.paths || []).length;
         this.badges.pdp.textContent = "\u03c3\u03c4 " + pdp.rmsSpread.toFixed(1) + " " + pdp.unit + " \u00b7 " + pathsLen + " paths";
+      }
+      if (this.badges.hf) {
+        this.badges.hf.textContent =
+          hf.bcHz != null && Number.isFinite(hf.bcHz)
+            ? `Bc ${formatHz(hf.bcHz)}`
+            : "Bc —";
       }
     }
   },
@@ -929,6 +1104,79 @@ export const DspCharts = {
               lineStyle: { color: ECHARTS_THEME.axis.label, width: 1, type: "dashed" },
               label: { show: true, position: "insideEndTop", fontSize: 11, color: ECHARTS_THEME.axis.label, formatter: "BER 0.05" }
             }
+          }
+        ]
+      };
+    }
+
+    if (id === "hf") {
+      return {
+        ...base,
+        grid: { left: 48, right: 16, top: 14, bottom: 24, containLabel: true },
+        tooltip: {
+          ...tooltipBase(),
+          trigger: "axis",
+          axisPointer: { type: "line" },
+          formatter: (params) => {
+            const point = params && params[0];
+            if (!point || !point.data) return "";
+            const pair = Array.isArray(point.data) ? point.data : point.value;
+            if (!pair) return "";
+            return `Δf ${formatHz(pair[0])}<br/>${fmtNum(pair[1], 1)} dB`;
+          }
+        },
+        xAxis: {
+          type: "value",
+          name: "Δf",
+          nameLocation: "end",
+          nameGap: 8,
+          nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
+          splitNumber: 4,
+          axisLabel: {
+            color: ECHARTS_THEME.axis.label,
+            fontSize: 11,
+            hideOverlap: true,
+            ...FONT,
+            formatter: (v) => formatHz(v)
+          },
+          splitLine: { show: false }
+        },
+        yAxis: {
+          type: "value",
+          min: -40,
+          max: 0,
+          splitNumber: 4,
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, formatter: "{value} dB", ...FONT },
+          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
+        },
+        series: [
+          {
+            type: "line",
+            data: [],
+            showSymbol: false,
+            smooth: true,
+            lineStyle: { color: ECHARTS_THEME.series.spectrum, width: 1.5 },
+            areaStyle: {
+              color: {
+                type: "linear",
+                x: 0,
+                y: 0,
+                x2: 0,
+                y2: 1,
+                colorStops: [
+                  { offset: 0, color: ECHARTS_THEME.area.spectrum },
+                  { offset: 1, color: "transparent" }
+                ]
+              }
+            }
+          },
+          {
+            type: "line",
+            data: [],
+            showSymbol: false,
+            smooth: true,
+            silent: true,
+            lineStyle: { color: ECHARTS_THEME.axis.label, width: 1, type: "dashed", opacity: 0.4 }
           }
         ]
       };
