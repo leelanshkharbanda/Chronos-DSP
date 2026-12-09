@@ -637,7 +637,7 @@ export const SimCanvas = {
   buildHeatmap(frame, nodes, walls, view) {
     const tx = (nodes || []).find((node) => node.type === "tx" && node.pos);
     if (!tx || !tx.pos) return null;
-    if (typeof document === "undefined") return null;
+    if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
 
     const metrics = (frame && frame.metrics) || {};
     const txPowerDbm = Number(metrics.tx_power_dbm ?? 10) || 10;
@@ -1345,8 +1345,6 @@ export const SimCanvas = {
     const { preview } = this.drag;
     if (this.drag.target && this.drag.target.kind === "wall" && this.drag.startPointer) {
       const movePx = Math.hypot(upX - this.drag.startPointer[0], upY - this.drag.startPointer[1]);
-    if (this.drag.target && this.drag.target.kind === "wall" && this.dragPointer && this.drag.startPointer) {
-      const movePx = Math.hypot(this.dragPointer[0] - this.drag.startPointer[0], this.dragPointer[1] - this.drag.startPointer[1]);
       if (movePx < 5 && typeof window !== "undefined" && window.dispatchEvent) {
         window.dispatchEvent(
           new CustomEvent("chronos:wall-select", { detail: { id: this.drag.target.id } })
