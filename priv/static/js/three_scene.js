@@ -210,6 +210,15 @@ export const ThreeScene = {
     this.nodes = new Map();
     this.walls = new Map();
     this.paths = new Map();
+    this.selectedNodeId = null;
+    this.nodeOrder = [];
+    this.dragState = null;
+    this.firstRunCueDismissed = false;
+    this.hoveredPathKey = null;
+    this.pathReadoutEl = null;
+    this.zHandle = null;
+    this.zStem = null;
+    this.raycaster = null;
     this.materials = {};
     this.geometries = new Set();
     this.note = this.el.querySelector(".scene-3d-note");
@@ -228,6 +237,9 @@ export const ThreeScene = {
     this.visiblePathCount = null;
     this.totalPathCount = 0;
     this.el.tabIndex = 0;
+    this.el.setAttribute("tabindex", "0");
+    this.el.setAttribute("role", "application");
+    this.el.setAttribute("aria-label", "Interactive 3D propagation stage");
     this.onStageKeyDown = (event) => this.handleStageKeyDown(event);
     this.el.addEventListener("keydown", this.onStageKeyDown);
 
@@ -422,12 +434,15 @@ export const ThreeScene = {
     this.onResetView = () => this.resetView();
     if (this.resetButton) this.resetButton.addEventListener("click", this.onResetView);
     this.renderer.domElement.tabIndex = 0;
-    this.onCanvasPointerDown = () => {
-      this.cancelCameraTween();
-      if (this.renderer && this.renderer.domElement) this.renderer.domElement.focus();
-    };
+    this.raycaster = new THREE.Raycaster();
+    this.onCanvasPointerDown = (event) => this.handleCanvasPointerDown(event);
+    this.onCanvasPointerMove = (event) => this.handleCanvasPointerMove(event);
+    this.onCanvasPointerUp = (event) => this.handleCanvasPointerUp(event);
     this.onCanvasWheel = () => this.cancelCameraTween();
     this.renderer.domElement.addEventListener("pointerdown", this.onCanvasPointerDown);
+    this.renderer.domElement.addEventListener("pointermove", this.onCanvasPointerMove);
+    this.renderer.domElement.addEventListener("pointerup", this.onCanvasPointerUp);
+    this.renderer.domElement.addEventListener("pointercancel", this.onCanvasPointerUp);
     this.renderer.domElement.addEventListener("wheel", this.onCanvasWheel, { passive: true });
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.25));
@@ -502,6 +517,23 @@ export const ThreeScene = {
     this.materials["glyph-reflection"] = this.glyphMaterials.reflection;
     this.materials["glyph-diffraction"] = this.glyphMaterials.diffraction;
     this.materials["glyph-transmission"] = this.glyphMaterials.transmission;
+
+    this.materials.zHandle = new THREE.MeshStandardMaterial({
+      color: SCENE3D_COLORS.tx,
+      emissive: SCENE3D_COLORS.tx,
+      emissiveIntensity: 0.9,
+      roughness: 0.3
+    });
+    this.zHandle = new THREE.Mesh(this.trackGeometry(new THREE.OctahedronGeometry(0.35)), this.materials.zHandle);
+    this.zHandle.name = "zHandle";
+    this.zHandle.userData = { kind: "z-handle", handle: "z" };
+    this.zHandle.visible = false;
+    this.world.add(this.zHandle);
+    this.zStem = new THREE.Mesh(this.trackGeometry(new THREE.CylinderGeometry(0.03, 0.03, 1, 8)), this.materials.zHandle);
+    this.zStem.rotation.x = Math.PI / 2;
+    this.zStem.visible = false;
+    this.world.add(this.zStem);
+    this.buildPathReadout();
 
     this.buildCraftControls();
 
@@ -787,8 +819,304 @@ export const ThreeScene = {
     }
   },
 
+
+  dismissFirstRunCue() {
+    if (this.firstRunCueDismissed) return;
+    this.firstRunCueDismissed = true;
+    this.pushEvent("dismiss_first_run_cue", {});
+  },
+
+  currentNodeData(id) {
+    const entry = id != null ? this.nodes.get(id) : null;
+    if (entry && entry.pos) return { id, pos: entry.pos.slice(), entry };
+    const frameNode = ((this.frame && this.frame.nodes) || []).find((n) => String(n.id) === String(id));
+    if (frameNode && frameNode.pos) {
+      return {
+        id: frameNode.id,
+        pos: [Number(frameNode.pos[0]) || 0, Number(frameNode.pos[1]) || 0, Number(frameNode.pos[2]) || 0],
+        entry: null
+      };
+    }
+    return null;
+  },
+
+  selectNode(id) {
+    this.selectedNodeId = id != null ? id : null;
+    this.updateZHandle();
+    if (this.reducedMotion) this.requestRender();
+  },
+
+  updateZHandle() {
+    if (!this.zHandle) return;
+    const entry = this.selectedNodeId != null ? this.nodes.get(this.selectedNodeId) : null;
+    if (!entry || !entry.pos) {
+      this.zHandle.visible = false;
+      if (this.zStem) this.zStem.visible = false;
+      return;
+    }
+    const x = entry.pos[0];
+    const y = entry.pos[1];
+    const z = entry.pos[2];
+    const radius = entry.radius || 0.2;
+    const offset = Math.max(1.0, radius * 6);
+    this.zHandle.position.set(x, y, z + offset);
+    this.zHandle.scale.setScalar(clamp(radius * 5, 1, 2.5));
+    this.zHandle.userData.nodeId = this.selectedNodeId;
+    this.zHandle.userData.id = this.selectedNodeId;
+    this.zHandle.visible = true;
+    if (this.zStem) {
+      this.zStem.position.set(x, y, z + offset / 2);
+      this.zStem.scale.set(1, offset, 1);
+      this.zStem.userData.nodeId = this.selectedNodeId;
+      this.zStem.userData.id = this.selectedNodeId;
+      this.zStem.visible = true;
+    }
+  },
+
+  moveNodeVisual(id, x, y, z) {
+    const entry = this.nodes.get(id);
+    if (!entry) return;
+    entry.pos = [x, y, z];
+    const radius = entry.radius || 0.2;
+    if (entry.sphere) entry.sphere.position.set(x, y, z);
+    if (entry.label) entry.label.position.set(x, y, z + radius + 0.25);
+    if (entry.stem) {
+      const length = Math.abs(z);
+      entry.stem.visible = length > radius * 0.5;
+      if (entry.stem.visible) {
+        entry.stem.position.set(x, y, z / 2);
+        entry.stem.scale.set(radius * 0.35, length, radius * 0.35);
+      }
+    }
+    this.updateZHandle();
+  },
+
+  buildPathReadout() {
+    if (this.pathReadoutEl || !this.el) return;
+    const el = document.createElement("div");
+    el.className = "scene-3d-path-readout";
+    el.style.cssText =
+      "position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:7;display:none;padding:4px 10px;border-radius:999px;border:1px solid var(--border-ui);background:var(--surface-overlay);color:var(--text-primary);font:11px system-ui,sans-serif;pointer-events:none;white-space:nowrap;";
+    el.hidden = true;
+    this.pathReadoutEl = el;
+    this.el.appendChild(el);
+  },
+
+  pathReadoutText(path) {
+    const kind = normalizePathKind(path && path.kind);
+    const bouncesValue = firstFiniteField(path, ["bounces", "bounce_count", "num_bounces", "reflection_count", "bounceCount"]);
+    const bounces =
+      bouncesValue != null ? Math.round(bouncesValue) : Math.max(((path && path.points) || []).length - 2, 0);
+    const delay = pathDelayNs(path);
+    const gain = pathGainDb(path);
+    const doppler = pathDopplerHz(path);
+    const fmt = (v) => (v == null ? "—" : formatNumber(v));
+    return `${kind} \u00b7 ${bounces} bounces \u00b7 ${fmt(delay)} ns \u00b7 ${fmt(gain)} dB \u00b7 ${fmt(doppler)} Hz`;
+  },
+
+  setHoveredPath(key, path) {
+    this.hoveredPathKey = key || null;
+    this.paths.forEach((entry, k) => {
+      if (!entry.material) return;
+      const base = entry.baseOpacity != null ? entry.baseOpacity : entry.material.opacity;
+      entry.material.opacity = !key ? base : k === key ? 1 : 0.22;
+      if (entry.material.emissiveIntensity !== undefined) {
+        entry.material.emissiveIntensity = key && k === key ? 0.85 : 0.38;
+      }
+    });
+    if (this.pathReadoutEl) {
+      if (key && path) {
+        this.pathReadoutEl.textContent = this.pathReadoutText(path);
+        this.pathReadoutEl.style.display = "";
+        this.pathReadoutEl.hidden = false;
+      } else {
+        this.pathReadoutEl.style.display = "none";
+        this.pathReadoutEl.hidden = true;
+      }
+    }
+    if (this.reducedMotion) this.requestRender();
+  },
+
+  pointerToNDC(event) {
+    if (!this.renderer || !this.renderer.domElement) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      y: -(((event.clientY - rect.top) / rect.height) * 2 - 1)
+    };
+  },
+
+  castRay(event) {
+    if (!this.raycaster || !this.camera) return null;
+    const ndc = this.pointerToNDC(event);
+    if (!ndc) return null;
+    this.raycaster.setFromCamera(new this.THREE.Vector2(ndc.x, ndc.y), this.camera);
+    return this.raycaster;
+  },
+
+  handleCanvasPointerDown(event) {
+    this.cancelCameraTween();
+    if (this.renderer && this.renderer.domElement) {
+      try {
+        this.renderer.domElement.focus();
+      } catch (_error) {}
+      if (event.pointerId != null && this.renderer.domElement.setPointerCapture) {
+        try {
+          this.renderer.domElement.setPointerCapture(event.pointerId);
+        } catch (_error) {}
+      }
+    }
+    this.dismissFirstRunCue();
+    if (!this.active || !this.camera || !this.scene) return;
+    if (event.button != null && event.button !== 0) return;
+    const raycaster = this.castRay(event);
+    if (!raycaster) return;
+    const handleTargets = [];
+    if (this.zHandle && this.zHandle.visible) handleTargets.push(this.zHandle);
+    if (this.zStem && this.zStem.visible) handleTargets.push(this.zStem);
+    if (handleTargets.length && raycaster.intersectObjects(handleTargets, false).length && this.selectedNodeId != null) {
+      const data = this.currentNodeData(this.selectedNodeId);
+      if (!data) return;
+      const nx = data.pos[0];
+      const ny = data.pos[1];
+      const nz = data.pos[2];
+      const normal = new this.THREE.Vector3(this.camera.position.x - nx, this.camera.position.y - ny, 0);
+      if (normal.lengthSq() < 1e-9) normal.set(0, -1, 0);
+      normal.normalize();
+      const plane = new this.THREE.Plane().setFromNormalAndCoplanarPoint(
+        normal,
+        new this.THREE.Vector3(nx, ny, nz)
+      );
+      const hitPoint = new this.THREE.Vector3(nx, ny, nz);
+      raycaster.ray.intersectPlane(plane, hitPoint);
+      this.dragState = {
+        kind: "z",
+        id: this.selectedNodeId,
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        moved: false,
+        active: true,
+        plane,
+        offsetZ: hitPoint.z - nz,
+        startPos: data.pos.slice(),
+        currentPos: data.pos.slice()
+      };
+      if (this.controls) this.controls.enabled = false;
+      event.preventDefault();
+      return;
+    }
+    const spheres = [];
+    this.nodes.forEach((entry) => {
+      if (entry.sphere) spheres.push(entry.sphere);
+    });
+    const hits = spheres.length ? raycaster.intersectObjects(spheres, false) : [];
+    if (!hits.length) return;
+    const hitObject = hits[0].object;
+    const id = hitObject.userData.nodeId != null ? hitObject.userData.nodeId : hitObject.userData.id;
+    const data = this.currentNodeData(id);
+    if (!data) return;
+    this.selectNode(id);
+    const nx = data.pos[0];
+    const ny = data.pos[1];
+    const nz = data.pos[2];
+    const plane = new this.THREE.Plane(new this.THREE.Vector3(0, 0, 1), -nz);
+    const hitPoint = new this.THREE.Vector3(nx, ny, nz);
+    raycaster.ray.intersectPlane(plane, hitPoint);
+    this.dragState = {
+      kind: "xy",
+      id,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      moved: false,
+      active: false,
+      plane,
+      offsetX: nx - hitPoint.x,
+      offsetY: ny - hitPoint.y,
+      startPos: data.pos.slice(),
+      currentPos: data.pos.slice()
+    };
+  },
+
+  handleCanvasPointerMove(event) {
+    if (this.dragState) {
+      const drag = this.dragState;
+      if (drag.pointerId != null && event.pointerId != null && drag.pointerId !== event.pointerId) return;
+      if (drag.kind === "xy" && !drag.active) {
+        const dist = Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY);
+        if (dist < 4) return;
+        drag.active = true;
+        drag.moved = true;
+        if (this.controls) this.controls.enabled = false;
+      } else {
+        drag.moved = true;
+      }
+      const raycaster = this.castRay(event);
+      if (!raycaster) return;
+      const point = new this.THREE.Vector3();
+      if (!raycaster.ray.intersectPlane(drag.plane, point)) return;
+      if (drag.kind === "xy") {
+        const nx = point.x + drag.offsetX;
+        const ny = point.y + drag.offsetY;
+        drag.currentPos = [nx, ny, drag.startPos[2]];
+        this.moveNodeVisual(drag.id, nx, ny, drag.startPos[2]);
+      } else {
+        const z = clamp(point.z - drag.offsetZ, -5, 10);
+        drag.currentPos = [drag.startPos[0], drag.startPos[1], z];
+        this.moveNodeVisual(drag.id, drag.startPos[0], drag.startPos[1], z);
+      }
+      if (this.reducedMotion) this.requestRender();
+      return;
+    }
+    if (!this.active || event.buttons) return;
+    const raycaster = this.castRay(event);
+    if (!raycaster) return;
+    const meshes = [];
+    this.paths.forEach((entry) => {
+      if (entry.group && entry.group.visible) {
+        entry.group.traverse((object) => {
+          if (object.isMesh) meshes.push(object);
+        });
+      }
+    });
+    const hits = meshes.length ? raycaster.intersectObjects(meshes, false) : [];
+    if (!hits.length) {
+      if (this.hoveredPathKey) this.setHoveredPath(null, null);
+      return;
+    }
+    const key = hits[0].object.userData.pathKey;
+    const entry = key != null ? this.paths.get(key) : null;
+    if (!entry) {
+      if (this.hoveredPathKey) this.setHoveredPath(null, null);
+      return;
+    }
+    const path = entry.pathData || entry.path || null;
+    if (key !== this.hoveredPathKey) this.setHoveredPath(key, path);
+  },
+
+  handleCanvasPointerUp(event) {
+    const drag = this.dragState;
+    if (!drag) return;
+    if (drag.pointerId != null && event.pointerId != null && drag.pointerId !== event.pointerId) return;
+    this.dragState = null;
+    if (this.controls) this.controls.enabled = true;
+    if (!drag.moved) return;
+    if (drag.kind === "xy") {
+      const pos = drag.currentPos || drag.startPos;
+      const x = Number(pos[0]) || 0;
+      const y = Number(pos[1]) || 0;
+      this.pushEvent("commit_geometry", { kind: "node", id: drag.id, pos: [x, y] });
+    } else if (drag.kind === "z") {
+      const z = clamp(Number((drag.currentPos || drag.startPos)[2]) || 0, -5, 10);
+      this.pushEvent("set_node_z", { id: drag.id, value: String(z) });
+    }
+    if (this.reducedMotion) this.requestRender();
+  },
+
   handleStageKeyDown(event) {
-    if (!this.active || !this.camera) return;
+    if (!this.active) return;
     const tag = event.target && event.target.tagName;
     if (tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA") return;
     const activeEl = document.activeElement;
@@ -797,6 +1125,47 @@ export const ThreeScene = {
       (this.renderer && activeEl === this.renderer.domElement) ||
       (activeEl && this.el.contains(activeEl));
     if (!focused) return;
+    if (event.key === "Tab") {
+      const ids = this.nodeOrder && this.nodeOrder.length ? this.nodeOrder : Array.from(this.nodes.keys());
+      if (!ids.length) return;
+      const currentIndex = ids.indexOf(this.selectedNodeId);
+      const nextId = ids[(currentIndex + 1) % ids.length];
+      this.selectNode(nextId);
+      event.preventDefault();
+      return;
+    }
+    if (this.selectedNodeId != null) {
+      const step = 0.25;
+      if (
+        event.key === "ArrowLeft" ||
+        event.key === "ArrowRight" ||
+        event.key === "ArrowUp" ||
+        event.key === "ArrowDown"
+      ) {
+        const data = this.currentNodeData(this.selectedNodeId);
+        if (data) {
+          let nx = data.pos[0];
+          let ny = data.pos[1];
+          if (event.key === "ArrowLeft") nx -= step;
+          if (event.key === "ArrowRight") nx += step;
+          if (event.key === "ArrowUp") ny += step;
+          if (event.key === "ArrowDown") ny -= step;
+          this.moveNodeVisual(this.selectedNodeId, nx, ny, data.pos[2]);
+          this.pushEvent("commit_geometry", { kind: "node", id: this.selectedNodeId, pos: [nx, ny] });
+          event.preventDefault();
+          return;
+        }
+      } else if (event.key === "PageUp" || event.key === "PageDown") {
+        const data = this.currentNodeData(this.selectedNodeId);
+        if (data) {
+          const z = clamp(data.pos[2] + (event.key === "PageUp" ? step : -step), -5, 10);
+          this.moveNodeVisual(this.selectedNodeId, data.pos[0], data.pos[1], z);
+          this.pushEvent("set_node_z", { id: this.selectedNodeId, value: String(z) });
+          event.preventDefault();
+          return;
+        }
+      }
+    }
     let handled = true;
     if (event.key === "1") this.setViewPreset("perspective");
     else if (event.key === "2") this.setViewPreset("top");
@@ -831,8 +1200,8 @@ export const ThreeScene = {
     const wrap = document.createElement("div");
     wrap.className = "scene-3d-craft-hud";
     wrap.style.cssText =
-      "position:absolute;top:10px;right:10px;z-index:6;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:min(94%,540px);padding:6px 8px;border:1px solid rgba(148,163,184,.35);border-radius:10px;background:rgba(13,16,22,.78);color:#e2e8f0;font:11px system-ui,sans-serif;";
-    const controlStyle = "background:#0f172a;color:#e2e8f0;border:1px solid rgba(148,163,184,.4);border-radius:6px;padding:2px 6px;font:11px system-ui,sans-serif;";
+      "position:absolute;top:10px;right:10px;z-index:6;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:min(94%,540px);padding:6px 8px;border:1px solid var(--border-ui);border-radius:10px;background:var(--surface-overlay);color:var(--text-primary);font:11px system-ui,sans-serif;";
+    const controlStyle = "background:var(--bg-a78);color:var(--text-primary);border:1px solid var(--border-ui);border-radius:6px;padding:2px 6px;font:11px system-ui,sans-serif;";
     const colorLabel = document.createElement("label");
     colorLabel.textContent = "Color";
     const select = document.createElement("select");
@@ -855,11 +1224,11 @@ export const ThreeScene = {
     range.step = "5";
     range.value = String(Math.abs(this.dynamicRangeDb != null ? this.dynamicRangeDb : -40));
     range.title = "Dynamic-range gate in dB below the strongest path";
-    range.style.cssText = "width:84px;accent-color:#38bdf8;";
+    range.style.cssText = "width:84px;accent-color:var(--accent-primary);";
     range.addEventListener("input", () => this.setDynamicRangeDb(-Number(range.value)));
     const gateValue = document.createElement("span");
     gateValue.textContent = `${this.dynamicRangeDb} dB`;
-    gateValue.style.cssText = "min-width:42px;color:#94a3b8;";
+    gateValue.style.cssText = "min-width:42px;color:var(--text-secondary);";
     wrap.appendChild(colorLabel);
     wrap.appendChild(select);
     wrap.appendChild(gateLabel);
@@ -1193,7 +1562,10 @@ export const ThreeScene = {
         const addTube = (curve) => {
           const geometry = this.trackGeometry(new THREE.TubeGeometry(curve, isStatArc ? 32 : 1, radius, 8, false));
           entry.geometries.push(geometry);
-          entry.group.add(new THREE.Mesh(geometry, entry.material));
+          const tubeMesh = new THREE.Mesh(geometry, entry.material);
+          tubeMesh.userData.pathKey = key;
+          tubeMesh.userData.pathKind = kind;
+          entry.group.add(tubeMesh);
         };
         if (isStatArc) {
           if (vectorPoints.length >= 2) addTube(new THREE.CatmullRomCurve3(vectorPoints, false));
@@ -1211,6 +1583,8 @@ export const ThreeScene = {
             const glyphScale = Math.max(radius * 2.6, span * 0.022);
             for (let i = 1; i < points.length - 1; i += 1) {
               const glyph = new THREE.Mesh(glyphGeometry, glyphMaterial);
+              glyph.userData.pathKey = key;
+              glyph.userData.pathKind = kind;
               glyph.position.set(Number(points[i][0]) || 0, Number(points[i][1]) || 0, Number(points[i][2]) || 0);
               glyph.scale.setScalar(kind === "transmission" ? glyphScale * 0.85 : glyphScale);
               if (kind === "diffraction") glyph.rotation.set(0.6, 0.4, 0.2);
@@ -1220,10 +1594,19 @@ export const ThreeScene = {
           }
         }
         entry.signature = signature;
+        entry.pathData = path;
+        entry.path = path;
+        entry.kind = kind;
+        entry.pathKey = key;
+        entry.baseOpacity = kind === "los" ? 0.96 : 0.88;
         entry.positions = positions.slice();
         entry.count = vectorPoints.length;
         this.world.add(entry.group);
       }
+      entry.pathData = path;
+      entry.path = path;
+      entry.kind = kind;
+      entry.pathKey = key;
       if (entry.group) entry.group.visible = gatePass;
       entry.visible = gatePass;
     });
@@ -1260,6 +1643,7 @@ export const ThreeScene = {
   syncNodes(nodes, bounds) {
     const THREE = this.THREE;
     const seen = new Set();
+    this.nodeOrder = nodes.filter((node) => node.pos).map((node) => node.id);
     const radius = Math.max(bounds.span * 0.018, 0.04);
 
     nodes.forEach((node) => {
@@ -1272,6 +1656,8 @@ export const ThreeScene = {
         entry = { group: new THREE.Group(), sphere: null, stem: null, label: null };
         entry.sphere = new THREE.Mesh(this.sphereGeometry, this.materials[type]);
         entry.stem = new THREE.Mesh(this.stemGeometry, this.materials[type]);
+        entry.sphere.userData = { kind: "node", nodeId: node.id, id: node.id };
+        entry.stem.userData = { kind: "node", nodeId: node.id, id: node.id };
         entry.stem.rotation.x = Math.PI / 2;
         entry.label = new this.CSS2DObject(makeLabelEl("", type));
         entry.group.add(entry.sphere);
@@ -1286,6 +1672,15 @@ export const ThreeScene = {
       const x = Number(node.pos[0]) || 0;
       const y = Number(node.pos[1]) || 0;
       const z = Number(node.pos[2]) || 0;
+      entry.nodeId = node.id;
+      entry.id = node.id;
+      entry.type = type;
+      entry.pos = [x, y, z];
+      entry.radius = radius;
+      if (entry.sphere) {
+        entry.sphere.userData.nodeId = node.id;
+        entry.sphere.userData.id = node.id;
+      }
       entry.sphere.position.set(x, y, z);
       entry.sphere.scale.setScalar(radius);
 
@@ -1306,6 +1701,8 @@ export const ThreeScene = {
       this.world.remove(entry.group);
       this.nodes.delete(id);
     });
+    if (this.selectedNodeId != null && !seen.has(this.selectedNodeId)) this.selectedNodeId = null;
+    this.updateZHandle();
   },
 
   destroyed() {
@@ -1339,6 +1736,13 @@ export const ThreeScene = {
     if (this.renderer && this.renderer.domElement && this.onCanvasPointerDown) {
       this.renderer.domElement.removeEventListener("pointerdown", this.onCanvasPointerDown);
     }
+    if (this.renderer && this.renderer.domElement && this.onCanvasPointerMove) {
+      this.renderer.domElement.removeEventListener("pointermove", this.onCanvasPointerMove);
+    }
+    if (this.renderer && this.renderer.domElement && this.onCanvasPointerUp) {
+      this.renderer.domElement.removeEventListener("pointerup", this.onCanvasPointerUp);
+      this.renderer.domElement.removeEventListener("pointercancel", this.onCanvasPointerUp);
+    }
     if (this.renderer && this.renderer.domElement && this.onCanvasWheel) {
       this.renderer.domElement.removeEventListener("wheel", this.onCanvasWheel);
     }
@@ -1346,6 +1750,10 @@ export const ThreeScene = {
       this.craftControlsEl.parentNode.removeChild(this.craftControlsEl);
     }
     this.craftControlsEl = null;
+    if (this.pathReadoutEl && this.pathReadoutEl.parentNode) {
+      this.pathReadoutEl.parentNode.removeChild(this.pathReadoutEl);
+    }
+    this.pathReadoutEl = null;
     if (this.controls) this.controls.dispose();
     if (this.viewHelper) this.viewHelper.dispose();
     this.viewHelper = null;
