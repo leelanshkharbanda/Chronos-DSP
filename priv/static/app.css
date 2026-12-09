@@ -112,7 +112,7 @@
      fixed topbar and telemetry dock heights, fixed right rail width. */
   --topbar-h: 44px;
   --rail-w: 340px;
-  --dock-h: 212px;
+  --dock-h: 244px;
 }
 
 * {
@@ -2469,10 +2469,10 @@ dialog.cmdk .cmdk-input {
 .walk-test {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 8px;
-  padding: 6px 8px;
+  gap: 8px;
+  flex-wrap: nowrap;
+  margin-top: 6px;
+  padding: 4px 8px;
   border: 1px solid var(--border-divider);
   border-radius: 7px;
   background: var(--bg-canvas);

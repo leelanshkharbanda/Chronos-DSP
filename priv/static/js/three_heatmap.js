@@ -99,7 +99,7 @@ export function paintHeatLegend(host, peak, floor, metric) {
   const unit = activeMetric === "rssi" ? "dBm" : "dB";
   const fmt = (value) => (value != null && Number.isFinite(Number(value)) ? Number(value).toFixed(1) + " " + unit : "");
   if (host.heatmapPeakEl) host.heatmapPeakEl.textContent = fmt(peak);
-  if (host.heatmapFloorEl) host.heatmapFloorEl.textContent = fmt(floor);
+  if (host.heatmapFloorEl) host.heatmapFloorEl.textContent = floor != null && Number.isFinite(Number(floor)) ? label + " " + fmt(floor) : label;
   if (host.heatmapLegendEl) {
     host.heatmapLegendEl.dataset.heatMetric = activeMetric;
     host.heatmapLegendEl.dataset.heatLabel = label;
