@@ -240,6 +240,23 @@ export const ThreeScene = {
     this.hoveredPathKey = null;
     this.pathReadoutEl = null;
     this.hoverReadoutEl = null;
+    this.hoverCardEl = null;
+    this.hoverCardRows = null;
+    this.hoverCardKey = null;
+    this.pathHitMeshes = [];
+    this.wallMeshes = [];
+    this.wallDownValid = false;
+    this.wallDownClientX = 0;
+    this.wallDownClientY = 0;
+    this.wallDownPointerId = null;
+    this.onCanvasPointerLeave = null;
+    this.heatWallSegs = null;
+    this.heatTxFlat = null;
+    this.heatLam = 0;
+    this.heatTxPower = 0;
+    this.heatTxGain = 0;
+    this.heatRxGain = 0;
+    this.heatCableLoss = 0;
     this.zHandle = null;
     this.zStem = null;
     this.raycaster = null;
@@ -277,6 +294,10 @@ export const ThreeScene = {
     this.pulseClock = 0;
     this.pulseLastNow = 0;
     this.txRings = [];
+    this.heatProbeEl = null;
+    this.wallDownPendingId = null;
+    this.heatPlane = null;
+    this.heatHitPoint = null;
     this.heatButton = null;
     this.pulsesButton = null;
     this.onChronosCamera = null;
@@ -492,11 +513,13 @@ export const ThreeScene = {
     this.onCanvasPointerMove = (event) => this.handleCanvasPointerMove(event);
     this.onCanvasPointerUp = (event) => this.handleCanvasPointerUp(event);
     this.onCanvasPointerCancel = (event) => this.handleCanvasPointerCancel(event);
+    this.onCanvasPointerLeave = (event) => this.handleCanvasPointerLeave(event);
     this.onCanvasWheel = () => this.cancelCameraTween();
     this.renderer.domElement.addEventListener("pointerdown", this.onCanvasPointerDown);
     this.renderer.domElement.addEventListener("pointermove", this.onCanvasPointerMove);
     this.renderer.domElement.addEventListener("pointerup", this.onCanvasPointerUp);
     this.renderer.domElement.addEventListener("pointercancel", this.onCanvasPointerCancel);
+    this.renderer.domElement.addEventListener("pointerleave", this.onCanvasPointerLeave);
     this.renderer.domElement.addEventListener("wheel", this.onCanvasWheel, { passive: true });
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.25));
@@ -589,6 +612,7 @@ export const ThreeScene = {
     this.zStem.visible = false;
     this.world.add(this.zStem);
     this.buildPathReadout();
+    this.buildHoverCard();
     this.buildHeatmap();
     this.buildPulses();
 
@@ -1060,6 +1084,97 @@ export const ThreeScene = {
     this.el.appendChild(el);
   },
 
+  buildHoverCard() {
+    if (this.hoverCardEl || !this.el) return;
+    const card = document.createElement("div");
+    card.className = "scene-3d-hover-card";
+    card.style.cssText =
+      "position:absolute;z-index:9;padding:8px 10px;border-radius:8px;border:1px solid var(--border-ui);background:var(--surface-overlay);color:var(--text-primary);font:11px system-ui,sans-serif;pointer-events:none;min-width:132px;white-space:nowrap;";
+    card.hidden = true;
+    const rows = {};
+    const defs = [
+      ["kind", "Path"],
+      ["gain", "Gain"],
+      ["excess", "Excess Delay"],
+      ["doppler", "Doppler"],
+      ["bounces", "Bounces"]
+    ];
+    defs.forEach(([name, label]) => {
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex;justify-content:space-between;gap:14px;line-height:1.55;font-size:11px;";
+      const keyEl = document.createElement("span");
+      keyEl.style.cssText = "opacity:0.7;";
+      keyEl.textContent = label;
+      const valEl = document.createElement("span");
+      valEl.textContent = "";
+      row.appendChild(keyEl);
+      row.appendChild(valEl);
+      card.appendChild(row);
+      rows[name] = valEl;
+    });
+    this.hoverCardEl = card;
+    this.hoverCardRows = rows;
+    this.el.appendChild(card);
+  },
+
+  hideHoverCard() {
+    if (this.hoverCardEl) this.hoverCardEl.hidden = true;
+    this.hoverCardKey = null;
+  },
+
+  positionHoverCard(event) {
+    if (!this.hoverCardEl || !event || !this.el) return;
+    const rect = this.el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const w = this.hoverCardEl.offsetWidth || 132;
+    const h = this.hoverCardEl.offsetHeight || 110;
+    const left = Math.max(10, Math.min(rect.width - w - 10, x + 14));
+    const top = Math.max(10, Math.min(rect.height - h - 10, y + 14));
+    this.hoverCardEl.style.left = left + "px";
+    this.hoverCardEl.style.top = top + "px";
+  },
+
+  showHoverCard(key, path, event) {
+    if (!this.hoverCardEl || !this.hoverCardRows || !key || !path) return;
+    this.buildHoverCard();
+    const rows = this.hoverCardRows;
+    if (!rows) return;
+    const kind = normalizePathKind(path.kind);
+    const label =
+      kind === "los"
+        ? "LOS"
+        : kind === "reflection"
+          ? "Reflection"
+          : kind === "diffraction"
+            ? "Diffraction"
+            : kind === "statistical"
+              ? "Statistical"
+              : kind;
+    const bouncesValue = firstFiniteField(path, ["bounces", "bounce_count", "num_bounces", "reflection_count", "bounceCount"]);
+    const bounces = bouncesValue != null ? Math.round(bouncesValue) : Math.max(((path && path.points) || []).length - 2, 0);
+    const delay = pathDelayNs(path);
+    const gain = pathGainDb(path);
+    const doppler = pathDopplerHz(path);
+    let minDelay = null;
+    const framePaths = (this.frame && this.frame.paths) || [];
+    for (let i = 0; i < framePaths.length; i += 1) {
+      const d = pathDelayNs(framePaths[i]);
+      if (d != null && Number.isFinite(d) && (minDelay == null || d < minDelay)) minDelay = d;
+    }
+    const excess = delay != null && minDelay != null ? delay - minDelay : delay;
+    const fmt = (v, unit) => (v == null || !Number.isFinite(Number(v)) ? "—" : formatNumber(v) + unit);
+    rows.kind.textContent = label;
+    rows.gain.textContent = fmt(gain, " dB");
+    rows.excess.textContent = fmt(excess, " ns");
+    rows.doppler.textContent = fmt(doppler, " Hz");
+    rows.bounces.textContent = String(bounces);
+    this.hoverCardKey = key;
+    this.hoverCardEl.hidden = false;
+    if (event) this.positionHoverCard(event);
+  },
+
   pathReadoutText(path) {
     const kind = normalizePathKind(path && path.kind);
     const bouncesValue = firstFiniteField(path, ["bounces", "bounce_count", "num_bounces", "reflection_count", "bounceCount"]);
@@ -1106,6 +1221,7 @@ export const ThreeScene = {
         this.pathReadoutEl.hidden = true;
       }
     }
+    if (!key || !path) this.hideHoverCard();
     if (this.reducedMotion) this.requestRender();
   },
 
@@ -1143,6 +1259,10 @@ export const ThreeScene = {
   },
 
   handleCanvasPointerDown(event) {
+    this.wallDownValid = false;
+    this.wallDownPointerId = event.pointerId != null ? event.pointerId : null;
+    this.wallDownClientX = event.clientX || 0;
+    this.wallDownClientY = event.clientY || 0;
     this.cancelCameraTween();
     if (this.renderer && this.renderer.domElement) {
       try {
@@ -1199,7 +1319,21 @@ export const ThreeScene = {
       if (entry.sphere) spheres.push(entry.sphere);
     });
     const hits = spheres.length ? raycaster.intersectObjects(spheres, false) : [];
-    if (!hits.length) return;
+    if (!hits.length) {
+      if (event.button == null || event.button === 0) {
+        const wallHits = this.wallMeshes && this.wallMeshes.length ? raycaster.intersectObjects(this.wallMeshes, false) : [];
+        if (wallHits.length) {
+          const wallId = wallHits[0].object.userData.wallId;
+          if (wallId != null) {
+            this.wallDownValid = true;
+            this.wallDownPendingId = wallId;
+          }
+        } else {
+          this.wallDownPendingId = null;
+        }
+      }
+      return;
+    }
     const hitObject = hits[0].object;
     const id = hitObject.userData.nodeId != null ? hitObject.userData.nodeId : hitObject.userData.id;
     const data = this.currentNodeData(id);
@@ -1228,6 +1362,23 @@ export const ThreeScene = {
   },
 
   handleCanvasPointerMove(event) {
+    if (event.buttons) {
+      this.hideHoverCard();
+      if (this.heatProbeEl) {
+        this.heatProbeEl.textContent = "";
+        this.heatProbeEl.hidden = true;
+      }
+    }
+    if (this.heatProbeEl && this.heatProbeEl.hidden && !this.dragState) {
+      this.heatProbeEl.hidden = false;
+    }
+    if (this.wallDownValid) {
+      const wd = Math.hypot(event.clientX - this.wallDownClientX, event.clientY - this.wallDownClientY);
+      if (wd >= 5) {
+        this.wallDownValid = false;
+        this.wallDownPendingId = null;
+      }
+    }
     if (this.dragState) {
       const drag = this.dragState;
       if (drag.pointerId != null && event.pointerId != null && drag.pointerId !== event.pointerId) return;
@@ -1260,30 +1411,155 @@ export const ThreeScene = {
     if (!this.active || event.buttons) return;
     const raycaster = this.castRay(event);
     if (!raycaster) return;
-    const meshes = [];
-    this.paths.forEach((entry) => {
-      if (entry.group && entry.group.visible) {
-        entry.group.traverse((object) => {
-          if (object.isMesh) meshes.push(object);
-        });
-      }
-    });
-    const hits = meshes.length ? raycaster.intersectObjects(meshes, false) : [];
+    const hits = this.pathHitMeshes && this.pathHitMeshes.length ? raycaster.intersectObjects(this.pathHitMeshes, false) : [];
     if (!hits.length) {
       if (this.hoveredPathKey) this.setHoveredPath(null, null);
+      this.hideHoverCard();
+      this.updateHeatProbe(raycaster, event, false);
       return;
     }
     const key = hits[0].object.userData.pathKey;
     const entry = key != null ? this.paths.get(key) : null;
-    if (!entry) {
+    if (!entry || entry.visible === false) {
       if (this.hoveredPathKey) this.setHoveredPath(null, null);
+      this.hideHoverCard();
+      this.updateHeatProbe(raycaster, event, false);
       return;
     }
     const path = entry.pathData || entry.path || null;
+    if (!path) {
+      if (this.hoveredPathKey) this.setHoveredPath(null, null);
+      this.hideHoverCard();
+      this.updateHeatProbe(raycaster, event, false);
+      return;
+    }
     if (key !== this.hoveredPathKey) this.setHoveredPath(key, path);
+    if (key === this.hoverCardKey && this.hoverCardEl && !this.hoverCardEl.hidden) {
+      this.positionHoverCard(event);
+    } else {
+      this.showHoverCard(key, path, event);
+    }
+    if (this.heatProbeEl) {
+      this.heatProbeEl.textContent = "";
+      this.heatProbeEl.hidden = true;
+    }
+  },
+
+  handleCanvasPointerLeave(event) {
+    this.hideHoverCard();
+    if (this.hoveredPathKey) this.setHoveredPath(null, null);
+    if (this.heatProbeEl) {
+      this.heatProbeEl.textContent = "";
+      this.heatProbeEl.hidden = true;
+    }
+    this.wallDownValid = false;
+    this.wallDownPendingId = null;
+    this.wallDownPointerId = null;
+  },
+
+  updateHeatProbe(raycaster, event, forceHide) {
+    const el = this.heatProbeEl;
+    if (!el) return;
+    if (forceHide || !this.heatmapOn || !this.active || this.dragState || this.hoveredPathKey || !this.currentBounds || !this.frame) {
+      el.textContent = "";
+      el.hidden = true;
+      return;
+    }
+    if (!raycaster || !raycaster.ray) return;
+    const plane = this.heatPlane || (() => {
+      const p = new this.THREE.Plane(new this.THREE.Vector3(0, 0, 1), 0);
+      this.heatPlane = p;
+      return p;
+    })();
+    if (!this.heatHitPoint) this.heatHitPoint = new this.THREE.Vector3();
+    const hit = raycaster.ray.intersectPlane(plane, this.heatHitPoint);
+    if (!hit) {
+      el.textContent = "";
+      el.hidden = true;
+      return;
+    }
+    const x = this.heatHitPoint.x;
+    const y = this.heatHitPoint.y;
+    const b = this.currentBounds;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) {
+      el.textContent = "";
+      el.hidden = true;
+      return;
+    }
+    if (!this.heatTxFlat || !this.heatWallSegs || !this.heatLam) {
+      el.textContent = "";
+      el.hidden = true;
+      return;
+    }
+    const txs = this.heatTxFlat;
+    const segs = this.heatWallSegs;
+    const lam = this.heatLam;
+    let best = -Infinity;
+    let bestD = 0;
+    let bestWalls = 0;
+    for (let t = 0; t < txs.length; t += 3) {
+      const txX = txs[t];
+      const tyY = txs[t + 1];
+      const tzZ = txs[t + 2];
+      const dx = x - txX;
+      const dy = y - tyY;
+      const d3d = Math.max(Math.hypot(dx, dy, -tzZ), 0.05);
+      const fspl = 20 * Math.log10(4 * Math.PI * d3d / lam);
+      let wallLoss = 0;
+      let wallCount = 0;
+      for (let s = 0; s < segs.length; s += 1) {
+        const seg = segs[s];
+        const wallDx = seg.bx - seg.ax;
+        const wallDy = seg.by - seg.ay;
+        const rayDx = dx;
+        const rayDy = dy;
+        const denom = wallDx * rayDy - wallDy * rayDx;
+        if (Math.abs(denom) < 1e-12) continue;
+        const tt = ((seg.ax - txX) * rayDy - (seg.ay - tyY) * rayDx) / denom;
+        const uu = ((seg.ax - txX) * wallDy - (seg.ay - tyY) * wallDx) / denom;
+        if (tt > 0.02 && tt < 0.98 && uu > 0 && uu < 1) {
+          wallLoss += seg.loss;
+          wallCount += 1;
+        }
+      }
+      const dbm = this.heatTxPower + this.heatTxGain + this.heatRxGain - this.heatCableLoss - fspl - wallLoss;
+      if (dbm > best) {
+        best = dbm;
+        bestD = d3d;
+        bestWalls = wallCount;
+      }
+    }
+    if (!Number.isFinite(best)) {
+      el.textContent = "";
+      el.hidden = true;
+      return;
+    }
+    el.textContent = "Probe " + best.toFixed(1) + " dBm \u00b7 " + bestD.toFixed(1) + "m \u00b7 " + bestWalls + "w";
+    el.hidden = false;
+  },
+
+  maybeFireWallClick(event) {
+    if (!this.wallDownValid || this.wallDownPendingId == null) return;
+    if (this.wallDownPointerId != null && event.pointerId != null && this.wallDownPointerId !== event.pointerId) return;
+    const dist = Math.hypot((event.clientX || 0) - this.wallDownClientX, (event.clientY || 0) - this.wallDownClientY);
+    if (dist >= 5) return;
+    if (this.dragState) return;
+    const id = this.wallDownPendingId;
+    this.wallDownValid = false;
+    this.wallDownPendingId = null;
+    this.wallDownPointerId = null;
+    try {
+      window.dispatchEvent(new CustomEvent("chronos:wall-select", { detail: { id } }));
+    } catch (_error) {}
   },
 
   handleCanvasPointerUp(event) {
+    if (this.wallDownValid) this.maybeFireWallClick(event);
+    else {
+      this.wallDownValid = false;
+      this.wallDownPendingId = null;
+      this.wallDownPointerId = null;
+    }
     const drag = this.dragState;
     if (!drag) return;
     if (drag.pointerId != null && event.pointerId != null && drag.pointerId !== event.pointerId) return;
@@ -1303,6 +1579,9 @@ export const ThreeScene = {
   },
 
   handleCanvasPointerCancel(event) {
+    this.wallDownValid = false;
+    this.wallDownPendingId = null;
+    this.wallDownPointerId = null;
     const drag = this.dragState;
     if (!drag) return;
     if (drag.pointerId != null && event.pointerId != null && drag.pointerId !== event.pointerId) return;
@@ -1611,12 +1890,19 @@ export const ThreeScene = {
       peakEl.textContent = "";
       labels.appendChild(floorEl);
       labels.appendChild(peakEl);
+      const probeEl = document.createElement("span");
+      probeEl.className = "scene-3d-heat-probe";
+      probeEl.style.cssText = "display:block;font-size:11px;line-height:1.4;margin-top:2px;";
+      probeEl.textContent = "";
+      probeEl.hidden = true;
       legend.appendChild(canvas);
       legend.appendChild(labels);
+      legend.appendChild(probeEl);
       this.heatmapLegendEl = legend;
       this.heatmapLegendCanvas = canvas;
       this.heatmapPeakEl = peakEl;
       this.heatmapFloorEl = floorEl;
+      this.heatProbeEl = probeEl;
       this.el.appendChild(legend);
       this.paintHeatLegend(null, null);
     }
@@ -1748,6 +2034,17 @@ export const ThreeScene = {
         wallSegs.push({ ax: Number(a[0]) || 0, ay: Number(a[1]) || 0, bx: Number(b[0]) || 0, by: Number(b[1]) || 0, loss });
       }
     });
+    this.heatWallSegs = wallSegs;
+    this.heatLam = lam;
+    this.heatTxPower = Number(txPower);
+    this.heatTxGain = Number(txGain);
+    this.heatRxGain = Number(rxGain);
+    this.heatCableLoss = Number(cableLoss);
+    const txFlat = [];
+    txNodes.forEach((tx) => {
+      txFlat.push(Number(tx.pos[0]) || 0, Number(tx.pos[1]) || 0, Number(tx.pos[2]) || 0);
+    });
+    this.heatTxFlat = txFlat;
     const N = 64;
     const vals = new Float32Array(N * N);
     let peak = -Infinity;
@@ -2140,6 +2437,7 @@ export const ThreeScene = {
         entry.mesh = new THREE.Mesh(entry.geometry, this.wallMaterialFor(wall));
         entry.wallMaterialKey = wall.material || wall.type || wall.kind || "";
 
+        entry.mesh.userData.wallId = wall.id;
         entry.edgeGeometry = this.trackGeometry(new THREE.EdgesGeometry(entry.geometry, 15));
         entry.edge = new THREE.LineSegments(entry.edgeGeometry, this.materials.wallEdge);
 
@@ -2214,6 +2512,16 @@ export const ThreeScene = {
       this.disposeWall(entry);
       this.walls.delete(id);
     });
+    this.wallMeshes = [];
+    this.walls.forEach((entry) => {
+      if (entry.mesh) {
+        if (entry.mesh.userData.wallId == null) {
+          const found = walls.find((w) => w.id != null && this.walls.get(w.id) === entry);
+          if (found) entry.mesh.userData.wallId = found.id;
+        }
+        this.wallMeshes.push(entry.mesh);
+      }
+    });
   },
 
   disposeWall(entry) {
@@ -2234,6 +2542,11 @@ export const ThreeScene = {
   syncPaths(paths, boundsArg) {
     const THREE = this.THREE;
     if (!this.world || !THREE) return;
+    if (!this.pathHitMeshes) this.pathHitMeshes = [];
+    this.pathHitMeshes.length = 0;
+    if (!this.hitProxyMaterial) {
+      this.hitProxyMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, transparent: true });
+    }
     const bounds = boundsArg || this.currentBounds || this.frameBounds(this.frame);
     const span = bounds.span || 10;
     const maxRadius = clamp(span * 0.0075, 0.015, 0.22);
@@ -2317,6 +2630,7 @@ export const ThreeScene = {
           transparent: true,
           opacity: kind === "los" ? 0.96 : 0.88
         });
+        entry.hitMeshes = [];
         const addTube = (curve) => {
           const geometry = this.trackGeometry(new THREE.TubeGeometry(curve, isStatArc ? 32 : 1, radius, 8, false));
           entry.geometries.push(geometry);
@@ -2324,6 +2638,16 @@ export const ThreeScene = {
           tubeMesh.userData.pathKey = key;
           tubeMesh.userData.pathKind = kind;
           entry.group.add(tubeMesh);
+          const hitRadius = radius * 4 + span * 0.004;
+          const hitGeometry = this.trackGeometry(new THREE.TubeGeometry(curve, isStatArc ? 32 : 1, hitRadius, 8, false));
+          entry.geometries.push(hitGeometry);
+          const hitMesh = new THREE.Mesh(hitGeometry, this.hitProxyMaterial);
+          hitMesh.userData.pathKey = key;
+          hitMesh.userData.pathKind = kind;
+          hitMesh.renderOrder = 999;
+          entry.group.add(hitMesh);
+          if (!entry.hitMeshes) entry.hitMeshes = [];
+          entry.hitMeshes.push(hitMesh);
         };
         if (isStatArc) {
           if (vectorPoints.length >= 2) addTube(new THREE.CatmullRomCurve3(vectorPoints, false));
@@ -2367,6 +2691,9 @@ export const ThreeScene = {
       entry.pathKey = key;
       if (entry.group) entry.group.visible = gatePass;
       entry.visible = gatePass;
+      if (gatePass && entry.hitMeshes) {
+        for (let hi = 0; hi < entry.hitMeshes.length; hi += 1) this.pathHitMeshes.push(entry.hitMeshes[hi]);
+      }
     });
 
     this.paths.forEach((entry, key) => {
@@ -2394,6 +2721,7 @@ export const ThreeScene = {
     entry.geometry = null;
     entry.geometries = [];
     entry.glyphs = [];
+    entry.hitMeshes = [];
     entry.count = 0;
     entry.positions = null;
     entry.signature = null;
@@ -2531,6 +2859,30 @@ export const ThreeScene = {
     if (this.renderer && this.renderer.domElement && this.onCanvasPointerCancel) {
       this.renderer.domElement.removeEventListener("pointercancel", this.onCanvasPointerCancel);
     }
+    if (this.renderer && this.renderer.domElement && this.onCanvasPointerLeave) {
+      this.renderer.domElement.removeEventListener("pointerleave", this.onCanvasPointerLeave);
+    }
+    this.onCanvasPointerLeave = null;
+    this.wallDownValid = false;
+    this.wallDownPendingId = null;
+    this.wallDownPointerId = null;
+    this.pathHitMeshes = [];
+    this.wallMeshes = [];
+    if (this.hitProxyMaterial) {
+      this.hitProxyMaterial.dispose();
+      this.hitProxyMaterial = null;
+    }
+    this.heatWallSegs = null;
+    this.heatTxFlat = null;
+    this.heatPlane = null;
+    this.heatHitPoint = null;
+    if (this.hoverCardEl && this.hoverCardEl.parentNode) {
+      this.hoverCardEl.parentNode.removeChild(this.hoverCardEl);
+    }
+    this.hoverCardEl = null;
+    this.hoverCardRows = null;
+    this.hoverCardKey = null;
+    this.heatProbeEl = null;
     if (this.renderer && this.renderer.domElement && this.onCanvasWheel) {
       this.renderer.domElement.removeEventListener("wheel", this.onCanvasWheel);
     }
