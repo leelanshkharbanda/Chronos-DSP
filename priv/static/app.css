@@ -717,6 +717,39 @@ form.phx-submit-loading button {
   letter-spacing: 0;
 }
 
+.delta-badge {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.delta-badge.is-good {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.delta-badge.is-bad {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.delta-badge.is-neutral {
+  color: var(--muted);
+}
+
+.scenario-cue {
+  margin: 8px 0 0;
+  line-height: 1.45;
+}
+
 /* The link-budget mode is a label, not a headline metric. */
 .stat-chip {
   display: inline-block;

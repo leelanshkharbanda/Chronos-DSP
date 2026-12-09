@@ -140,6 +140,7 @@ defmodule ChronosWeb.SimComponents do
   end
 
   attr(:frame, :map, required: true)
+  attr(:baseline, :any, default: nil)
 
   def stats_strip(assigns) do
     ~H"""
@@ -147,10 +148,22 @@ defmodule ChronosWeb.SimComponents do
       <div class="stat">
         <span>Paths</span>
         <strong><%= @frame.metrics.path_count %></strong>
+        <.delta_badge
+          :if={@baseline}
+          delta={@frame.metrics.path_count - @baseline.path_count}
+          polarity={:higher_better}
+          format={&format_count_delta/1}
+        />
       </div>
       <div class="stat">
         <span>BER</span>
         <strong><%= format_ber(@frame.metrics.ber) %></strong>
+        <.delta_badge
+          :if={@baseline}
+          delta={@frame.metrics.ber - @baseline.ber}
+          polarity={:lower_better}
+          format={&format_ber_delta/1}
+        />
         <span :if={@frame.metrics.link_budget_mode == "absolute"} class="muted">
           SNR <%= format_db(sample_snr_db(@frame.metrics)) %> dB · noise <%= format_db(
             Map.get(@frame.metrics, :noise_power_dbm)
@@ -164,6 +177,12 @@ defmodule ChronosWeb.SimComponents do
             @frame.metrics.link_budget_mode
           ) %></span>
         </strong>
+        <.delta_badge
+          :if={@baseline}
+          delta={rx_power_delta_db(@frame.metrics, @baseline)}
+          polarity={:higher_better}
+          format={&format_power_delta/1}
+        />
       </div>
       <div class="stat">
         <span>Link budget</span>
@@ -231,6 +250,7 @@ defmodule ChronosWeb.SimComponents do
   attr(:rx_gain_dbi, :float, required: true)
   attr(:antenna_gain_range, :any, required: true)
   attr(:frame, :map, required: true)
+  attr(:baseline, :any, default: nil)
   attr(:undo_stack, :list, required: true)
   attr(:scene_dirty, :boolean, required: true)
 
@@ -268,6 +288,8 @@ defmodule ChronosWeb.SimComponents do
         >
           <.redo_icon />Redo
         </button>
+        <button :if={!@baseline} class="button ghost" phx-click="pin_baseline">Pin baseline</button>
+        <button :if={@baseline} class="button ghost" phx-click="clear_baseline">Clear baseline</button>
       </div>
 
       <div class="control-group">
@@ -299,6 +321,7 @@ defmodule ChronosWeb.SimComponents do
             <%= scenario.name %>
           </button>
         </div>
+        <p class="scenario-cue muted"><%= scenario_cue(@scenario) %></p>
       </div>
 
       <details class="rf-disclosure">
@@ -673,6 +696,84 @@ defmodule ChronosWeb.SimComponents do
     Enum.find_value(Scenario.list(), fn scenario ->
       if scenario.id == id, do: scenario.description
     end) || ""
+  end
+
+  def scenario_cue(id) do
+    Enum.find_value(Scenario.list(), fn scenario ->
+      if scenario.id == id, do: Map.get(scenario, :cue, "")
+    end) || ""
+  end
+
+  attr(:delta, :any, required: true)
+  attr(:polarity, :atom, required: true)
+  attr(:format, :any, required: true)
+
+  defp delta_badge(assigns) do
+    {glyph, signed, klass} = delta_display(assigns.delta, assigns.polarity, assigns.format)
+    assigns = assign(assigns, glyph: glyph, signed: signed, klass: klass)
+
+    ~H"""
+    <span class={["delta-badge", @klass]}><%= @glyph %> <%= @signed %></span>
+    """
+  end
+
+  defp delta_display(delta, polarity, format_fun)
+       when is_number(delta) and is_function(format_fun, 1) do
+    cond do
+      delta == 0 or delta == 0.0 ->
+        {"·", format_fun.(0), "is-neutral"}
+
+      delta > 0 ->
+        klass = if polarity == :higher_better, do: "is-good", else: "is-bad"
+        {"▲", format_fun.(delta), klass}
+
+      true ->
+        klass = if polarity == :higher_better, do: "is-bad", else: "is-good"
+        {"▼", format_fun.(delta), klass}
+    end
+  end
+
+  defp delta_display(_delta, _polarity, _format_fun), do: {"·", "—", "is-neutral"}
+
+  defp format_ber_delta(delta) when is_number(delta) do
+    sign = if delta > 0, do: "+", else: ""
+    "#{sign}#{:erlang.float_to_binary(delta * 1.0, decimals: 4)}"
+  end
+
+  defp format_power_delta(nil), do: "— dB"
+
+  defp format_power_delta(delta) when is_number(delta) do
+    sign = if delta > 0, do: "+", else: ""
+    "#{sign}#{:erlang.float_to_binary(delta * 1.0, decimals: 1)} dB"
+  end
+
+  defp format_count_delta(delta) when is_number(delta) do
+    sign = if delta > 0, do: "+", else: ""
+    "#{sign}#{delta}"
+  end
+
+  # RX-power delta in the tile's display unit: dB difference for the absolute /
+  # physical modes (both log), signed linear difference otherwise. Prefers the
+  # incoherent dBm aggregate when present, else the coherent sample power.
+  defp rx_power_delta_db(metrics, baseline) do
+    current =
+      Map.get(metrics, :rx_power_dbm) || sample_power_dbm(Map.get(metrics, :received_power))
+
+    base =
+      Map.get(baseline, :rx_power_dbm) ||
+        sample_power_dbm(Map.get(baseline, :received_power))
+
+    cond do
+      is_number(current) and is_number(base) ->
+        current - base
+
+      is_number(Map.get(metrics, :received_power)) and
+          is_number(Map.get(baseline, :received_power)) ->
+        Map.get(metrics, :received_power) - Map.get(baseline, :received_power)
+
+      true ->
+        nil
+    end
   end
 
   def view_footer("three_d"), do: "3D view · free orbit (WebGL2)"

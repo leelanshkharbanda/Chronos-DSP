@@ -108,6 +108,7 @@ defmodule ChronosWeb.SimLive do
         scene_message: nil,
         scene_baseline: SceneSnapshot.from_world(Scenario.world(scenario)),
         scene_dirty: false,
+        baseline: nil,
         # Undo/reset + export (#37). `undo_stack` holds pre-edit worlds
         # (newest first, capped at @undo_depth); `saved_world` is the
         # restorable world behind the normalized dirty baseline (last
@@ -201,6 +202,14 @@ defmodule ChronosWeb.SimLive do
 
   def handle_event("reset", _params, socket) do
     {:noreply, reset_simulation(socket)}
+  end
+
+  def handle_event("pin_baseline", _params, socket) do
+    {:noreply, assign(socket, baseline: baseline_snapshot(socket.assigns.frame.metrics))}
+  end
+
+  def handle_event("clear_baseline", _params, socket) do
+    {:noreply, assign(socket, baseline: nil)}
   end
 
   # -- Undo/reset + export (#37) ---------------------------------------------
@@ -583,7 +592,7 @@ defmodule ChronosWeb.SimLive do
             show_first_run_cue={@show_first_run_cue}
             tick={@frame.tick}
           />
-          <.stats_strip frame={@frame} />
+          <.stats_strip frame={@frame} baseline={@baseline} />
           <.telemetry_panel />
         </div>
 
@@ -603,6 +612,7 @@ defmodule ChronosWeb.SimLive do
             rx_gain_dbi={@rx_gain_dbi}
             antenna_gain_range={@antenna_gain_range}
             frame={@frame}
+            baseline={@baseline}
             undo_stack={@undo_stack}
             scene_dirty={@scene_dirty}
           />
@@ -623,6 +633,22 @@ defmodule ChronosWeb.SimLive do
       </footer>
     </main>
     """
+  end
+
+  defp baseline_snapshot(metrics) do
+    received_power = Map.get(metrics, :received_power)
+
+    coherent_dbm =
+      if is_number(received_power) and received_power > 0,
+        do: 10.0 + 10.0 * :math.log10(received_power)
+
+    %{
+      ber: Map.get(metrics, :ber),
+      rx_power_dbm: Map.get(metrics, :rx_power_dbm) || coherent_dbm,
+      snr_db: Map.get(metrics, :snr_db),
+      path_count: Map.get(metrics, :path_count),
+      received_power: received_power
+    }
   end
 
   defp build_frame(scenario, opts) do
