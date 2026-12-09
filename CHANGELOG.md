@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
+### Changed
+
+- 3D interactive RF lab upgrades: fat ray hit-proxies, live floating ray hover card, real-time 3D floor RF probe readout (dBm, distance, wall count), and 3D wall-click -> `Scene & Walls` inspector card sync.
+- New RF showcase scenarios: `corridor` (L-corridor concrete occlusion/diffraction) and `office_glass` (glass partition vs concrete pillar shadow contrast).
+- Broadcast-grade telemetry: live Constellation RMS EVM (%), CIR RMS delay spread (σ_τ), and Freeze/Compare ghost trace overlay (`T` hotkey + Command Palette).
+- Top-down 2D Canvas parity: live floor RF coverage heatmap with wall shadowing and TX height, material-differentiated wall widths, and bidirectional PDP/inspector sync.
+
 ## [0.5.1] - 2026-12-10
 
 ### Changed
