@@ -95,9 +95,15 @@ function buildPdpData(paths, sampleRate) {
       };
     });
 
-  // Tie the axis span to the true geometric delay spread so a fully collapsed
-  // low-rate PDP (every bin at excess 0) does not also collapse the value axis.
-  const axisMax = maxExcess > 0 ? Number((maxExcess * scale * 1.05).toFixed(2)) : null;
+  // Tie the axis span to the widest of the true geometric delay spread and
+  // the plotted sample-grid bin delays, so a rounded bin (e.g. a 6 ns excess
+  // delay rounded to a 10 ns bin at 100 MHz) is never hidden off-axis, and a
+  // fully collapsed low-rate PDP (every bin at excess 0) does not also
+  // collapse the value axis. The 10% headroom keeps the last bar inside.
+  const maxGeomScaled = maxExcess * scale;
+  const maxBinScaled = items.length ? Math.max(...items.map((i) => i.value[0])) : 0;
+  const spanScaled = Math.max(maxGeomScaled, maxBinScaled);
+  const axisMax = spanScaled > 0 ? Number((spanScaled * 1.1).toFixed(2)) : null;
   const peakDb = items.length ? Math.max(...items.map((i) => i.value[1])) : 0;
   const yMax = items.length ? Math.ceil(peakDb + 6) : 6;
 
@@ -115,12 +121,13 @@ function fmtNum(value, digits) {
   return Number.isFinite(n) ? n.toFixed(digits) : String(value);
 }
 
-// Real frequency from a spectrum bin index: bin i spans [0, sample_rate/2]
-// across the full array, so x = i / (n-1) * (sample_rate/2).
+// Real frequency of DFT bin i for an N-point transform: bin i (0 <= i <= N/2)
+// sits at exactly i * sampleRate / N Hz, so bin N/2 is Nyquist (sampleRate/2).
+// The server sends linear magnitudes; we plot them in dB to match the axis.
 function spectrumHz(index, count, sampleRate) {
   const rate = Number(sampleRate) || 48000;
-  if (!count || count < 2) return 0;
-  return (Number(index) / (count - 1)) * (rate / 2);
+  if (!count) return 0;
+  return (Number(index) * rate) / count;
 }
 
 function formatHz(hz) {
@@ -162,6 +169,7 @@ export const DspCharts = {
     this.history = [];
     this.lastTick = -1;
     this.pendingFrame = null;
+    this.currentSampleRate = this.resolveSampleRate(null);
     this.raf = null;
     this.observer = null;
 
@@ -227,14 +235,20 @@ export const DspCharts = {
     const constellation = dsp.constellation || [];
     const waveform = (dsp.waveform || []).map((value, index) => [index, value]);
     const spectrumRaw = dsp.spectrum || [];
-    const sampleRate = this.currentSampleRate(frame);
-    const spectrum = spectrumRaw.map((value, index) => [
-      spectrumHz(index, spectrumRaw.length, sampleRate),
-      value
+    const sampleRate = this.resolveSampleRate(frame);
+    // SimFrame.spectrum/2 returns a full N-point DFT in bin order (0..N-1);
+    // only the nonnegative bins 0..N/2 are physically distinct, so plot those
+    // at their exact frequencies, converted from linear magnitude to dB.
+    const nBins = spectrumRaw.length;
+    const halfCount = Math.floor(nBins / 2) + 1;
+    const spectrum = spectrumRaw.slice(0, halfCount).map((value, index) => [
+      spectrumHz(index, nBins, sampleRate),
+      20 * Math.log10(Math.max(Number(value) || 0, 1e-6))
     ]);
     const ber = decimateHistory(this.history, 200).map((entry) => [entry.tick, entry.ber]);
     const pdp = buildPdpData(frame.paths || [], sampleRate);
     this._sampleRate = sampleRate;
+    this.currentSampleRate = sampleRate;
     this._pdpUnit = pdp.unit;
 
     // Symmetric autoscale: floor at 1.0 so low-amplitude absolute-mode
@@ -285,7 +299,7 @@ export const DspCharts = {
   // (SimServer.render_frame/1); the #sample-rate select is the live fallback —
   // a paused rate change pushes a fresh sim_frame and the rAF-deferred redraw
   // runs after LiveView patches the select to the same value.
-  currentSampleRate(frame) {
+  resolveSampleRate(frame) {
     const fromFrame = Number(frame && frame.sample_rate);
     if (Number.isFinite(fromFrame) && fromFrame > 0) return fromFrame;
 
@@ -437,7 +451,7 @@ export const DspCharts = {
     }
 
     const isSpectrum = id === "spectrum";
-    const sampleRate0 = this.currentSampleRate(null);
+    const sampleRate0 = this.resolveSampleRate(null);
     return {
       ...base,
       grid: { left: 48, right: 16, top: 14, bottom: 24, containLabel: true },
@@ -459,7 +473,8 @@ export const DspCharts = {
               const pair = Array.isArray(d) ? d : params.value;
               const x = pair ? pair[0] : null;
               const y = pair ? pair[1] : null;
-              const timeMs = x != null && sampleRate0 ? (Number(x) / sampleRate0) * 1000 : null;
+              const liveRate = this.currentSampleRate;
+              const timeMs = x != null && liveRate ? (Number(x) / liveRate) * 1000 : null;
               const head = timeMs != null && Number.isFinite(timeMs) ? `t ${fmtNum(timeMs, 3)} ms<br/>` : "";
               return `${head}amp ${fmtNum(y, 4)}`;
             }
@@ -495,6 +510,7 @@ export const DspCharts = {
       yAxis: {
         type: "value",
         scale: true,
+        name: isSpectrum ? "dB" : "",
         splitNumber: 2,
         axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
         splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
