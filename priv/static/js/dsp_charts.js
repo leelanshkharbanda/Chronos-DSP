@@ -121,6 +121,19 @@ function fmtNum(value, digits) {
   return Number.isFinite(n) ? n.toFixed(digits) : String(value);
 }
 
+// Clean axis ticks across magnitudes: absolute-mode I/Q magnitudes are
+// ~0.002..0.005, so a fixed toFixed would print "0.00"; 2 significant digits
+// stay legible from 1e-5 up to the unit-scale AGC range.
+function formatAxisValue(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return String(value);
+  if (n === 0) return "0";
+  const mag = Math.abs(n);
+  if (mag < 0.01) return n.toPrecision(2);
+  if (mag < 1) return n.toFixed(3);
+  return n.toFixed(2);
+}
+
 // Real frequency of DFT bin i for an N-point transform: bin i (0 <= i <= N/2)
 // sits at exactly i * sampleRate / N Hz, so bin N/2 is Nyquist (sampleRate/2).
 // The server sends linear magnitudes; we plot them in dB to match the axis.
@@ -251,10 +264,13 @@ export const DspCharts = {
     this.currentSampleRate = sampleRate;
     this._pdpUnit = pdp.unit;
 
-    // Symmetric autoscale: floor at 1.0 so low-amplitude absolute-mode
-    // signals (e.g. gain ~0.05) expand to fill the plot instead of
-    // collapsing to a dot at the origin; cap avoids a single outlier
-    // flattening the constellation.
+    // Symmetric autoscale around the actual peak |I|,|Q| with 1.25x headroom.
+    // In :absolute mode received amplitudes are ~0.002..0.005, so the floor
+    // sits at 1e-5 (not 1.0): a unit floor would collapse QPSK clouds to a
+    // dot at the origin. The 1.0 bound is only the fallback when there are
+    // no non-zero samples; the 4.0 cap keeps a single outlier from flattening
+    // the constellation. Tick interval scales with the bound (5 ticks) so
+    // labels stay readable at any magnitude.
     let bound = 1.0;
     if (constellation.length) {
       let peak = 0;
@@ -262,13 +278,14 @@ export const DspCharts = {
         const m = Math.max(Math.abs(Number(p && p[0]) || 0), Math.abs(Number(p && p[1]) || 0));
         if (m > peak) peak = m;
       }
-      if (Number.isFinite(peak) && peak > 0) bound = Math.min(Math.max(peak * 1.25, 1.0), 4.0);
+      if (Number.isFinite(peak) && peak > 0) bound = Math.min(Math.max(peak * 1.25, 1e-5), 4.0);
     }
+    const tickInterval = bound / 2.5;
 
     if (this.charts.constellation) {
       this.charts.constellation.setOption({
-        xAxis: { min: -bound, max: bound },
-        yAxis: { min: -bound, max: bound },
+        xAxis: { min: -bound, max: bound, interval: tickInterval },
+        yAxis: { min: -bound, max: bound, interval: tickInterval },
         series: [{ data: constellation }]
       });
     }
@@ -342,7 +359,12 @@ export const DspCharts = {
           nameGap: 18,
           nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
           axisLine: { lineStyle: { color: ECHARTS_THEME.axis.line } },
-          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
+          axisLabel: {
+            color: ECHARTS_THEME.axis.label,
+            fontSize: 11,
+            ...FONT,
+            formatter: (v) => formatAxisValue(v)
+          },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         yAxis: {
@@ -355,7 +377,12 @@ export const DspCharts = {
           nameGap: 28,
           nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
           axisLine: { lineStyle: { color: ECHARTS_THEME.axis.line } },
-          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
+          axisLabel: {
+            color: ECHARTS_THEME.axis.label,
+            fontSize: 11,
+            ...FONT,
+            formatter: (v) => formatAxisValue(v)
+          },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         series: [
@@ -454,7 +481,9 @@ export const DspCharts = {
     const sampleRate0 = this.resolveSampleRate(null);
     return {
       ...base,
-      grid: { left: 48, right: 16, top: 14, bottom: 24, containLabel: true },
+      // Extra right pad keeps end labels ("24.00 kHz", "Samples") from
+      // clipping/colliding at the chart edge; containLabel reserves label room.
+      grid: { left: 48, right: 32, top: 14, bottom: 24, containLabel: true },
       tooltip: {
         ...tooltipBase(),
         trigger: isSpectrum ? "axis" : "item",
@@ -492,6 +521,7 @@ export const DspCharts = {
             axisLabel: {
               color: ECHARTS_THEME.axis.label,
               fontSize: 11,
+              hideOverlap: true,
               ...FONT,
               formatter: (v) => formatHz(v)
             },
@@ -504,7 +534,12 @@ export const DspCharts = {
             nameGap: 8,
             nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
             splitNumber: 3,
-            axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
+            axisLabel: {
+              color: ECHARTS_THEME.axis.label,
+              fontSize: 11,
+              hideOverlap: true,
+              ...FONT
+            },
             splitLine: { show: false }
           },
       yAxis: {
