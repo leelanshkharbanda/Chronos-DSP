@@ -5,14 +5,14 @@ import { clamp, formatNumber } from "./shared.js";
 // three.js palette, generated from scripts/tokens.json by `mix tokens`.
 // <generated: tokens>
 const SCENE3D_COLORS = {
-  background: 0x0b0f14,
-  grid: 0x1e293b,
-  gridStrong: 0x334155,
+  background: 0x0d1016,
+  grid: 0x2a3446,
+  gridStrong: 0x667694,
   wall: 0x94a3b8,
   wallEdge: 0xcbd5e1,
-  tx: 0x22d3ee,
+  tx: 0x38bdf8,
   rx: 0xfb923c,
-  los: 0x22d3ee,
+  los: 0x38bdf8,
   reflection: 0xfb923c,
   diffraction: 0xa78bfa,
   transmission: 0xf472b6,

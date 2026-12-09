@@ -28,12 +28,17 @@ defmodule Chronos.Tokens do
   ]
 
   # Canvas 2D palette keys consumed by sim_canvas.js and dsp_charts.js.
+  # Every colour sim_canvas paints outside a generated block (label backplates,
+  # hover rings, drag cue, badge, shadows) is exposed here so no hex/rgba
+  # literal is hand-authored in the consumer files.
   @shared_keys [
     {"background", "bg.canvas"},
+    {"deep", "bg.deep"},
     {"grid", "slate.a09"},
     {"gridStrong", "slate.a18"},
     {"wallFill", "slate.a22"},
     {"wallStroke", "slateLight.a85"},
+    {"shadow", "slate.a35"},
     {"los", "accent.primary"},
     {"reflection", "accent.warm"},
     {"diffraction", "series.alt"},
@@ -43,7 +48,16 @@ defmodule Chronos.Tokens do
     {"rx", "accent.warm"},
     {"text", "text.canvas"},
     {"muted", "text.dim"},
-    {"panel", "surface.overlay"}
+    {"panel", "surface.overlay"},
+    {"overlayBackdrop", "overlay.a85"},
+    {"backdrop", "bg.a72"},
+    {"backdropStrong", "bg.a92"},
+    {"backdropMid", "bg.a88"},
+    {"hoverStroke", "cyan.a85"},
+    {"dragStroke", "primary.a70"},
+    {"badgeStroke", "cyan.a40"},
+    {"badgeText", "text.skyPale"},
+    {"white", "base.white"}
   ]
 
   # three.js palette keys, emitted as numeric 0xRRGGBB literals.

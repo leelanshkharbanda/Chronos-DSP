@@ -137,7 +137,7 @@ function mixHex(hexA, hexB, t) {
 
 export function heightColor(base, z) {
   const t = clamp(z / Z_VISUAL_RANGE, -1, 1);
-  return t >= 0 ? mixHex(base, "#ffffff", t * 0.55) : mixHex(base, COLORS.background, -t * 0.55);
+  return t >= 0 ? mixHex(base, COLORS.white, t * 0.55) : mixHex(base, COLORS.background, -t * 0.55);
 }
 
 export function nodeRadius(z) {
@@ -418,14 +418,14 @@ export const SimCanvas = {
   drawTdlBadge(ctx, tapCount) {
     const label = `Statistical TDL · ${tapCount} taps (fanned)`;
     ctx.save();
-    ctx.font = "600 10px ui-monospace, SFMono-Regular, monospace";
+    ctx.font = "600 11px ui-monospace, SFMono-Regular, monospace";
     const width = ctx.measureText(label).width;
-    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.4)";
+    ctx.fillStyle = COLORS.overlayBackdrop;
+    ctx.strokeStyle = COLORS.badgeStroke;
     ctx.lineWidth = 1;
     ctx.fillRect(14, 12, width + 14, 22);
     ctx.strokeRect(14, 12, width + 14, 22);
-    ctx.fillStyle = "#bae6fd";
+    ctx.fillStyle = COLORS.badgeText;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText(label, 21, 23);
@@ -531,7 +531,7 @@ export const SimCanvas = {
     if (vertices.length < 2) return;
 
     ctx.save();
-    ctx.shadowColor = "rgba(148, 163, 184, 0.35)";
+    ctx.shadowColor = COLORS.shadow;
     ctx.shadowBlur = 8;
 
     ctx.beginPath();
@@ -550,13 +550,13 @@ export const SimCanvas = {
     const zText = `z ${formatNumber(meanZ(wall.vertices))} m`;
     const labelText = `${material}${lossText}${zText}`;
 
-    ctx.font = "500 10px ui-monospace, SFMono-Regular, monospace";
+    ctx.font = "500 11px ui-monospace, SFMono-Regular, monospace";
     const textWidth = ctx.measureText(labelText).width;
     const [anchorX, anchorY] = vertices[0];
     const [lx, ly] = placeLabelCoords(this.placedLabels || [], anchorX + 4, anchorY - 6, textWidth, 12);
 
     ctx.shadowBlur = 0;
-    ctx.fillStyle = "rgba(11, 15, 20, 0.72)";
+    ctx.fillStyle = COLORS.backdrop;
     ctx.fillRect(lx - 3, ly - 10, textWidth + 6, 13);
     ctx.fillStyle = COLORS.text;
     ctx.textAlign = "left";
@@ -672,7 +672,7 @@ export const SimCanvas = {
     ctx.fillStyle = COLORS.text;
     ctx.fillText(node.id, lx, ly - 6);
     ctx.fillStyle = COLORS.muted;
-    ctx.font = "500 9px ui-monospace, SFMono-Regular, monospace";
+    ctx.font = "500 11px ui-monospace, SFMono-Regular, monospace";
     ctx.fillText(zLabel, lx, ly + 6);
     ctx.restore();
   },
@@ -729,7 +729,7 @@ export const SimCanvas = {
     if (!hit || !frame) return;
 
     ctx.save();
-    ctx.strokeStyle = "rgba(34, 211, 238, 0.85)";
+    ctx.strokeStyle = COLORS.hoverStroke;
     ctx.lineWidth = 1.5;
     ctx.setLineDash([4, 3]);
 
@@ -804,7 +804,7 @@ export const SimCanvas = {
     ctx.globalAlpha = 0.95;
     ctx.stroke();
     ctx.setLineDash([5, 4]);
-    ctx.strokeStyle = "#ffffff";
+    ctx.strokeStyle = COLORS.white;
     ctx.lineWidth = 1.6;
     ctx.globalAlpha = 0.95;
     ctx.stroke();
@@ -843,7 +843,7 @@ export const SimCanvas = {
     bx = clamp(bx, 4, Math.max(4, canvasW - boxW - 4));
     by = clamp(by, 4, Math.max(4, canvasH - boxH - 4));
 
-    ctx.fillStyle = "rgba(11, 15, 20, 0.92)";
+    ctx.fillStyle = COLORS.backdropStrong;
     ctx.strokeStyle = pathHexColor(path.kind);
     ctx.lineWidth = 1;
     ctx.fillRect(bx, by, boxW, boxH);
@@ -877,7 +877,7 @@ export const SimCanvas = {
     }
 
     ctx.save();
-    ctx.strokeStyle = "rgba(226, 232, 240, 0.7)";
+    ctx.strokeStyle = COLORS.dragStroke;
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
@@ -890,11 +890,11 @@ export const SimCanvas = {
 
     if (world) {
       const label = `${formatNumber(world[0])}, ${formatNumber(world[1])} m`;
-      ctx.font = "600 10px ui-monospace, SFMono-Regular, monospace";
+      ctx.font = "600 11px ui-monospace, SFMono-Regular, monospace";
       const width = ctx.measureText(label).width;
       const lx = px + 14;
       const ly = py - 14;
-      ctx.fillStyle = "rgba(11, 15, 20, 0.88)";
+      ctx.fillStyle = COLORS.backdropMid;
       ctx.fillRect(lx - 4, ly - 10, width + 8, 14);
       ctx.fillStyle = COLORS.text;
       ctx.fillText(label, lx, ly);
@@ -921,7 +921,7 @@ export const SimCanvas = {
     ctx.stroke();
 
     ctx.fillStyle = COLORS.text;
-    ctx.font = "500 10px ui-monospace, SFMono-Regular, monospace";
+    ctx.font = "500 11px ui-monospace, SFMono-Regular, monospace";
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
     ctx.fillText(`${formatNumber(step)} m`, x, y - 7);
