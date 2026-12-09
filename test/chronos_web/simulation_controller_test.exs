@@ -37,6 +37,8 @@ defmodule ChronosWeb.SimulationControllerTest do
     assert Map.keys(payload["metrics"]) |> Enum.sort() ==
              [
                "ber",
+               "cable_loss_db",
+               "carrier_freq_hz",
                "fspl_db",
                "link_budget_mode",
                "noise_power_dbm",
@@ -48,7 +50,8 @@ defmodule ChronosWeb.SimulationControllerTest do
                "rx_gain_dbi",
                "rx_id",
                "snr_db",
-               "tx_gain_dbi"
+               "tx_gain_dbi",
+               "tx_power_dbm"
              ]
 
     assert payload["metrics"]["rx_id"] == "rx1"
