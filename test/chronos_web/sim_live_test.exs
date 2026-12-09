@@ -1104,6 +1104,62 @@ defmodule ChronosWeb.SimLiveTest do
     end
   end
 
+  describe "F1 pinned baseline deltas" do
+    test "pinning shows delta badges and clearing removes them", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      refute view |> has_element?(".delta-badge")
+      assert view |> has_element?("button[phx-click='pin_baseline']", "Pin baseline")
+
+      render_click(view, "pin_baseline")
+      assert assigns(view).baseline != nil
+      assert view |> has_element?(".delta-badge")
+      assert view |> has_element?("button[phx-click='clear_baseline']", "Clear baseline")
+
+      render_click(view, "clear_baseline")
+      assert assigns(view).baseline == nil
+      refute view |> has_element?(".delta-badge")
+      assert view |> has_element?("button[phx-click='pin_baseline']", "Pin baseline")
+    end
+
+    test "raising TX power after pinning yields a good signed RX power delta", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      # Absolute is the first-paint default; anchor baseline at current frame.
+      render_click(view, "pin_baseline")
+      html = render_change(view, "set_tx_power", %{"value" => "20"})
+      drain_frames(view)
+
+      assert html =~ "is-good"
+      assert html =~ "▲"
+      assert html =~ ~r/\+\d+\.\d+ dB/
+      refute html =~ "is-bad"
+    end
+  end
+
+  describe "F4 scenario observation cues" do
+    test "switching scenarios updates the rendered cue", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      for scenario <- Scenario.list() do
+        render_click(view, "scenario", %{"id" => scenario.id})
+        assert view |> has_element?(".scenario-cue", scenario.cue)
+      end
+    end
+
+    test "every scenario carries a one-sentence plain cue", %{conn: conn} do
+      for scenario <- Scenario.list() do
+        assert is_binary(scenario.cue) and scenario.cue != ""
+      end
+
+      assert Scenario.cue("orbit") =~ "Receiver orbits"
+      assert Scenario.cue("open_field") =~ "Unobstructed"
+      assert Scenario.cue("statistical_tdl") =~ "ITU-R M.1225"
+    end
+  end
+
   describe "v05/E1 cut UI: Advanced RF disclosure + first-run cue" do
     test "sample-rate/link-budget/antenna-gains sit inside details.rf-disclosure", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")

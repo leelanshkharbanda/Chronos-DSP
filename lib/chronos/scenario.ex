@@ -41,26 +41,37 @@ defmodule Chronos.Scenario do
     %{
       id: "orbit",
       name: "Orbit + corner walls",
-      description: "A receiver orbits in front of two reflective walls."
+      description: "A receiver orbits in front of two reflective walls.",
+      cue: "Receiver orbits behind two walls; watch reflected paths shift BER and Doppler."
     },
     %{
       id: "open_field",
       name: "Open field",
-      description: "Line-of-sight only; useful as a clean baseline."
+      description: "Line-of-sight only; useful as a clean baseline.",
+      cue: "Unobstructed line of sight; distance alone sets free-space path loss."
     },
     %{
       id: "statistical_tdl",
       name: "Statistical TDL (Indoor A)",
       description:
-        "ITU-R M.1225 statistical tapped-delay-line channel; delay scaling is illustrative, not a calibration."
+        "ITU-R M.1225 statistical tapped-delay-line channel; delay scaling is illustrative, not a calibration.",
+      cue: "ITU-R M.1225 Indoor A tapped delay line; raise sample rate to resolve taps."
     }
   ]
 
   @type id :: String.t()
 
   @doc "Returns the scenario catalogue used by the UI."
-  @spec list() :: [%{id: id(), name: String.t(), description: String.t()}]
+  @spec list() :: [%{id: id(), name: String.t(), description: String.t(), cue: String.t()}]
   def list, do: @scenarios
+
+  @doc "Returns the observation cue for a scenario id."
+  @spec cue(id() | atom()) :: String.t()
+  def cue(id) do
+    Enum.find_value(@scenarios, fn scenario ->
+      if scenario.id == normalize(id), do: scenario.cue
+    end) || ""
+  end
 
   @doc "Returns the default scenario id."
   @spec default_id() :: id()
