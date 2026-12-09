@@ -828,7 +828,37 @@ export const ThreeScene = {
   computeWorldSphere() {
     if (!this.world || !this.THREE) return null;
     const THREE = this.THREE;
-    const box = new THREE.Box3().setFromObject(this.world);
+    const excluded = new Set([this.grid, this.heatmapMesh, this.pulseGroup].filter(Boolean));
+    const isExcluded = (obj) => {
+      let node = obj;
+      while (node) {
+        if (excluded.has(node)) return true;
+        node = node.parent;
+      }
+      return false;
+    };
+    this.world.updateMatrixWorld(true);
+    const box = new THREE.Box3().makeEmpty();
+    const tmpBox = new THREE.Box3();
+    const stack = [...(this.world.children || [])];
+    while (stack.length > 0) {
+      const obj = stack.pop();
+      if (isExcluded(obj)) continue;
+      if (obj.geometry) {
+        if (obj.boundingBox !== undefined) {
+          if (!obj.boundingBox && obj.computeBoundingBox) obj.computeBoundingBox();
+          if (obj.boundingBox) tmpBox.copy(obj.boundingBox).applyMatrix4(obj.matrixWorld);
+          else tmpBox.makeEmpty();
+        } else {
+          if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+          if (obj.geometry.boundingBox) tmpBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+          else tmpBox.makeEmpty();
+        }
+        if (!tmpBox.isEmpty()) box.union(tmpBox);
+      }
+      const children = obj.children || [];
+      for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
+    }
     if (box.isEmpty()) return null;
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     if (!sphere || !Number.isFinite(sphere.radius) || sphere.radius <= 0) return null;
@@ -1569,13 +1599,12 @@ export const ThreeScene = {
     if (!this.heatmapLegendEl) {
       const legend = document.createElement("div");
       legend.className = "scene-3d-heat-legend";
-      legend.style.cssText = "position:absolute;right:12px;bottom:12px;z-index:7;display:flex;flex-direction:column;gap:4px;align-items:flex-end;padding:8px 10px;border-radius:8px;border:1px solid var(--border-ui);background:var(--surface-overlay);color:var(--text-primary);font:11px system-ui,sans-serif;";
       const canvas = document.createElement("canvas");
       canvas.width = 96;
       canvas.height = 10;
       canvas.style.cssText = "width:96px;height:10px;display:block;border-radius:2px;";
       const labels = document.createElement("div");
-      labels.style.cssText = "display:flex;justify-content:space-between;width:96px;font-size:11px;";
+      labels.style.cssText = "display:flex;justify-content:space-between;width:96px;font-size:11px;gap:8px;";
       const floorEl = document.createElement("span");
       floorEl.textContent = "";
       const peakEl = document.createElement("span");
@@ -1762,7 +1791,7 @@ export const ThreeScene = {
       this.heatmapData[i * 4] = this.heatmapLut[idx * 3];
       this.heatmapData[i * 4 + 1] = this.heatmapLut[idx * 3 + 1];
       this.heatmapData[i * 4 + 2] = this.heatmapLut[idx * 3 + 2];
-      this.heatmapData[i * 4 + 3] = 255;
+      this.heatmapData[i * 4 + 3] = t <= 0.04 ? 0 : Math.round(((t - 0.04) / 0.96) * 185);
     }
     if (this.heatmapTexture) this.heatmapTexture.needsUpdate = true;
     this.paintHeatLegend(Number.isFinite(peak) ? peak : null, Number.isFinite(floor) ? floor : null);
@@ -1889,7 +1918,7 @@ export const ThreeScene = {
     const THREE = this.THREE;
     const span = (bounds && bounds.span) || 10;
     if (this.scene && THREE && THREE.Fog) {
-      this.scene.fog = new THREE.Fog(SCENE3D_COLORS.background, span * 1.8, span * 5.5);
+      this.scene.fog = new THREE.Fog(SCENE3D_COLORS.background, span * 3.5, span * 12);
     }
     if (!THREE || !this.world) return;
     if (this.grid) {
