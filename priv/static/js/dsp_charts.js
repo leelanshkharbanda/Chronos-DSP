@@ -7,30 +7,30 @@ import { pathHexColor } from "./shared.js";
 export const ECHARTS_THEME = {
   backgroundColor: "transparent",
   textStyle: {
-    color: "#cbd5e1",
+    color: "#d0d3da",
     fontFamily: "ui-monospace, SFMono-Regular, monospace"
   },
   axis: {
-    line: "rgba(148, 163, 184, 0.18)",
-    label: "#8392aa",
-    splitLine: "rgba(148, 163, 184, 0.09)"
+    line: "rgba(138, 143, 152, 0.18)",
+    label: "#858994",
+    splitLine: "rgba(138, 143, 152, 0.09)"
   },
   tooltip: {
-    backgroundColor: "#1c2331",
-    borderColor: "#667694",
-    textStyle: { color: "#cbd5e1", fontSize: 11 }
+    backgroundColor: "#18191d",
+    borderColor: "#636770",
+    textStyle: { color: "#d0d3da", fontSize: 11 }
   },
   series: {
-    constellation: "#38bdf8",
-    waveform: "#38bdf8",
+    constellation: "#5e9eff",
+    waveform: "#5e9eff",
     spectrum: "#818cf8",
-    ber: "#fb923c"
+    ber: "#f59e0b"
   },
   area: {
-    constellation: "rgba(56, 189, 248, 0.1)",
-    waveform: "rgba(56, 189, 248, 0.1)",
+    constellation: "rgba(94, 158, 255, 0.1)",
+    waveform: "rgba(94, 158, 255, 0.1)",
     spectrum: "rgba(129, 140, 248, 0.1)",
-    ber: "rgba(251, 146, 60, 0.12)"
+    ber: "rgba(245, 158, 11, 0.12)"
   }
 };
 // </generated: tokens>
