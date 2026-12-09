@@ -1,5 +1,6 @@
 defmodule Chronos.Sim do
   alias Chronos.Channel
+  alias Chronos.Channel.Physics
   alias Chronos.Packing
   alias Chronos.SampleRate
   alias Chronos.World
@@ -28,7 +29,9 @@ defmodule Chronos.Sim do
       |> Keyword.get(:sample_rate, SampleRate.default())
       |> SampleRate.validate!()
 
-    noise_power = Keyword.get(opts, :noise_power, 0.0)
+    # In :absolute mode the injected noise is the readout's thermal floor in
+    # the sample linear domain; otherwise the raw legacy :noise_power scalar.
+    noise_power = Physics.render_noise_power(opts)
     seed = Keyword.get(opts, :seed, 1)
     receivers = World.nodes_by_type(world, :rx)
 
@@ -44,7 +47,17 @@ defmodule Chronos.Sim do
                 Channel.paths_for_rx!(world, rx.id, opts)
               end)
 
-            paths_bin = Packing.pack_paths(Enum.map(paths, &Map.from_struct/1))
+            # Pack the readout-aligned amplitude: in :absolute mode this bakes
+            # the receiver cable loss (and global-gain normalization) into the
+            # gain so the rendered samples match Physics.path_power_dbm/2.
+            paths_bin =
+              paths
+              |> Enum.map(fn path ->
+                path
+                |> Map.from_struct()
+                |> Map.update!(:gain, &Physics.render_path_gain(&1, opts))
+              end)
+              |> Packing.pack_paths()
 
             rx_block =
               Chronos.DSP.render_rx_block(tx_block, paths_bin, sample_rate, noise_power, seed)
