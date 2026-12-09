@@ -448,7 +448,14 @@ export function buildFresnel(host, colors) {
   host.fresnelMinQ = null;
 }
 
-export function updateFresnel(host) {
+function previewPosFor(previewPosById, node) {
+  if (!node || !previewPosById) return node && node.pos;
+  const get = (key) => (typeof previewPosById.get === "function" ? previewPosById.get(key) : previewPosById[key]);
+  const override = get(node.id) ?? get(String(node.id)) ?? get(node.type);
+  return override != null ? override : node.pos;
+}
+
+export function updateFresnel(host, previewPosById) {
   const THREE = host && host.THREE;
   if (!THREE || !host.world || !host.fresnelGroup) return;
   const frame = host.lastFrame || host.frame;
@@ -477,8 +484,8 @@ export function updateFresnel(host) {
     return;
   }
 
-  const txPos = toVec3(txNode.pos);
-  const rxPos = toVec3(rxNode.pos);
+  const txPos = toVec3(previewPosFor(previewPosById, txNode));
+  const rxPos = toVec3(previewPosFor(previewPosById, rxNode));
   const d = Math.hypot(rxPos.x - txPos.x, rxPos.y - txPos.y, rxPos.z - txPos.z);
   if (!Number.isFinite(d) || d < 1e-6) {
     if (host.fresnelMesh) host.fresnelMesh.visible = false;
