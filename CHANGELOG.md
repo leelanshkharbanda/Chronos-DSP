@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
 ### Changed
 
 - v0.5 polish (`v0.5-polish`): the `absolute` link budget is now the default signal chain with a retuned `orbit` scenario; the P1 Obsidian RF Lab token system meets WCAG AA; the interactive 3D primary stage supports XY+Z drag, path hover, keyboard navigation, and reduced motion; the ECharts telemetry deck was rebuilt with pinned baseline deltas; URL state and a plain-text config replace the shared global scene store UI; WebSocket subscribe has full option parity with the dashboard/JSON API; CSV export moves to the v3 contract; Fly.io deployments set `CLIENT_IP_SOURCE=fly` with session admission bounds.
