@@ -298,6 +298,66 @@ defmodule ChronosWeb.SimLiveTest do
     assert view |> has_element?(".stat-chip", "Physical")
   end
 
+  test "absolute stat tile and sub-line show one coherent sample-derived RX power", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    # Anchor the exact current server frame (seed 7, orbit scenario) so the
+    # option-change push is the same tick the DOM renders.
+    before = current_frame(view)
+
+    html = render_change(view, "link_budget", %{"value" => "absolute"})
+
+    assert_push_event(view, "sim_frame", frame)
+    assert frame.tick == before.tick
+    assert frame.metrics.link_budget_mode == "absolute"
+
+    # The payload keeps both the coherent sample power and the link-budget
+    # readout's incoherent mW aggregate (the latter for the JSON API / spec);
+    # the UI headline must use the sample-derived source.
+    %{
+      received_power: sample_power,
+      received_power_dbm: aggregate_dbm,
+      noise_power_dbm: noise_dbm,
+      snr_db: aggregate_snr
+    } = frame.metrics
+
+    coherent_dbm = 10.0 + 10.0 * :math.log10(sample_power)
+
+    # Orbit is multipath: the coherent complex sample sum and the incoherent
+    # per-path mW sum really do differ from coherent fading, so the agreement
+    # asserted below is not vacuous and the incoherent aggregate is a genuine
+    # competing headline rather than a rounding duplicate.
+    assert abs(coherent_dbm - aggregate_dbm) > 0.01
+
+    tile_rx = extract_number!(html, ~r/RX power<\/span>\s*<strong>\s*(-?\d+(?:\.\d+)?)/)
+    sub_rx = extract_number!(html, ~r/RX\s+(-?\d+(?:\.\d+)?)\s*dBm/)
+    sub_noise = extract_number!(html, ~r/Noise\s+(-?\d+(?:\.\d+)?)\s*dBm/)
+    sub_snr = extract_number!(html, ~r/SNR\s+(-?\d+(?:\.\d+)?)\s*dB(?!m)/)
+
+    # The stat tile and its dBm/SNR sub-line are the same coherent value.
+    assert_in_delta tile_rx, sub_rx, 0.01
+    assert_in_delta tile_rx, coherent_dbm, 0.01
+    assert_in_delta sub_rx, coherent_dbm, 0.01
+
+    # SNR is the coherent sample SNR: the same RX power over the same injected
+    # thermal noise. Compared at full precision (the displayed SNR is the
+    # 2-decimal rendering of exactly this value, so this stays inside 0.01 dB;
+    # subtracting the already-rounded RX/noise *display* strings instead would
+    # stack two independent 0.005 dB rounding errors).
+    assert_in_delta sub_snr, coherent_dbm - noise_dbm, 0.01
+    assert_in_delta sub_noise, noise_dbm, 0.01
+
+    # No second, conflicting headline: the incoherent mW aggregate and its SNR
+    # are not rendered (they remain in the pushed payload / JSON API only).
+    refute html =~ fmt2(aggregate_dbm)
+    refute html =~ fmt2(aggregate_snr)
+
+    # The mode chip is only a label; the tile unit follows the active mode.
+    assert view |> has_element?(".stat-chip", "Absolute")
+    assert view |> has_element?(".stat .stat-unit", "dBm")
+  end
+
   test "switching scenario resets the tick and swaps the scene geometry", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
 
@@ -1396,4 +1456,22 @@ defmodule ChronosWeb.SimLiveTest do
   end
 
   defp stats_html(view), do: view |> element(".stats") |> render()
+
+  # Pulls the first captured number out of a rendered HTML fragment using a
+  # regex with one numeric capture group; fails the test if the tile/readout
+  # markup changed and the number is no longer where the test expects it.
+  defp extract_number!(html, regex) do
+    case Regex.run(regex, html) do
+      [_, raw] ->
+        {value, ""} = Float.parse(raw)
+        value
+
+      _ ->
+        flunk("expected rendered HTML to match #{inspect(regex)}")
+    end
+  end
+
+  # The same 2-decimal display formatting the stat tile and readout use, so a
+  # refute on an aggregate value targets the exact string the UI would render.
+  defp fmt2(value), do: :erlang.float_to_binary(value * 1.0, decimals: 2)
 end

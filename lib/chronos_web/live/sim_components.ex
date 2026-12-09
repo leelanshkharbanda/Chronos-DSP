@@ -361,9 +361,9 @@ defmodule ChronosWeb.SimComponents do
         <p class="muted link-budget-readout">
           TX <%= format_gain(@tx_gain_dbi) %> dBi · RX <%= format_gain(@rx_gain_dbi) %> dBi
           <%= if @frame.metrics.link_budget_mode == "absolute" do %>
-            · RX <%= format_db(Map.get(@frame.metrics, :received_power_dbm)) %> dBm · Noise <%= format_db(
+            · RX <%= format_db(sample_power_dbm(@frame.metrics.received_power)) %> dBm · Noise <%= format_db(
               Map.get(@frame.metrics, :noise_power_dbm)
-            ) %> dBm · SNR <%= format_db(Map.get(@frame.metrics, :snr_db)) %> dB
+            ) %> dBm · SNR <%= format_db(sample_snr_db(@frame.metrics)) %> dB
           <% end %>
         </p>
       </form>
@@ -717,8 +717,15 @@ defmodule ChronosWeb.SimComponents do
 
   defp format_power(value), do: format_float(value, 4, "—")
 
+  # The headline RX power is always the coherent, sample-derived
+  # `received_power` (`Metrics.received_power/1` of the rendered block). In
+  # absolute mode it is shown in the link budget's dBm calibration. The
+  # incoherent per-path mW aggregate (`received_power_dbm`) and its SNR stay
+  # in the metrics map for the JSON API and the one-chain spec, but the stat
+  # row and its sub-line do not present them as a competing headline: coherent
+  # multipath fading can separate the complex sample sum from the mW sum.
   defp rx_power_value(%{link_budget_mode: "absolute"} = metrics) do
-    format_db(Map.get(metrics, :received_power_dbm))
+    format_db(sample_power_dbm(metrics.received_power))
   end
 
   defp rx_power_value(%{link_budget_mode: "physical"} = metrics) do
@@ -730,6 +737,29 @@ defmodule ChronosWeb.SimComponents do
   defp rx_power_unit("absolute"), do: "dBm"
   defp rx_power_unit("physical"), do: "dB"
   defp rx_power_unit(_mode), do: "linear"
+
+  # Coherent sample power in dBm. The sample chain is calibrated to the link
+  # budget's transmit reference: a unit-amplitude symbol is 10 dBm, so a mean
+  # complex sample power P is 10 + 10 log10(P) dBm -- the same calibration
+  # `Physics.path_power_dbm/2` applies per path. Returns nil for no signal so
+  # the tile renders the same em dash as a missing readout.
+  defp sample_power_dbm(power) when is_number(power) and power > 0,
+    do: 10.0 + 10.0 * :math.log10(power)
+
+  defp sample_power_dbm(_), do: nil
+
+  # Coherent sample-derived SNR for the absolute sub-line: the coherent RX
+  # power above minus the thermal noise the renderer injects (the same
+  # `noise_power_dbm` source the A2 unification aligned the chain on). This is
+  # the coherent counterpart of the incoherent aggregate `snr_db`; the tile
+  # and the sub-line both bind to these sample-derived headline values, so the
+  # two displays are literally the same number rather than two aggregates.
+  defp sample_snr_db(metrics) do
+    rx_dbm = sample_power_dbm(Map.get(metrics, :received_power))
+    noise_dbm = Map.get(metrics, :noise_power_dbm)
+
+    if is_number(rx_dbm) and is_number(noise_dbm), do: rx_dbm - noise_dbm, else: nil
+  end
 
   defp link_budget_mode_label("normalized"), do: "Normalized"
   defp link_budget_mode_label("physical"), do: "Physical"
