@@ -183,12 +183,18 @@ defaults need no configuration for a direct or local deployment, where the
 socket peer is the real client.
 
 Behind Fly or Render, set `CLIENT_IP_SOURCE` so `remote_ip` is rewritten
-from the proxy's forwarding header. Neither `fly.toml` nor `render.yaml` sets
-it today, so a deploy that follows the checked-in configs leaves every visitor
-in one shared bucket; set it as a platform secret or environment variable:
+from the proxy's forwarding header. The checked-in `fly.toml` sets
+`CLIENT_IP_SOURCE=fly` in `[env]`, so a Fly deploy is per-IP correct out of
+the box; `render.yaml` still sets nothing, so set it as a platform secret or
+environment variable there. Leaving it unset puts every visitor behind the
+proxy in one shared bucket.
 
-- **Fly:** `CLIENT_IP_SOURCE=fly` trusts `Fly-Client-IP`. This is correct only
-  when the app is reachable solely through Fly Proxy.
+- **Fly:** `CLIENT_IP_SOURCE=fly` trusts `Fly-Client-IP`, the header Fly
+  Proxy stamps with the real client address. This is correct only when the
+  app is reachable solely through Fly Proxy (the checked-in `fly.toml`
+  posture: the app is exposed via `[http_service]` only). Keep
+  `min_machines_running = 1` alongside it: Fly's per-machine Hammer buckets
+  then hold one bucket per client IP on the single always-running machine.
 - **Render:** `CLIENT_IP_SOURCE=render` trusts `X-Forwarded-For`, but Render
   appends to client-supplied entries, so also set `CLIENT_IP_PROXIES` to the
   Cloudflare/Render CIDRs (comma-separated) or set
