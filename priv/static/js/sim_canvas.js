@@ -8,6 +8,11 @@ const DRAG_BOUNDS_MARGIN = 0.25;
 const MIN_WALL_EDGE = 0.1;
 const Z_VISUAL_RANGE = 5;
 
+const finiteOr = (v, fallback) => {
+  const n = Number(v);
+  return v != null && Number.isFinite(n) ? n : fallback;
+};
+
 export function dist2(ax, ay, bx, by) {
   const dx = ax - bx;
   const dy = ay - by;
@@ -615,7 +620,7 @@ export const SimCanvas = {
   heatmapCacheKey(frame, nodes, walls, view) {
     const metrics = (frame && frame.metrics) || {};
     const tx = (nodes || []).find((node) => node.type === "tx" && node.pos);
-    const txKey = tx ? `${tx.pos[0]},${tx.pos[1]},${tx.pos[2] ?? 0}` : "";
+    const txKey = tx ? `${tx.pos[0]},${tx.pos[1]},${finiteOr(tx.pos[2], 0)}` : "";
     const wallKey = (walls || [])
       .map(
         (wall) =>
@@ -640,14 +645,15 @@ export const SimCanvas = {
     if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
 
     const metrics = (frame && frame.metrics) || {};
-    const txPowerDbm = Number(metrics.tx_power_dbm ?? 10) || 10;
-    const carrierHz = Number(metrics.carrier_freq_hz ?? 2.4e9) || 2.4e9;
-    const txGainDbi = Number(metrics.tx_gain_dbi ?? 0) || 0;
-    const rxGainDbi = Number(metrics.rx_gain_dbi ?? 0) || 0;
-    const cableLossDb = Number(metrics.cable_loss_db ?? 2.0) || 2.0;
+    const txPowerDbm = finiteOr(metrics.tx_power_dbm, 10);
+    const carrierHz = finiteOr(metrics.carrier_freq_hz, 2.4e9);
+    const txGainDbi = finiteOr(metrics.tx_gain_dbi, 0);
+    const rxGainDbi = finiteOr(metrics.rx_gain_dbi, 0);
+    const cableLossDb = finiteOr(metrics.cable_loss_db, 2.0);
 
     const txX = Number(tx.pos[0]);
     const txY = Number(tx.pos[1]);
+    const txZ = finiteOr(tx.pos[2], 0);
     const warm = parseColorBytes(COLORS.tx);
     const cool = parseColorBytes(COLORS.rx);
     const background = parseColorBytes(COLORS.bg ?? COLORS.background);
@@ -665,7 +671,7 @@ export const SimCanvas = {
       const y = view.maxY - ((row + 0.5) / HEATMAP_GRID) * (view.maxY - view.minY);
       for (let col = 0; col < HEATMAP_GRID; col += 1) {
         const x = view.minX + ((col + 0.5) / HEATMAP_GRID) * (view.maxX - view.minX);
-        const distance = Math.max(Math.hypot(x - txX, y - txY), 0.05);
+        const distance = Math.max(Math.hypot(x - txX, y - txY, -txZ), 0.05);
         const fsplDb =
           20 * Math.log10(4 * Math.PI * distance * carrierHz / c);
         const txLossDb = wallLossBetween(txX, txY, x, y, walls);

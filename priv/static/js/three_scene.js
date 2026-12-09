@@ -1238,6 +1238,9 @@ export const ThreeScene = {
       return;
     }
     this.setHoveredPath(this.hoveredPathKey, path);
+    if (this.hoverCardEl && !this.hoverCardEl.hidden && this.hoverCardKey === this.hoveredPathKey) {
+      this.showHoverCard(this.hoveredPathKey, path, null);
+    }
   },
 
   pointerToNDC(event) {
@@ -1434,11 +1437,7 @@ export const ThreeScene = {
       return;
     }
     if (key !== this.hoveredPathKey) this.setHoveredPath(key, path);
-    if (key === this.hoverCardKey && this.hoverCardEl && !this.hoverCardEl.hidden) {
-      this.positionHoverCard(event);
-    } else {
-      this.showHoverCard(key, path, event);
-    }
+    this.showHoverCard(key, path, event);
     if (this.heatProbeEl) {
       this.heatProbeEl.textContent = "";
       this.heatProbeEl.hidden = true;
@@ -1511,13 +1510,13 @@ export const ThreeScene = {
         const seg = segs[s];
         const wallDx = seg.bx - seg.ax;
         const wallDy = seg.by - seg.ay;
-        const rayDx = dx;
-        const rayDy = dy;
-        const denom = wallDx * rayDy - wallDy * rayDx;
+        const rayDx = x - txX;
+        const rayDy = y - tyY;
+        const denom = rayDx * wallDy - rayDy * wallDx;
         if (Math.abs(denom) < 1e-12) continue;
-        const tt = ((seg.ax - txX) * rayDy - (seg.ay - tyY) * rayDx) / denom;
-        const uu = ((seg.ax - txX) * wallDy - (seg.ay - tyY) * wallDx) / denom;
-        if (tt > 0.02 && tt < 0.98 && uu > 0 && uu < 1) {
+        const u = ((seg.ax - txX) * wallDy - (seg.ay - tyY) * wallDx) / denom;
+        const t = ((seg.ax - txX) * rayDy - (seg.ay - tyY) * rayDx) / denom;
+        if (t > 0.02 && t < 0.98 && u > 0 && u < 1) {
           wallLoss += seg.loss;
           wallCount += 1;
         }

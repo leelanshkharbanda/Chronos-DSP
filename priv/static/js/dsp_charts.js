@@ -490,11 +490,18 @@ export const DspCharts = {
     // the constellation. Tick interval scales with the bound (5 ticks) so
     // labels stay readable at any magnitude.
     let bound = 1.0;
-    if (constellation.length) {
+    {
       let peak = 0;
-      for (const p of constellation) {
-        const m = Math.max(Math.abs(Number(p && p[0]) || 0), Math.abs(Number(p && p[1]) || 0));
-        if (m > peak) peak = m;
+      const consider = (points) => {
+        if (!points || !points.length) return;
+        for (const p of points) {
+          const m = Math.max(Math.abs(Number(p && p[0]) || 0), Math.abs(Number(p && p[1]) || 0));
+          if (m > peak) peak = m;
+        }
+      };
+      consider(constellation);
+      if (this._frozen && this._frozen.constellation && this._frozen.constellation.length) {
+        consider(this._frozen.constellation);
       }
       if (Number.isFinite(peak) && peak > 0) bound = Math.min(Math.max(peak * 1.25, 1e-5), 4.0);
     }
