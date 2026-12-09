@@ -415,88 +415,49 @@ defmodule ChronosWeb.SimComponents do
     """
   end
 
-  attr(:scenes, :list, required: true)
-  attr(:max_scenes, :integer, required: true)
-  attr(:scene_dirty, :boolean, required: true)
-  attr(:scene_name_input, :string, required: true)
-  attr(:scene_message, :any, default: nil)
+  attr(:share_url, :string, required: true)
+  attr(:config_text, :string, required: true)
+  attr(:config_input, :string, required: true)
+  attr(:field_errors, :map, required: true)
 
-  def scenes_panel(assigns) do
+  def config_panel(assigns) do
     ~H"""
-    <section class="panel scenes-panel" aria-label="Saved scenes">
-      <div class="panel-head compact">
-        <h2>Scenes</h2>
-        <span class="muted scene-count"><%= length(@scenes) %>/<%= @max_scenes %> scenes</span>
-      </div>
+    <section class="panel config-panel" aria-label="Share and import config">
+      <details class="config-disclosure">
+        <summary>Share / Import Config</summary>
 
-      <span class={["scene-state", @scene_dirty && "is-dirty"]}>
-        <span :if={@scene_dirty} class="dirty-dot" aria-hidden="true"></span>
-        <%= if @scene_dirty,
-          do: "Dirty — live world differs from the last snapshot",
-          else: "Clean — matches the last saved/loaded snapshot" %>
-      </span>
+        <div class="control-group">
+          <label class="control-label" for="share-url">Share URL</label>
+          <input
+            type="text"
+            id="share-url"
+            value={@share_url}
+            readonly
+            aria-label="Share URL"
+          />
+          <button class="button ghost" type="button" phx-click="copy_share_url">
+            Copy share URL
+          </button>
+        </div>
 
-      <form id="scene-save" phx-submit="save_scene" class="scene-save-form">
-        <input
-          type="text"
-          id="scene-name"
-          name="name"
-          value={@scene_name_input}
-          phx-change="set_scene_name"
-          phx-debounce="200"
-          maxlength="64"
-          placeholder="scene-name"
-          aria-label="Scene name"
-          autocomplete="off"
-        />
-        <button class="button primary" type="submit">Save scene</button>
-      </form>
+        <div class="control-group">
+          <label class="control-label" for="config-export">Config</label>
+          <textarea id="config-export" readonly rows="11" aria-label="Exported config"><%= @config_text %></textarea>
+        </div>
 
-      <p
-        :if={@scene_message}
-        class={[
-          "banner",
-          @scene_message.kind == :error && "banner-error",
-          @scene_message.kind == :info && "banner-info"
-        ]}
-        role={if @scene_message.kind == :error, do: "alert", else: "status"}
-      >
-        <%= @scene_message.text %>
-      </p>
-
-      <div class="control-group">
-        <span class="control-label">Load a scene (replaces the current world)</span>
-        <p :if={@scenes == []} class="muted empty-note">
-          No saved scenes yet. Save the current world to create one.
-        </p>
-        <ul :if={@scenes != []} class="scene-list">
-          <li :for={name <- @scenes} class="scene-row">
-            <button
-              class="button ghost scene-load"
-              phx-click="load_scene"
-              phx-value-name={name}
-              title={"Load #{name} — replaces the current world"}
-            >
-              <%= name %>
-            </button>
-            <button
-              class="button ghost small"
-              phx-click="delete_scene"
-              phx-value-name={name}
-              aria-label={"Delete #{name}"}
-              title={"Delete #{name}"}
-            >
-              Delete
-            </button>
-          </li>
-        </ul>
-      </div>
-
-      <p class="muted eviction-note">
-        Capped at <%= @max_scenes %> scenes; when full, the oldest scene (by
-        modification time) is evicted first. Scenes are ephemeral — they
-        vanish on redeploy.
-      </p>
+        <form id="config-import-form" phx-submit="import_config" class="control-group">
+          <label class="control-label" for="config-import">Import config</label>
+          <textarea
+            id="config-import"
+            name="config"
+            rows="11"
+            placeholder="Paste a config (key=value lines)"
+            aria-label="Import config"
+          ><%= @config_input %></textarea>
+          <.field_message field_errors={@field_errors} field="config" />
+          <button class="button primary" type="submit">Import config</button>
+        </form>
+      </details>
     </section>
     """
   end
