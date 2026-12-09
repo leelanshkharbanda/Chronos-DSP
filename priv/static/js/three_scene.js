@@ -74,9 +74,12 @@ function loadThreeModules() {
   return threeModules;
 }
 
+// Label contract (app.css): base .scene-3d-label plus exactly one modifier
+// per kind — .is-tx / .is-rx for nodes, .is-wall for walls. Keep these kind
+// strings in sync with syncNodes ("tx"/"rx") and syncWalls ("wall").
 function makeLabelEl(text, kind) {
   const el = document.createElement("div");
-  el.className = `scene-3d-label scene-3d-label-${kind}`;
+  el.className = `scene-3d-label is-${kind}`;
   el.textContent = text;
   return el;
 }
@@ -866,6 +869,7 @@ export const ThreeScene = {
       entry.sphere.scale.setScalar(radius);
 
       entry.label.position.set(x, y, z + radius + 0.25);
+      entry.label.element.className = `scene-3d-label is-${type}`;
       entry.label.element.textContent = `${node.id} · z ${formatNumber(z)}m`;
 
       const length = Math.abs(z);
