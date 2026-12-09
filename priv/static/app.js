@@ -228,6 +228,7 @@ const RF_LABS = [
     id: "fspl",
     title: "Free-Space Path Loss · 2.4 GHz",
     scenario: "open_field",
+    carrierFreq: "2400000000",
     fresnel: true,
     fresnelOn: true,
     heatmap: "rssi",
@@ -278,6 +279,20 @@ const RF_LABS = [
     telemetryTab: "hf",
     telemetry: "hf",
     insight: "Stochastic indoor multipath taps create dynamic frequency-selective fading across |H(f)|."
+  },
+  {
+    id: "mmwave-28",
+    title: "28 GHz mmWave Attenuation",
+    scenario: "corridor",
+    carrierFreq: "28000000000",
+    fresnel: true,
+    fresnelOn: true,
+    heatmap: "shadow",
+    heatMetric: "shadow",
+    metric: "shadow",
+    telemetryTab: "hf",
+    telemetry: "hf",
+    insight: "28 GHz adds +21.3 dB FSPL over 2.4 GHz and shrinks the 1st Fresnel ellipsoid 3.4×."
   }
 ];
 window.RF_LABS = RF_LABS;
@@ -314,6 +329,28 @@ function applyLabSampleRate(lab) {
     sel.value = match.value;
   } else if (options.length === 0) {
     sel.value = "100000000";
+  } else {
+    return false;
+  }
+  if (typeof sel.dispatchEvent === "function") {
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  return true;
+}
+
+function applyLabCarrierFreq(lab) {
+  const target = String(lab.carrierFreq || lab.carrier_freq || lab.carrier_freq_hz || "");
+  if (!target) return false;
+  const sel = document.getElementById("carrier-freq");
+  if (!sel) return false;
+  const options = sel.options ? Array.from(sel.options) : [];
+  const match =
+    options.find((opt) => opt.value === target) ||
+    options.find((opt) => Number(opt.value) === Number(target));
+  if (match) {
+    sel.value = match.value;
+  } else if (options.length === 0) {
+    sel.value = target;
   } else {
     return false;
   }
@@ -374,6 +411,7 @@ function applyRfLab(id) {
     );
   }
   applyLabSampleRate(lab);
+  applyLabCarrierFreq(lab);
   if (lab.fresnel || lab.fresnelOn) setLayerOn("fresnel");
   if (lab.antenna || lab.antennaOn) setLayerOn("antenna");
   const metric = lab.heatmap || lab.heatMetric || lab.metric;
@@ -653,7 +691,8 @@ const COMMANDS = [
   { id: "lab-fresnel-block", title: "RF Lab: Concrete Fresnel Blockage", keywords: "rf lab fresnel blockage concrete wall hf shadow", hint: "RF Labs", run: () => applyRfLab("fresnel-block") },
   { id: "lab-l-corridor", title: "RF Lab: L-Corridor Waveguide Multipath", keywords: "rf lab l corridor waveguide multipath hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("l-corridor") },
   { id: "lab-glass-snr", title: "RF Lab: Glass Partition SNR Budget", keywords: "rf lab glass partition snr budget office", hint: "RF Labs", run: () => applyRfLab("glass-snr") },
-  { id: "lab-tdl-fading", title: "RF Lab: Statistical TDL Indoor-A Fading", keywords: "rf lab statistical tdl indoor fading hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("tdl-fading") }
+  { id: "lab-tdl-fading", title: "RF Lab: Statistical TDL Indoor-A Fading", keywords: "rf lab statistical tdl indoor fading hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("tdl-fading") },
+  { id: "lab-mmwave-28", title: "RF Lab: 28 GHz mmWave Attenuation", keywords: "rf lab 28 ghz mmwave attenuation carrier fresnel shadow hf", hint: "RF Labs", run: () => applyRfLab("mmwave-28") }
 ];
 
 function scoreCommand(query, text) {
@@ -1722,10 +1761,190 @@ function copySceneJson() {
 window.snapshotStage = snapshotStage;
 window.copySceneJson = copySceneJson;
 
+// --- Interactive multipath ray inspector -----------------------------------
+// Renders the top paths (by power) into the Scene & Walls rail table and
+// bridges row hover/focus to the 3D scene + PDP chart via the existing
+// chronos:pdp-hover / chronos:path-hover events. Key format matches the
+// three_scene.js path map ("${index}:${kind}").
+
+let rayInspectorWired = false;
+let rayInspectorSignature = null;
+
+function rayFinite(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function rayPathPowerDb(path) {
+  if (!path) return null;
+  const direct = ["power_db", "powerDb", "gain_db", "gainDb", "gain_dB", "path_gain_db", "gain_dbm"]
+    .map((key) => rayFinite(path[key]))
+    .find((v) => v !== null);
+  if (direct !== undefined && direct !== null) return direct;
+  const gain = rayFinite(path.gain);
+  if (gain !== null && gain !== 0) return 20 * Math.log10(Math.max(Math.abs(gain), 1e-12));
+  return null;
+}
+
+function rayPathDelayNs(path) {
+  if (!path) return null;
+  const delayS = rayFinite(path.delay_s);
+  if (delayS !== null) return delayS * 1e9;
+  const keys = ["excess_delay_ns", "excessDelayNs", "delay_ns", "delayNs", "tau_ns", "excess_delay", "delay"];
+  for (const key of keys) {
+    const v = rayFinite(path[key]);
+    if (v !== null) {
+      if (key.includes("ns") || key.includes("Ns")) return v;
+      return Math.abs(v) < 0.01 && v !== 0 ? v * 1e9 : v;
+    }
+  }
+  return null;
+}
+
+function rayPathDopplerHz(path) {
+  if (!path) return null;
+  const keys = ["doppler_hz", "dopplerHz", "doppler_shift_hz", "doppler", "fd_hz", "frequency_shift_hz"];
+  for (const key of keys) {
+    const v = rayFinite(path[key]);
+    if (v !== null) return v;
+  }
+  return null;
+}
+
+function rayFmt(value, decimals) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+  return Number(value).toFixed(decimals);
+}
+
+function initRayInspector() {
+  if (rayInspectorWired) return;
+  rayInspectorWired = true;
+
+  const syncFromFrame = (frame) => {
+    const paths = (frame && frame.paths) || [];
+    const rowsEl = document.querySelector("[data-ray-rows]");
+    const countEl = document.querySelector("[data-ray-count]");
+    if (!rowsEl || !countEl) return;
+
+    const decorated = paths.map((path, index) => ({
+      path,
+      index,
+      kind: (path && path.kind) || "los",
+      powerDb: rayPathPowerDb(path),
+      delayNs: rayPathDelayNs(path),
+      dopplerHz: rayPathDopplerHz(path)
+    }));
+
+    const sorted = decorated.slice().sort((a, b) => {
+      const pa = a.powerDb === null ? -Infinity : a.powerDb;
+      const pb = b.powerDb === null ? -Infinity : b.powerDb;
+      return pb - pa;
+    });
+    const top = sorted.slice(0, 24);
+
+    const fmtSig = (v) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(2));
+    const signature = top
+      .map((r) => `${r.index}:${r.kind}:${fmtSig(r.powerDb)}:${fmtSig(r.delayNs)}:${fmtSig(r.dopplerHz)}`)
+      .join("|");
+    if (signature === rayInspectorSignature) return;
+    rayInspectorSignature = signature;
+
+    countEl.textContent = `${paths.length} paths`;
+
+    const frag = document.createDocumentFragment();
+    top.forEach((row) => {
+      const tr = document.createElement("tr");
+      tr.tabIndex = 0;
+      tr.setAttribute("data-ray-index", String(row.index));
+      tr.setAttribute("data-ray-kind", row.kind);
+      const cells = [
+        String(row.index),
+        row.kind,
+        row.delayNs === null ? "—" : `${rayFmt(row.delayNs, 1)} ns`,
+        row.powerDb === null ? "—" : `${rayFmt(row.powerDb, 1)} dB`,
+        row.dopplerHz === null ? "—" : `${rayFmt(row.dopplerHz, 1)} Hz`
+      ];
+      cells.forEach((text) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        tr.appendChild(td);
+      });
+      frag.appendChild(tr);
+    });
+    // tbody[data-ray-rows] always exists in the server markup; clear it
+    // before appending (phx-update="ignore" keeps the JS-owned rows).
+    rowsEl.replaceChildren(frag);
+  };
+
+  window.addEventListener("chronos:frame", (event) => syncFromFrame(event.detail));
+
+  const dispatchHover = (tr) => {
+    if (!tr) return;
+    const indexAttr = tr.getAttribute("data-ray-index");
+    const index = indexAttr !== null ? Number(indexAttr) : null;
+    const kind = tr.getAttribute("data-ray-kind") || "los";
+    if (index === null || !Number.isFinite(index)) return;
+    const frame = window.lastFrame || lastFrame;
+    const paths = (frame && frame.paths) || [];
+    const path = paths[index] || null;
+    const key = `${index}:${kind}`;
+    window.dispatchEvent(
+      new CustomEvent("chronos:pdp-hover", {
+        detail: { origin: "ray-inspector", key, index, kind, path }
+      })
+    );
+    window.dispatchEvent(
+      new CustomEvent("chronos:path-hover", { detail: { index, key } })
+    );
+  };
+
+  const clearHover = () => {
+    window.dispatchEvent(
+      new CustomEvent("chronos:pdp-hover", { detail: { origin: "ray-inspector", key: null } })
+    );
+    window.dispatchEvent(
+      new CustomEvent("chronos:path-hover", { detail: { index: null, key: null } })
+    );
+  };
+
+  const inspectorEl = document.getElementById("ray-inspector");
+  if (inspectorEl) {
+    inspectorEl.addEventListener("mouseover", (event) => {
+      const tr = closestFrom(event.target, "tr[data-ray-index]");
+      if (tr) dispatchHover(tr);
+    });
+    inspectorEl.addEventListener("mouseout", (event) => {
+      const tr = closestFrom(event.target, "tr[data-ray-index]");
+      if (tr && !tr.contains(event.relatedTarget)) clearHover();
+    });
+    inspectorEl.addEventListener("focusin", (event) => {
+      const tr = closestFrom(event.target, "tr[data-ray-index]");
+      if (tr) dispatchHover(tr);
+    });
+    inspectorEl.addEventListener("focusout", (event) => {
+      const tr = closestFrom(event.target, "tr[data-ray-index]");
+      if (tr && !tr.contains(event.relatedTarget)) clearHover();
+    });
+    // Direct per-row handlers (mouseenter/focus do not bubble); rows are
+    // re-created per frame, so attach via delegation to the stable root.
+    inspectorEl.addEventListener("mouseenter", (event) => {
+      const tr = closestFrom(event.target, "tr[data-ray-index]");
+      if (tr) dispatchHover(tr);
+    }, true);
+    inspectorEl.addEventListener("mouseleave", clearHover, true);
+  }
+
+  // Also bind row-level mouse handlers on the live rows so hover works
+  // even if delegation timing differs; rows are rebuilt, so re-bind is
+  // unnecessary when delegation above covers it.
+}
+window.initRayInspector = initRayInspector;
+
 function initStudioChrome() {
   initRailTabs();
   initLayoutSplitters();
   initWalkTest();
+  initRayInspector();
   initRfLabs();
   buildCommandPalette();
   buildShortcutsDialog();

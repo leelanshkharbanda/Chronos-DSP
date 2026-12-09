@@ -2734,3 +2734,59 @@ textarea {
     scroll-behavior: auto !important;
   }
 }
+
+/* Spectrum waterfall canvas and multipath ray inspector. */
+.waterfall-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 6px;
+}
+
+.waterfall-canvas[hidden] {
+  display: none;
+}
+
+.ray-inspector-wrap {
+  margin-top: 14px;
+  border-top: 1px solid var(--border-divider);
+  padding-top: 12px;
+}
+
+.panel-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.ray-inspector {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border-divider);
+  border-radius: 6px;
+}
+
+.ray-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ray-table th,
+.ray-table td {
+  padding: 4px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-divider);
+}
+
+.ray-table tbody tr:hover,
+.ray-table tbody tr:focus {
+  background: var(--surface-raised);
+  outline: none;
+  cursor: pointer;
+}
