@@ -1,6 +1,20 @@
 "use strict";
 
 import { clamp, formatNumber } from "./shared.js";
+import {
+  buildHeatmap as buildHeatmapModule,
+  disposeHeatmap as disposeHeatmapModule,
+  hideFloorProbe as hideFloorProbeModule,
+  paintHeatLegend as paintHeatLegendModule,
+  updateFloorProbe as updateFloorProbeModule,
+  updateHeatmapIfDirty as updateHeatmapIfDirtyModule
+} from "./three_heatmap.js";
+import {
+  buildPulses as buildPulsesModule,
+  disposePulses as disposePulsesModule,
+  updatePulseRings as updatePulseRingsModule,
+  updatePulses as updatePulsesModule
+} from "./three_pulses.js";
 
 // three.js palette, generated from scripts/tokens.json by `mix tokens`.
 // <generated: tokens>
@@ -1367,10 +1381,7 @@ export const ThreeScene = {
   handleCanvasPointerMove(event) {
     if (event.buttons) {
       this.hideHoverCard();
-      if (this.heatProbeEl) {
-        this.heatProbeEl.textContent = "";
-        this.heatProbeEl.hidden = true;
-      }
+      hideFloorProbeModule(this);
     }
     if (this.heatProbeEl && this.heatProbeEl.hidden && !this.dragState) {
       this.heatProbeEl.hidden = false;
@@ -1438,103 +1449,24 @@ export const ThreeScene = {
     }
     if (key !== this.hoveredPathKey) this.setHoveredPath(key, path);
     this.showHoverCard(key, path, event);
-    if (this.heatProbeEl) {
-      this.heatProbeEl.textContent = "";
-      this.heatProbeEl.hidden = true;
-    }
+    hideFloorProbeModule(this);
   },
 
   handleCanvasPointerLeave(event) {
     this.hideHoverCard();
     if (this.hoveredPathKey) this.setHoveredPath(null, null);
-    if (this.heatProbeEl) {
-      this.heatProbeEl.textContent = "";
-      this.heatProbeEl.hidden = true;
-    }
+    hideFloorProbeModule(this);
     this.wallDownValid = false;
     this.wallDownPendingId = null;
     this.wallDownPointerId = null;
   },
 
   updateHeatProbe(raycaster, event, forceHide) {
-    const el = this.heatProbeEl;
-    if (!el) return;
-    if (forceHide || !this.heatmapOn || !this.active || this.dragState || this.hoveredPathKey || !this.currentBounds || !this.frame) {
-      el.textContent = "";
-      el.hidden = true;
+    if (forceHide) {
+      hideFloorProbeModule(this);
       return;
     }
-    if (!raycaster || !raycaster.ray) return;
-    const plane = this.heatPlane || (() => {
-      const p = new this.THREE.Plane(new this.THREE.Vector3(0, 0, 1), 0);
-      this.heatPlane = p;
-      return p;
-    })();
-    if (!this.heatHitPoint) this.heatHitPoint = new this.THREE.Vector3();
-    const hit = raycaster.ray.intersectPlane(plane, this.heatHitPoint);
-    if (!hit) {
-      el.textContent = "";
-      el.hidden = true;
-      return;
-    }
-    const x = this.heatHitPoint.x;
-    const y = this.heatHitPoint.y;
-    const b = this.currentBounds;
-    if (!Number.isFinite(x) || !Number.isFinite(y) || x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) {
-      el.textContent = "";
-      el.hidden = true;
-      return;
-    }
-    if (!this.heatTxFlat || !this.heatWallSegs || !this.heatLam) {
-      el.textContent = "";
-      el.hidden = true;
-      return;
-    }
-    const txs = this.heatTxFlat;
-    const segs = this.heatWallSegs;
-    const lam = this.heatLam;
-    let best = -Infinity;
-    let bestD = 0;
-    let bestWalls = 0;
-    for (let t = 0; t < txs.length; t += 3) {
-      const txX = txs[t];
-      const tyY = txs[t + 1];
-      const tzZ = txs[t + 2];
-      const dx = x - txX;
-      const dy = y - tyY;
-      const d3d = Math.max(Math.hypot(dx, dy, -tzZ), 0.05);
-      const fspl = 20 * Math.log10(4 * Math.PI * d3d / lam);
-      let wallLoss = 0;
-      let wallCount = 0;
-      for (let s = 0; s < segs.length; s += 1) {
-        const seg = segs[s];
-        const wallDx = seg.bx - seg.ax;
-        const wallDy = seg.by - seg.ay;
-        const rayDx = x - txX;
-        const rayDy = y - tyY;
-        const denom = rayDx * wallDy - rayDy * wallDx;
-        if (Math.abs(denom) < 1e-12) continue;
-        const u = ((seg.ax - txX) * wallDy - (seg.ay - tyY) * wallDx) / denom;
-        const t = ((seg.ax - txX) * rayDy - (seg.ay - tyY) * rayDx) / denom;
-        if (t > 0.02 && t < 0.98 && u > 0 && u < 1) {
-          wallLoss += seg.loss;
-          wallCount += 1;
-        }
-      }
-      const dbm = this.heatTxPower + this.heatTxGain + this.heatRxGain - this.heatCableLoss - fspl - wallLoss;
-      if (dbm > best) {
-        best = dbm;
-        bestD = d3d;
-        bestWalls = wallCount;
-      }
-    }
-    if (!Number.isFinite(best)) {
-      el.textContent = "";
-      el.hidden = true;
-      return;
-    }
-    el.textContent = "Probe " + best.toFixed(1) + " dBm \u00b7 " + bestD.toFixed(1) + "m \u00b7 " + bestWalls + "w";
-    el.hidden = false;
+    updateFloorProbeModule(this, raycaster);
   },
 
   maybeFireWallClick(event) {
@@ -1838,117 +1770,15 @@ export const ThreeScene = {
   },
 
   buildHeatmap() {
-    const THREE = this.THREE;
-    if (!THREE || !this.world) return;
-    const stops = [SCENE3D_COLORS.background, SCENE3D_COLORS.gridStrong, SCENE3D_COLORS.statistical, SCENE3D_COLORS.los, SCENE3D_COLORS.reflection];
-    const lut = new Uint8Array(256 * 3);
-    for (let i = 0; i < 256; i += 1) {
-      const t = i / 255;
-      const seg = Math.min(stops.length - 2, Math.floor(t * (stops.length - 1)));
-      const local = t * (stops.length - 1) - seg;
-      const c0 = stops[seg];
-      const c1 = stops[seg + 1];
-      const r0 = (c0 >> 16) & 255;
-      const g0 = (c0 >> 8) & 255;
-      const b0 = c0 & 255;
-      const r1 = (c1 >> 16) & 255;
-      const g1 = (c1 >> 8) & 255;
-      const b1 = c1 & 255;
-      lut[i * 3] = Math.round(r0 + (r1 - r0) * local);
-      lut[i * 3 + 1] = Math.round(g0 + (g1 - g0) * local);
-      lut[i * 3 + 2] = Math.round(b0 + (b1 - b0) * local);
-    }
-    this.heatmapLut = lut;
-    this.heatmapData = new Uint8Array(64 * 64 * 4);
-    this.heatmapTexture = new THREE.DataTexture(this.heatmapData, 64, 64, THREE.RGBAFormat);
-    this.heatmapTexture.minFilter = THREE.LinearFilter;
-    this.heatmapTexture.magFilter = THREE.LinearFilter;
-    this.heatmapTexture.generateMipmaps = false;
-    this.heatmapTexture.needsUpdate = true;
-    const heatGeo = this.trackGeometry(new THREE.PlaneGeometry(1, 1));
-    const heatMat = new THREE.MeshBasicMaterial({ map: this.heatmapTexture, transparent: true, opacity: 0.85, depthWrite: false });
-    this.materials.heatmap = heatMat;
-    this.heatmapMesh = new THREE.Mesh(heatGeo, heatMat);
-    this.heatmapMesh.position.z = 0.008;
-    this.heatmapMesh.renderOrder = 1;
-    this.heatmapMesh.visible = this.heatmapOn;
-    this.world.add(this.heatmapMesh);
-
-    if (!this.heatmapLegendEl) {
-      const legend = document.createElement("div");
-      legend.className = "scene-3d-heat-legend";
-      const canvas = document.createElement("canvas");
-      canvas.width = 96;
-      canvas.height = 10;
-      canvas.style.cssText = "width:96px;height:10px;display:block;border-radius:2px;";
-      const labels = document.createElement("div");
-      labels.style.cssText = "display:flex;justify-content:space-between;width:96px;font-size:11px;gap:8px;";
-      const floorEl = document.createElement("span");
-      floorEl.textContent = "";
-      const peakEl = document.createElement("span");
-      peakEl.textContent = "";
-      labels.appendChild(floorEl);
-      labels.appendChild(peakEl);
-      const probeEl = document.createElement("span");
-      probeEl.className = "scene-3d-heat-probe";
-      probeEl.style.cssText = "display:block;font-size:11px;line-height:1.4;margin-top:2px;";
-      probeEl.textContent = "";
-      probeEl.hidden = true;
-      legend.appendChild(canvas);
-      legend.appendChild(labels);
-      legend.appendChild(probeEl);
-      this.heatmapLegendEl = legend;
-      this.heatmapLegendCanvas = canvas;
-      this.heatmapPeakEl = peakEl;
-      this.heatmapFloorEl = floorEl;
-      this.heatProbeEl = probeEl;
-      this.el.appendChild(legend);
-      this.paintHeatLegend(null, null);
-    }
+    buildHeatmapModule(this, SCENE3D_COLORS);
   },
 
   paintHeatLegend(peak, floor) {
-    const canvas = this.heatmapLegendCanvas;
-    if (!canvas || !this.heatmapLut) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const w = canvas.width || 96;
-    const h = canvas.height || 10;
-    const img = ctx.createImageData(w, h);
-    for (let x = 0; x < w; x += 1) {
-      const idx = Math.floor((x / Math.max(1, w - 1)) * 255);
-      const r = this.heatmapLut[idx * 3];
-      const g = this.heatmapLut[idx * 3 + 1];
-      const b = this.heatmapLut[idx * 3 + 2];
-      for (let y = 0; y < h; y += 1) {
-        const o = (y * w + x) * 4;
-        img.data[o] = r;
-        img.data[o + 1] = g;
-        img.data[o + 2] = b;
-        img.data[o + 3] = 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-    if (this.heatmapPeakEl) this.heatmapPeakEl.textContent = peak != null && Number.isFinite(peak) ? peak.toFixed(1) + " dBm" : "";
-    if (this.heatmapFloorEl) this.heatmapFloorEl.textContent = floor != null && Number.isFinite(floor) ? floor.toFixed(1) + " dBm" : "";
+    paintHeatLegendModule(this, peak, floor);
   },
 
   buildPulses() {
-    const THREE = this.THREE;
-    if (!THREE || !this.world) return;
-    this.pulseGroup = new THREE.Group();
-    this.pulseGroup.visible = this.pulsesOn && !this.reducedMotion;
-    const pulseGeo = this.trackGeometry(new THREE.SphereGeometry(1, 10, 8));
-    const pulseMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
-    this.materials.pulse = pulseMat;
-    this.pulseMesh = new THREE.InstancedMesh(pulseGeo, pulseMat, 128);
-    this.pulseMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.pulseMesh.frustumCulled = false;
-    this.pulseGroup.add(this.pulseMesh);
-    this.world.add(this.pulseGroup);
-    this.txRings = [];
-    this.pulseClock = 0;
-    this.pulseLastNow = 0;
+    buildPulsesModule(this, SCENE3D_COLORS);
   },
 
   syncFrame(frame) {
@@ -1991,223 +1821,15 @@ export const ThreeScene = {
   },
 
   updateHeatmapIfDirty() {
-    if (!this.heatmapDirty || !this.heatmapOn || !this.THREE || !this.world) return;
-    this.heatmapDirty = false;
-    if (!this.frame) return;
-    const THREE = this.THREE;
-    const frame = this.frame;
-    const bounds = this.currentBounds || this.frameBounds(frame);
-    const walls = frame.walls || [];
-    const nodes = frame.nodes || [];
-    const txNodes = nodes.filter((n) => n.type === "tx" && n.pos);
-    this.heatmapHash = JSON.stringify([
-      bounds.minX, bounds.minY, bounds.maxX, bounds.maxY,
-      txNodes.map((n) => n.pos.join(",")),
-      walls.map((w) => (w.vertices || []).map((v) => v.join(",")).join(";")),
-      this.dynamicRangeDb
-    ]);
-    if (this.heatmapMesh) {
-      const w = Math.max(bounds.maxX - bounds.minX, 0.001);
-      const h = Math.max(bounds.maxY - bounds.minY, 0.001);
-      this.heatmapMesh.position.set(bounds.cx, bounds.cy, 0.008);
-      this.heatmapMesh.scale.set(w, h, 1);
-      this.heatmapMesh.renderOrder = 1;
-      this.heatmapMesh.visible = this.heatmapOn;
-    }
-    if (this.heatmapLegendEl) this.heatmapLegendEl.style.display = this.heatmapOn ? "" : "none";
-    if (!this.heatmapTexture || !this.heatmapData || !this.heatmapLut) return;
-    const metrics = frame.metrics || frame.meta || {};
-    const carrierHz = metrics.carrier_freq_hz ?? 2.4e9;
-    const lam = 299792458 / (Number(carrierHz) || 2.4e9);
-    const txPower = metrics.tx_power_dbm ?? 10;
-    const txGain = metrics.tx_gain_dbi ?? 0;
-    const rxGain = metrics.rx_gain_dbi ?? 0;
-    const cableLoss = metrics.cable_loss_db ?? 2.0;
-    const wallSegs = [];
-    walls.forEach((wall) => {
-      const vs = wall.vertices || [];
-      const loss = wall.transmission_loss_db != null ? Number(wall.transmission_loss_db) : wall.loss_db != null ? Number(wall.loss_db) : 10;
-      for (let i = 0; i < vs.length; i += 1) {
-        const a = vs[i];
-        const b = vs[(i + 1) % vs.length];
-        wallSegs.push({ ax: Number(a[0]) || 0, ay: Number(a[1]) || 0, bx: Number(b[0]) || 0, by: Number(b[1]) || 0, loss });
-      }
-    });
-    this.heatWallSegs = wallSegs;
-    this.heatLam = lam;
-    this.heatTxPower = Number(txPower);
-    this.heatTxGain = Number(txGain);
-    this.heatRxGain = Number(rxGain);
-    this.heatCableLoss = Number(cableLoss);
-    const txFlat = [];
-    txNodes.forEach((tx) => {
-      txFlat.push(Number(tx.pos[0]) || 0, Number(tx.pos[1]) || 0, Number(tx.pos[2]) || 0);
-    });
-    this.heatTxFlat = txFlat;
-    const N = 64;
-    const vals = new Float32Array(N * N);
-    let peak = -Infinity;
-    for (let row = 0; row < N; row += 1) {
-      const y = bounds.minY + ((N - 1 - row) / (N - 1)) * (bounds.maxY - bounds.minY);
-      for (let col = 0; col < N; col += 1) {
-        const x = bounds.minX + (col / (N - 1)) * (bounds.maxX - bounds.minX);
-        let best = -Infinity;
-        txNodes.forEach((tx) => {
-          const txX = Number(tx.pos[0]) || 0;
-          const tyY = Number(tx.pos[1]) || 0;
-          const tzZ = Number(tx.pos[2]) || 0;
-          const d3d = Math.max(Math.hypot(x - txX, y - tyY, -tzZ), 0.05);
-          const fspl = 20 * Math.log10(4 * Math.PI * d3d / lam);
-          let wallLoss = 0;
-          wallSegs.forEach((seg) => {
-            const wallDx = seg.bx - seg.ax;
-            const wallDy = seg.by - seg.ay;
-            const rayDx = x - txX;
-            const rayDy = y - tyY;
-            const denom = wallDx * rayDy - wallDy * rayDx;
-            if (Math.abs(denom) < 1e-12) return;
-            const t = ((seg.ax - txX) * rayDy - (seg.ay - tyY) * rayDx) / denom;
-            const u = ((seg.ax - txX) * wallDy - (seg.ay - tyY) * wallDx) / denom;
-            if (t > 0.02 && t < 0.98 && u > 0 && u < 1) wallLoss += seg.loss;
-          });
-          const dbm = Number(txPower) + Number(txGain) + Number(rxGain) - Number(cableLoss) - fspl - wallLoss;
-          if (dbm > best) best = dbm;
-        });
-        const v = txNodes.length ? best : -120;
-        vals[row * N + col] = v;
-        if (v > peak) peak = v;
-      }
-    }
-    const dyn = this.dynamicRangeDb != null && Number.isFinite(Number(this.dynamicRangeDb)) ? Number(this.dynamicRangeDb) : -40;
-    const floor = Number.isFinite(peak) ? peak + dyn : -120;
-    for (let i = 0; i < N * N; i += 1) {
-      const v = vals[i];
-      const t = peak === floor ? 0 : Math.max(0, Math.min(1, (v - floor) / (peak - floor || 1)));
-      const idx = Math.round(t * 255);
-      this.heatmapData[i * 4] = this.heatmapLut[idx * 3];
-      this.heatmapData[i * 4 + 1] = this.heatmapLut[idx * 3 + 1];
-      this.heatmapData[i * 4 + 2] = this.heatmapLut[idx * 3 + 2];
-      this.heatmapData[i * 4 + 3] = t <= 0.04 ? 0 : Math.round(((t - 0.04) / 0.96) * 185);
-    }
-    if (this.heatmapTexture) this.heatmapTexture.needsUpdate = true;
-    this.paintHeatLegend(Number.isFinite(peak) ? peak : null, Number.isFinite(floor) ? floor : null);
+    updateHeatmapIfDirtyModule(this);
   },
 
   updatePulseRings(frame) {
-    const THREE = this.THREE;
-    if (!THREE || !this.pulseGroup || !this.world) return;
-    this.txRings.forEach((r) => {
-      if (r.group && this.pulseGroup) this.pulseGroup.remove(r.group);
-      if (r.geometry) this.releaseGeometry(r.geometry);
-      if (r.material) r.material.dispose();
-    });
-    this.txRings = [];
-    const txNodes = ((frame && frame.nodes) || []).filter((n) => n.type === "tx" && n.pos);
-    txNodes.forEach((tx) => {
-      const x = Number(tx.pos[0]) || 0;
-      const y = Number(tx.pos[1]) || 0;
-      for (let i = 0; i < 3; i += 1) {
-        const geo = this.trackGeometry(new THREE.RingGeometry(0.9, 1, 48));
-        const base = SCENE3D_COLORS.tx;
-        const mat = new THREE.MeshBasicMaterial({ color: base, transparent: true, opacity: 0.5 - i * 0.12, depthWrite: false, side: THREE.DoubleSide });
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(x, y, 0.02 + i * 0.01);
-        mesh.rotation.x = 0;
-        mesh.renderOrder = 2;
-        this.pulseGroup.add(mesh);
-        this.txRings.push({ mesh, geometry: geo, material: mat, group: mesh, phase: i / 3, x, y });
-      }
-    });
+    updatePulseRingsModule(this, frame, SCENE3D_COLORS);
   },
 
   updatePulses() {
-    const THREE = this.THREE;
-    if (!THREE) return;
-    const now = performance.now();
-    const tickAdvancing = this.frame != null;
-    if (this.pulsesOn && !this.reducedMotion && tickAdvancing) {
-      const dt = this.pulseLastNow ? Math.min((now - this.pulseLastNow) / 1000, 0.1) : 0;
-      this.pulseClock += dt;
-    }
-    this.pulseLastNow = now;
-    if (this.pulseGroup) this.pulseGroup.visible = this.pulsesOn && !this.reducedMotion;
-    this.txRings.forEach((r) => {
-      if (!r.mesh) return;
-      const phase = (this.pulseClock * 0.5 + (r.phase || 0)) % 1;
-      const radius = 0.2 + phase * 2.2;
-      r.mesh.scale.set(radius, radius, 1);
-      r.mesh.position.z = 0.02 + (r.phase || 0) * 0.01;
-      if (r.material) r.material.opacity = (0.55 * (1 - phase) + 0.05);
-    });
-    if (!this.pulseGroup || !this.pulseMesh || !this.pulsesOn || this.reducedMotion || !tickAdvancing) {
-      if (this.pulseMesh) this.pulseMesh.count = 0;
-      return;
-    }
-    const entries = [];
-    let maxExcessPop = 0;
-    const delays = [];
-    this.paths.forEach((entry) => {
-      if (!entry || !entry.positions || entry.visible === false) return;
-      const p = entry.pathData || entry.path;
-      const d = p ? pathDelayNs(p) : null;
-      delays.push(d);
-      if (d != null && Number.isFinite(d)) maxExcessPop = Math.max(maxExcessPop, d);
-    });
-    const maxExcess = Math.max(maxExcessPop, 1);
-    let idx = 0;
-    const dummy = new THREE.Object3D();
-    const span = (this.currentBounds && this.currentBounds.span) || 10;
-    const baseR = clamp(span * 0.008, 0.02, 0.12);
-    this.paths.forEach((entry) => {
-      if (idx >= 128) return;
-      if (!entry || !entry.positions || entry.visible === false) return;
-      const pos = entry.positions;
-      if (!pos || pos.length < 6) return;
-      const p = entry.pathData || entry.path;
-      const delay = p ? pathDelayNs(p) : null;
-      const excess = delay != null && Number.isFinite(delay) ? delay : 0;
-      const start = 0.45 * (excess / maxExcess);
-      let totalLen = 0;
-      const segs = [];
-      for (let i = 0; i < pos.length - 3; i += 3) {
-        const ax = pos[i];
-        const ay = pos[i + 1];
-        const az = pos[i + 2];
-        const bx = pos[i + 3];
-        const by = pos[i + 4];
-        const bz = pos[i + 5];
-        const len = Math.hypot(bx - ax, by - ay, bz - az);
-        segs.push({ ax, ay, az, bx, by, bz, len });
-        totalLen += len;
-      }
-      if (totalLen < 1e-6) return;
-      const speed = 0.55;
-      const trav = ((this.pulseClock * speed + start) % 1 + 1) % 1;
-      const target = trav * totalLen;
-      let acc = 0;
-      let px = pos[0];
-      let py = pos[1];
-      let pz = pos[2];
-      for (const seg of segs) {
-        if (acc + seg.len >= target) {
-          const lt = seg.len > 0 ? (target - acc) / seg.len : 0;
-          px = seg.ax + (seg.bx - seg.ax) * lt;
-          py = seg.ay + (seg.by - seg.ay) * lt;
-          pz = seg.az + (seg.bz - seg.az) * lt;
-          break;
-        }
-        acc += seg.len;
-      }
-      dummy.position.set(px, py, pz);
-      dummy.scale.setScalar(baseR);
-      dummy.rotation.set(0, 0, 0);
-      dummy.updateMatrix();
-      this.pulseMesh.setMatrixAt(idx, dummy.matrix);
-      idx += 1;
-    });
-    this.pulseMesh.count = idx;
-    if (this.pulseMesh.instanceMatrix) this.pulseMesh.instanceMatrix.needsUpdate = true;
-    void entries;
+    updatePulsesModule(this, pathDelayNs);
   },
 
   syncGrid(bounds) {
@@ -2871,17 +2493,12 @@ export const ThreeScene = {
       this.hitProxyMaterial.dispose();
       this.hitProxyMaterial = null;
     }
-    this.heatWallSegs = null;
-    this.heatTxFlat = null;
-    this.heatPlane = null;
-    this.heatHitPoint = null;
     if (this.hoverCardEl && this.hoverCardEl.parentNode) {
       this.hoverCardEl.parentNode.removeChild(this.hoverCardEl);
     }
     this.hoverCardEl = null;
     this.hoverCardRows = null;
     this.hoverCardKey = null;
-    this.heatProbeEl = null;
     if (this.renderer && this.renderer.domElement && this.onCanvasWheel) {
       this.renderer.domElement.removeEventListener("wheel", this.onCanvasWheel);
     }
@@ -2896,13 +2513,6 @@ export const ThreeScene = {
       this.pathReadoutEl.parentNode.removeChild(this.pathReadoutEl);
     }
     this.pathReadoutEl = null;
-    if (this.heatmapLegendEl && this.heatmapLegendEl.parentNode) {
-      this.heatmapLegendEl.parentNode.removeChild(this.heatmapLegendEl);
-    }
-    this.heatmapLegendEl = null;
-    this.heatmapLegendCanvas = null;
-    this.heatmapPeakEl = null;
-    this.heatmapFloorEl = null;
     if (this.hoverReadoutEl && this.hoverReadoutEl.parentNode) {
       this.hoverReadoutEl.parentNode.removeChild(this.hoverReadoutEl);
     }
@@ -2931,36 +2541,8 @@ export const ThreeScene = {
       if (this.world) this.world.remove(entry.group);
     });
     this.nodes.clear();
-    if (this.heatmapTexture) {
-      this.heatmapTexture.dispose();
-      this.heatmapTexture = null;
-    }
-    this.heatmapData = null;
-    this.heatmapLut = null;
-    if (this.heatmapMesh) {
-      if (this.world) this.world.remove(this.heatmapMesh);
-      if (this.heatmapMesh.geometry) this.releaseGeometry(this.heatmapMesh.geometry);
-      this.heatmapMesh = null;
-    }
-    if (this.pulseMesh) {
-      if (this.pulseGroup) this.pulseGroup.remove(this.pulseMesh);
-      else if (this.world) this.world.remove(this.pulseMesh);
-      if (this.pulseMesh.geometry) this.releaseGeometry(this.pulseMesh.geometry);
-      this.pulseMesh = null;
-    }
-    if (this.txRings && this.txRings.length) {
-      this.txRings.forEach((r) => {
-        if (r.group && this.pulseGroup) this.pulseGroup.remove(r.group);
-        else if (r.mesh && this.pulseGroup) this.pulseGroup.remove(r.mesh);
-        if (r.geometry) this.releaseGeometry(r.geometry);
-        if (r.material) r.material.dispose();
-      });
-      this.txRings = [];
-    }
-    if (this.pulseGroup) {
-      if (this.world) this.world.remove(this.pulseGroup);
-      this.pulseGroup = null;
-    }
+    disposeHeatmapModule(this);
+    disposePulsesModule(this);
     if (this.ringGeometry) {
       this.releaseGeometry(this.ringGeometry);
       this.ringGeometry = null;

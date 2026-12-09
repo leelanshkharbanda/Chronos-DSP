@@ -1,0 +1,310 @@
+// RF heatmap + live floor probe for the 3D propagation stage.
+// Extracted from three_scene.js; operates on the host ThreeScene object.
+
+export function buildHeatmap(host, SCENE3D_COLORS) {
+  const THREE = host.THREE;
+  if (!THREE || !host.world) return;
+  const stops = [SCENE3D_COLORS.background, SCENE3D_COLORS.gridStrong, SCENE3D_COLORS.statistical, SCENE3D_COLORS.los, SCENE3D_COLORS.reflection];
+  const lut = new Uint8Array(256 * 3);
+  for (let i = 0; i < 256; i += 1) {
+    const t = i / 255;
+    const seg = Math.min(stops.length - 2, Math.floor(t * (stops.length - 1)));
+    const local = t * (stops.length - 1) - seg;
+    const c0 = stops[seg];
+    const c1 = stops[seg + 1];
+    const r0 = (c0 >> 16) & 255;
+    const g0 = (c0 >> 8) & 255;
+    const b0 = c0 & 255;
+    const r1 = (c1 >> 16) & 255;
+    const g1 = (c1 >> 8) & 255;
+    const b1 = c1 & 255;
+    lut[i * 3] = Math.round(r0 + (r1 - r0) * local);
+    lut[i * 3 + 1] = Math.round(g0 + (g1 - g0) * local);
+    lut[i * 3 + 2] = Math.round(b0 + (b1 - b0) * local);
+  }
+  host.heatmapLut = lut;
+  host.heatmapData = new Uint8Array(64 * 64 * 4);
+  host.heatmapTexture = new THREE.DataTexture(host.heatmapData, 64, 64, THREE.RGBAFormat);
+  host.heatmapTexture.minFilter = THREE.LinearFilter;
+  host.heatmapTexture.magFilter = THREE.LinearFilter;
+  host.heatmapTexture.generateMipmaps = false;
+  host.heatmapTexture.needsUpdate = true;
+  const heatGeo = host.trackGeometry(new THREE.PlaneGeometry(1, 1));
+  const heatMat = new THREE.MeshBasicMaterial({ map: host.heatmapTexture, transparent: true, opacity: 0.85, depthWrite: false });
+  host.materials.heatmap = heatMat;
+  host.heatmapMesh = new THREE.Mesh(heatGeo, heatMat);
+  host.heatmapMesh.position.z = 0.008;
+  host.heatmapMesh.renderOrder = 1;
+  host.heatmapMesh.visible = host.heatmapOn;
+  host.world.add(host.heatmapMesh);
+
+  if (!host.heatmapLegendEl) {
+    const legend = document.createElement("div");
+    legend.className = "scene-3d-heat-legend";
+    const canvas = document.createElement("canvas");
+    canvas.width = 96;
+    canvas.height = 10;
+    canvas.style.cssText = "width:96px;height:10px;display:block;border-radius:2px;";
+    const labels = document.createElement("div");
+    labels.style.cssText = "display:flex;justify-content:space-between;width:96px;font-size:11px;gap:8px;";
+    const floorEl = document.createElement("span");
+    floorEl.textContent = "";
+    const peakEl = document.createElement("span");
+    peakEl.textContent = "";
+    labels.appendChild(floorEl);
+    labels.appendChild(peakEl);
+    const probeEl = document.createElement("span");
+    probeEl.className = "scene-3d-heat-probe";
+    probeEl.style.cssText = "display:block;font-size:11px;line-height:1.4;margin-top:2px;";
+    probeEl.textContent = "";
+    probeEl.hidden = true;
+    legend.appendChild(canvas);
+    legend.appendChild(labels);
+    legend.appendChild(probeEl);
+    host.heatmapLegendEl = legend;
+    host.heatmapLegendCanvas = canvas;
+    host.heatmapPeakEl = peakEl;
+    host.heatmapFloorEl = floorEl;
+    host.heatProbeEl = probeEl;
+    host.el.appendChild(legend);
+    paintHeatLegend(host, null, null);
+  }
+}
+export function paintHeatLegend(host, peak, floor) {
+  const canvas = host.heatmapLegendCanvas;
+  if (!canvas || !host.heatmapLut) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width || 96;
+  const h = canvas.height || 10;
+  const img = ctx.createImageData(w, h);
+  for (let x = 0; x < w; x += 1) {
+    const idx = Math.floor((x / Math.max(1, w - 1)) * 255);
+    const r = host.heatmapLut[idx * 3];
+    const g = host.heatmapLut[idx * 3 + 1];
+    const b = host.heatmapLut[idx * 3 + 2];
+    for (let y = 0; y < h; y += 1) {
+      const o = (y * w + x) * 4;
+      img.data[o] = r;
+      img.data[o + 1] = g;
+      img.data[o + 2] = b;
+      img.data[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  if (host.heatmapPeakEl) host.heatmapPeakEl.textContent = peak != null && Number.isFinite(peak) ? peak.toFixed(1) + " dBm" : "";
+  if (host.heatmapFloorEl) host.heatmapFloorEl.textContent = floor != null && Number.isFinite(floor) ? floor.toFixed(1) + " dBm" : "";
+}
+export function updateHeatmapIfDirty(host) {
+  if (!host.heatmapDirty || !host.heatmapOn || !host.THREE || !host.world) return;
+  host.heatmapDirty = false;
+  if (!host.frame) return;
+  const THREE = host.THREE;
+  const frame = host.frame;
+  const bounds = host.currentBounds || host.frameBounds(frame);
+  const walls = frame.walls || [];
+  const nodes = frame.nodes || [];
+  const txNodes = nodes.filter((n) => n.type === "tx" && n.pos);
+  host.heatmapHash = JSON.stringify([
+    bounds.minX, bounds.minY, bounds.maxX, bounds.maxY,
+    txNodes.map((n) => n.pos.join(",")),
+    walls.map((w) => (w.vertices || []).map((v) => v.join(",")).join(";")),
+    host.dynamicRangeDb
+  ]);
+  if (host.heatmapMesh) {
+    const w = Math.max(bounds.maxX - bounds.minX, 0.001);
+    const h = Math.max(bounds.maxY - bounds.minY, 0.001);
+    host.heatmapMesh.position.set(bounds.cx, bounds.cy, 0.008);
+    host.heatmapMesh.scale.set(w, h, 1);
+    host.heatmapMesh.renderOrder = 1;
+    host.heatmapMesh.visible = host.heatmapOn;
+  }
+  if (host.heatmapLegendEl) host.heatmapLegendEl.style.display = host.heatmapOn ? "" : "none";
+  if (!host.heatmapTexture || !host.heatmapData || !host.heatmapLut) return;
+  const metrics = frame.metrics || frame.meta || {};
+  const carrierHz = metrics.carrier_freq_hz ?? 2.4e9;
+  const lam = 299792458 / (Number(carrierHz) || 2.4e9);
+  const txPower = metrics.tx_power_dbm ?? 10;
+  const txGain = metrics.tx_gain_dbi ?? 0;
+  const rxGain = metrics.rx_gain_dbi ?? 0;
+  const cableLoss = metrics.cable_loss_db ?? 2.0;
+  const wallSegs = [];
+  walls.forEach((wall) => {
+    const vs = wall.vertices || [];
+    const loss = wall.transmission_loss_db != null ? Number(wall.transmission_loss_db) : wall.loss_db != null ? Number(wall.loss_db) : 10;
+    for (let i = 0; i < vs.length; i += 1) {
+      const a = vs[i];
+      const b = vs[(i + 1) % vs.length];
+      wallSegs.push({ ax: Number(a[0]) || 0, ay: Number(a[1]) || 0, bx: Number(b[0]) || 0, by: Number(b[1]) || 0, loss });
+    }
+  });
+  host.heatWallSegs = wallSegs;
+  host.heatLam = lam;
+  host.heatTxPower = Number(txPower);
+  host.heatTxGain = Number(txGain);
+  host.heatRxGain = Number(rxGain);
+  host.heatCableLoss = Number(cableLoss);
+  const txFlat = [];
+  txNodes.forEach((tx) => {
+    txFlat.push(Number(tx.pos[0]) || 0, Number(tx.pos[1]) || 0, Number(tx.pos[2]) || 0);
+  });
+  host.heatTxFlat = txFlat;
+  const N = 64;
+  const vals = new Float32Array(N * N);
+  let peak = -Infinity;
+  for (let row = 0; row < N; row += 1) {
+    const y = bounds.minY + ((N - 1 - row) / (N - 1)) * (bounds.maxY - bounds.minY);
+    for (let col = 0; col < N; col += 1) {
+      const x = bounds.minX + (col / (N - 1)) * (bounds.maxX - bounds.minX);
+      let best = -Infinity;
+      txNodes.forEach((tx) => {
+        const txX = Number(tx.pos[0]) || 0;
+        const tyY = Number(tx.pos[1]) || 0;
+        const tzZ = Number(tx.pos[2]) || 0;
+        const d3d = Math.max(Math.hypot(x - txX, y - tyY, -tzZ), 0.05);
+        const fspl = 20 * Math.log10(4 * Math.PI * d3d / lam);
+        let wallLoss = 0;
+        wallSegs.forEach((seg) => {
+          const wallDx = seg.bx - seg.ax;
+          const wallDy = seg.by - seg.ay;
+          const rayDx = x - txX;
+          const rayDy = y - tyY;
+          const denom = wallDx * rayDy - wallDy * rayDx;
+          if (Math.abs(denom) < 1e-12) return;
+          const t = ((seg.ax - txX) * rayDy - (seg.ay - tyY) * rayDx) / denom;
+          const u = ((seg.ax - txX) * wallDy - (seg.ay - tyY) * wallDx) / denom;
+          if (t > 0.02 && t < 0.98 && u > 0 && u < 1) wallLoss += seg.loss;
+        });
+        const dbm = Number(txPower) + Number(txGain) + Number(rxGain) - Number(cableLoss) - fspl - wallLoss;
+        if (dbm > best) best = dbm;
+      });
+      const v = txNodes.length ? best : -120;
+      vals[row * N + col] = v;
+      if (v > peak) peak = v;
+    }
+  }
+  const dyn = host.dynamicRangeDb != null && Number.isFinite(Number(host.dynamicRangeDb)) ? Number(host.dynamicRangeDb) : -40;
+  const floor = Number.isFinite(peak) ? peak + dyn : -120;
+  for (let i = 0; i < N * N; i += 1) {
+    const v = vals[i];
+    const t = peak === floor ? 0 : Math.max(0, Math.min(1, (v - floor) / (peak - floor || 1)));
+    const idx = Math.round(t * 255);
+    host.heatmapData[i * 4] = host.heatmapLut[idx * 3];
+    host.heatmapData[i * 4 + 1] = host.heatmapLut[idx * 3 + 1];
+    host.heatmapData[i * 4 + 2] = host.heatmapLut[idx * 3 + 2];
+    host.heatmapData[i * 4 + 3] = t <= 0.04 ? 0 : Math.round(((t - 0.04) / 0.96) * 185);
+  }
+  if (host.heatmapTexture) host.heatmapTexture.needsUpdate = true;
+  paintHeatLegend(host, Number.isFinite(peak) ? peak : null, Number.isFinite(floor) ? floor : null);
+}
+export function updateFloorProbe(host, raycaster) {
+  const el = host.heatProbeEl;
+  if (!el) return;
+  if (!host.heatmapOn || !host.active || host.dragState || host.hoveredPathKey || !host.currentBounds || !host.frame) {
+    el.textContent = "";
+    el.hidden = true;
+    return;
+  }
+  if (!raycaster || !raycaster.ray) return;
+  const plane = host.heatPlane || (() => {
+    const p = new host.THREE.Plane(new host.THREE.Vector3(0, 0, 1), 0);
+    host.heatPlane = p;
+    return p;
+  })();
+  if (!host.heatHitPoint) host.heatHitPoint = new host.THREE.Vector3();
+  const hit = raycaster.ray.intersectPlane(plane, host.heatHitPoint);
+  if (!hit) {
+    el.textContent = "";
+    el.hidden = true;
+    return;
+  }
+  const x = host.heatHitPoint.x;
+  const y = host.heatHitPoint.y;
+  const b = host.currentBounds;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) {
+    el.textContent = "";
+    el.hidden = true;
+    return;
+  }
+  if (!host.heatTxFlat || !host.heatWallSegs || !host.heatLam) {
+    el.textContent = "";
+    el.hidden = true;
+    return;
+  }
+  const txs = host.heatTxFlat;
+  const segs = host.heatWallSegs;
+  const lam = host.heatLam;
+  let best = -Infinity;
+  let bestD = 0;
+  let bestWalls = 0;
+  for (let t = 0; t < txs.length; t += 3) {
+    const txX = txs[t];
+    const tyY = txs[t + 1];
+    const tzZ = txs[t + 2];
+    const dx = x - txX;
+    const dy = y - tyY;
+    const d3d = Math.max(Math.hypot(dx, dy, -tzZ), 0.05);
+    const fspl = 20 * Math.log10(4 * Math.PI * d3d / lam);
+    let wallLoss = 0;
+    let wallCount = 0;
+    for (let s = 0; s < segs.length; s += 1) {
+      const seg = segs[s];
+      const wallDx = seg.bx - seg.ax;
+      const wallDy = seg.by - seg.ay;
+      const rayDx = x - txX;
+      const rayDy = y - tyY;
+      const denom = rayDx * wallDy - rayDy * wallDx;
+      if (Math.abs(denom) < 1e-12) continue;
+      const u = ((seg.ax - txX) * wallDy - (seg.ay - tyY) * wallDx) / denom;
+      const t = ((seg.ax - txX) * rayDy - (seg.ay - tyY) * rayDx) / denom;
+      if (t > 0.02 && t < 0.98 && u > 0 && u < 1) {
+        wallLoss += seg.loss;
+        wallCount += 1;
+      }
+    }
+    const dbm = host.heatTxPower + host.heatTxGain + host.heatRxGain - host.heatCableLoss - fspl - wallLoss;
+    if (dbm > best) {
+      best = dbm;
+      bestD = d3d;
+      bestWalls = wallCount;
+    }
+  }
+  if (!Number.isFinite(best)) {
+    el.textContent = "";
+    el.hidden = true;
+    return;
+  }
+  el.textContent = "Probe " + best.toFixed(1) + " dBm \u00b7 " + bestD.toFixed(1) + "m \u00b7 " + bestWalls + "w";
+  el.hidden = false;
+}
+export function hideFloorProbe(host) {
+  const el = host.heatProbeEl;
+  if (!el) return;
+  el.textContent = "";
+  el.hidden = true;
+}
+export function disposeHeatmap(host) {
+  host.heatWallSegs = null;
+  host.heatTxFlat = null;
+  host.heatPlane = null;
+  host.heatHitPoint = null;
+  host.heatProbeEl = null;
+  if (host.heatmapLegendEl && host.heatmapLegendEl.parentNode) {
+    host.heatmapLegendEl.parentNode.removeChild(host.heatmapLegendEl);
+  }
+  host.heatmapLegendEl = null;
+  host.heatmapLegendCanvas = null;
+  host.heatmapPeakEl = null;
+  host.heatmapFloorEl = null;
+  if (host.heatmapTexture) {
+    host.heatmapTexture.dispose();
+    host.heatmapTexture = null;
+  }
+  host.heatmapData = null;
+  host.heatmapLut = null;
+  if (host.heatmapMesh) {
+    if (host.world) host.world.remove(host.heatmapMesh);
+    if (host.heatmapMesh.geometry) host.releaseGeometry(host.heatmapMesh.geometry);
+    host.heatmapMesh = null;
+  }
+}
