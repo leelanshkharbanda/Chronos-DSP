@@ -213,6 +213,7 @@ let railTabsWired = false;
 // straight to a rail page.
 function selectRailTab(name) {
   const tab = RAIL_TABS.includes(name) ? name : "controls";
+  document.documentElement.dataset.railTab = tab;
   try {
     window.localStorage.setItem(RAIL_STORAGE_KEY, tab);
   } catch (_error) {
