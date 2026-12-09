@@ -1990,7 +1990,12 @@ export const ThreeScene = {
 
   handleChronosPdpHover(event) {
     const detail = (event && event.detail) || {};
-    const key = detail.key != null ? detail.key : detail.pathKey != null ? detail.pathKey : null;
+    let key = detail.key != null ? detail.key : detail.pathKey != null ? detail.pathKey : null;
+    // PDP bars dispatch `kind:index` while 3D paths are keyed `index:kind`;
+    // retry with the 3D key shape so bar hovers highlight the exact ray.
+    if (key != null && !this.paths.has(key) && detail.index != null && detail.kind) {
+      key = `${detail.index}:${detail.kind}`;
+    }
     const path = detail.path || (key != null ? ((this.paths.get(key) || {}).pathData || null) : null);
     if (key && path) this.setHoveredPath(key, path, { fromExternal: true });
     else if (key && this.paths.has(key)) {
