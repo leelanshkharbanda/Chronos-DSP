@@ -6,7 +6,6 @@ defmodule ChronosWeb.SimComponents do
 
   alias Chronos.Scenario
   alias Chronos.Timestep
-  alias Phoenix.LiveView.JS
 
   # Inline transport/stage icons (D4): crisp 14x14 stroke icons that inherit
   # the control's text color via `stroke="currentColor"`. Each renders
@@ -61,7 +60,7 @@ defmodule ChronosWeb.SimComponents do
 
   attr(:scenario, :string, required: true)
   attr(:view_mode, :string, required: true)
-  attr(:snap_to_grid, :boolean, required: true)
+  attr(:show_first_run_cue, :boolean, required: true)
   attr(:tick, :integer, required: true)
 
   def scene_stage(assigns) do
@@ -72,27 +71,11 @@ defmodule ChronosWeb.SimComponents do
           <h2>Scene</h2>
           <p><%= scenario_name(@scenario) %></p>
         </div>
+        <p :if={@show_first_run_cue} class="first-run-cue" role="note">
+          Drag TX, RX, or walls in 3D · Press 1/2/3/F for camera views
+        </p>
         <div class="scene-head-meta">
           <div class="segmented view-toggle" role="group" aria-label="Canvas view">
-            <button
-              class={["segment", @view_mode == "top_down" && "is-active"]}
-              phx-click="view_mode"
-              phx-value-mode="top_down"
-              aria-pressed={to_string(@view_mode == "top_down")}
-              title="Top-down XY view"
-            >
-              <.icon_2d />
-              Top-down
-            </button>
-            <button
-              class={["segment", @view_mode == "isometric" && "is-active"]}
-              phx-click="view_mode"
-              phx-value-mode="isometric"
-              aria-pressed={to_string(@view_mode == "isometric")}
-              title="2:1 isometric view with painter's-algorithm depth sorting"
-            >
-              Isometric
-            </button>
             <button
               class={["segment", @view_mode == "three_d" && "is-active"]}
               phx-click="view_mode"
@@ -102,6 +85,16 @@ defmodule ChronosWeb.SimComponents do
             >
               <.icon_3d />
               3D
+            </button>
+            <button
+              class={["segment", @view_mode == "top_down" && "is-active"]}
+              phx-click="view_mode"
+              phx-value-mode="top_down"
+              aria-pressed={to_string(@view_mode == "top_down")}
+              title="Top-down XY view"
+            >
+              <.icon_2d />
+              Top-down
             </button>
           </div>
           <span class="tick"><%= Timestep.readout(@tick) %></span>
@@ -113,7 +106,6 @@ defmodule ChronosWeb.SimComponents do
         class="scene-canvas"
         phx-hook="SimCanvas"
         phx-update="ignore"
-        data-snap={@snap_to_grid}
         data-view={@view_mode}
       >
         <canvas aria-label={view_canvas_label(@view_mode)}></canvas>
@@ -231,10 +223,6 @@ defmodule ChronosWeb.SimComponents do
   attr(:noise_levels, :list, required: true)
   attr(:scenario, :string, required: true)
   attr(:scenarios, :list, required: true)
-  attr(:delay_scale, :float, required: true)
-  attr(:delay_scale_range, :any, required: true)
-  attr(:tdl_profile, :atom, required: true)
-  attr(:tdl_rms_delay_spread_ns, :float, required: true)
   attr(:sample_rate, :float, required: true)
   attr(:sample_rates, :list, required: true)
   attr(:link_budget, :atom, required: true)
@@ -245,10 +233,6 @@ defmodule ChronosWeb.SimComponents do
   attr(:frame, :map, required: true)
   attr(:undo_stack, :list, required: true)
   attr(:scene_dirty, :boolean, required: true)
-  attr(:snap_to_grid, :boolean, required: true)
-  attr(:custom_world, :boolean, required: true)
-  attr(:export_menu_open, :boolean, required: true)
-  attr(:export_links, :list, required: true)
 
   def controls_panel(assigns) do
     ~H"""
@@ -268,45 +252,6 @@ defmodule ChronosWeb.SimComponents do
         </button>
         <button class="button" phx-click="step"><.step_icon />Step</button>
         <button class="button ghost" phx-click="reset"><.reset_icon />Reset</button>
-        <div
-          class="export-control"
-          phx-click-away={
-            @export_menu_open &&
-              (JS.push("close_export_menu") |> JS.focus(to: "#export-trigger"))
-          }
-        >
-          <button
-            id="export-trigger"
-            class={["button ghost", @export_menu_open && "is-active"]}
-            phx-click="toggle_export_menu"
-            aria-expanded={to_string(@export_menu_open)}
-            title="Export CSV from the built-in scenario"
-          >
-            Export CSV
-          </button>
-          <div
-            :if={@export_menu_open}
-            class="export-menu"
-            phx-window-keydown={JS.push("close_export_menu") |> JS.focus(to: "#export-trigger")}
-            phx-key="Escape"
-          >
-            <a :for={link <- @export_links} href={link.href} download={link.file}>
-              <%= link.label %>
-            </a>
-            <p :if={@custom_world} class="export-note is-warning">
-              This world has been edited — export reflects the built-in
-              <%= scenario_name(@scenario) %> scenario, not your edits.
-            </p>
-            <p class="export-note">
-              CSV re-simulates the scenario at 0.1 s/tick with the live seed,
-              TX power and sample rate; noise is fixed by the export API (0.01).
-            </p>
-            <p :if={@scenario == "statistical_tdl"} class="export-note">
-              Export uses the default delay scale (1.0); the delay-scale
-              control is not an export parameter in this slice.
-            </p>
-          </div>
-        </div>
         <button
           class="button ghost"
           phx-click="undo"
@@ -322,14 +267,6 @@ defmodule ChronosWeb.SimComponents do
           title="Redo: restore the last saved/loaded snapshot"
         >
           <.redo_icon />Redo
-        </button>
-        <button
-          class={["button ghost", @snap_to_grid && "is-active"]}
-          phx-click="toggle_snap"
-          aria-pressed={to_string(@snap_to_grid)}
-          title="Snap canvas drags to the drawn grid"
-        >
-          Snap grid
         </button>
       </div>
 
@@ -364,30 +301,8 @@ defmodule ChronosWeb.SimComponents do
         </div>
       </div>
 
-      <div :if={@scenario == "statistical_tdl"} class="control-group tdl-controls">
-        <label class="control-label" for="delay-scale">Delay scale</label>
-        <form class="slider-row" onsubmit="return false;">
-          <input
-            type="number"
-            id="delay-scale"
-            name="value"
-            min={format_scale(elem(@delay_scale_range, 0))}
-            max={format_scale(elem(@delay_scale_range, 1))}
-            step="0.1"
-            value={format_scale(@delay_scale)}
-            phx-change="delay_scale"
-            phx-debounce="150"
-          />
-          <span class="slider-value">×<%= format_scale(@delay_scale) %></span>
-        </form>
-        <.field_message field_errors={@field_errors} field="delay_scale" />
-        <p id="tdl-readout" class="muted tdl-readout">
-          <%= tdl_profile_label(@tdl_profile) %> profile · rms delay spread <%= format_ns(
-            @tdl_rms_delay_spread_ns * @delay_scale
-          ) %> ns
-        </p>
-        <p class="muted tdl-note">Illustrative time scaling - not a calibration.</p>
-      </div>
+      <details class="rf-disclosure">
+        <summary>Advanced RF</summary>
 
       <form class="control-group" onsubmit="return false;">
         <label class="control-label" for="sample-rate">Sample rate</label>
@@ -472,6 +387,7 @@ defmodule ChronosWeb.SimComponents do
           at one metre (1/d).
         </p>
       </div>
+      </details>
     </section>
     """
   end
@@ -759,11 +675,9 @@ defmodule ChronosWeb.SimComponents do
     end) || ""
   end
 
-  def view_footer("isometric"), do: "Isometric view · 2:1 projection"
   def view_footer("three_d"), do: "3D view · free orbit (WebGL2)"
   def view_footer(_mode), do: "Top-down view · XY projection"
 
-  defp view_canvas_label("isometric"), do: "Isometric view of the simulated scene"
   defp view_canvas_label("three_d"), do: "3D view of the simulated scene"
   defp view_canvas_label(_mode), do: "Top-down view of the simulated scene"
 
@@ -837,17 +751,6 @@ defmodule ChronosWeb.SimComponents do
 
   defp format_scale(value) when is_number(value),
     do: :erlang.float_to_binary(value * 1.0, [:compact, decimals: 3])
-
-  defp format_scale(_value), do: "1.0"
-
-  defp format_ns(value), do: format_float(value, 1, "—")
-
-  defp tdl_profile_label(profile) do
-    profile
-    |> to_string()
-    |> String.split("_")
-    |> Enum.map_join(" ", &String.capitalize/1)
-  end
 
   defp link_budget_label(:normalized), do: "Normalized (1/d)"
   defp link_budget_label(:physical), do: "Physical (Friis)"

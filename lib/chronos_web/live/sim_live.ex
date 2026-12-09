@@ -52,7 +52,6 @@ defmodule ChronosWeb.SimLive do
     sample_rate = ApiParams.default_sample_rate()
     tx_gain_dbi = ApiParams.default_antenna_gain()
     rx_gain_dbi = ApiParams.default_antenna_gain()
-    profile = Scenario.statistical_profile()
     noise_figure_db = ApiParams.default_noise_figure_db()
     bandwidth_hz = ApiParams.default_bandwidth_hz()
 
@@ -86,17 +85,13 @@ defmodule ChronosWeb.SimLive do
         antenna_gain_range: ApiParams.antenna_gain_range(),
         sample_rate: sample_rate,
         sample_rates: ApiParams.sample_rate_presets(),
-        delay_scale: delay_scale,
-        delay_scale_range: ApiParams.delay_scale_range(),
-        tdl_profile: profile,
-        tdl_rms_delay_spread_ns: StatisticalTDL.rms_delay_spread_ns(profile),
         materials: Material.list(),
         panel: panel_view(frame, @default_tx_power),
         running: false,
-        snap_to_grid: false,
-        # Canvas projection (#71): top-down stays the default; the toggle
-        # pushes the mode to the SimCanvas hook, which owns the drawing.
-        view_mode: "top_down",
+        # Canvas projection: 3D is the default; the toggle pushes the mode
+        # to the hooks, which own the drawing.
+        view_mode: "three_d",
+        show_first_run_cue: true,
         sim: nil,
         sim_ref: nil,
         error: nil,
@@ -117,11 +112,9 @@ defmodule ChronosWeb.SimLive do
         # (newest first, capped at @undo_depth); `saved_world` is the
         # restorable world behind the normalized dirty baseline (last
         # save/load/reset); `custom_world` mirrors SimServer's edited-world
-        # flag for the export note; `export_menu_open` toggles the CSV menu.
         undo_stack: [],
         saved_world: Scenario.world(scenario),
-        custom_world: false,
-        export_menu_open: false
+        custom_world: false
       )
 
     if connected?(socket) do
@@ -266,35 +259,20 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
-  def handle_event("toggle_export_menu", _params, socket) do
-    {:noreply, assign(socket, export_menu_open: !socket.assigns.export_menu_open)}
-  end
-
-  # Click-away and Escape close the export menu; the JS command that sends
-  # this event also returns focus to the trigger.
-  def handle_event("close_export_menu", _params, socket) do
-    {:noreply, assign(socket, export_menu_open: false)}
-  end
-
-  def handle_event("toggle_snap", _params, socket) do
-    enabled = !socket.assigns.snap_to_grid
-
-    {:noreply,
-     socket
-     |> assign(snap_to_grid: enabled)
-     |> push_event("snap_state", %{enabled: enabled})}
-  end
-
   # Canvas projection toggle (#71, 3D in #72). The hooks are
   # phx-update="ignore", so the mode travels as a push_event after mount
   # (data-view seeds the first draw). "three_d" is a viewer only: the
   # ThreeScene hook gates on WebGL2 and keeps Canvas 2D as the fallback.
   def handle_event("view_mode", %{"mode" => mode}, socket)
-      when mode in ["top_down", "isometric", "three_d"] do
+      when mode in ["top_down", "three_d"] do
     {:noreply,
      socket
-     |> assign(view_mode: mode)
+     |> assign(view_mode: mode, show_first_run_cue: false)
      |> push_event("view_mode", %{mode: mode})}
+  end
+
+  def handle_event("dismiss_first_run_cue", _params, socket) do
+    {:noreply, assign(socket, show_first_run_cue: false)}
   end
 
   def handle_event("commit_geometry", params, socket) when is_map(params) do
@@ -415,28 +393,6 @@ defmodule ChronosWeb.SimLive do
 
       {:error, message} ->
         {:noreply, put_field_error(socket, "sample_rate", message)}
-    end
-  end
-
-  # Statistical TDL delay scale (#65): a render option on the statistical
-  # scenario, validated server-side against the shared range. The scaling is
-  # illustrative time scaling, not a calibration. Out-of-range values clamp to
-  # the bound with the validator's message; the control only exists on the
-  # statistical scenario, so an event arriving for another scenario is a stale
-  # client message with no field to report on.
-  def handle_event("delay_scale", %{"value" => value}, socket) when is_binary(value) do
-    if socket.assigns.scenario == "statistical_tdl" do
-      case parse_clamped(value, ApiParams.delay_scale_range(), &ApiParams.validate_delay_scale/1) do
-        {:ok, scale, note} ->
-          socket
-          |> put_field_error("delay_scale", note)
-          |> apply_render_option([delay_scale: scale], &SimServer.set_delay_scale(&1, scale))
-
-        {:error, message} ->
-          {:noreply, put_field_error(socket, "delay_scale", message)}
-      end
-    else
-      {:noreply, socket}
     end
   end
 
@@ -624,7 +580,7 @@ defmodule ChronosWeb.SimLive do
           <.scene_stage
             scenario={@scenario}
             view_mode={@view_mode}
-            snap_to_grid={@snap_to_grid}
+            show_first_run_cue={@show_first_run_cue}
             tick={@frame.tick}
           />
           <.stats_strip frame={@frame} />
@@ -639,10 +595,6 @@ defmodule ChronosWeb.SimLive do
             noise_levels={@noise_levels}
             scenario={@scenario}
             scenarios={@scenarios}
-            delay_scale={@delay_scale}
-            delay_scale_range={@delay_scale_range}
-            tdl_profile={@tdl_profile}
-            tdl_rms_delay_spread_ns={@tdl_rms_delay_spread_ns}
             sample_rate={@sample_rate}
             sample_rates={@sample_rates}
             link_budget={@link_budget}
@@ -653,10 +605,6 @@ defmodule ChronosWeb.SimLive do
             frame={@frame}
             undo_stack={@undo_stack}
             scene_dirty={@scene_dirty}
-            snap_to_grid={@snap_to_grid}
-            custom_world={@custom_world}
-            export_menu_open={@export_menu_open}
-            export_links={export_links(assigns)}
           />
           <.scenes_panel
             scenes={@scenes}
@@ -722,7 +670,7 @@ defmodule ChronosWeb.SimLive do
       link_budget: assigns.link_budget,
       tx_gain_dbi: assigns.tx_gain_dbi,
       rx_gain_dbi: assigns.rx_gain_dbi,
-      delay_scale: assigns.delay_scale,
+      delay_scale: StatisticalTDL.default_delay_scale(),
       sample_rate: assigns.sample_rate,
       noise_figure_db: ApiParams.default_noise_figure_db(),
       bandwidth_hz: ApiParams.default_bandwidth_hz()
@@ -766,52 +714,6 @@ defmodule ChronosWeb.SimLive do
       material_reflection_db: material.reflection_loss_db,
       z: z
     }
-  end
-
-  # Export CSV menu links (#37). The existing /api/export endpoints are
-  # SCENARIO-based: they re-simulate the built-in scenario from tick 0 at
-  # 0.1 s/tick, so an edited custom world cannot be expressed through them.
-  # The links carry the live scenario/seed/tx_power/sample_rate and the current
-  # tick; the menu warns when the world is custom and notes the API's fixed
-  # noise power (0.01) and that sample rate follows the live setting.
-  defp export_links(assigns) do
-    base = %{
-      "scenario" => assigns.scenario,
-      "seed" => @seed,
-      "tx_power" => assigns.tx_power,
-      "sample_rate" => sample_rate_value(assigns.sample_rate),
-      "link_budget" => assigns.link_budget,
-      "tx_gain_dbi" => assigns.tx_gain_dbi,
-      "rx_gain_dbi" => assigns.rx_gain_dbi
-    }
-
-    tick = assigns.frame.tick
-
-    [
-      %{
-        label: "Metrics (current tick)",
-        file: "metrics.csv",
-        href:
-          "/api/export/metrics?" <>
-            URI.encode_query(Map.merge(base, %{"ticks" => tick, "version" => 2}))
-      },
-      %{
-        label: "History (ticks 0–100)",
-        file: "history.csv",
-        href:
-          "/api/export/history?" <>
-            URI.encode_query(
-              Map.merge(base, %{"from" => 0, "to" => 100, "step" => 1, "version" => 2})
-            )
-      },
-      %{
-        label: "Samples (current tick)",
-        file: "samples.csv",
-        href:
-          "/api/export/samples?" <>
-            URI.encode_query(Map.merge(base, %{"ticks" => tick, "limit" => 128}))
-      }
-    ]
   end
 
   defp apply_float_panel_edit(socket, field, raw_value, range, validator, edit) do
@@ -974,7 +876,7 @@ defmodule ChronosWeb.SimLive do
     with {:ok, world, bounds} <- safe_get_world(pid),
          {:ok, updated} <-
            SceneEdit.apply(world, bounds, params,
-             snap: socket.assigns.snap_to_grid,
+             snap: false,
              grid_step: params["grid_step"]
            ) do
       commit_world(socket, pid, world, updated)
@@ -998,7 +900,7 @@ defmodule ChronosWeb.SimLive do
         socket =
           socket
           |> push_undo(pre_edit)
-          |> assign(custom_world: true)
+          |> assign(custom_world: true, show_first_run_cue: false)
 
         case safe_next_frame(pid) do
           {:ok, frame} ->
@@ -1082,7 +984,7 @@ defmodule ChronosWeb.SimLive do
            |> put_frame(frame)
            |> push_event("sim_frame", frame)
            |> set_scene_baseline(world)
-           |> assign(custom_world: true)
+           |> assign(custom_world: true, show_first_run_cue: false)
            |> put_scene_message(
              :info,
              "Loaded scene \"#{name}\" — it replaced the current world."
@@ -1128,7 +1030,7 @@ defmodule ChronosWeb.SimLive do
              |> put_frame(frame)
              |> push_event("sim_frame", frame)
              |> set_scene_baseline(world)
-             |> assign(custom_world: true)}
+             |> assign(custom_world: true, show_first_run_cue: false)}
 
           {:error, reason} ->
             {:noreply, assign(socket, error: "Simulation error: #{reason}")}
