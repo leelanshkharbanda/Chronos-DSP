@@ -354,23 +354,28 @@ export const DspCharts = {
     ["constellation", "waveform", "spectrum", "ber", "pdp"].forEach((id) => {
       const el = document.getElementById(`chart-${id}`);
       if (!el) return;
+      if (el.clientWidth < 8 || el.clientHeight < 8) {
+        this.charts[id] = null;
+        return;
+      }
       const chart = window.echarts.init(el, null, { renderer: "canvas" });
       this.charts[id] = chart;
-      if (el.clientWidth >= 8) chart.setOption(this.optionsFor(id), true);
+      chart.setOption(this.optionsFor(id), true);
     });
 
+    this._boundPdpHover = (params) => {
+      const d = params && params.data;
+      if (!d) return;
+      const key = d.kind && d.index != null ? `${d.kind}:${d.index}` : null;
+      window.dispatchEvent(
+        new CustomEvent("chronos:pdp-hover", {
+          detail: { origin: "pdp", key, index: d.index != null ? d.index : null, kind: d.kind || null, indices: d.indices || null, count: d.count != null ? d.count : null }
+        })
+      );
+    };
     const pdpChart = this.charts.pdp;
     if (pdpChart) {
-      this._boundPdpHover = (params) => {
-        const d = params && params.data;
-        if (!d) return;
-        const key = d.kind && d.index != null ? `${d.kind}:${d.index}` : null;
-        window.dispatchEvent(
-          new CustomEvent("chronos:pdp-hover", {
-            detail: { origin: "pdp", key, index: d.index != null ? d.index : null, kind: d.kind || null, indices: d.indices || null, count: d.count != null ? d.count : null }
-          })
-        );
-      };
+      pdpChart.__pdpBound = true;
       pdpChart.on("mouseover", this._boundPdpHover);
       pdpChart.on("mouseout", () => {
         window.dispatchEvent(new CustomEvent("chronos:pdp-hover", { detail: { origin: "pdp", key: null } }));
@@ -422,11 +427,26 @@ export const DspCharts = {
   },
 
   resizeVisible() {
-    Object.entries(this.charts).forEach(([id, chart]) => {
+    ["constellation", "waveform", "spectrum", "ber", "pdp"].forEach((id) => {
       const el = document.getElementById(`chart-${id}`);
       if (!el) return;
       if (el.clientWidth < 8 || el.clientHeight < 8) return;
+      let chart = this.charts[id];
+      if (!chart) {
+        if (!window.echarts) return;
+        chart = window.echarts.init(el, null, { renderer: "canvas" });
+        this.charts[id] = chart;
+        chart.setOption(this.optionsFor(id), true);
+        if (id === "pdp" && this._boundPdpHover && !chart.__pdpBound) {
+          chart.__pdpBound = true;
+          chart.on("mouseover", this._boundPdpHover);
+          chart.on("mouseout", () => {
+            window.dispatchEvent(new CustomEvent("chronos:pdp-hover", { detail: { origin: "pdp", key: null } }));
+          });
+        }
+      }
       chart.resize();
+      if (this._lastFrame) this.renderFrame(this._lastFrame);
     });
   },
 
@@ -1114,7 +1134,9 @@ export const DspCharts = {
       this._boundPdpHover = null;
     }
     if (this.raf) cancelAnimationFrame(this.raf);
-    Object.values(this.charts || {}).forEach((chart) => chart.dispose());
+    Object.values(this.charts || {}).forEach((chart) => {
+      if (chart) chart.dispose();
+    });
     this.charts = {};
   }
 };
