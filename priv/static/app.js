@@ -28,6 +28,28 @@ const UndoKeys = {
 const Hooks = { SimCanvas, ThreeScene, DspCharts, UndoKeys };
 window.liveHooks = Hooks;
 
+window.addEventListener("phx:copy_share_url", (e) => {
+  const abs = new URL(e.detail?.url || window.location.href, window.location.origin).href;
+  const fallback = () => {
+    const el = document.getElementById("share-url");
+    if (!el) return false;
+    el.value = abs;
+    el.focus();
+    el.select();
+    try {
+      document.execCommand("copy");
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  };
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(abs).catch(fallback);
+  } else {
+    fallback();
+  }
+});
+
 const csrfToken = document.querySelector("meta[name='csrf-token']")?.getAttribute("content");
 
 if (window.LiveView && window.Phoenix) {
