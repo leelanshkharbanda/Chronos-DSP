@@ -177,16 +177,23 @@ defmodule ChronosWeb.ApiParamsTest do
       assert ApiParams.default_max_bounces() == 2
     end
 
-    test "accepts positive integers" do
-      for value <- [1, 2, 3, 100] do
+    test "accepts integers between 1 and 4" do
+      for value <- [1, 2, 3, 4] do
         assert {:ok, ^value} = ApiParams.validate_max_bounces(value)
+      end
+    end
+
+    test "rejects values above 4" do
+      for value <- [5, 100] do
+        assert {:error, message} = ApiParams.validate_max_bounces(value)
+        assert message == "max_bounces must be an integer between 1 and 4"
       end
     end
 
     test "rejects zero, negatives, floats, and non-numbers uniformly" do
       for value <- [0, -1, -100, 0.0, 1.5, 2.0, "2", nil, :foo, true] do
         assert {:error, message} = ApiParams.validate_max_bounces(value)
-        assert message == "max_bounces must be a positive integer"
+        assert message == "max_bounces must be an integer between 1 and 4"
       end
     end
   end

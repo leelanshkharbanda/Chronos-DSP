@@ -220,6 +220,19 @@ defmodule ChronosWeb.SimLiveTest do
 
   test "noise selection marks the requested level active", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+    # Noise buttons are disabled in the default :absolute mode.
+    assert view |> has_element?("button[phx-click='noise'][disabled]")
+
+    assert view
+           |> has_element?(
+             "p.muted",
+             "Absolute mode uses the thermal noise floor (NF/BW); switch link budget to Normalized or Physical to vary linear noise."
+           )
+
+    render_change(view, "link_budget", %{"value" => "normalized"})
+    drain_frames(view)
+    refute view |> has_element?("button[phx-click='noise'][disabled]")
 
     assert view |> has_element?("button[phx-value-value='0.01'].is-active")
 
@@ -874,6 +887,8 @@ defmodule ChronosWeb.SimLiveTest do
     test "noise control still works after panel edits", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
+      render_change(view, "link_budget", %{"value" => "normalized"})
+      drain_frames(view)
 
       render_change(view, "set_wall_attenuation", %{"id" => "wall_x", "value" => "10"})
       assert_push_event(view, "sim_frame", %{walls: _})
@@ -1176,7 +1191,9 @@ defmodule ChronosWeb.SimLiveTest do
       {:ok, view, _html} = live(conn, "/")
 
       assert assigns(view).show_first_run_cue == true
-      assert view |> has_element?(".first-run-cue", "Drag TX, RX, or walls in 3D")
+
+      assert view
+             |> has_element?(".first-run-cue", "Drag TX or RX in 3D (Top-down to drag walls)")
 
       render_click(view, "dismiss_first_run_cue", %{})
 
@@ -1251,6 +1268,8 @@ defmodule ChronosWeb.SimLiveTest do
          %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
+      render_change(view, "link_budget", %{"value" => "normalized"})
+      drain_frames(view)
       # Noise off so received_power is the pure (tiny) physical-mode signal.
       render_click(view, "noise", %{"value" => "0.0"})
       render_change(view, "link_budget", %{"value" => "physical"})
@@ -1289,6 +1308,8 @@ defmodule ChronosWeb.SimLiveTest do
     test "rx gain slider updates the assign, readout and frame metrics", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
+      render_change(view, "link_budget", %{"value" => "normalized"})
+      drain_frames(view)
       render_click(view, "noise", %{"value" => "0.0"})
       render_change(view, "link_budget", %{"value" => "physical"})
       drain_frames(view)
@@ -1468,6 +1489,7 @@ defmodule ChronosWeb.SimLiveTest do
     test "option changes without a simulation only assign the local state", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
+      render_change(view, "link_budget", %{"value" => "normalized"})
       drain_frames(view)
 
       pid = assigns(view).sim

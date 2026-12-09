@@ -358,15 +358,17 @@ defmodule ChronosWeb.ApiParams do
   def default_max_bounces, do: 2
 
   @doc """
-  Validates a `max_bounces` value from a JSON body: a positive integer.
-  Zero, negatives, floats and non-numbers are rejected (the channel raises
-  on the same values). Returns `{:ok, integer}` or `{:error, message}`.
+  Validates a `max_bounces` value from a JSON body: an integer in `1..4`.
+  Zero, negatives, values above 4, floats and non-numbers are rejected (the
+  channel raises on the same values). Returns `{:ok, integer}` or
+  `{:error, message}`.
   """
   @spec validate_max_bounces(term()) :: {:ok, pos_integer()} | {:error, String.t()}
-  def validate_max_bounces(value) when is_integer(value) and value > 0, do: {:ok, value}
+  def validate_max_bounces(value) when is_integer(value) and value >= 1 and value <= 4,
+    do: {:ok, value}
 
   def validate_max_bounces(_value),
-    do: {:error, "max_bounces must be a positive integer"}
+    do: {:error, "max_bounces must be an integer between 1 and 4"}
 
   @doc """
   The statistical TDL profiles a `channel_model` value may select, matching
