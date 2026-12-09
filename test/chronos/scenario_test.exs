@@ -105,7 +105,7 @@ defmodule Chronos.ScenarioTest do
   test "orbit step moves the receiver along a curve and advances time" do
     world = Scenario.world("orbit")
     rx0 = World.node(world, :rx1)
-    dt = 0.25
+    dt = 10.0
 
     stepped = Scenario.step(world, "orbit", dt)
     rx1 = World.node(stepped, :rx1)
@@ -116,7 +116,9 @@ defmodule Chronos.ScenarioTest do
     assert_within_bounds(stepped, Scenario.bounds("orbit"))
 
     # The path is curved: a large step does not follow the straight-line
-    # extrapolation of the receiver's initial velocity.
+    # extrapolation of the receiver's initial velocity. At the dashboard's
+    # 0.02 rad/s orbit rate a 0.25 s step curves by only ~1e-5 m, below any
+    # meaningful tolerance, so this test steps 10 s (0.2 rad) instead.
     linear = add(rx0.pos, scale(rx0.vel, dt))
     assert distance(rx1.pos, linear) > 1.0e-3
   end
@@ -152,6 +154,13 @@ defmodule Chronos.ScenarioTest do
     assert map_size(world.walls) == 0
     assert_in_delta world.time_s, 0.4, 1.0e-12
     assert_within_bounds(world, Scenario.bounds("open_field"))
+  end
+
+  test "absolute_noise_opts are the tuned first-paint receiver terms" do
+    opts = Scenario.absolute_noise_opts()
+
+    assert opts[:noise_figure_db] == 40.0
+    assert opts[:bandwidth_hz] == 100_000_000.0
   end
 
   test "atom scenario ids behave like string ids" do

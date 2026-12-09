@@ -17,13 +17,17 @@ defmodule Chronos.Sim do
   `ArgumentError` uniformly.
 
   `paths_by_rx` optionally supplies already-computed paths keyed by receiver
-  id; a receiver missing from the map is computed as usual. Callers that need
-  the same paths elsewhere in a frame (the dashboard's display paths, the
-  metrics path count) pass them in instead of recomputing them.
+  id; a receiver missing from the map is computed as usual. The `:link_budget`
+  channel opt defaults to `:absolute`; pass `:link_budget: :normalized` for
+  the historical normalized amplitude. Callers that need the same paths
+  elsewhere in a frame (the dashboard's display paths, the metrics path
+  count) pass them in instead of recomputing them.
   """
   @spec render(World.t(), binary(), keyword(), %{optional(term()) => list(Channel.Path.t())}) ::
           map()
   def render(%World{} = world, tx_block, opts \\ [], paths_by_rx \\ %{}) do
+    opts = Keyword.put_new(opts, :link_budget, :absolute)
+
     sample_rate =
       opts
       |> Keyword.get(:sample_rate, SampleRate.default())

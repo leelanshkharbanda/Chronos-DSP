@@ -106,6 +106,11 @@ defmodule ChronosWeb.SimComponents do
       <div class="stat">
         <span>BER</span>
         <strong><%= format_ber(@frame.metrics.ber) %></strong>
+        <span :if={@frame.metrics.link_budget_mode == "absolute"} class="muted">
+          SNR <%= format_db(sample_snr_db(@frame.metrics)) %> dB · noise <%= format_db(
+            Map.get(@frame.metrics, :noise_power_dbm)
+          ) %> dBm
+        </span>
       </div>
       <div class="stat">
         <span>RX power</span>

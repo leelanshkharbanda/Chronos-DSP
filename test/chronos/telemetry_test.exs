@@ -42,6 +42,7 @@ defmodule Chronos.TelemetryTest do
 
     result =
       Sim.render(one_rx_world(), tx_bin,
+        link_budget: :normalized,
         sample_rate: 48_000.0,
         speed_of_light: 1.0,
         noise_power: 0.0,

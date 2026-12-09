@@ -171,7 +171,8 @@ defmodule ChronosWeb.ExportControllerTest do
         "scenario" => "open_field",
         "seed" => "7",
         "ticks" => "2",
-        "limit" => "16"
+        "limit" => "16",
+        "link_budget" => "normalized"
       })
 
     assert conn.status == 200
@@ -269,7 +270,8 @@ defmodule ChronosWeb.ExportControllerTest do
         "seed" => "7",
         "ticks" => "2",
         "limit" => "16",
-        "tx_power" => "10"
+        "tx_power" => "10",
+        "link_budget" => "normalized"
       })
 
     assert conn.status == 200
@@ -307,7 +309,8 @@ defmodule ChronosWeb.ExportControllerTest do
           "seed" => "7",
           "ticks" => "2",
           "limit" => "16",
-          "tx_power" => tx_power
+          "tx_power" => tx_power,
+          "link_budget" => "normalized"
         })
 
       assert response.status == 200

@@ -133,7 +133,11 @@ defmodule Chronos.SimServerTest do
       end
     end
 
+    # The orbit turns at 0.02 rad/s on a 0.1 s tick, so 200 ticks sweep 0.4 rad
+    # and 50 ticks sweep 0.1 rad; the default requires 75% of that sweep rather
+    # than a fixed angle, which kept its strength under the old 0.55 rad/s rate.
     defp assert_on_orbit(positions) do
+      min_angle = 0.75 * length(positions) * 0.1 * 0.02
       # Inside the scenario viewport at every tick...
       bounds = Scenario.bounds("orbit")
 
@@ -160,7 +164,7 @@ defmodule Chronos.SimServerTest do
         assert delta > 0.0 and delta < :math.pi()
       end
 
-      assert Enum.sum(deltas) > 1.0
+      assert Enum.sum(deltas) > min_angle
     end
 
     defp angle([x, y | _rest]) do
@@ -240,7 +244,7 @@ defmodule Chronos.SimServerTest do
       frame.metrics
     end
 
-    test "defaults to normalized and matches an explicit :normalized session" do
+    test "defaults to absolute and matches an explicit :absolute session" do
       {:ok, pid} = SimServer.start_link(world: static_link_world(), seed: 7, noise_power: 0.0)
 
       {:ok, explicit} =
@@ -248,15 +252,23 @@ defmodule Chronos.SimServerTest do
           world: static_link_world(),
           seed: 7,
           noise_power: 0.0,
-          link_budget: :normalized
+          link_budget: :absolute
         )
 
-      assert frame_metrics(pid) == frame_metrics(explicit)
-      assert frame_metrics(pid).link_budget_mode == "normalized"
+      metrics = frame_metrics(pid)
+      assert metrics == frame_metrics(explicit)
+      assert metrics.link_budget_mode == "absolute"
     end
 
     test "switching to physical applies the Friis terms to the next frame" do
-      {:ok, pid} = SimServer.start_link(world: static_link_world(), seed: 7, noise_power: 0.0)
+      {:ok, pid} =
+        SimServer.start_link(
+          world: static_link_world(),
+          seed: 7,
+          noise_power: 0.0,
+          link_budget: :normalized
+        )
+
       normalized = frame_metrics(pid)
 
       assert :ok = SimServer.set_link_budget(pid, :physical)
@@ -274,7 +286,14 @@ defmodule Chronos.SimServerTest do
     end
 
     test "rejects unknown modes without touching the session" do
-      {:ok, pid} = SimServer.start_link(world: static_link_world(), seed: 7, noise_power: 0.0)
+      {:ok, pid} =
+        SimServer.start_link(
+          world: static_link_world(),
+          seed: 7,
+          noise_power: 0.0,
+          link_budget: :normalized
+        )
+
       before = frame_metrics(pid)
 
       for value <- [:bogus, "physical", nil] do
@@ -284,7 +303,7 @@ defmodule Chronos.SimServerTest do
       assert frame_metrics(pid) == before
     end
 
-    test "unknown start options fall back to normalized" do
+    test "unknown start options fall back to absolute" do
       {:ok, pid} =
         SimServer.start_link(
           world: static_link_world(),
@@ -293,7 +312,49 @@ defmodule Chronos.SimServerTest do
           link_budget: :bogus
         )
 
-      assert frame_metrics(pid).link_budget_mode == "normalized"
+      assert frame_metrics(pid).link_budget_mode == "absolute"
+    end
+
+    test "default orbit first paint BER is non-degenerate and stable over 20 ticks" do
+      {:ok, pid} = SimServer.start_link(scenario: "orbit", seed: 1)
+
+      frames =
+        for _tick <- 1..20 do
+          {:ok, frame} = SimServer.next_frame(pid)
+          frame
+        end
+
+      bers = Enum.map(frames, & &1.metrics.ber)
+
+      assert Enum.all?(frames, &(&1.metrics.link_budget_mode == "absolute"))
+      assert Enum.all?(bers, &(&1 > 0.0 and &1 < 0.5))
+      assert Enum.max(bers) - Enum.min(bers) < 0.05
+      assert Enum.all?(frames, &(&1.metrics.snr_db > 0.0))
+
+      # RF edits move the operating point: cutting TX power worsens BER and a
+      # quiet receiver (low noise figure/bandwidth) cleans it up.
+      {:ok, tx0} = SimServer.start_link(scenario: "orbit", seed: 1, tx_power: 0)
+      {:ok, tx0_frame} = SimServer.next_frame(tx0)
+      assert tx0_frame.metrics.ber > hd(bers)
+
+      {:ok, quiet} =
+        SimServer.start_link(
+          scenario: "orbit",
+          seed: 1,
+          noise_figure_db: 5.0,
+          bandwidth_hz: 48_000.0
+        )
+
+      {:ok, quiet_frame} = SimServer.next_frame(quiet)
+      assert quiet_frame.metrics.ber < hd(bers)
+
+      # Geometry edits move it too: removing the walls drops the reflections
+      # and cleans the link up.
+      {:ok, bare} = SimServer.start_link(scenario: "orbit", seed: 1)
+      {:ok, bare_world, _bounds} = SimServer.get_world(bare)
+      :ok = SimServer.update_world(bare, %{bare_world | walls: %{}})
+      {:ok, bare_frame} = SimServer.next_frame(bare)
+      assert bare_frame.metrics.ber < hd(bers)
     end
 
     test "survives reset and scenario switches (a render option, not geometry)" do
@@ -448,7 +509,10 @@ defmodule Chronos.SimServerTest do
 
     defp static_sim(opts \\ []) do
       SimServer.start_link(
-        Keyword.merge([world: static_world(), seed: 7, noise_power: 0.0], opts)
+        Keyword.merge(
+          [world: static_world(), seed: 7, noise_power: 0.0, link_budget: :normalized],
+          opts
+        )
       )
     end
 
@@ -522,7 +586,14 @@ defmodule Chronos.SimServerTest do
 
   describe "set antenna gains (#70)" do
     test "default to 0 dBi and only change physical-mode power" do
-      {:ok, pid} = SimServer.start_link(world: static_link_world(), seed: 7, noise_power: 0.0)
+      {:ok, pid} =
+        SimServer.start_link(
+          world: static_link_world(),
+          seed: 7,
+          noise_power: 0.0,
+          link_budget: :normalized
+        )
+
       normalized = frame_metrics(pid)
 
       assert normalized.tx_gain_dbi == 0.0

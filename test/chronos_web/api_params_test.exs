@@ -47,9 +47,9 @@ defmodule ChronosWeb.ApiParamsTest do
   end
 
   describe "link budget" do
-    test "modes are normalized, physical, and absolute, defaulting to normalized" do
+    test "modes are normalized, physical, and absolute, defaulting to absolute" do
       assert ApiParams.link_budget_modes() == [:normalized, :physical, :absolute]
-      assert ApiParams.default_link_budget() == :normalized
+      assert ApiParams.default_link_budget() == :absolute
     end
 
     test "accepts the mode as a string or an atom" do
