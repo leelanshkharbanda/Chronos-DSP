@@ -9,7 +9,13 @@ defmodule Chronos.ScenarioTest do
   test "list/0 exposes the catalogue used by the dashboard" do
     scenarios = Scenario.list()
 
-    assert Enum.map(scenarios, & &1.id) == ["orbit", "open_field", "statistical_tdl"]
+    assert Enum.map(scenarios, & &1.id) == [
+             "orbit",
+             "open_field",
+             "statistical_tdl",
+             "corridor",
+             "office_glass"
+           ]
 
     for scenario <- scenarios do
       assert is_binary(scenario.name)
@@ -20,7 +26,14 @@ defmodule Chronos.ScenarioTest do
   end
 
   test "ids/0 and default_id/0 agree with the catalogue" do
-    assert Scenario.ids() == ["orbit", "open_field", "statistical_tdl"]
+    assert Scenario.ids() == [
+             "orbit",
+             "open_field",
+             "statistical_tdl",
+             "corridor",
+             "office_glass"
+           ]
+
     assert Scenario.default_id() == "orbit"
     assert Scenario.default_id() in Scenario.ids()
   end
@@ -154,6 +167,67 @@ defmodule Chronos.ScenarioTest do
     assert map_size(world.walls) == 0
     assert_in_delta world.time_s, 0.4, 1.0e-12
     assert_within_bounds(world, Scenario.bounds("open_field"))
+  end
+
+  test "corridor world is a concrete L-corridor with the receiver inside it" do
+    world = Scenario.world("corridor")
+
+    assert %World{} = world
+    assert map_size(world.nodes) == 2
+    assert World.node(world, :tx1).pos == {-1.8, 0.0, 0.0}
+    assert World.node(world, :rx1).pos == {3.3, 1.3, 0.0}
+
+    assert Enum.sort(Map.keys(world.walls)) == [
+             :corridor_divider,
+             :corridor_east,
+             :corridor_north
+           ]
+
+    assert Enum.all?(world.walls, fn {_id, wall} -> wall.material == :concrete end)
+    assert_within_bounds(world, Scenario.bounds("corridor"))
+    assert Scenario.world(:corridor) == world
+    assert Scenario.name("corridor") == "L-corridor"
+  end
+
+  test "office_glass world contrasts a glass partition with a concrete pillar" do
+    world = Scenario.world("office_glass")
+
+    assert %World{} = world
+    assert map_size(world.nodes) == 2
+    assert World.node(world, :tx1).pos == {-2.2, 0.0, 0.0}
+    assert World.node(world, :rx1).pos == {3.5, 0.6, 0.0}
+
+    assert Enum.sort(Map.keys(world.walls)) == [:concrete_pillar, :glass_wall]
+    assert world.walls[:glass_wall].material == :glass
+    assert world.walls[:concrete_pillar].material == :concrete
+    assert_within_bounds(world, Scenario.bounds("office_glass"))
+    assert Scenario.world(:office_glass) == world
+    assert Scenario.name("office_glass") == "Glass partition"
+  end
+
+  test "showcase scenarios step cleanly, stay in bounds, and render frames" do
+    for id <- ["corridor", "office_glass"] do
+      world = Scenario.world(id)
+      stepped = Scenario.step(world, id, 0.25)
+
+      assert_in_delta stepped.time_s, 0.25, 1.0e-12
+      assert World.node(stepped, :tx1) == World.node(world, :tx1)
+      refute World.node(stepped, :rx1).pos == World.node(world, :rx1).pos
+      assert_within_bounds(stepped, Scenario.bounds(id))
+
+      # A full revolution (~314 s at 0.02 rad/s) must never leave the viewport.
+      orbited =
+        Enum.reduce(1..1_256, world, fn _i, acc -> Scenario.step(acc, id, 0.25) end)
+
+      assert_within_bounds(orbited, Scenario.bounds(id))
+
+      frame = Chronos.SimFrame.from_world(stepped, tick: 1)
+      assert Map.has_key?(frame, :nodes)
+      assert Map.has_key?(frame, :walls)
+      assert Map.has_key?(frame, :paths)
+      assert Map.has_key?(frame, :metrics)
+      assert length(frame.walls) == map_size(world.walls)
+    end
   end
 
   test "absolute_noise_opts are the tuned first-paint receiver terms" do

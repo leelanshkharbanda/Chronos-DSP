@@ -25,6 +25,14 @@ defmodule Chronos.Scenario do
   # between clean and fully scrambled frames.
   @orbit_omega 0.02
   @orbit_phase 0.0
+  # Showcase scenarios reuse the orbit angular rate/phase with their own
+  # ellipse; each stays inside @default_bounds for its whole revolution.
+  @corridor_center {2.15, 1.3}
+  @corridor_rx 1.15
+  @corridor_ry 1.15
+  @office_glass_center {2.0, 0.6}
+  @office_glass_rx 1.5
+  @office_glass_ry 1.7
   # Absolute-mode receiver noise terms for the first-paint operating point:
   # a 100 MHz noise bandwidth at a 40 dB noise figure puts the thermal floor
   # at -54 dBm, roughly 10 dB below the orbit receiver's ~-43 dBm, so BER
@@ -56,6 +64,19 @@ defmodule Chronos.Scenario do
       description:
         "ITU-R M.1225 statistical tapped-delay-line channel; delay scaling is illustrative, not a calibration.",
       cue: "ITU-R M.1225 Indoor A tapped delay line; raise sample rate to resolve taps."
+    },
+    %{
+      id: "corridor",
+      name: "L-corridor",
+      description: "Concrete L-corridor with corner occlusion and hallway reflections.",
+      cue: "Receiver orbits the corridor corner; watch line of sight break behind the divider."
+    },
+    %{
+      id: "office_glass",
+      name: "Glass partition",
+      description:
+        "Glass partition vs concrete pillar contrasting transmission loss and RF shadow zones.",
+      cue: "Receiver crosses the glass shadow; compare the concrete pillar's deeper fade."
     }
   ]
 
@@ -130,6 +151,13 @@ defmodule Chronos.Scenario do
   def world("orbit"), do: base_world() |> add_orbit_walls()
   def world("open_field"), do: base_world()
   def world("statistical_tdl"), do: base_world()
+
+  def world("corridor"),
+    do: showcase_world({-1.8, 0.0, 0.0}, corridor_ellipse()) |> add_corridor_walls()
+
+  def world("office_glass"),
+    do: showcase_world({-2.2, 0.0, 0.0}, office_glass_ellipse()) |> add_office_glass_walls()
+
   def world(other) when is_atom(other), do: world(Atom.to_string(other))
   def world(_other), do: world(default_id())
 
@@ -149,6 +177,8 @@ defmodule Chronos.Scenario do
       "orbit" -> step_orbit(world, dt)
       "open_field" -> step_orbit(world, dt)
       "statistical_tdl" -> step_orbit(world, dt)
+      "corridor" -> step_ellipse(world, dt, corridor_ellipse())
+      "office_glass" -> step_ellipse(world, dt, office_glass_ellipse())
       _other -> World.step(world, dt)
     end
   end
@@ -184,6 +214,85 @@ defmodule Chronos.Scenario do
       type: :rx,
       pos: orbit_position(angle),
       vel: orbit_velocity(angle)
+    })
+  end
+
+  defp corridor_ellipse, do: {@corridor_center, @corridor_rx, @corridor_ry}
+  defp office_glass_ellipse, do: {@office_glass_center, @office_glass_rx, @office_glass_ry}
+
+  # Same ellipse kinematics as the orbit receiver, parameterised per scenario;
+  # step_orbit/2 above is the orbit special case and stays untouched.
+  defp step_ellipse(%World{} = world, dt, {{cx, cy}, rx, ry}) do
+    time_s = world.time_s + dt
+    angle = @orbit_phase + time_s * @orbit_omega
+
+    z =
+      case World.node(world, :rx1) do
+        %World.Node{pos: {_x, _y, z}} -> z
+        _ -> 0.0
+      end
+
+    pos = {cx + rx * :math.cos(angle), cy + ry * :math.sin(angle), z}
+
+    vel =
+      {-rx * @orbit_omega * :math.sin(angle), ry * @orbit_omega * :math.cos(angle), 0.0}
+
+    case World.move_node(world, :rx1, pos, vel) do
+      {:ok, moved} -> %{moved | time_s: time_s}
+      {:error, :unknown_node} -> World.step(world, dt)
+    end
+  end
+
+  # Showcase worlds mirror base_world/0 but with the scenario's own
+  # transmitter spot and receiver ellipse (phase 0, same angular rate).
+  defp showcase_world(tx_pos, {{cx, cy}, rx, ry}) do
+    angle = @orbit_phase
+
+    World.new()
+    |> World.add_node(%World.Node{id: :tx1, type: :tx, pos: tx_pos, vel: {0.0, 0.0, 0.0}})
+    |> World.add_node(%World.Node{
+      id: :rx1,
+      type: :rx,
+      pos: {cx + rx * :math.cos(angle), cy + ry * :math.sin(angle), 0.0},
+      vel: {-rx * @orbit_omega * :math.sin(angle), ry * @orbit_omega * :math.cos(angle), 0.0}
+    })
+  end
+
+  defp add_corridor_walls(world) do
+    world
+    |> World.add_wall(%World.Wall{
+      id: :corridor_divider,
+      vertices: [{0.9, 0.6, 0.0}, {0.9, 2.8, 0.0}, {0.9, 2.8, 2.4}, {0.9, 0.6, 2.4}],
+      normal: {1.0, 0.0, 0.0},
+      material: :concrete
+    })
+    |> World.add_wall(%World.Wall{
+      id: :corridor_north,
+      vertices: [{-2.8, 0.6, 0.0}, {0.9, 0.6, 0.0}, {0.9, 0.6, 2.4}, {-2.8, 0.6, 2.4}],
+      normal: {0.0, 1.0, 0.0},
+      material: :concrete
+    })
+    |> World.add_wall(%World.Wall{
+      id: :corridor_east,
+      vertices: [{3.4, 0.6, 0.0}, {3.4, 2.8, 0.0}, {3.4, 2.8, 2.4}, {3.4, 0.6, 2.4}],
+      normal: {1.0, 0.0, 0.0},
+      material: :concrete
+    })
+  end
+
+  defp add_office_glass_walls(world) do
+    world
+    |> World.add_wall(%World.Wall{
+      id: :glass_wall,
+      vertices: [{0.2, -2.0, 0.0}, {0.2, 1.2, 0.0}, {0.2, 1.2, 2.4}, {0.2, -2.0, 2.4}],
+      normal: {1.0, 0.0, 0.0},
+      material: :glass
+    })
+    |> World.add_wall(%World.Wall{
+      id: :concrete_pillar,
+      vertices: [{1.2, 1.2, 0.0}, {1.2, 2.7, 0.0}, {1.2, 2.7, 2.4}, {1.2, 1.2, 2.4}],
+      normal: {1.0, 0.0, 0.0},
+      material: :concrete
     })
   end
 
