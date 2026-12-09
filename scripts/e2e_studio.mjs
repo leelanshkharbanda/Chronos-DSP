@@ -1,0 +1,696 @@
+#!/usr/bin/env node
+// Studio prove-it-works E2E suite (v0.6): drives the real LiveView dashboard
+// through every scenario, chrome feature, and viewport size, and fails on any
+// console error or page exception.
+//
+// Usage:
+//   NODE_PATH=tools/ui_oracle/node_modules node scripts/e2e_studio.mjs [url] [outDir]
+//   node scripts/e2e_studio.mjs                       # http://127.0.0.1:4000/ no screenshots
+//   node scripts/e2e_studio.mjs http://localhost:4001 /tmp/shots   # custom URL + screenshots
+//
+// Defaults: http://127.0.0.1:4000/ and no screenshot directory (null). The dev
+// server is `mix phx.server` on :4000; the test endpoint is `MIX_ENV=test mix
+// phx.server` on :4001 (use `localhost` there: the test endpoint's check_origin
+// allows the localhost origin, while a 127.0.0.1 Origin is rejected on the
+// LiveView websocket). Playwright resolves via NODE_PATH (the sibling
+// ui_oracle tooling, read by createRequire's CJS loader which honors
+// NODE_PATH natively), PLAYWRIGHT_MODULE, normal node resolution, or the
+// repo-relative tools/ui_oracle fallback.
+//
+// Exits 0 only when every assertion passed and zero console/page errors were
+// captured; otherwise exits 1 and prints the failure list. A crisp JSON
+// summary (passed assertions + captured errors) is printed either way.
+
+import { mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const require = createRequire(import.meta.url);
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const URL_ARG = process.argv[2] || "http://127.0.0.1:4000/";
+const OUT_DIR = process.argv[3] || null;
+
+const SCENARIOS = [
+  { id: "orbit", name: "Orbit + corner walls" },
+  { id: "open_field", name: "Open field" },
+  { id: "statistical_tdl", name: "Statistical TDL (Indoor A)" },
+  { id: "corridor", name: "L-corridor" },
+  { id: "office_glass", name: "Glass partition" }
+];
+
+async function loadPlaywright() {
+  if (process.env.PLAYWRIGHT_MODULE) {
+    return import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+  }
+  // createRequire's CJS loader honors NODE_PATH natively (ESM `import`
+  // does not), so this resolves playwright from NODE_PATH on any machine.
+  try {
+    return require("playwright");
+  } catch {
+    /* fall through to normal ESM resolution */
+  }
+  try {
+    return await import("playwright");
+  } catch {
+    /* fall through to repo-relative locations */
+  }
+  const candidates = [
+    resolve(HERE, "../tools/ui_oracle/node_modules/playwright/index.js"),
+    resolve(HERE, "../../tools/ui_oracle/node_modules/playwright/index.js"),
+    resolve(HERE, "../../../tools/ui_oracle/node_modules/playwright/index.js")
+  ];
+  for (const candidate of candidates) {
+    try {
+      return require(candidate);
+    } catch {
+      /* try next */
+    }
+  }
+  throw new Error(
+    "playwright not found. Run with NODE_PATH=tools/ui_oracle/node_modules, " +
+      `or set PLAYWRIGHT_MODULE to the playwright entry, e.g. PLAYWRIGHT_MODULE=${resolve(HERE, "../tools/ui_oracle/node_modules/playwright/index.js")}`
+  );
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Assertion ledger: every check is recorded with a stable key, a pass flag,
+// and a human/detail string. Failures accumulate rather than throw so the
+// JSON summary always prints and one bad area cannot hide the others.
+const results = [];
+const errors = [];
+
+function check(key, ok, detail) {
+  results.push({ key, pass: Boolean(ok), detail: String(detail ?? "") });
+  return Boolean(ok);
+}
+
+// Poll `fn` until it returns truthy or the deadline passes. fn may be an async
+// page evaluation; exceptions are treated as "not yet".
+async function waitFor(fn, timeoutMs = 15000, stepMs = 250) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch {
+      /* keep polling */
+    }
+    await sleep(stepMs);
+  }
+  return null;
+}
+
+function attachErrorCapture(page) {
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push({ kind: "console.error", text: msg.text() });
+  });
+  page.on("pageerror", (err) => errors.push({ kind: "pageerror", text: String(err) }));
+}
+
+async function assertNoHorizontalOverflow(page, key, label) {
+  const dims = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth
+  }));
+  const ok = dims.scrollWidth <= dims.innerWidth + 2;
+  return check(key, ok, `${label}: scrollWidth=${dims.scrollWidth} innerWidth=${dims.innerWidth}`);
+}
+
+// Click a scenario button by its stable `phx-click`/`phx-value-id` pair
+// (Playwright click fires the real LiveView event), falling back to visible
+// text. Returns true when a button was found and clicked.
+async function clickScenarioById(page, id, name) {
+  const byId = page.locator(`button[phx-click="scenario"][phx-value-id="${id}"]`);
+  if ((await byId.count()) > 0) {
+    await byId.first().click();
+    return true;
+  }
+  const byText = page.getByRole("button", { name, exact: true });
+  if ((await byText.count()) > 0) {
+    await byText.first().click();
+    return true;
+  }
+  return false;
+}
+
+// Wait until the server reports scenario `id` active: the segmented button
+// carries `is-active`/`aria-pressed` and the scene header names the scenario.
+async function waitForScenario(page, id, name) {
+  return waitFor(
+    () =>
+      page.evaluate(
+        ([sid, sname]) => {
+          const btn = document.querySelector(
+            `button[phx-click="scenario"][phx-value-id="${sid}"]`
+          );
+          const activeByAttr =
+            !!btn &&
+            (btn.classList.contains("is-active") ||
+              btn.getAttribute("aria-pressed") === "true");
+          const header = document.querySelector(".scene-panel .panel-head p");
+          const activeByName = !!header && header.textContent.includes(sname);
+          return activeByAttr || activeByName;
+        },
+        [id, name]
+      ),
+    15000
+  );
+}
+
+// 3D WebGL canvas: must exist at a meaningful size and have rendered non-blank
+// pixels. Headless WebGL commonly reports a 0-byte readback for a preserved
+// drawing buffer that was never presented, so a screenshot comparison is the
+// robust non-blank check; WebGL `readPixels` is still attempted. Falls back
+// gracefully (skipped pixel check) when the stage fell back to Canvas 2D.
+async function checkThreeCanvas(page) {
+  const stage = await page.evaluate(() => {
+    const el = document.getElementById("sim-3d");
+    if (!el) return { exists: false };
+    const spans = [...el.querySelectorAll("span")].map((s) => s.textContent || "");
+    return {
+      exists: true,
+      hidden: el.hidden,
+      fallback: el.classList.contains("is-fallback"),
+      note:
+        (el.querySelector(".scene-3d-note")?.textContent || "").trim() ||
+        (el.querySelector(".scene-3d-loading")?.textContent || "").trim() ||
+        spans.join(" ").trim()
+    };
+  });
+  if (!stage.exists) return check("webgl.canvas", false, "#sim-3d stage missing");
+
+  const canvasInfo = await waitFor(
+    () =>
+      page.evaluate(() => {
+        const el = document.getElementById("sim-3d");
+        const canvas = el && el.querySelector("canvas");
+        if (!el || !canvas) return null;
+        const rect = canvas.getBoundingClientRect();
+        return {
+          width: rect.width,
+          height: rect.height,
+          drawingBufferWidth: canvas.width,
+          drawingBufferHeight: canvas.height,
+          hidden: el.hidden,
+          fallback: el.classList.contains("is-fallback")
+        };
+      }),
+    20000
+  );
+  if (!canvasInfo) {
+    // No WebGL canvas: acceptable only when the stage explicitly fell back.
+    return check(
+      "webgl.canvas",
+      stage.fallback,
+      stage.fallback
+        ? `fallback to Canvas 2D (${stage.note || "no canvas"})`
+        : `no 3D canvas and no fallback note (${stage.note || "empty"})`
+    );
+  }
+
+  const sizeOk = canvasInfo.width > 400 && canvasInfo.height > 200;
+  if (!check("webgl.canvas", sizeOk, `3D canvas ${canvasInfo.width}x${canvasInfo.height}`)) {
+    return false;
+  }
+
+  // Pixel check. Try readPixels on the live WebGL context; on failure (the
+  // common headless preserveDrawingBuffer readback), compare two screenshot
+  // hashes of the stage taken ~400ms apart while the sim is running: a live
+  // animated scene changes between frames, a blank/stuck one does not.
+  let pixelDetail = "skipped (3D fell back to Canvas 2D)";
+  let pixelOk = true;
+  if (!canvasInfo.fallback) {
+    const live = await waitFor(
+      () =>
+        page.evaluate(() => {
+          const el = document.getElementById("sim-3d");
+          const canvas = el && el.querySelector("canvas");
+          if (!el || !canvas) return null;
+          const rect = canvas.getBoundingClientRect();
+          if (rect.width < 8 || rect.height < 8) return null;
+          try {
+            const gl =
+              canvas.getContext("webgl2", { preserveDrawingBuffer: true }) ||
+              canvas.getContext("webgl", { preserveDrawingBuffer: true });
+            if (!gl) return null;
+            const w = canvas.width;
+            const h = canvas.height;
+            if (!w || !h) return null;
+            const buf = new Uint8Array(4 * 16);
+            gl.readPixels(0, 0, 16, 1, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+            let sum = 0;
+            for (let i = 0; i < buf.length; i += 1) sum += buf[i];
+            return sum > 0 ? "readPixels" : null;
+          } catch {
+            return null;
+          }
+        }),
+      3000,
+      200
+    );
+    if (live) {
+      pixelDetail = "readPixels non-blank";
+    } else {
+      // Screenshot hash comparison needs the running scene (tick advancing).
+      const shot = () =>
+        page.locator("#sim-3d canvas").first().screenshot({ timeout: 20000 });
+      try {
+        const a = await shot();
+        await sleep(400);
+        const b = await shot();
+        const changed = Buffer.compare(a, b) !== 0;
+        pixelOk = changed;
+        pixelDetail = changed
+          ? "screenshot changed between frames (live render)"
+          : "screenshot identical across frames (appears blank/stuck)";
+      } catch (err) {
+        pixelDetail = `pixel check errored: ${String(err)}`;
+        pixelOk = false;
+      }
+    }
+  }
+  return check("webgl.pixels", pixelOk, pixelDetail);
+}
+
+async function selectRailTabAndHold(page, tab) {
+  const btn = page.locator(`button[data-rail-tab="${tab}"]`);
+  await btn.scrollIntoViewIfNeeded();
+  await btn.click();
+  // 600ms ≈ 6 LiveView ticks at 100ms: the tab must stay active across ticks.
+  await sleep(600);
+  const state = await page.evaluate((t) => {
+    const activeBtn = document.querySelector(`button[data-rail-tab="${t}"]`);
+    const pageEl = document.querySelector(`[data-rail-page="${t}"]`);
+    return {
+      active:
+        document.documentElement.dataset.railTab === t ||
+        (!!activeBtn && activeBtn.classList.contains("is-active")),
+      pageVisible: !!pageEl && !pageEl.hidden,
+      htmlActive: document.documentElement.dataset.railTab === t,
+      errorBanner: !!document.querySelector(".banner-error")
+    };
+  }, tab);
+  const ok = state.active && state.pageVisible;
+  return check(`rail.${tab}`, ok, `active=${state.active} pageVisible=${state.pageVisible}`);
+}
+
+async function selectTelemetryTab(page, tab) {
+  const btn = page.locator(`button[data-telemetry-tab="${tab}"]`);
+  await btn.scrollIntoViewIfNeeded();
+  await btn.click();
+  await waitFor(
+    () =>
+      page.evaluate((t) => {
+        const el = document.getElementById("dsp-charts");
+        const b = document.querySelector(`button[data-telemetry-tab="${t}"]`);
+        return (
+          !!el &&
+          el.dataset.telemetryMode === t &&
+          !!b &&
+          (b.classList.contains("is-active") ||
+            b.getAttribute("aria-selected") === "true")
+        );
+      }, tab),
+    8000
+  );
+  const modeOk = await page.evaluate(
+    (t) => document.getElementById("dsp-charts")?.dataset.telemetryMode === t,
+    tab
+  );
+  return check(`telemetry.tab.${tab}`, modeOk, `data-telemetry-mode=${modeOk ? tab : "(unchanged)"}`);
+}
+
+async function measureVisibleCharts(page, keyPrefix) {
+  const charts = await page.evaluate(() => {
+    const out = {};
+    document.querySelectorAll(".chart-card").forEach((card) => {
+      const name = card.getAttribute("data-chart");
+      const canvas = card.querySelector(".chart canvas");
+      const rect = canvas ? canvas.getBoundingClientRect() : null;
+      const style = getComputedStyle(card);
+      out[name] = {
+        display: style.display,
+        width: rect ? rect.width : 0,
+        height: rect ? rect.height : 0
+      };
+    });
+    return out;
+  });
+  let allOk = true;
+  const details = [];
+  for (const [name, info] of Object.entries(charts)) {
+    const visible = info.display !== "none" && info.width > 0 && info.height > 0;
+    if (visible) {
+      details.push(`${name}:${Math.round(info.width)}x${Math.round(info.height)}`);
+      if (!(info.width > 0)) allOk = false;
+    } else if (info.display !== "none") {
+      // Rendered in the tab but zero-sized: a real failure.
+      details.push(`${name}:0x${Math.round(info.height)}`);
+      allOk = false;
+    }
+  }
+  return check(
+    keyPrefix,
+    allOk,
+    details.length ? details.join(" ") : "no visible chart canvases measured"
+  );
+}
+
+async function checkBadges(page) {
+  const badges = await waitFor(
+    () =>
+      page.evaluate(() => {
+        const c = document.querySelector('[data-chart-badge="constellation"]')?.textContent || "";
+        const p = document.querySelector('[data-chart-badge="pdp"]')?.textContent || "";
+        return c.includes("EVM") && p.includes("στ") ? { constellation: c, pdp: p } : null;
+      }),
+    15000
+  );
+  const ok = !!badges;
+  check("telemetry.badge.evm", ok && badges.constellation.includes("EVM"), badges?.constellation || "(not updated)");
+  check("telemetry.badge.str", ok && badges.pdp.includes("στ"), badges?.pdp || "(not updated)");
+  return ok;
+}
+
+async function checkFreezeExpand(page) {
+  const freezeBtn = page.locator("button[data-telemetry-freeze]");
+  await freezeBtn.scrollIntoViewIfNeeded();
+  await freezeBtn.click();
+  await sleep(300);
+  const frozen = await page.evaluate(() => {
+    const b = document.querySelector("button[data-telemetry-freeze]");
+    return (
+      !!b &&
+      (b.getAttribute("aria-pressed") === "true" ||
+        b.classList.contains("is-active") ||
+        /unfreeze/i.test(b.textContent || ""))
+    );
+  });
+  check("telemetry.freeze", frozen, `freeze button state after click: ${frozen ? "frozen" : "unchanged"}`);
+
+  await freezeBtn.click();
+  await sleep(300);
+  const unfrozen = await page.evaluate(() => {
+    const b = document.querySelector("button[data-telemetry-freeze]");
+    return (
+      !!b &&
+      (b.getAttribute("aria-pressed") === "false" || /freeze/i.test(b.textContent || ""))
+    );
+  });
+  check("telemetry.unfreeze", unfrozen, `freeze button state after second click: ${unfrozen ? "live" : "still frozen"}`);
+
+  const expandBtn = page.locator("button[data-telemetry-expand]");
+  await expandBtn.scrollIntoViewIfNeeded();
+  await expandBtn.click();
+  await sleep(300);
+  const expanded = await page.evaluate(() => {
+    const b = document.querySelector("button[data-telemetry-expand]");
+    return (
+      document.documentElement.getAttribute("data-dock") === "expanded" ||
+      (!!b && (b.getAttribute("aria-pressed") === "true" || /compact/i.test(b.textContent || "")))
+    );
+  });
+  check("telemetry.expand", expanded, `expanded=${expanded}`);
+
+  // Restore compact so the remaining checks run in the default dock layout.
+  await expandBtn.click();
+  await sleep(300);
+  const compact = await page.evaluate(
+    () => document.documentElement.getAttribute("data-dock") !== "expanded"
+  );
+  check("telemetry.compact", compact, `compact=${compact}`);
+}
+
+async function checkCommandPalette(page) {
+  // Open with Cmd+K (meta). Fall back to the topbar button if the key chord
+  // does not reach the page (headless focus quirks).
+  const open = await waitFor(
+    () => page.evaluate(() => !!document.querySelector("dialog#cmdk")),
+    3000,
+    200
+  );
+  await page.keyboard.press("Meta+k").catch(() => {});
+  let dialogOpen = await waitFor(
+    () => page.evaluate(() => document.querySelector("dialog#cmdk")?.open === true),
+    3000,
+    200
+  );
+  if (!dialogOpen) {
+    const btn = page.locator('button[data-action="command-palette"]');
+    if ((await btn.count()) > 0) await btn.click();
+    dialogOpen = await waitFor(
+      () => page.evaluate(() => document.querySelector("dialog#cmdk")?.open === true),
+      3000,
+      200
+    );
+  }
+  if (!check("palette.open", dialogOpen, `⌘K opened command palette: ${!!dialogOpen}`) || !open) {
+    // `open` is only a soft probe of whether the dialog was pre-built; the
+    // assertion above is what counts. Continue to the filter check regardless.
+  }
+
+  const input = page.locator("#cmdk-input");
+  await input.click({ timeout: 5000 }).catch(() => {});
+  await input.fill("L-corridor").catch(async () => {
+    await page.keyboard.type("L-corridor");
+  });
+  await sleep(400);
+  const filtered = await page.evaluate(() => {
+    const list = document.getElementById("cmdk-list");
+    if (!list) return { hasCorridor: false, count: 0 };
+    const items = [...list.querySelectorAll("li[data-index]")];
+    return {
+      hasCorridor: items.some((li) => li.textContent.includes("L-corridor")),
+      count: items.length
+    };
+  });
+  check(
+    "palette.filter.corridor",
+    filtered.hasCorridor,
+    `filter "L-corridor" -> ${filtered.count} item(s), L-corridor present=${filtered.hasCorridor}`
+  );
+
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  const executed = await waitFor(
+    () =>
+      page.evaluate(() => {
+        const btn = document.querySelector(
+          'button[phx-click="scenario"][phx-value-id="corridor"]'
+        );
+        const header = document.querySelector(".scene-panel .panel-head p");
+        const closed = !document.querySelector("dialog#cmdk")?.open;
+        return (
+          (closed &&
+            (!!btn &&
+              (btn.classList.contains("is-active") ||
+                btn.getAttribute("aria-pressed") === "true"))) ||
+          (!!header && header.textContent.includes("L-corridor"))
+        );
+      }),
+    10000
+  );
+  check("palette.execute.corridor", !!executed, "corridor scenario active after palette run");
+}
+
+async function checkShortcutSheet(page) {
+  // Press "?" (Shift+/ on US layouts). Fall back to the topbar "?" button.
+  await page.keyboard.press("?").catch(() => {});
+  let sheetOpen = await waitFor(
+    () => page.evaluate(() => document.querySelector("dialog#cmdk-shortcuts")?.open === true),
+    3000,
+    200
+  );
+  if (!sheetOpen) {
+    const btn = page.locator('button[data-action="shortcuts"]');
+    if ((await btn.count()) > 0) await btn.click();
+    sheetOpen = await waitFor(
+      () => page.evaluate(() => document.querySelector("dialog#cmdk-shortcuts")?.open === true),
+      3000,
+      200
+    );
+  }
+  check("shortcuts.open", sheetOpen, `? opened shortcut sheet: ${!!sheetOpen}`);
+
+  await page.keyboard.press("Escape");
+  await sleep(400);
+  const closed = await waitFor(
+    () => page.evaluate(() => document.querySelector("dialog#cmdk-shortcuts")?.open !== true),
+    3000,
+    200
+  );
+  check("shortcuts.escape-close", !!closed, "Escape closed shortcut sheet");
+}
+
+async function checkTopDown(page) {
+  const btn = page.locator('button[phx-click="view_mode"][phx-value-mode="top_down"]');
+  await btn.scrollIntoViewIfNeeded();
+  await btn.click();
+  const switched = await waitFor(
+    () =>
+      page.evaluate(() => {
+        const canvas = document.querySelector("#sim-canvas canvas");
+        const wrap = document.getElementById("sim-canvas");
+        const rect = canvas ? canvas.getBoundingClientRect() : null;
+        return (
+          !!wrap &&
+          !wrap.hidden &&
+          !!canvas &&
+          !!rect &&
+          rect.width > 0 &&
+          rect.height > 0
+        );
+      }),
+    10000
+  );
+  check("view.topdown.canvas", !!switched, "#sim-canvas canvas visible with size");
+
+  // Restore the default 3D view for subsequent (mobile/tablet) checks.
+  const btn3d = page.locator('button[phx-click="view_mode"][phx-value-mode="three_d"]');
+  if ((await btn3d.count()) > 0) {
+    await btn3d.scrollIntoViewIfNeeded().catch(() => {});
+    await btn3d.click().catch(() => {});
+    await sleep(800);
+  }
+}
+
+async function main() {
+  const { chromium } = await loadPlaywright();
+  if (OUT_DIR) mkdirSync(OUT_DIR, { recursive: true });
+
+  const browser = await chromium.launch();
+  const summary = { url: URL_ARG, outDir: OUT_DIR, startedAt: new Date().toISOString() };
+
+  try {
+    // --- Desktop session -------------------------------------------------
+    const desktop = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1
+    });
+    const page = await desktop.newPage();
+    attachErrorCapture(page);
+
+    await page.goto(URL_ARG, { waitUntil: "load", timeout: 60000 });
+    await page.waitForSelector("#app-shell", { state: "attached", timeout: 45000 });
+    await page.waitForSelector("#sim-canvas", { state: "attached", timeout: 45000 });
+    await page.waitForSelector("#sample-rate", { state: "attached", timeout: 45000 });
+    await page.waitForSelector("#sim-3d canvas", { timeout: 45000 });
+    // Let the first sim frame + charts settle.
+    await page.waitForSelector("#chart-constellation canvas", { timeout: 45000 });
+    await sleep(1500);
+
+    await assertNoHorizontalOverflow(page, "desktop.no-overflow", "desktop 1440x900");
+
+    await checkThreeCanvas(page);
+
+    // All five scenarios switch cleanly (each click is a real LiveView event;
+    // a switch is proven by the active button/header, not just no-throw).
+    for (const scenario of SCENARIOS) {
+      const before = errors.length;
+      const clicked = await clickScenarioById(page, scenario.id, scenario.name);
+      const active = clicked ? await waitForScenario(page, scenario.id, scenario.name) : null;
+      await sleep(300);
+      const clean = errors.length === before;
+      check(
+        `scenario.${scenario.id}`,
+        Boolean(clicked && active && clean),
+        `clicked=${clicked} active=${Boolean(active)} newErrors=${errors.length - before}`
+      );
+    }
+
+    // Inspector rail tabs persist across LiveView ticks, then restore.
+    for (const tab of ["scene", "share", "controls"]) {
+      await selectRailTabAndHold(page, tab);
+    }
+
+    // Telemetry dock: tabs, visible chart sizes, badges, freeze/expand.
+    await selectTelemetryTab(page, "overview");
+    await measureVisibleCharts(page, "telemetry.charts.overview");
+    await selectTelemetryTab(page, "all");
+    await sleep(600);
+    await measureVisibleCharts(page, "telemetry.charts.all");
+    await selectTelemetryTab(page, "pdp");
+    await sleep(600);
+    await measureVisibleCharts(page, "telemetry.charts.pdp");
+    await checkBadges(page);
+    await checkFreezeExpand(page);
+
+    await checkCommandPalette(page);
+    await checkShortcutSheet(page);
+    await checkTopDown(page);
+
+    if (OUT_DIR) {
+      await page.screenshot({ path: join(OUT_DIR, "e2e_desktop.png"), fullPage: false });
+    }
+    await desktop.close();
+
+    // --- Tablet session --------------------------------------------------
+    const tablet = await browser.newContext({
+      viewport: { width: 820, height: 1180 },
+      deviceScaleFactor: 1
+    });
+    const tpage = await tablet.newPage();
+    attachErrorCapture(tpage);
+    await tpage.goto(URL_ARG, { waitUntil: "load", timeout: 60000 });
+    await tpage.waitForSelector("#app-shell", { state: "attached", timeout: 45000 });
+    await tpage.waitForSelector("#sim-canvas", { state: "attached", timeout: 45000 });
+    await tpage.waitForSelector("#sample-rate", { state: "attached", timeout: 45000 });
+    await tpage.waitForSelector("#sim-3d canvas", { timeout: 45000 });
+    await sleep(1200);
+    await assertNoHorizontalOverflow(tpage, "tablet.no-overflow", "tablet 820x1180");
+    if (OUT_DIR) {
+      await tpage.screenshot({ path: join(OUT_DIR, "e2e_tablet.png"), fullPage: false });
+    }
+    await tablet.close();
+
+    // --- Mobile session --------------------------------------------------
+    const mobile = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 1,
+      isMobile: true,
+      hasTouch: true
+    });
+    const mpage = await mobile.newPage();
+    attachErrorCapture(mpage);
+    await mpage.goto(URL_ARG, { waitUntil: "load", timeout: 60000 });
+    await mpage.waitForSelector("#app-shell", { state: "attached", timeout: 45000 });
+    await mpage.waitForSelector("#sim-canvas", { state: "attached", timeout: 45000 });
+    await mpage.waitForSelector("#sample-rate", { state: "attached", timeout: 45000 });
+    await mpage.waitForSelector("#sim-3d canvas", { timeout: 45000 });
+    await sleep(1200);
+    await assertNoHorizontalOverflow(mpage, "mobile.no-overflow", "mobile 390x844");
+    if (OUT_DIR) {
+      await mpage.screenshot({ path: join(OUT_DIR, "e2e_mobile.png"), fullPage: false });
+    }
+    await mobile.close();
+  } catch (err) {
+    summary.fatal = String(err && err.stack ? err.stack : err);
+    check("suite.completed", false, `fatal: ${summary.fatal}`);
+  } finally {
+    await browser.close().catch(() => {});
+  }
+
+  const passed = results.filter((r) => r.pass).length;
+  const failed = results.filter((r) => !r.pass);
+  summary.assertions = { total: results.length, passed, failed: failed.length };
+  summary.results = results;
+  summary.consoleErrors = errors;
+  summary.finishedAt = new Date().toISOString();
+  summary.pass = failed.length === 0 && errors.length === 0 && !summary.fatal;
+
+  console.log(JSON.stringify(summary, null, 2));
+  if (!summary.pass) {
+    console.error(
+      `FAIL: ${failed.length} assertion(s) failed, ${errors.length} console/page error(s)` +
+        (summary.fatal ? `, fatal error present` : "")
+    );
+    process.exit(1);
+  }
+  console.log(`PASS: ${passed}/${results.length} assertions, 0 console/page errors`);
+  process.exit(0);
+}
+
+main();
