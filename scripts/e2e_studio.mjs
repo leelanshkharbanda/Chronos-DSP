@@ -568,8 +568,10 @@ async function main() {
     attachErrorCapture(page);
 
     await page.goto(URL_ARG, { waitUntil: "load", timeout: 60000 });
-    await page.waitForSelector("#sim-canvas", { timeout: 45000 });
-    await page.waitForSelector("#sample-rate", { timeout: 45000 });
+    await page.waitForSelector("#app-shell", { state: "attached", timeout: 45000 });
+    await page.waitForSelector("#sim-canvas", { state: "attached", timeout: 45000 });
+    await page.waitForSelector("#sample-rate", { state: "attached", timeout: 45000 });
+    await page.waitForSelector("#sim-3d canvas", { timeout: 45000 });
     // Let the first sim frame + charts settle.
     await page.waitForSelector("#chart-constellation canvas", { timeout: 45000 });
     await sleep(1500);
@@ -627,7 +629,10 @@ async function main() {
     const tpage = await tablet.newPage();
     attachErrorCapture(tpage);
     await tpage.goto(URL_ARG, { waitUntil: "load", timeout: 60000 });
-    await tpage.waitForSelector("#sim-canvas", { timeout: 45000 });
+    await tpage.waitForSelector("#app-shell", { state: "attached", timeout: 45000 });
+    await tpage.waitForSelector("#sim-canvas", { state: "attached", timeout: 45000 });
+    await tpage.waitForSelector("#sample-rate", { state: "attached", timeout: 45000 });
+    await tpage.waitForSelector("#sim-3d canvas", { timeout: 45000 });
     await sleep(1200);
     await assertNoHorizontalOverflow(tpage, "tablet.no-overflow", "tablet 820x1180");
     if (OUT_DIR) {
@@ -645,7 +650,10 @@ async function main() {
     const mpage = await mobile.newPage();
     attachErrorCapture(mpage);
     await mpage.goto(URL_ARG, { waitUntil: "load", timeout: 60000 });
-    await mpage.waitForSelector("#sim-canvas", { timeout: 45000 });
+    await mpage.waitForSelector("#app-shell", { state: "attached", timeout: 45000 });
+    await mpage.waitForSelector("#sim-canvas", { state: "attached", timeout: 45000 });
+    await mpage.waitForSelector("#sample-rate", { state: "attached", timeout: 45000 });
+    await mpage.waitForSelector("#sim-3d canvas", { timeout: 45000 });
     await sleep(1200);
     await assertNoHorizontalOverflow(mpage, "mobile.no-overflow", "mobile 390x844");
     if (OUT_DIR) {
