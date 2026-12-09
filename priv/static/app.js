@@ -238,7 +238,7 @@ const RF_LABS = [
   {
     id: "fresnel-block",
     title: "Concrete Fresnel Blockage",
-    scenario: "orbit",
+    scenario: "corridor",
     fresnel: true,
     fresnelOn: true,
     heatmap: "shadow",
@@ -270,17 +270,14 @@ const RF_LABS = [
     insight: "Thin glass introduces modest penetration loss — inspect SNR coverage & link margin."
   },
   {
-    id: "mmwave-28",
-    title: "28 GHz mmWave Attenuation",
-    scenario: "orbit",
-    fresnel: true,
-    fresnelOn: true,
-    heatmap: "shadow",
-    heatMetric: "shadow",
-    metric: "shadow",
+    id: "tdl-fading",
+    title: "Statistical TDL Indoor-A Fading",
+    scenario: "statistical_tdl",
+    sampleRate: "100000000",
+    sample_rate: "100000000",
     telemetryTab: "hf",
     telemetry: "hf",
-    insight: "Higher carrier frequencies tighten the Fresnel ellipsoid and steepen path & shadow loss."
+    insight: "Stochastic indoor multipath taps create dynamic frequency-selective fading across |H(f)|."
   }
 ];
 window.RF_LABS = RF_LABS;
@@ -300,6 +297,7 @@ function labScenarioTexts(scenario) {
   if (scenario === "orbit") return ["orbit + corner walls", "orbit"];
   if (scenario === "corridor") return ["l-corridor", "l corridor", "corridor"];
   if (scenario === "office_glass") return ["glass partition", "office glass", "glass"];
+  if (scenario === "statistical_tdl") return ["statistical tdl", "statistical"];
   return [String(scenario || "")];
 }
 
@@ -330,10 +328,14 @@ function setLayerOn(layer) {
   const fresnelOn = fresnelRaw === "on" || fresnelRaw === "true" || fresnelRaw === "1";
   const antennaRaw = document.documentElement.dataset.chronosAntenna;
   const antennaOn = antennaRaw === "on" || antennaRaw === "true" || antennaRaw === "1";
+  const heatmapRaw = document.documentElement.dataset.chronosHeatmap;
+  const heatmapOn = heatmapRaw === "on" || heatmapRaw === "true" || heatmapRaw === "1";
   if (layer === "fresnel") {
     if (!fresnelOn) document.documentElement.dataset.chronosFresnel = "on";
   } else if (layer === "antenna") {
     if (!antennaOn) document.documentElement.dataset.chronosAntenna = "on";
+  } else if (layer === "heatmap") {
+    if (!heatmapOn) document.documentElement.dataset.chronosHeatmap = "on";
   }
   const stage = document.getElementById("sim-3d");
   const target = stage || document;
@@ -376,6 +378,7 @@ function applyRfLab(id) {
   if (lab.antenna || lab.antennaOn) setLayerOn("antenna");
   const metric = lab.heatmap || lab.heatMetric || lab.metric;
   if (metric) {
+    setLayerOn("heatmap");
     window.dispatchEvent(new CustomEvent("chronos:heat-metric", { detail: { metric } }));
   }
   const telemetryTab = lab.telemetryTab || lab.telemetry;
@@ -441,6 +444,15 @@ function setLabPopoverOpen(open) {
           popover.style.right = `${Math.max(16, window.innerWidth - rect.right)}px`;
         }
       }
+      const popoverWidth = popover.offsetWidth || 0;
+      if (menuBtn && typeof menuBtn.getBoundingClientRect === "function") {
+        const rect = menuBtn.getBoundingClientRect();
+        const left = Math.max(8, Math.min(rect.right - popoverWidth, window.innerWidth - popoverWidth - 8));
+        popover.style.left = left + "px";
+        popover.style.right = "auto";
+      }
+      const firstItem = popover.querySelector("[data-lab-item]");
+      if (firstItem && typeof firstItem.focus === "function") firstItem.focus();
     }
   }
   if (menuBtn) menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
@@ -485,7 +497,32 @@ function initRfLabs() {
     }
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeLabPopover();
+    const popover = document.querySelector("[data-lab-popover]");
+    const isOpen = !!(popover && !popover.hidden);
+    if (event.key === "Escape") {
+      if (isOpen) {
+        closeLabPopover();
+        const menuBtn = document.querySelector("[data-lab-menu]");
+        if (menuBtn && typeof menuBtn.focus === "function") menuBtn.focus();
+      }
+      return;
+    }
+    if (!isOpen) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const items = Array.from(popover.querySelectorAll("[data-lab-item]"));
+    if (!items.length) return;
+    event.preventDefault();
+    const currentIndex = items.indexOf(document.activeElement);
+    let nextIndex;
+    if (currentIndex === -1) {
+      nextIndex = event.key === "ArrowDown" ? 0 : items.length - 1;
+    } else if (event.key === "ArrowDown") {
+      nextIndex = (currentIndex + 1) % items.length;
+    } else {
+      nextIndex = (currentIndex - 1 + items.length) % items.length;
+    }
+    const nextItem = items[nextIndex];
+    if (nextItem && typeof nextItem.focus === "function") nextItem.focus();
   });
   window.addEventListener("phx:page-loading-stop", () => injectLabChrome());
 }
@@ -616,7 +653,7 @@ const COMMANDS = [
   { id: "lab-fresnel-block", title: "RF Lab: Concrete Fresnel Blockage", keywords: "rf lab fresnel blockage concrete wall hf shadow", hint: "RF Labs", run: () => applyRfLab("fresnel-block") },
   { id: "lab-l-corridor", title: "RF Lab: L-Corridor Waveguide Multipath", keywords: "rf lab l corridor waveguide multipath hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("l-corridor") },
   { id: "lab-glass-snr", title: "RF Lab: Glass Partition SNR Budget", keywords: "rf lab glass partition snr budget office", hint: "RF Labs", run: () => applyRfLab("glass-snr") },
-  { id: "lab-mmwave-28", title: "RF Lab: 28 GHz mmWave Attenuation", keywords: "rf lab 28 ghz mmwave attenuation shadow hf", hint: "RF Labs", run: () => applyRfLab("mmwave-28") }
+  { id: "lab-tdl-fading", title: "RF Lab: Statistical TDL Indoor-A Fading", keywords: "rf lab statistical tdl indoor fading hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("tdl-fading") }
 ];
 
 function scoreCommand(query, text) {
@@ -1320,11 +1357,32 @@ function syncWalkExportButton() {
   if (exportBtn) exportBtn.disabled = walkBuffer.length === 0;
 }
 
+function syncWalkStripLabel() {
+  const root = document.getElementById("walk-test");
+  if (!root) return;
+  const strip = root.querySelector(".walk-strip");
+  if (strip) {
+    strip.setAttribute(
+      "aria-label",
+      walkMetric === "snr" ? "Walk-test SNR sparkline" : "Walk-test RSSI sparkline"
+    );
+  }
+}
+
 function updateWalkHud() {
   const hud = document.querySelector("[data-walk-hud]");
   syncWalkExportButton();
+  syncWalkStripLabel();
   if (!hud) return;
   const stats = walkStats();
+  if (
+    walkMetric === "snr" &&
+    walkBuffer.length > 0 &&
+    !walkBuffer.some((s) => s.snr_db !== null && s.snr_db !== undefined && Number.isFinite(s.snr_db))
+  ) {
+    hud.textContent = "SNR unavailable in this link-budget mode";
+    return;
+  }
   const unit = stats.unit || "lin";
   hud.textContent = `RSSI ${formatWalkValue(stats.rssiMin, unit)}/${formatWalkValue(
     stats.rssiAvg,
@@ -1341,6 +1399,10 @@ function drawWalkSparkline() {
   if (!root) return;
   const canvas = root.querySelector(".walk-strip");
   if (!canvas || typeof canvas.getContext !== "function") return;
+  canvas.setAttribute(
+    "aria-label",
+    walkMetric === "snr" ? "Walk-test SNR sparkline" : "Walk-test RSSI sparkline"
+  );
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const styles = getComputedStyle(document.documentElement);
@@ -1493,6 +1555,13 @@ function initWalkTest() {
     const metricBtn = closestFrom(event.target, "[data-walk-metric]");
     if (metricBtn && root.contains(metricBtn)) {
       walkMetric = metricBtn.getAttribute("data-walk-metric") === "snr" ? "snr" : "rssi";
+      const strip = root.querySelector(".walk-strip");
+      if (strip) {
+        strip.setAttribute(
+          "aria-label",
+          walkMetric === "snr" ? "Walk-test SNR sparkline" : "Walk-test RSSI sparkline"
+        );
+      }
       root.querySelectorAll("[data-walk-metric]").forEach((b) => {
         const active = b === metricBtn;
         b.setAttribute("aria-pressed", active ? "true" : "false");

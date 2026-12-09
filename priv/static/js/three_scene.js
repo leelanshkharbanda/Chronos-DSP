@@ -1644,7 +1644,7 @@ export const ThreeScene = {
       this.pushEvent("commit_geometry", { kind: "node", id: drag.id, pos: [x, y] });
     } else if (drag.kind === "z" && drag.mode === "shift") {
       const z = clamp(Number((drag.currentPos || drag.startPos)[2]) || 0, 0, 6);
-      this.pushEvent("set_node_z", { id: drag.id, z });
+      this.pushEvent("set_node_z", { id: drag.id, value: String(z) });
     } else if (drag.kind === "z") {
       const z = clamp(Number((drag.currentPos || drag.startPos)[2]) || 0, -5, 10);
       this.pushEvent("set_node_z", { id: drag.id, value: String(z) });
@@ -2022,8 +2022,12 @@ export const ThreeScene = {
       this.userOrbited = false;
       this.hasFramed = false;
     }
-    updateFresnel(this);
-    updateAntenna(this);
+    const preview =
+      this.dragState && this.dragState.active && this.dragState.currentPos
+        ? { [this.dragState.id]: this.dragState.currentPos }
+        : undefined;
+    updateFresnel(this, preview);
+    updateAntenna(this, preview);
     this.syncWalls(frame.walls || []);
     this.syncPaths(frame.paths || [], bounds);
     this.syncNodes(frame.nodes || [], bounds);

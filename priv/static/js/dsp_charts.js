@@ -196,11 +196,20 @@ export function buildHfData(paths, carrierHz, bandwidthHz) {
   });
 
   let notch = null;
-  if (items.length > 4) {
+  if (!paths || paths.length === 0) {
+    notch = null;
+  } else if (items.length > 4) {
     let minDb = Infinity;
     let minIdx = -1;
     for (let i = 2; i <= items.length - 3; i++) {
       const db = items[i][1];
+      if (!(db < items[i - 1][1] && db <= items[i + 1][1])) continue;
+      if (!(db < -3.0)) continue;
+      let maxLeft = items[i - 1][1];
+      let maxRight = items[i + 1][1];
+      for (let j = 0; j < i; j++) maxLeft = Math.max(maxLeft, items[j][1]);
+      for (let j = i + 1; j < items.length; j++) maxRight = Math.max(maxRight, items[j][1]);
+      if (!(maxLeft - db >= 1.5 && maxRight - db >= 1.5)) continue;
       if (db < minDb) {
         minDb = db;
         minIdx = i;
