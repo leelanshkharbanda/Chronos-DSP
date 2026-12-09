@@ -35,6 +35,32 @@ defmodule Chronos.SimFrameTest do
     assert_in_delta metrics.fspl_db, 52.0932, 5.0e-5
   end
 
+  test "metrics expose tx power, carrier frequency, and cable loss" do
+    world = Chronos.World.new()
+
+    metrics =
+      Chronos.SimFrame.metrics(world,
+        tick: 0,
+        link_budget: :physical,
+        tx_power: 12,
+        cable_loss_db: 3.5
+      )
+
+    assert metrics.tx_power_dbm == 12
+    assert metrics.carrier_freq_hz == 2.4e9
+    assert metrics.cable_loss_db == 3.5
+  end
+
+  test "walls expose transmission loss from the material catalogue" do
+    world = Chronos.Scenario.world("orbit")
+    frame = Chronos.SimFrame.from_world(world, tick: 0)
+
+    walls_by_id = Map.new(frame.walls, fn wall -> {wall.id, wall} end)
+    # Brick transmits with 10 dB loss, concrete with 18 dB (Chronos.Material).
+    assert walls_by_id["wall_x"].transmission_loss_db == 10.0
+    assert walls_by_id["wall_y"].transmission_loss_db == 18.0
+  end
+
   test "metrics without a receiver keep the link-budget readout" do
     world = Chronos.World.new()
 
