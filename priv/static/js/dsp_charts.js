@@ -12,23 +12,23 @@ export const ECHARTS_THEME = {
   },
   axis: {
     line: "rgba(148, 163, 184, 0.18)",
-    label: "#64748b",
+    label: "#8392aa",
     splitLine: "rgba(148, 163, 184, 0.09)"
   },
   tooltip: {
-    backgroundColor: "#111827",
-    borderColor: "#1f2937",
+    backgroundColor: "#1c2331",
+    borderColor: "#667694",
     textStyle: { color: "#cbd5e1", fontSize: 11 }
   },
   series: {
-    constellation: "#22d3ee",
-    waveform: "#22d3ee",
+    constellation: "#38bdf8",
+    waveform: "#38bdf8",
     spectrum: "#818cf8",
     ber: "#fb923c"
   },
   area: {
-    constellation: "rgba(34, 211, 238, 0.1)",
-    waveform: "rgba(34, 211, 238, 0.1)",
+    constellation: "rgba(56, 189, 248, 0.1)",
+    waveform: "rgba(56, 189, 248, 0.1)",
     spectrum: "rgba(129, 140, 248, 0.1)",
     ber: "rgba(251, 146, 60, 0.12)"
   }
@@ -225,7 +225,7 @@ export const DspCharts = {
           max: 1.6,
           interval: 1.6,
           axisLine: { lineStyle: { color: ECHARTS_THEME.axis.line } },
-          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         yAxis: {
@@ -234,7 +234,7 @@ export const DspCharts = {
           max: 1.6,
           interval: 1.6,
           axisLine: { lineStyle: { color: ECHARTS_THEME.axis.line } },
-          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         series: [
@@ -264,7 +264,7 @@ export const DspCharts = {
         xAxis: {
           type: "value",
           splitNumber: 3,
-          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
           splitLine: { show: false }
         },
         yAxis: {
@@ -272,7 +272,7 @@ export const DspCharts = {
           min: 0,
           max: 0.5,
           splitNumber: 2,
-          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         series: [
@@ -307,15 +307,15 @@ export const DspCharts = {
           name: "ns",
           nameLocation: "end",
           nameGap: 6,
-          nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
-          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+          nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         yAxis: {
           type: "value",
           scale: true,
           splitNumber: 3,
-          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9, formatter: "{value} dB" },
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, formatter: "{value} dB" },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         series: [
@@ -334,14 +334,14 @@ export const DspCharts = {
       xAxis: {
         type: "value",
         splitNumber: 3,
-        axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+        axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
         splitLine: { show: false }
       },
       yAxis: {
         type: "value",
         scale: true,
         splitNumber: 2,
-        axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 9 },
+        axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
         splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
       },
       series: [
