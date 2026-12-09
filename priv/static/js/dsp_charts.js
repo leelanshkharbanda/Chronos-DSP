@@ -365,7 +365,7 @@ export const DspCharts = {
             ...FONT,
             formatter: (v) => formatAxisValue(v)
           },
-          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
+          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
         },
         yAxis: {
           type: "value",
@@ -383,7 +383,7 @@ export const DspCharts = {
             ...FONT,
             formatter: (v) => formatAxisValue(v)
           },
-          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
+          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
         },
         series: [
           {
@@ -421,9 +421,9 @@ export const DspCharts = {
           type: "value",
           min: 0,
           max: 0.5,
-          splitNumber: 2,
+          splitNumber: 4,
           axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
-          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
+          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
         },
         series: [
           {
@@ -431,7 +431,7 @@ export const DspCharts = {
             data: [],
             showSymbol: false,
             smooth: false,
-            lineStyle: { color: ECHARTS_THEME.series.ber, width: 2 }
+            lineStyle: { color: ECHARTS_THEME.series.ber, width: 1.5 }
           }
         ]
       };
@@ -457,15 +457,15 @@ export const DspCharts = {
           nameGap: 6,
           nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
           axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
-          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
+          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
         },
         yAxis: {
           type: "value",
           scale: true,
-          splitNumber: 3,
+          splitNumber: 4,
           max: 6,
           axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, formatter: "{value} dB", ...FONT },
-          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
+          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
         },
         series: [
           {
@@ -546,9 +546,9 @@ export const DspCharts = {
         type: "value",
         scale: true,
         name: isSpectrum ? "dB" : "",
-        splitNumber: 2,
+        splitNumber: 4,
         axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
-        splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
+        splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
       },
       series: [
         {
@@ -558,7 +558,7 @@ export const DspCharts = {
           smooth: true,
           lineStyle: {
             color: id === "waveform" ? ECHARTS_THEME.series.waveform : ECHARTS_THEME.series.spectrum,
-            width: 2
+            width: 1.5
           }
         }
       ]
