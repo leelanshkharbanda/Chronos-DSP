@@ -281,6 +281,11 @@ export const SimCanvas = {
     this.placedLabels = [];
     this.snap = this.el.dataset.snap === "true";
     this.isometric = this.el.dataset.view === "isometric";
+    this.reducedMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.motionQuery = null;
+    this.onMotionChange = null;
 
     this.scheduleDraw = this.scheduleDraw.bind(this);
     this.onResize = this.onResize.bind(this);
@@ -322,6 +327,19 @@ export const SimCanvas = {
     }
     window.addEventListener("blur", this.onWindowBlur);
     window.addEventListener("keydown", this.onKeyDown);
+    if (typeof window.matchMedia === "function") {
+      this.motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+      this.reducedMotion = this.motionQuery.matches;
+      this.onMotionChange = (event) => {
+        this.reducedMotion = event.matches;
+        this.scheduleDraw();
+      };
+      if (this.motionQuery.addEventListener) {
+        this.motionQuery.addEventListener("change", this.onMotionChange);
+      } else if (this.motionQuery.addListener) {
+        this.motionQuery.addListener(this.onMotionChange);
+      }
+    }
 
     this.onResize();
   },
@@ -354,6 +372,17 @@ export const SimCanvas = {
   },
 
   scheduleDraw() {
+    // Reduced-motion (D4): render strictly on demand. Canvas 2D already
+    // draws only on frame/interaction demand, but under reduced motion we
+    // paint synchronously so there are zero idle rAF callbacks at all.
+    if (this.reducedMotion) {
+      if (this.raf) {
+        cancelAnimationFrame(this.raf);
+        this.raf = null;
+      }
+      this.draw();
+      return;
+    }
     if (this.raf) return;
     this.raf = requestAnimationFrame(() => {
       this.raf = null;
@@ -1223,6 +1252,15 @@ export const SimCanvas = {
     }
     window.removeEventListener("blur", this.onWindowBlur);
     window.removeEventListener("keydown", this.onKeyDown);
+    if (this.motionQuery && this.onMotionChange) {
+      if (this.motionQuery.removeEventListener) {
+        this.motionQuery.removeEventListener("change", this.onMotionChange);
+      } else if (this.motionQuery.removeListener) {
+        this.motionQuery.removeListener(this.onMotionChange);
+      }
+    }
+    this.motionQuery = null;
+    this.onMotionChange = null;
     if (this.observer) this.observer.disconnect();
     if (this.raf) cancelAnimationFrame(this.raf);
     this.observer = null;

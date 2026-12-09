@@ -143,6 +143,12 @@ export const ThreeScene = {
     this.previousMode =
       this.el.dataset.view && this.el.dataset.view !== "three_d" ? this.el.dataset.view : "top_down";
     this.pixelRatio = clamp(window.devicePixelRatio || 1, 1, 2.5);
+    this.reducedMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.motionQuery = null;
+    this.onMotionChange = null;
+    this.renderQueued = false;
     this.raf = null;
     this.observer = null;
     this.width = 1;
@@ -165,6 +171,20 @@ export const ThreeScene = {
       if (this.active) this.syncFrame(frame);
     });
     this.handleEvent("view_mode", ({ mode }) => this.setMode(mode));
+    if (typeof window.matchMedia === "function") {
+      this.motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+      this.reducedMotion = this.motionQuery.matches;
+      this.onMotionChange = (event) => {
+        this.reducedMotion = event.matches;
+        this.applyReducedMotion();
+        this.requestRender();
+      };
+      if (this.motionQuery.addEventListener) {
+        this.motionQuery.addEventListener("change", this.onMotionChange);
+      } else if (this.motionQuery.addListener) {
+        this.motionQuery.addListener(this.onMotionChange);
+      }
+    }
     if (this.el.dataset.view === "three_d") this.setMode("three_d");
   },
 
@@ -315,7 +335,7 @@ export const ThreeScene = {
     this.camera.up.set(0, 0, 1);
 
     this.controls = new this.OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
+    this.controls.enableDamping = !this.reducedMotion;
     this.controls.dampingFactor = 0.08;
     this.controls.screenSpacePanning = true;
     this.controls.minPolarAngle = 0.05;
@@ -330,6 +350,8 @@ export const ThreeScene = {
       if (this.hint) this.hint.classList.add("is-faded");
     };
     this.controls.addEventListener("start", this.onControlsStart);
+    this.onControlsChange = () => this.requestRender();
+    this.controls.addEventListener("change", this.onControlsChange);
     this.onResetView = () => this.resetView();
     if (this.resetButton) this.resetButton.addEventListener("click", this.onResetView);
 
@@ -427,23 +449,74 @@ export const ThreeScene = {
     if (this.active && !this.userOrbited && this.frame) {
       this.frameCamera(this.frameBounds(this.frame));
     }
+    if (this.reducedMotion && this.active) this.requestRender();
+  },
+
+  // Reduced-motion (D4): strictly on-demand rendering. While the OS asks for
+  // reduced motion, no idle rAF loop runs; a frame is drawn only when the
+  // simulation frame, a resize, a controls `change`, or a pointer interaction
+  // demands one. The single transient rAF in `requestRender` places the
+  // current view immediately (and lets one damped step settle), so there are
+  // zero idle rAF frames between demands.
+  applyReducedMotion() {
+    if (!this.controls) return;
+    this.controls.enableDamping = !this.reducedMotion;
+    if (this.controls.autoRotate !== undefined) {
+      this.controls.autoRotate = false;
+    }
+    if (this.reducedMotion) {
+      if (this.raf) cancelAnimationFrame(this.raf);
+      this.raf = null;
+    } else if (this.active) {
+      this.start();
+    }
+  },
+
+  renderScene() {
+    if (!this.active || !this.renderer || !this.scene || !this.camera) return;
+    this.renderer.clear();
+    this.renderer.render(this.scene, this.camera);
+    if (this.viewHelper) {
+      this.viewHelper.center.copy(this.controls.target);
+      this.viewHelper.render(this.renderer);
+    }
+    if (this.labelRenderer) {
+      this.labelRenderer.render(this.scene, this.camera);
+    }
+  },
+
+  requestRender() {
+    if (!this.reducedMotion || !this.active) return;
+    if (this.renderQueued) return;
+    this.renderQueued = true;
+    this.raf = requestAnimationFrame(() => {
+      this.renderQueued = false;
+      this.raf = null;
+      if (!this.reducedMotion) {
+        this.start();
+        return;
+      }
+      if (this.controls) this.controls.update();
+      this.renderScene();
+    });
   },
 
   start() {
+    if (this.reducedMotion) {
+      this.requestRender();
+      return;
+    }
     if (this.raf) return;
     const loop = () => {
       this.raf = requestAnimationFrame(loop);
       if (!this.active) return;
+      if (this.reducedMotion) {
+        this.raf = null;
+        this.requestRender();
+        return;
+      }
       this.controls.update();
-      this.renderer.clear();
-      this.renderer.render(this.scene, this.camera);
-      if (this.viewHelper) {
-        this.viewHelper.center.copy(this.controls.target);
-        this.viewHelper.render(this.renderer);
-      }
-      if (this.labelRenderer) {
-        this.labelRenderer.render(this.scene, this.camera);
-      }
+      this.renderScene();
     };
     this.raf = requestAnimationFrame(loop);
   },
@@ -521,6 +594,7 @@ export const ThreeScene = {
     this.userOrbited = false;
     this.frameCamera(this.frameBounds(this.frame));
     this.hasFramed = true;
+    if (this.reducedMotion) this.requestRender();
   },
 
   syncFrame(frame) {
@@ -541,6 +615,7 @@ export const ThreeScene = {
     this.syncPaths(frame.paths || []);
     this.syncNodes(frame.nodes || [], bounds);
     this.updateHud(frame.paths || []);
+    if (this.reducedMotion) this.requestRender();
   },
 
   updateHud(paths) {
@@ -892,10 +967,23 @@ export const ThreeScene = {
     this.active = false;
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = null;
+    this.renderQueued = false;
+    if (this.motionQuery && this.onMotionChange) {
+      if (this.motionQuery.removeEventListener) {
+        this.motionQuery.removeEventListener("change", this.onMotionChange);
+      } else if (this.motionQuery.removeListener) {
+        this.motionQuery.removeListener(this.onMotionChange);
+      }
+    }
+    this.motionQuery = null;
+    this.onMotionChange = null;
     if (this.observer) this.observer.disconnect();
     this.observer = null;
     if (this.controls && this.onControlsStart) {
       this.controls.removeEventListener("start", this.onControlsStart);
+    }
+    if (this.controls && this.onControlsChange) {
+      this.controls.removeEventListener("change", this.onControlsChange);
     }
     if (this.resetButton && this.onResetView) {
       this.resetButton.removeEventListener("click", this.onResetView);

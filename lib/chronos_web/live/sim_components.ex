@@ -8,6 +8,57 @@ defmodule ChronosWeb.SimComponents do
   alias Chronos.Timestep
   alias Phoenix.LiveView.JS
 
+  # Inline transport/stage icons (D4): crisp 14x14 stroke icons that inherit
+  # the control's text color via `stroke="currentColor"`. Each renders
+  # `aria-hidden="true"` because the adjacent label names the action.
+  defp play_icon(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 2.5 L11 7 L4 11.5 Z" fill="currentColor" stroke="none" /></svg>
+    """
+  end
+
+  defp pause_icon(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 2.5 V11.5 M10 2.5 V11.5" /></svg>
+    """
+  end
+
+  defp step_icon(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 2.5 L8.5 7 L3 11.5 Z" fill="currentColor" stroke="none" /><path d="M10.5 2.5 V11.5" /></svg>
+    """
+  end
+
+  defp reset_icon(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 7 A5 5 0 1 1 10.2 3.1" /><path d="M10.2 1.8 V4.6 H7.4" /></svg>
+    """
+  end
+
+  defp undo_icon(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5.5 3 L2.5 6 L5.5 9" /><path d="M2.5 6 H8.5 A3.5 3.5 0 0 1 8.5 13 H6" transform="translate(0 -1.5)" /></svg>
+    """
+  end
+
+  defp redo_icon(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8.5 3 L11.5 6 L8.5 9" /><path d="M11.5 6 H5.5 A3.5 3.5 0 0 0 5.5 13 H8" transform="translate(0 -1.5)" /></svg>
+    """
+  end
+
+  defp icon_3d(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M7 1.5 L12 4.2 V9.8 L7 12.5 L2 9.8 V4.2 Z" /><path d="M2 4.2 L7 7 L12 4.2 M7 7 V12.5" /></svg>
+    """
+  end
+
+  defp icon_2d(assigns) do
+    ~H"""
+    <svg class="icon" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2.5" width="10" height="9" /><path d="M2 5.5 H12 M5.5 5.5 V11.5" /></svg>
+    """
+  end
+
   attr(:scenario, :string, required: true)
   attr(:view_mode, :string, required: true)
   attr(:snap_to_grid, :boolean, required: true)
@@ -30,6 +81,7 @@ defmodule ChronosWeb.SimComponents do
               aria-pressed={to_string(@view_mode == "top_down")}
               title="Top-down XY view"
             >
+              <.icon_2d />
               Top-down
             </button>
             <button
@@ -48,6 +100,7 @@ defmodule ChronosWeb.SimComponents do
               aria-pressed={to_string(@view_mode == "three_d")}
               title="Freely orbitable 3D view (WebGL2; falls back to Canvas 2D)"
             >
+              <.icon_3d />
               3D
             </button>
           </div>
@@ -207,10 +260,14 @@ defmodule ChronosWeb.SimComponents do
 
       <div class="button-row">
         <button class="button primary" phx-click="toggle">
-          <%= if @running, do: "Pause", else: "Play" %>
+          <%= if @running do %>
+            <.pause_icon />Pause
+          <% else %>
+            <.play_icon />Play
+          <% end %>
         </button>
-        <button class="button" phx-click="step">Step</button>
-        <button class="button ghost" phx-click="reset">Reset</button>
+        <button class="button" phx-click="step"><.step_icon />Step</button>
+        <button class="button ghost" phx-click="reset"><.reset_icon />Reset</button>
         <div
           class="export-control"
           phx-click-away={
@@ -256,15 +313,15 @@ defmodule ChronosWeb.SimComponents do
           disabled={@undo_stack == []}
           title="Undo the last edit (Ctrl/Cmd+Z)"
         >
-          Undo
+          <.undo_icon />Undo
         </button>
         <button
           class="button ghost"
           phx-click="revert_to_saved"
           disabled={not @scene_dirty}
-          title="Restore the last saved/loaded snapshot"
+          title="Redo: restore the last saved/loaded snapshot"
         >
-          Revert to saved
+          <.redo_icon />Redo
         </button>
         <button
           class={["button ghost", @snap_to_grid && "is-active"]}
