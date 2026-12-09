@@ -732,13 +732,13 @@ form.phx-submit-loading button {
 }
 
 .delta-badge.is-good {
-  color: var(--accent);
-  border-color: var(--accent);
+  color: var(--delta-good);
+  border-color: var(--delta-good);
 }
 
 .delta-badge.is-bad {
-  color: var(--danger);
-  border-color: var(--danger);
+  color: var(--delta-bad);
+  border-color: var(--delta-bad);
 }
 
 .delta-badge.is-neutral {

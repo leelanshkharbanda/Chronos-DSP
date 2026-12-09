@@ -216,6 +216,7 @@ export const ThreeScene = {
     this.firstRunCueDismissed = false;
     this.hoveredPathKey = null;
     this.pathReadoutEl = null;
+    this.hoverReadoutEl = null;
     this.zHandle = null;
     this.zStem = null;
     this.raycaster = null;
@@ -1756,10 +1757,30 @@ export const ThreeScene = {
       this.craftControlsEl.parentNode.removeChild(this.craftControlsEl);
     }
     this.craftControlsEl = null;
+    this.colorBySelect = null;
+    this.dynamicRangeInput = null;
+    this.dynamicRangeValueEl = null;
     if (this.pathReadoutEl && this.pathReadoutEl.parentNode) {
       this.pathReadoutEl.parentNode.removeChild(this.pathReadoutEl);
     }
     this.pathReadoutEl = null;
+    if (this.hoverReadoutEl && this.hoverReadoutEl.parentNode) {
+      this.hoverReadoutEl.parentNode.removeChild(this.hoverReadoutEl);
+    }
+    this.hoverReadoutEl = null;
+    if (this.zHandle) {
+      if (this.world) this.world.remove(this.zHandle);
+      this.releaseGeometry(this.zHandle.geometry);
+      this.zHandle = null;
+    }
+    if (this.zStem) {
+      if (this.world) this.world.remove(this.zStem);
+      this.releaseGeometry(this.zStem.geometry);
+      this.zStem = null;
+    }
+    this.hoveredPathKey = null;
+    this.dragState = null;
+    this.selectedNodeId = null;
     if (this.controls) this.controls.dispose();
     if (this.viewHelper) this.viewHelper.dispose();
     this.viewHelper = null;
