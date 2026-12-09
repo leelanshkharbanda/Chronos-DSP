@@ -117,10 +117,7 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background:
-    radial-gradient(1200px 700px at 12% -10%, var(--cyan-a08), transparent 60%),
-    radial-gradient(900px 600px at 105% 10%, var(--orange-a06), transparent 55%),
-    var(--bg-deep);
+  background: var(--bg-deep);
   color: var(--text);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -184,21 +181,28 @@ form.phx-submit-loading button {
 }
 
 .shell {
-  width: min(1680px, 100%);
+  width: 100%;
+  max-width: none;
   min-height: 100vh;
-  margin: 0 auto;
-  padding: 20px;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 0;
 }
 
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 2px 2px 0;
+  height: 48px;
+  padding: 0 20px;
+  background: var(--surface-panel);
+  border-bottom: 1px solid var(--border-divider);
 }
 
 .brand {
@@ -209,28 +213,33 @@ form.phx-submit-loading button {
 }
 
 .brand-mark {
-  width: 38px;
-  height: 38px;
+  width: 28px;
+  height: 28px;
   flex: 0 0 auto;
-  border-radius: 11px;
-  background:
-    conic-gradient(from 210deg, var(--cyan), var(--series-indigo), var(--orange), var(--cyan));
-  box-shadow:
-    0 0 0 1px var(--slate-a18),
-    0 10px 30px var(--cyan-a16);
+  border-radius: 7px;
+  border: 1px solid var(--border-divider);
+  background: var(--surface-raised);
+  display: grid;
+  place-items: center;
+  color: var(--text-primary);
+}
+
+.brand-mark svg {
+  display: block;
 }
 
 .brand h1 {
   margin: 0;
-  font-size: 20px;
-  font-weight: 650;
-  letter-spacing: -0.03em;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
 }
 
 .brand p {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: var(--text-label);
+  margin: 1px 0 0;
+  color: var(--text-dim);
+  font-size: 11px;
 }
 
 .topbar-right {
@@ -246,50 +255,38 @@ form.phx-submit-loading button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 9px;
+  padding: 3px 8px;
   border: 1px solid var(--border-divider);
-  border-radius: 999px;
-  background: var(--navy-a70);
-  color: var(--muted);
-  font-size: var(--text-label);
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
   white-space: nowrap;
 }
 
 .status-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--muted);
+  background: var(--text-dim);
 }
 
 .status.is-live {
-  color: var(--text-mint);
-  border-color: var(--green-a35);
-  background: var(--green-a08);
+  color: var(--text-secondary);
+  border-color: var(--border-divider);
+  background: var(--bg-canvas);
 }
 
 .status.is-live .status-dot {
   background: var(--green);
-  box-shadow: 0 0 0 4px var(--green-a12);
-  animation: pulse 2.4s ease-in-out infinite;
 }
 
 .engine-badge.is-native {
-  color: var(--text-cyan-light);
-  border-color: var(--cyan-a30);
-  background: var(--cyan-soft);
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
+  color: var(--text-secondary);
+  border-color: var(--border-divider);
+  background: var(--bg-canvas);
 }
 
 .banner {
@@ -318,23 +315,23 @@ form.phx-submit-loading button {
 .workspace-main {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 0;
+  background: var(--bg-deep);
   min-width: 0;
 }
 
 .panel {
-  background:
-    linear-gradient(180deg, var(--white-a02), transparent 38%),
-    var(--panel);
-  border: 1px solid var(--border-divider);
-  border-radius: 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
 }
 
 .scene-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
+  gap: 10px;
+  padding: 14px 20px 12px;
+  background: var(--bg-deep);
   position: relative;
 }
 
@@ -347,11 +344,11 @@ form.phx-submit-loading button {
 
 .panel-head h2 {
   margin: 0;
-  color: var(--muted);
-  font-size: var(--text-label);
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-transform: none;
 }
 
 .panel-head p {
@@ -397,11 +394,11 @@ form.phx-submit-loading button {
 
 .scene-canvas {
   position: relative;
-  height: clamp(460px, 58vh, 620px);
+  height: clamp(460px, 56vh, 620px);
   border: 1px solid var(--border-divider);
-  border-radius: 12px;
+  border-radius: 8px;
   overflow: hidden;
-  background: var(--bg);
+  background: var(--bg-canvas);
 }
 
 .scene-canvas canvas {
@@ -415,11 +412,11 @@ form.phx-submit-loading button {
    the Canvas 2D view keeps the stage. */
 .scene-3d {
   position: relative;
-  height: clamp(460px, 58vh, 620px);
+  height: clamp(460px, 56vh, 620px);
   border: 1px solid var(--border-divider);
-  border-radius: 12px;
+  border-radius: 8px;
   overflow: hidden;
-  background: var(--bg);
+  background: var(--bg-canvas);
 }
 
 .scene-3d-labels {
@@ -600,6 +597,80 @@ form.phx-submit-loading button {
   display: none;
 }
 
+/* 3D craft HUD (L4): quiet overlay controls inside the 3D stage. */
+.scene-3d-craft-hud {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  border: 1px solid var(--border-divider);
+  border-radius: 7px;
+  background: var(--bg-a88);
+  backdrop-filter: blur(10px);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+
+.scene-3d-craft-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.scene-3d-craft-select {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  border: 1px solid var(--border-divider);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-family: var(--font-sans);
+}
+
+.scene-3d-craft-range {
+  width: 72px;
+}
+
+.scene-3d-craft-val {
+  min-width: 38px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.scene-3d-craft-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border-divider);
+}
+
+.scene-3d-craft-btn {
+  appearance: none;
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.scene-3d-craft-btn:hover {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  border-color: var(--border-ui);
+}
+
 /* The fallback floats over the stage, so the note is the pill itself. */
 .scene-3d.is-fallback .scene-3d-note {
   position: static;
@@ -610,15 +681,15 @@ form.phx-submit-loading button {
 }
 
 .legend {
-  border: 1px solid var(--border-divider);
-  border-radius: 10px;
-  padding: 8px 10px;
-  background: var(--surface-panel-alt);
+  border: 0;
+  border-radius: 0;
+  padding: 2px 0 0;
+  background: transparent;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 16px;
-  color: var(--muted);
-  font-size: var(--text-label);
+  gap: 6px 18px;
+  color: var(--text-dim);
+  font-size: 11px;
 }
 
 .legend span {
@@ -681,36 +752,40 @@ form.phx-submit-loading button {
 .stats {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 10px;
+  gap: 1px;
+  background: var(--border-divider);
+  border-top: 1px solid var(--border-divider);
+  border-bottom: 1px solid var(--border-divider);
 }
 
 .stat {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 12px 14px;
-  border: 1px solid var(--border-divider);
-  border-radius: 12px;
-  background: var(--surface-raised);
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg-canvas);
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }
 
 .stat > span:first-child {
   display: block;
-  color: var(--muted);
-  font-size: var(--text-caption);
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .stat strong {
   display: block;
-  margin-top: 4px;
+  margin-top: 3px;
   font-family: var(--font-mono);
-  font-size: clamp(15px, 1.35vw, 18px);
-  font-weight: 600;
+  font-size: clamp(16px, 1.35vw, 20px);
+  font-weight: 500;
+  color: var(--text-primary);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -756,8 +831,20 @@ form.phx-submit-loading button {
 }
 
 .scenario-cue {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--text-dim);
   margin: 8px 0 0;
-  line-height: 1.45;
+  line-height: 1.5;
+}
+
+.sample-rate-note,
+.antenna-gain-note,
+.eviction-note {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.5;
 }
 
 /* The link-budget mode is a label, not a headline metric. */
@@ -775,21 +862,29 @@ form.phx-submit-loading button {
   white-space: nowrap;
 }
 
-.controls,
+.controls {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-divider);
+}
+
 .telemetry {
-  padding: 16px;
+  padding: 16px 20px 24px;
+  background: var(--bg-deep);
 }
 
 .edit-panel {
-  padding: 16px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-divider);
 }
 
 .config-panel {
-  padding: 16px;
+  padding: 0;
+  border-bottom: 1px solid var(--border-divider);
 }
 
 .scenes-panel {
-  padding: 16px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-divider);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -884,7 +979,6 @@ form.phx-submit-loading button {
 
 .eviction-note {
   margin: 0;
-  line-height: 1.5;
 }
 
 .slider-row {
@@ -897,6 +991,33 @@ form.phx-submit-loading button {
   flex: 1;
   min-width: 0;
   accent-color: var(--cyan);
+  cursor: pointer;
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border-divider);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 1px solid var(--border-ui);
+  cursor: pointer;
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 1px solid var(--border-ui);
   cursor: pointer;
 }
 
@@ -1009,8 +1130,11 @@ form.phx-submit-loading button {
 }
 
 .empty-note {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.5;
   margin: 4px 0 0;
-  font-size: var(--text-label);
 }
 
 .wall-card {
@@ -1019,9 +1143,9 @@ form.phx-submit-loading button {
   gap: 8px;
   margin-top: 8px;
   border: 1px solid var(--border-divider);
-  border-radius: 10px;
-  padding: 14px;
-  background: var(--surface-panel-alt);
+  border-radius: 7px;
+  padding: 10px 12px;
+  background: var(--bg-canvas);
 }
 
 .wall-card-head {
@@ -1090,15 +1214,22 @@ form.phx-submit-loading button {
   margin: 12px 0 2px;
 }
 
+.button-row-secondary {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 6px 0 0;
+}
+
 .button {
   appearance: none;
-  border: 1px solid var(--border-ui);
-  border-radius: 9px;
-  padding: 7px 10px;
-  background: var(--slate-a06);
-  color: var(--text);
+  border: 1px solid var(--border-divider);
+  border-radius: 6px;
+  padding: 5px 10px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   transition:
     background var(--motion-fast) var(--ease-out),
@@ -1107,8 +1238,8 @@ form.phx-submit-loading button {
 }
 
 .button:hover {
-  background: var(--slate-a12);
-  border-color: var(--border-slate);
+  background: var(--surface-raised);
+  border-color: var(--border-ui);
 }
 
 .button:active {
@@ -1116,18 +1247,26 @@ form.phx-submit-loading button {
 }
 
 .button.primary {
-  background: var(--cyan);
+  background: var(--text-primary);
   border-color: transparent;
   color: var(--text-ink);
+  font-weight: 600;
 }
 
 .button.primary:hover {
-  background: var(--text-cyan-light);
+  background: var(--text-canvas);
 }
 
 .button.ghost {
   background: transparent;
-  color: var(--muted);
+  border-color: var(--border-divider);
+  color: var(--text-secondary);
+}
+
+.button.ghost:hover {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  border-color: var(--border-ui);
 }
 
 .button.is-active {
@@ -1212,32 +1351,37 @@ form.phx-submit-loading button {
 }
 
 .control-label {
-  color: var(--muted);
-  font-size: var(--text-caption);
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-secondary);
 }
 
 .segmented {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-divider);
+  border-radius: 7px;
 }
 
 .segmented.wrap {
-  gap: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
 }
 
 .segment {
   appearance: none;
-  border: 1px solid var(--border-ui);
-  border-radius: 8px;
-  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 4px 8px;
   background: transparent;
-  color: var(--muted);
-  font-size: var(--text-label);
-  font-weight: 600;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
   cursor: pointer;
   transition:
     color var(--motion-fast) var(--ease-out),
@@ -1246,13 +1390,13 @@ form.phx-submit-loading button {
 }
 
 .segment:hover {
-  color: var(--text);
-  border-color: var(--border-strong);
+  color: var(--text-primary);
+  border-color: var(--border-divider);
 }
 
 .segment:active {
-  color: var(--text);
-  background: var(--slate-a12);
+  color: var(--text-primary);
+  background: var(--surface-raised);
   transform: translateY(1px);
 }
 
@@ -1263,24 +1407,28 @@ form.phx-submit-loading button {
 }
 
 .segment.is-active {
-  color: var(--text-cyan-pale);
-  border-color: var(--accent-primary);
-  background: var(--cyan-soft);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  border-color: var(--border-ui);
 }
 
 .chart-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 12px;
+  gap: 1px;
+  background: var(--border-divider);
+  border: 1px solid var(--border-divider);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 10px;
 }
 
 .chart-card {
   margin: 0;
-  padding: 14px;
-  border: 1px solid var(--border-divider);
-  border-radius: 10px;
-  background: var(--surface-panel-alt);
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg-canvas);
   min-width: 0;
 }
 
@@ -1289,12 +1437,12 @@ form.phx-submit-loading button {
 }
 
 .chart-card figcaption {
-  margin: 0 0 2px 2px;
-  color: var(--muted);
-  font-size: var(--text-caption);
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin: 0 0 6px 0;
 }
 
 .chart {
@@ -1307,10 +1455,11 @@ form.phx-submit-loading button {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 12px 2px 2px;
+  padding: 10px 20px;
   border-top: 1px solid var(--border-divider);
-  color: var(--muted);
-  font-size: var(--text-label);
+  background: var(--surface-panel);
+  color: var(--text-dim);
+  font-size: 11px;
 }
 
 @media (max-width: 1180px) {
@@ -1324,9 +1473,9 @@ form.phx-submit-loading button {
    only the right rail is sticky and scrolls independently. */
 @media (min-width: 1080px) {
   .workspace {
-    grid-template-columns: minmax(0, 1fr) 360px;
-    gap: 16px;
-    align-items: start;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    gap: 0;
+    align-items: stretch;
   }
 
   .workspace-main,
@@ -1337,17 +1486,20 @@ form.phx-submit-loading button {
 
   .scene-canvas,
   .scene-3d {
-    height: clamp(460px, 58vh, 620px);
+    height: clamp(460px, 56vh, 620px);
   }
 
   .side,
   .rail,
   aside.sidebar {
     position: sticky;
-    top: 16px;
-    max-height: calc(100vh - 32px);
+    top: 48px;
+    max-height: calc(100vh - 48px);
     overflow-y: auto;
-    padding-right: 4px;
+    background: var(--surface-panel);
+    border-left: 1px solid var(--border-divider);
+    gap: 0;
+    padding: 0;
   }
 
   .chart {
@@ -1367,10 +1519,17 @@ form.phx-submit-loading button {
 .rf-disclosure,
 .config-disclosure {
   margin-top: 12px;
-  border: 1px solid var(--border-divider);
-  border-radius: 10px;
-  padding: 8px;
-  background: var(--surface-panel);
+  border: 0;
+  border-top: 1px solid var(--border-divider);
+  border-radius: 0;
+  padding: 10px 0 0;
+  background: transparent;
+}
+
+.config-panel .config-disclosure {
+  margin-top: 0;
+  border-top: 0;
+  padding: 0;
 }
 
 .rf-disclosure > summary,
@@ -1379,16 +1538,31 @@ form.phx-submit-loading button {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: var(--surface-panel-alt);
-  border: 1px solid var(--border-ui);
-  border-radius: 8px;
-  padding: 9px 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 4px;
   cursor: pointer;
-  color: var(--muted);
-  font-size: var(--text-label);
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.config-panel .config-disclosure > summary {
+  padding: 12px 16px;
+  border-radius: 0;
+}
+
+.config-panel .config-disclosure[open] {
+  padding: 0 16px 14px;
+}
+
+.config-panel .config-disclosure[open] > summary {
+  margin: 0 -16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-divider);
 }
 
 .rf-disclosure > summary::-webkit-details-marker,
@@ -1441,12 +1615,11 @@ textarea {
 
 .first-run-cue {
   margin: 0;
-  padding: 4px 9px;
-  border: 1px solid var(--border-divider);
-  border-radius: 7px;
-  background: var(--surface-panel-alt);
-  color: var(--muted);
-  font-size: var(--text-label);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
   line-height: 1.45;
   white-space: normal;
 }
@@ -1459,14 +1632,16 @@ textarea {
 
 @media (max-width: 760px) {
   .shell {
-    padding: 12px;
-    gap: 12px;
+    padding: 0;
+    gap: 0;
   }
 
   .topbar {
     align-items: flex-start;
     flex-direction: column;
     gap: 10px;
+    height: auto;
+    padding: 10px 14px;
   }
 
   .topbar-right {
@@ -1474,7 +1649,11 @@ textarea {
   }
 
   .scene-panel {
-    padding: 12px;
+    padding: 12px 14px;
+  }
+
+  .telemetry {
+    padding: 12px 14px 18px;
   }
 
   .scene-canvas,
