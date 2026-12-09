@@ -157,6 +157,55 @@ mix compile        # Rustler builds the NIF here
 mix phx.server
 ```
 
+## Studio Workspace & Keyboard Shortcuts
+
+Run `mix phx.server` and open the dashboard (<http://localhost:4000>) for the
+studio workspace: a 3D scene stage with an inspector rail, a telemetry dock,
+and a command palette.
+
+**Built-in scenarios** (Controls rail): `orbit` (Orbit + corner walls),
+`open_field`, `statistical_tdl` (ITU-R M.1225 Indoor A), `corridor`
+(L-corridor), and `office_glass` (Glass partition).
+
+**3D stage**: free-orbit 3D view (vendored three.js + OrbitControls, WebGL2
+with a Canvas 2D fallback). Drag TX/RX in 3D; click a wall to select it in the
+inspector; hover a path for gain/delay/Doppler readouts. Layers: RF heatmap
+(3D floor coverage with peak/floor readout) and a **floor probe** — hover the
+floor to read local power — plus wavefront pulses. The Top-down 2D view is the
+Canvas 2D fallback and the wall-drag surface.
+
+**Telemetry dock**: Overview (constellation/waveform/spectrum), All 5 panels,
+and single-panel tabs (Constellation, Waveform, Spectrum, CIR/PDP, BER).
+Badges: constellation shows live **EVM %**; CIR shows **σ_τ (rms delay
+spread)** with path count. **Freeze** pins the current trace as a ghost
+compare trace; **Unfreeze** clears it. **Expand** toggles the dock layout.
+
+**Keyboard shortcuts** (`?` opens the shortcut sheet, `Esc` closes dialogs):
+
+| Key | Action |
+| --- | --- |
+| `⌘K` | Command palette |
+| `?` | Shortcut sheet |
+| `Space` | Play / Pause |
+| `S` | Step |
+| `R` | Reset |
+| `H` | Toggle RF Heatmap |
+| `W` | Toggle Wavefront Pulses |
+| `T` | Freeze / Unfreeze telemetry trace |
+| `1` / `2` / `3` | Perspective / Top / Isometric camera |
+| `F` | Fit camera |
+| `⌘Z` | Undo |
+
+End-to-end prove-it-works check (all scenarios, chrome, and viewports):
+
+```bash
+NODE_PATH=tools/ui_oracle/node_modules node scripts/e2e_studio.mjs [url] [outDir]
+```
+
+Defaults to `http://127.0.0.1:4000/`; pass an `outDir` to save
+`e2e_desktop.png`, `e2e_tablet.png`, and `e2e_mobile.png` screenshots. Exits
+non-zero on any console error, page exception, or failed assertion.
+
 ## JSON API
 
 `POST /api/simulate` runs a built-in scenario headlessly and returns its
