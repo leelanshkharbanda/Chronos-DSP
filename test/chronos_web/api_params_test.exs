@@ -144,6 +144,111 @@ defmodule ChronosWeb.ApiParamsTest do
     end
   end
 
+  describe "cable loss default" do
+    test "matches the physics default" do
+      assert ApiParams.default_cable_loss_db() == 2.0
+      assert ApiParams.default_cable_loss_db() == Chronos.Channel.Physics.default_cable_loss_db()
+    end
+  end
+
+  describe "diffraction model" do
+    test "models are knife_edge and utd, defaulting to knife_edge" do
+      assert ApiParams.diffraction_models() == [:knife_edge, :utd]
+      assert ApiParams.default_diffraction_model() == :knife_edge
+    end
+
+    test "accepts the model as a string or an atom" do
+      assert {:ok, :knife_edge} = ApiParams.validate_diffraction_model("knife_edge")
+      assert {:ok, :utd} = ApiParams.validate_diffraction_model("utd")
+      assert {:ok, :knife_edge} = ApiParams.validate_diffraction_model(:knife_edge)
+      assert {:ok, :utd} = ApiParams.validate_diffraction_model(:utd)
+    end
+
+    test "rejects anything else uniformly" do
+      for value <- ["", "Knife_edge", "UTD", "knife-edge", "bogus", :bogus, nil, 1, true] do
+        assert {:error, message} = ApiParams.validate_diffraction_model(value)
+        assert message == "diffraction_model must be one of: knife_edge, utd"
+      end
+    end
+  end
+
+  describe "max bounces" do
+    test "defaults to 2" do
+      assert ApiParams.default_max_bounces() == 2
+    end
+
+    test "accepts positive integers" do
+      for value <- [1, 2, 3, 100] do
+        assert {:ok, ^value} = ApiParams.validate_max_bounces(value)
+      end
+    end
+
+    test "rejects zero, negatives, floats, and non-numbers uniformly" do
+      for value <- [0, -1, -100, 0.0, 1.5, 2.0, "2", nil, :foo, true] do
+        assert {:error, message} = ApiParams.validate_max_bounces(value)
+        assert message == "max_bounces must be a positive integer"
+      end
+    end
+  end
+
+  describe "channel model" do
+    test "profiles match the statistical TDL catalogue, defaulting to geometric" do
+      assert ApiParams.channel_model_profiles() ==
+               [:indoor_a, :indoor_b, :pedestrian_a, :vehicular_a]
+
+      assert ApiParams.channel_model_profiles() == Chronos.Channel.StatisticalTDL.profiles()
+      assert ApiParams.default_channel_model() == :geometric
+    end
+
+    test "accepts geometric as a string or an atom" do
+      assert {:ok, :geometric} = ApiParams.validate_channel_model("geometric")
+      assert {:ok, :geometric} = ApiParams.validate_channel_model(:geometric)
+    end
+
+    test "accepts statistical profiles with colon or slash separators" do
+      for profile <- ApiParams.channel_model_profiles() do
+        name = Atom.to_string(profile)
+
+        assert {:ok, {:statistical, ^profile}} =
+                 ApiParams.validate_channel_model("statistical:" <> name)
+
+        assert {:ok, {:statistical, ^profile}} =
+                 ApiParams.validate_channel_model("statistical/" <> name)
+
+        assert {:ok, {:statistical, ^profile}} =
+                 ApiParams.validate_channel_model({:statistical, profile})
+      end
+    end
+
+    test "rejects unknown profiles and malformed values uniformly" do
+      expected =
+        "channel_model must be \"geometric\" or \"statistical:<profile>\" " <>
+          "(indoor_a, indoor_b, pedestrian_a, vehicular_a)"
+
+      for value <- [
+            "",
+            "Geometric",
+            "GEOMETRIC",
+            "bogus",
+            "statistical",
+            "statistical:",
+            "statistical:bogus",
+            "statistical/bogus",
+            "statistical:indoor_a:extra",
+            "statistical/indoor_a/extra",
+            ":geometric",
+            :bogus,
+            {:statistical, :bogus},
+            {:bogus, :indoor_a},
+            nil,
+            1,
+            true
+          ] do
+        assert {:error, ^expected} = ApiParams.validate_channel_model(value)
+      end
+    end
+  end
+
   describe "material id" do
     test "accepts every catalogue id as string or atom and returns the atom" do
       for id <- Material.ids() do

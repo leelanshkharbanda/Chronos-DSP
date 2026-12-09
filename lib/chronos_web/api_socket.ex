@@ -17,7 +17,12 @@ defmodule ChronosWeb.ApiSocket do
   `scenario` (default `orbit`), `tick_ms` (20..2000, default 100), `seed`
   (0..4_294_967_295, default `1` - shared with the dashboard and the JSON API
   via `ChronosWeb.ApiParams.default_seed/0`), `sample_rate`, `noise_power`,
-  and `tx_power` are optional. Unknown fields are rejected so typos fail
+  `tx_power`, `link_budget`, `tx_gain_dbi`, `rx_gain_dbi`, `noise_figure_db`,
+  `bandwidth_hz`, `cable_loss_db`, `delay_scale`, `max_bounces`,
+  `diffraction_model`, and `channel_model` are optional. Every option is
+  validated by `ChronosWeb.ApiParams` - the same rules `POST /api/simulate`
+  applies - and forwarded to the session. `delay_scale` is only accepted with
+  the `statistical_tdl` scenario. Unknown fields are rejected so typos fail
   loudly. A second `subscribe` on a live session is an error; send `stop`
   first.
 
@@ -62,7 +67,10 @@ defmodule ChronosWeb.ApiSocket do
   @max_tick_ms 2_000
   @default_noise_power 0.01
   @max_frame_bytes 262_144
-  @subscribe_fields ~w(op scenario tick_ms seed sample_rate noise_power tx_power)
+  # The subscribe option set mirrors POST /api/simulate's channel opts (minus
+  # the HTTP-only `tick`, plus the streaming-only `tick_ms`), validated wholly
+  # through ChronosWeb.ApiParams so the two surfaces cannot drift apart.
+  @subscribe_fields ~w(op scenario tick_ms seed sample_rate noise_power tx_power link_budget tx_gain_dbi rx_gain_dbi noise_figure_db bandwidth_hz cable_loss_db delay_scale max_bounces diffraction_model channel_model)
 
   @impl true
   def child_spec(_opts), do: :ignore
@@ -204,7 +212,21 @@ defmodule ChronosWeb.ApiSocket do
         type: "subscribed",
         session_id: pid_to_string(pid),
         scenario: opts[:scenario],
-        tick_ms: opts[:tick_ms]
+        tick_ms: opts[:tick_ms],
+        seed: opts[:seed],
+        sample_rate: opts[:sample_rate],
+        noise_power: opts[:noise_power],
+        tx_power: opts[:tx_power],
+        link_budget: Atom.to_string(opts[:link_budget]),
+        tx_gain_dbi: opts[:tx_gain_dbi],
+        rx_gain_dbi: opts[:rx_gain_dbi],
+        noise_figure_db: opts[:noise_figure_db],
+        bandwidth_hz: opts[:bandwidth_hz],
+        cable_loss_db: opts[:cable_loss_db],
+        delay_scale: opts[:delay_scale],
+        max_bounces: opts[:max_bounces],
+        diffraction_model: Atom.to_string(opts[:diffraction_model]),
+        channel_model: channel_model_string(opts[:channel_model])
       }
 
       send(self(), :tick)
@@ -272,10 +294,20 @@ defmodule ChronosWeb.ApiSocket do
       true ->
         with {:ok, scenario} <- validate_scenario(params),
              {:ok, tick_ms} <- validate_tick_ms(params),
+             {:ok, delay_scale} <- validate_delay_scale(params, scenario),
              {:ok, seed} <- validate_seed(params),
              {:ok, sample_rate} <- validate_sample_rate(params),
              {:ok, noise_power} <- validate_noise_power(params),
-             {:ok, tx_power} <- validate_tx_power(params) do
+             {:ok, tx_power} <- validate_tx_power(params),
+             {:ok, link_budget} <- validate_link_budget(params),
+             {:ok, tx_gain_dbi} <- validate_tx_gain(params),
+             {:ok, rx_gain_dbi} <- validate_rx_gain(params),
+             {:ok, noise_figure_db} <- validate_noise_figure(params),
+             {:ok, bandwidth_hz} <- validate_bandwidth(params, sample_rate),
+             {:ok, cable_loss_db} <- validate_cable_loss(params),
+             {:ok, max_bounces} <- validate_max_bounces(params),
+             {:ok, diffraction_model} <- validate_diffraction_model(params),
+             {:ok, channel_model} <- validate_channel_model(params, scenario) do
           {:ok,
            [
              scenario: scenario,
@@ -283,7 +315,17 @@ defmodule ChronosWeb.ApiSocket do
              seed: seed,
              sample_rate: sample_rate,
              noise_power: noise_power,
-             tx_power: tx_power
+             tx_power: tx_power,
+             link_budget: link_budget,
+             tx_gain_dbi: tx_gain_dbi,
+             rx_gain_dbi: rx_gain_dbi,
+             noise_figure_db: noise_figure_db,
+             bandwidth_hz: bandwidth_hz,
+             cable_loss_db: cable_loss_db,
+             delay_scale: delay_scale,
+             max_bounces: max_bounces,
+             diffraction_model: diffraction_model,
+             channel_model: channel_model
            ]}
         end
     end
@@ -301,6 +343,22 @@ defmodule ChronosWeb.ApiSocket do
     end
   end
 
+  # Mirrors SimulationController.validate_delay_scale/2: the delay scale only
+  # means something for the statistical TDL scenario, rejected elsewhere
+  # instead of silently ignored.
+  defp validate_delay_scale(params, scenario) do
+    case Map.fetch(params, "delay_scale") do
+      :error ->
+        {:ok, ApiParams.default_delay_scale()}
+
+      {:ok, _value} when scenario != "statistical_tdl" ->
+        {:error, "delay_scale is only supported by the statistical_tdl scenario"}
+
+      {:ok, value} ->
+        ApiParams.validate_delay_scale(value)
+    end
+  end
+
   defp validate_seed(params), do: ApiParams.validate_seed(params, ApiParams.default_seed())
 
   defp validate_sample_rate(params) do
@@ -314,6 +372,59 @@ defmodule ChronosWeb.ApiSocket do
 
   defp validate_tx_power(params) do
     ApiParams.validate_tx_power(Map.get(params, "tx_power", ApiParams.default_tx_power()))
+  end
+
+  defp validate_link_budget(params) do
+    ApiParams.validate_link_budget(
+      Map.get(params, "link_budget", ApiParams.default_link_budget())
+    )
+  end
+
+  defp validate_tx_gain(params) do
+    ApiParams.validate_tx_gain(Map.get(params, "tx_gain_dbi", ApiParams.default_antenna_gain()))
+  end
+
+  defp validate_rx_gain(params) do
+    ApiParams.validate_rx_gain(Map.get(params, "rx_gain_dbi", ApiParams.default_antenna_gain()))
+  end
+
+  defp validate_noise_figure(params) do
+    ApiParams.validate_noise_figure(
+      Map.get(params, "noise_figure_db", ApiParams.default_noise_figure_db())
+    )
+  end
+
+  defp validate_bandwidth(params, sample_rate) do
+    ApiParams.validate_bandwidth(Map.get(params, "bandwidth_hz", sample_rate))
+  end
+
+  defp validate_cable_loss(params) do
+    ApiParams.validate_cable_loss(
+      Map.get(params, "cable_loss_db", ApiParams.default_cable_loss_db())
+    )
+  end
+
+  defp validate_max_bounces(params) do
+    ApiParams.validate_max_bounces(
+      Map.get(params, "max_bounces", ApiParams.default_max_bounces())
+    )
+  end
+
+  defp validate_diffraction_model(params) do
+    ApiParams.validate_diffraction_model(
+      Map.get(params, "diffraction_model", ApiParams.default_diffraction_model())
+    )
+  end
+
+  defp validate_channel_model(params, scenario) do
+    default =
+      Keyword.get(
+        Scenario.channel_opts(scenario),
+        :channel_model,
+        ApiParams.default_channel_model()
+      )
+
+    ApiParams.validate_channel_model(Map.get(params, "channel_model", default))
   end
 
   defp encode_frame(frame) do
@@ -349,4 +460,9 @@ defmodule ChronosWeb.ApiSocket do
   end
 
   defp pid_to_string(pid), do: pid |> :erlang.pid_to_list() |> to_string()
+
+  defp channel_model_string(:geometric), do: "geometric"
+
+  defp channel_model_string({:statistical, profile}),
+    do: "statistical:" <> Atom.to_string(profile)
 end
