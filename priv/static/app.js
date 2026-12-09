@@ -255,6 +255,32 @@ function initRailTabs() {
 }
 window.initRailTabs = initRailTabs;
 
+// --- 3D wall selection -> inspector sync -------------------------------------
+
+let wallSelectTimer = null;
+
+window.addEventListener("chronos:wall-select", (e) => {
+  const id = e.detail && e.detail.id;
+  if (id === undefined || id === null || id === "") return;
+  selectRailTab("scene");
+  document.querySelectorAll(".wall-card.is-selected").forEach((card) => {
+    card.classList.remove("is-selected");
+  });
+  if (wallSelectTimer) {
+    clearTimeout(wallSelectTimer);
+    wallSelectTimer = null;
+  }
+  const card = document.getElementById("wall-card-" + id);
+  if (!card) return;
+  card.classList.add("is-selected");
+  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  toast("Selected " + id);
+  wallSelectTimer = setTimeout(() => {
+    card.classList.remove("is-selected");
+    wallSelectTimer = null;
+  }, 3500);
+});
+
 // --- Command palette -------------------------------------------------------
 
 const COMMANDS = [
