@@ -240,12 +240,14 @@ export const DspCharts = {
       if (expandBtn) {
         const telemetryEl = this.el.closest(".telemetry") || telemetryRoot;
         const workspaceMain = document.querySelector(".workspace-main");
-        const isExpanded = telemetryEl.getAttribute("data-dock") === "expanded";
+        const isExpanded = document.documentElement.getAttribute("data-dock") === "expanded";
         if (isExpanded) {
           telemetryEl.removeAttribute("data-dock");
+          document.documentElement.removeAttribute("data-dock");
           if (workspaceMain) workspaceMain.removeAttribute("data-dock");
         } else {
           telemetryEl.setAttribute("data-dock", "expanded");
+          document.documentElement.setAttribute("data-dock", "expanded");
           if (workspaceMain) workspaceMain.setAttribute("data-dock", "expanded");
         }
         expandBtn.textContent = isExpanded ? "Expand" : "Compact";
@@ -618,6 +620,7 @@ export const DspCharts = {
           min: -1.6,
           max: 1.6,
           interval: 0.8,
+          splitNumber: 3,
           name: "I",
           nameLocation: "middle",
           nameGap: 18,
@@ -627,7 +630,7 @@ export const DspCharts = {
             color: ECHARTS_THEME.axis.label,
             fontSize: 11,
             ...FONT,
-            formatter: (v) => formatAxisValue(v)
+            formatter: (v) => (Math.abs(v) < 1e-6 ? "0" : Number(v.toPrecision(2)).toString())
           },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
         },
@@ -636,6 +639,7 @@ export const DspCharts = {
           min: -1.6,
           max: 1.6,
           interval: 0.8,
+          splitNumber: 3,
           name: "Q",
           nameLocation: "middle",
           nameGap: 28,
@@ -645,7 +649,7 @@ export const DspCharts = {
             color: ECHARTS_THEME.axis.label,
             fontSize: 11,
             ...FONT,
-            formatter: (v) => formatAxisValue(v)
+            formatter: (v) => (Math.abs(v) < 1e-6 ? "0" : Number(v.toPrecision(2)).toString())
           },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
         },
@@ -662,9 +666,9 @@ export const DspCharts = {
           {
             type: "scatter",
             data: [],
-            symbol: "cross",
-            symbolSize: 13,
-            itemStyle: { color: ECHARTS_THEME.axis.label },
+            symbol: "path://M-5,0 L5,0 M0,-5 L0,5",
+            symbolSize: 10,
+            itemStyle: { color: ECHARTS_THEME.axis.label, borderColor: ECHARTS_THEME.axis.label, borderWidth: 1 },
             silent: true,
             tooltip: { show: false },
             z: 2
@@ -690,7 +694,7 @@ export const DspCharts = {
       const sampleRateW = this.resolveSampleRate(null);
       return {
         ...base,
-        grid: { left: 48, right: 40, top: 14, bottom: 24, containLabel: true },
+        grid: { left: 48, right: 16, top: 14, bottom: 24, containLabel: true },
         tooltip: {
           ...tooltipBase(),
           trigger: "item",
@@ -709,7 +713,7 @@ export const DspCharts = {
         },
         xAxis: {
           type: "value",
-          name: "sample",
+          name: "",
           nameLocation: "end",
           nameGap: 8,
           nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
@@ -868,7 +872,7 @@ export const DspCharts = {
       ...base,
       // Extra right pad keeps end labels ("24.00 kHz", "Samples") from
       // clipping/colliding at the chart edge; containLabel reserves label room.
-      grid: { left: 48, right: 32, top: 14, bottom: 24, containLabel: true },
+      grid: { left: 48, right: 32, top: 24, bottom: 24, containLabel: true },
       tooltip: {
         ...tooltipBase(),
         trigger: isSpectrum ? "axis" : "item",
@@ -914,7 +918,7 @@ export const DspCharts = {
           }
         : {
             type: "value",
-            name: "sample",
+            name: "",
             nameLocation: "end",
             nameGap: 8,
             nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
