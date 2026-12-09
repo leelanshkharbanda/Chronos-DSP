@@ -212,27 +212,39 @@ defmodule ChronosWeb.SimComponents do
       <div class="panel-head compact">
         <h2>Telemetry</h2>
         <span class="muted">first receiver</span>
+        <div class="telemetry-controls">
+          <div class="telemetry-tabs" role="tablist" aria-label="Telemetry view">
+            <button type="button" role="tab" class="telemetry-tab is-active" data-telemetry-tab="overview" aria-selected="true">Overview</button>
+            <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="all" aria-selected="false">All 5</button>
+            <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="constellation" aria-selected="false">Constellation</button>
+            <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="waveform" aria-selected="false">Waveform</button>
+            <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="spectrum" aria-selected="false">Spectrum</button>
+            <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="pdp" aria-selected="false">CIR</button>
+            <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="ber" aria-selected="false">BER</button>
+          </div>
+          <button type="button" class="button ghost small" data-telemetry-expand aria-pressed="false">Expand</button>
+        </div>
       </div>
 
-      <div id="dsp-charts" phx-hook="DspCharts" phx-update="ignore" class="chart-grid">
-        <figure class="chart-card">
-          <figcaption>Constellation</figcaption>
+      <div id="dsp-charts" phx-hook="DspCharts" phx-update="ignore" class="chart-grid" data-telemetry-mode="overview">
+        <figure class="chart-card" data-chart="constellation">
+          <figcaption><span>Constellation</span><span class="chart-badge" data-chart-badge="constellation">QPSK</span></figcaption>
           <div id="chart-constellation" class="chart"></div>
         </figure>
-        <figure class="chart-card">
-          <figcaption>Waveform</figcaption>
+        <figure class="chart-card" data-chart="waveform">
+          <figcaption><span>Waveform</span><span class="chart-badge" data-chart-badge="waveform">time</span></figcaption>
           <div id="chart-waveform" class="chart"></div>
         </figure>
-        <figure class="chart-card">
-          <figcaption>Spectrum</figcaption>
+        <figure class="chart-card" data-chart="spectrum">
+          <figcaption><span>Spectrum</span><span class="chart-badge" data-chart-badge="spectrum">dB</span></figcaption>
           <div id="chart-spectrum" class="chart"></div>
         </figure>
-        <figure class="chart-card">
-          <figcaption>BER history</figcaption>
+        <figure class="chart-card" data-chart="ber">
+          <figcaption><span>BER history</span><span class="chart-badge" data-chart-badge="ber">BER</span></figcaption>
           <div id="chart-ber" class="chart"></div>
         </figure>
-        <figure class="chart-card chart-card-wide">
-          <figcaption>Power delay profile (CIR)</figcaption>
+        <figure class="chart-card chart-card-wide" data-chart="pdp">
+          <figcaption><span>Power delay profile (CIR)</span><span class="chart-badge" data-chart-badge="pdp">CIR</span></figcaption>
           <div id="chart-pdp" class="chart"></div>
         </figure>
       </div>
@@ -339,7 +351,7 @@ defmodule ChronosWeb.SimComponents do
 
       <form class="control-group" onsubmit="return false;">
         <label class="control-label" for="sample-rate">Sample rate</label>
-        <select id="sample-rate" name="value" phx-change="sample_rate">
+        <span class="select-wrap"><select id="sample-rate" name="value" phx-change="sample_rate">
           <option
             :for={rate <- sample_rate_options(@sample_rate, @sample_rates)}
             value={sample_rate_value(rate)}
@@ -347,7 +359,7 @@ defmodule ChronosWeb.SimComponents do
           >
             <%= sample_rate_label(rate) %>
           </option>
-        </select>
+        </select></span>
         <.field_message field_errors={@field_errors} field="sample_rate" />
         <p class="muted sample-rate-note">
           48 kHz is flat for indoor multipath (T_s &gt;&gt; delay spread);
@@ -358,7 +370,7 @@ defmodule ChronosWeb.SimComponents do
 
       <form class="control-group" onsubmit="return false;">
         <label class="control-label" for="link-budget">Link budget</label>
-        <select id="link-budget" name="value" phx-change="link_budget">
+        <span class="select-wrap"><select id="link-budget" name="value" phx-change="link_budget">
           <option
             :for={mode <- @link_budget_modes}
             value={mode}
@@ -366,7 +378,7 @@ defmodule ChronosWeb.SimComponents do
           >
             <%= link_budget_label(mode) %>
           </option>
-        </select>
+        </select></span>
         <.field_message field_errors={@field_errors} field="link_budget" />
         <p class="muted link-budget-readout">
           TX <%= format_gain(@tx_gain_dbi) %> dBi · RX <%= format_gain(@rx_gain_dbi) %> dBi
@@ -560,7 +572,7 @@ defmodule ChronosWeb.SimComponents do
 
           <form class="field-row" phx-value-id={wall.id} onsubmit="return false;">
             <label for={"wall-material-#{wall.id}"}>Material</label>
-            <select
+            <span class="select-wrap"><select
               id={"wall-material-#{wall.id}"}
               name="value"
               phx-change="set_wall_material"
@@ -573,7 +585,7 @@ defmodule ChronosWeb.SimComponents do
               >
                 <%= material.name %>
               </option>
-            </select>
+            </select></span>
           </form>
           <.field_message field_errors={@field_errors} field={"material-#{wall.id}"} />
 
