@@ -656,6 +656,8 @@ defmodule ChronosWeb.SimLive do
             scenarios={@scenarios}
             sample_rate={@sample_rate}
             sample_rates={@sample_rates}
+            carrier_freq_hz={@carrier_freq_hz}
+            carrier_freqs={@carrier_freqs}
             link_budget={@link_budget}
             link_budget_modes={@link_budget_modes}
             tx_gain_dbi={@tx_gain_dbi}
