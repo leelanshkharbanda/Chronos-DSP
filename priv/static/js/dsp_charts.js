@@ -41,7 +41,7 @@ export const ECHARTS_THEME = {
 // incoherent sum of its taps. Without a positive rate the chart falls back to
 // one bar per geometric path (the historic behavior).
 function buildPdpData(paths, sampleRate) {
-  if (!paths || !paths.length) return { unit: "ns", items: [], axisMax: null };
+  if (!paths || !paths.length) return { unit: "ns", items: [], axisMax: null, yMax: 6 };
 
   const delays = paths.map((p) => Number(p.delay_s) || 0);
   const minDelay = Math.min(...delays);
@@ -98,8 +98,62 @@ function buildPdpData(paths, sampleRate) {
   // Tie the axis span to the true geometric delay spread so a fully collapsed
   // low-rate PDP (every bin at excess 0) does not also collapse the value axis.
   const axisMax = maxExcess > 0 ? Number((maxExcess * scale * 1.05).toFixed(2)) : null;
+  const peakDb = items.length ? Math.max(...items.map((i) => i.value[1])) : 0;
+  const yMax = items.length ? Math.ceil(peakDb + 6) : 6;
 
-  return { unit, items, axisMax };
+  return { unit, items, axisMax, yMax };
+}
+
+const FONT = {
+  // Tabular figures keep tooltip numbers from jittering as values change.
+  fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+  fontVariantNumeric: "tabular-nums"
+};
+
+function fmtNum(value, digits) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toFixed(digits) : String(value);
+}
+
+// Real frequency from a spectrum bin index: bin i spans [0, sample_rate/2]
+// across the full array, so x = i / (n-1) * (sample_rate/2).
+function spectrumHz(index, count, sampleRate) {
+  const rate = Number(sampleRate) || 48000;
+  if (!count || count < 2) return 0;
+  return (Number(index) / (count - 1)) * (rate / 2);
+}
+
+function formatHz(hz) {
+  const v = Math.abs(Number(hz)) || 0;
+  if (v >= 1e6) return `${fmtNum(v / 1e6, 2)} MHz`;
+  if (v >= 1e3) return `${fmtNum(v / 1e3, 2)} kHz`;
+  return `${fmtNum(v, 0)} Hz`;
+}
+
+function decimateHistory(history, limit) {
+  const max = limit || 200;
+  if (!history || history.length <= max) return history || [];
+  const step = Math.ceil(history.length / max);
+  const out = [];
+  for (let i = 0; i < history.length; i += step) out.push(history[i]);
+  const last = history[history.length - 1];
+  if (out[out.length - 1] !== last) out.push(last);
+  return out;
+}
+
+function tooltipBase() {
+  return {
+    trigger: "item",
+    backgroundColor: ECHARTS_THEME.tooltip.backgroundColor,
+    borderColor: ECHARTS_THEME.tooltip.borderColor,
+    borderWidth: 1,
+    padding: [6, 10],
+    textStyle: {
+      color: ECHARTS_THEME.tooltip.textStyle.color,
+      fontSize: Math.max(11, ECHARTS_THEME.tooltip.textStyle.fontSize || 11),
+      ...FONT
+    }
+  };
 }
 
 export const DspCharts = {
@@ -154,7 +208,9 @@ export const DspCharts = {
     const ber =
       frame.metrics && Number.isFinite(Number(frame.metrics.ber)) ? Number(frame.metrics.ber) : 0;
     this.history.push({ tick: frame.tick || 0, ber });
-    if (this.history.length > 120) this.history.shift();
+    // Keep full history; decimation happens at render time (see decimateHistory)
+    // so the trace stays complete without unbounded setOption payloads.
+    if (this.history.length > 5000) this.history.splice(0, this.history.length - 5000);
 
     this.pendingFrame = frame;
     if (this.raf) return;
@@ -170,20 +226,56 @@ export const DspCharts = {
     const dsp = frame.dsp || {};
     const constellation = dsp.constellation || [];
     const waveform = (dsp.waveform || []).map((value, index) => [index, value]);
-    const spectrum = (dsp.spectrum || []).map((value, index) => [index, value]);
-    const ber = this.history.map((entry) => [entry.tick, entry.ber]);
-    const pdp = buildPdpData(frame.paths || [], this.currentSampleRate(frame));
+    const spectrumRaw = dsp.spectrum || [];
+    const sampleRate = this.currentSampleRate(frame);
+    const spectrum = spectrumRaw.map((value, index) => [
+      spectrumHz(index, spectrumRaw.length, sampleRate),
+      value
+    ]);
+    const ber = decimateHistory(this.history, 200).map((entry) => [entry.tick, entry.ber]);
+    const pdp = buildPdpData(frame.paths || [], sampleRate);
+    this._sampleRate = sampleRate;
+    this._pdpUnit = pdp.unit;
 
-    this.charts.constellation &&
-      this.charts.constellation.setOption({ series: [{ data: constellation }] });
+    // Symmetric autoscale: floor at 1.0 so low-amplitude absolute-mode
+    // signals (e.g. gain ~0.05) expand to fill the plot instead of
+    // collapsing to a dot at the origin; cap avoids a single outlier
+    // flattening the constellation.
+    let bound = 1.0;
+    if (constellation.length) {
+      let peak = 0;
+      for (const p of constellation) {
+        const m = Math.max(Math.abs(Number(p && p[0]) || 0), Math.abs(Number(p && p[1]) || 0));
+        if (m > peak) peak = m;
+      }
+      if (Number.isFinite(peak) && peak > 0) bound = Math.min(Math.max(peak * 1.25, 1.0), 4.0);
+    }
+
+    if (this.charts.constellation) {
+      this.charts.constellation.setOption({
+        xAxis: { min: -bound, max: bound },
+        yAxis: { min: -bound, max: bound },
+        series: [{ data: constellation }]
+      });
+    }
     this.charts.waveform && this.charts.waveform.setOption({ series: [{ data: waveform }] });
-    this.charts.spectrum && this.charts.spectrum.setOption({ series: [{ data: spectrum }] });
+    if (this.charts.spectrum) {
+      const fMax = sampleRate / 2;
+      this.charts.spectrum.setOption({
+        xAxis: {
+          name: formatHz(fMax).split(" ").pop(),
+          max: fMax
+        },
+        series: [{ data: spectrum }]
+      });
+    }
     this.charts.ber && this.charts.ber.setOption({ series: [{ data: ber }] });
     if (this.charts.pdp) {
       const xAxis = { name: pdp.unit };
       if (pdp.axisMax != null) xAxis.max = pdp.axisMax;
       this.charts.pdp.setOption({
         xAxis,
+        yAxis: { min: undefined, max: pdp.yMax },
         series: [{ data: pdp.items }]
       });
     }
@@ -208,33 +300,48 @@ export const DspCharts = {
 
   optionsFor(id) {
     const base = {
-      animation: false,
-      backgroundColor: ECHARTS_THEME.backgroundColor,
-      grid: { left: 32, right: 10, top: 10, bottom: 20 },
-      textStyle: { ...ECHARTS_THEME.textStyle }
+      animation: 0,
+      backgroundColor: "transparent",
+      grid: { left: 48, right: 16, top: 14, bottom: 24, containLabel: true },
+      textStyle: { ...ECHARTS_THEME.textStyle, ...FONT, fontSize: 11 }
     };
 
     if (id === "constellation") {
       return {
         ...base,
-        grid: { left: 26, right: 10, top: 10, bottom: 18 },
-        tooltip: { show: false },
+        grid: { left: 48, right: 16, top: 14, bottom: 24, containLabel: true },
+        tooltip: {
+          ...tooltipBase(),
+          formatter: (params) => {
+            const d = params && params.data;
+            if (!d) return "";
+            return `I ${fmtNum(d[0], 3)}<br/>Q ${fmtNum(d[1], 3)}`;
+          }
+        },
         xAxis: {
           type: "value",
           min: -1.6,
           max: 1.6,
-          interval: 1.6,
+          interval: 0.8,
+          name: "I",
+          nameLocation: "middle",
+          nameGap: 18,
+          nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
           axisLine: { lineStyle: { color: ECHARTS_THEME.axis.line } },
-          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         yAxis: {
           type: "value",
           min: -1.6,
           max: 1.6,
-          interval: 1.6,
+          interval: 0.8,
+          name: "Q",
+          nameLocation: "middle",
+          nameGap: 28,
+          nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
           axisLine: { lineStyle: { color: ECHARTS_THEME.axis.line } },
-          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         series: [
@@ -251,14 +358,16 @@ export const DspCharts = {
     if (id === "ber") {
       return {
         ...base,
+        grid: { left: 48, right: 16, top: 14, bottom: 24, containLabel: true },
         tooltip: {
+          ...tooltipBase(),
           trigger: "axis",
-          backgroundColor: ECHARTS_THEME.tooltip.backgroundColor,
-          borderColor: ECHARTS_THEME.tooltip.borderColor,
-          textStyle: { color: ECHARTS_THEME.tooltip.textStyle.color, fontSize: ECHARTS_THEME.tooltip.textStyle.fontSize },
+          axisPointer: { type: "line" },
           formatter: (params) => {
             const point = params && params[0];
-            return point ? `tick ${point.data[0]}<br/>BER ${Number(point.data[1]).toFixed(4)}` : "";
+            return point
+              ? `tick ${fmtNum(point.data[0], 0)}<br/>BER ${fmtNum(point.data[1], 4)}`
+              : "";
           }
         },
         xAxis: {
@@ -281,8 +390,7 @@ export const DspCharts = {
             data: [],
             showSymbol: false,
             smooth: false,
-            lineStyle: { color: ECHARTS_THEME.series.ber, width: 2 },
-            areaStyle: { color: ECHARTS_THEME.area.ber }
+            lineStyle: { color: ECHARTS_THEME.series.ber, width: 2 }
           }
         ]
       };
@@ -291,15 +399,14 @@ export const DspCharts = {
     if (id === "pdp") {
       return {
         ...base,
-        grid: { left: 42, right: 26, top: 12, bottom: 22 },
+        grid: { left: 56, right: 24, top: 26, bottom: 30, containLabel: true },
         tooltip: {
-          trigger: "item",
-          backgroundColor: ECHARTS_THEME.tooltip.backgroundColor,
-          borderColor: ECHARTS_THEME.tooltip.borderColor,
-          textStyle: { color: ECHARTS_THEME.tooltip.textStyle.color, fontSize: ECHARTS_THEME.tooltip.textStyle.fontSize },
+          ...tooltipBase(),
           formatter: (params) => {
             const d = params && params.data;
-            return d ? `${d.kind} #${d.index}<br/>+${d.value[0]} · ${d.value[1]} dB` : "";
+            if (!d) return "";
+            const unit = (this._pdpUnit || "ns").replace("µs", "µs");
+            return `${d.kind} #${d.index}<br/>+${fmtNum(d.value[0], 2)} ${unit} · ${fmtNum(d.value[1], 2)} dB`;
           }
         },
         xAxis: {
@@ -315,7 +422,8 @@ export const DspCharts = {
           type: "value",
           scale: true,
           splitNumber: 3,
-          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, formatter: "{value} dB" },
+          max: 6,
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, formatter: "{value} dB", ...FONT },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
         },
         series: [
@@ -328,20 +436,67 @@ export const DspCharts = {
       };
     }
 
+    const isSpectrum = id === "spectrum";
+    const sampleRate0 = this.currentSampleRate(null);
     return {
       ...base,
-      tooltip: { show: false },
-      xAxis: {
-        type: "value",
-        splitNumber: 3,
-        axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
-        splitLine: { show: false }
+      grid: { left: 48, right: 16, top: 14, bottom: 24, containLabel: true },
+      tooltip: {
+        ...tooltipBase(),
+        trigger: isSpectrum ? "axis" : "item",
+        axisPointer: { type: "line" },
+        formatter: isSpectrum
+          ? (params) => {
+              const p = params && params[0];
+              if (!p || !p.data) return "";
+              const mag = Array.isArray(p.data) ? p.data[1] : p.value;
+              const freq = Array.isArray(p.data) ? p.data[0] : p.axisValue;
+              return `${formatHz(freq)}<br/>${fmtNum(mag, 3)} dB`;
+            }
+          : (params) => {
+              const d = params && params.data;
+              if (!d) return "";
+              const pair = Array.isArray(d) ? d : params.value;
+              const x = pair ? pair[0] : null;
+              const y = pair ? pair[1] : null;
+              const timeMs = x != null && sampleRate0 ? (Number(x) / sampleRate0) * 1000 : null;
+              const head = timeMs != null && Number.isFinite(timeMs) ? `t ${fmtNum(timeMs, 3)} ms<br/>` : "";
+              return `${head}amp ${fmtNum(y, 4)}`;
+            }
       },
+      xAxis: isSpectrum
+        ? {
+            type: "value",
+            name: formatHz(sampleRate0 / 2).split(" ").pop(),
+            nameLocation: "end",
+            nameGap: 8,
+            nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
+            min: 0,
+            max: sampleRate0 / 2,
+            splitNumber: 3,
+            axisLabel: {
+              color: ECHARTS_THEME.axis.label,
+              fontSize: 11,
+              ...FONT,
+              formatter: (v) => formatHz(v)
+            },
+            splitLine: { show: false }
+          }
+        : {
+            type: "value",
+            name: "sample",
+            nameLocation: "end",
+            nameGap: 8,
+            nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
+            splitNumber: 3,
+            axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
+            splitLine: { show: false }
+          },
       yAxis: {
         type: "value",
         scale: true,
         splitNumber: 2,
-        axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
+        axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
         splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine } }
       },
       series: [
@@ -353,9 +508,6 @@ export const DspCharts = {
           lineStyle: {
             color: id === "waveform" ? ECHARTS_THEME.series.waveform : ECHARTS_THEME.series.spectrum,
             width: 2
-          },
-          areaStyle: {
-            color: id === "waveform" ? ECHARTS_THEME.area.waveform : ECHARTS_THEME.area.spectrum
           }
         }
       ]
