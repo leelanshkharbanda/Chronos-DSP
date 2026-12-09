@@ -17,10 +17,10 @@ defmodule ChronosWeb.SimLive do
   alias Chronos.DSP
   alias Chronos.Material
   alias Chronos.PanelEdit
+  alias Chronos.RunState
   alias Chronos.Scenario
   alias Chronos.SceneEdit
   alias Chronos.SceneSnapshot
-  alias Chronos.SceneStore
   alias Chronos.SimFrame
   alias Chronos.SimServer
   alias Chronos.SimSupervisor
@@ -56,6 +56,7 @@ defmodule ChronosWeb.SimLive do
     bandwidth_hz = ApiParams.default_bandwidth_hz()
 
     initial_opts = [
+      seed: @seed,
       noise_power: @default_noise_power,
       tx_power: @default_tx_power,
       link_budget: link_budget,
@@ -64,8 +65,23 @@ defmodule ChronosWeb.SimLive do
       delay_scale: delay_scale,
       sample_rate: sample_rate,
       noise_figure_db: noise_figure_db,
-      bandwidth_hz: bandwidth_hz
+      bandwidth_hz: bandwidth_hz,
+      cable_loss_db: ApiParams.default_cable_loss_db()
     ]
+
+    initial_run_state = %RunState{
+      scenario: scenario,
+      seed: @seed,
+      tx_power: @default_tx_power,
+      link_budget: link_budget,
+      tx_gain_dbi: tx_gain_dbi,
+      rx_gain_dbi: rx_gain_dbi,
+      sample_rate: sample_rate,
+      noise_power: @default_noise_power,
+      noise_figure_db: noise_figure_db,
+      bandwidth_hz: bandwidth_hz,
+      cable_loss_db: ApiParams.default_cable_loss_db()
+    }
 
     frame = build_frame(scenario, initial_opts)
 
@@ -87,6 +103,10 @@ defmodule ChronosWeb.SimLive do
         sample_rates: ApiParams.sample_rate_presets(),
         materials: Material.list(),
         panel: panel_view(frame, @default_tx_power),
+        seed: @seed,
+        noise_figure_db: noise_figure_db,
+        bandwidth_hz: bandwidth_hz,
+        cable_loss_db: ApiParams.default_cable_loss_db(),
         running: false,
         # Canvas projection: 3D is the default; the toggle pushes the mode
         # to the hooks, which own the drawing.
@@ -100,12 +120,8 @@ defmodule ChronosWeb.SimLive do
         # banner, narrowed to the field that rejected the input.
         field_errors: %{},
         nif_loaded: DSP.nif_loaded?(),
-        # Scene save/load + dirty state (#36). The baseline starts at the
-        # starting scenario world and is replaced on save/load/reset.
-        scenes: scene_names(),
-        max_scenes: SceneStore.max_scenes(),
-        scene_name_input: "",
-        scene_message: nil,
+        # Dirty state (#36/#37). The baseline starts at the starting scenario
+        # world and is replaced on restore/reset/import.
         scene_baseline: SceneSnapshot.from_world(Scenario.world(scenario)),
         scene_dirty: false,
         baseline: nil,
@@ -115,7 +131,11 @@ defmodule ChronosWeb.SimLive do
         # save/load/reset); `custom_world` mirrors SimServer's edited-world
         undo_stack: [],
         saved_world: Scenario.world(scenario),
-        custom_world: false
+        custom_world: false,
+        run_state: initial_run_state,
+        share_url: share_url_for(initial_run_state),
+        config_text: RunState.to_text(initial_run_state),
+        config_input: ""
       )
 
     if connected?(socket) do
@@ -175,6 +195,17 @@ defmodule ChronosWeb.SimLive do
   def handle_info(_message, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_params(params, _url, socket) do
+    case RunState.from_query(params) do
+      {:ok, state} ->
+        {:noreply, apply_run_state(socket, state)}
+
+      {:error, reason} ->
+        {:noreply, put_field_error(socket, "config", "Invalid URL parameters: #{reason}")}
+    end
+  end
+
+  @impl true
   def handle_event("toggle", _params, socket) do
     if socket.assigns.sim do
       {:noreply, assign(socket, running: !socket.assigns.running, error: nil)}
@@ -228,7 +259,7 @@ defmodule ChronosWeb.SimLive do
       {pid, [world | rest]} when is_pid(pid) ->
         case SimServer.update_world(pid, world) do
           :ok ->
-            socket = assign(socket, undo_stack: rest)
+            socket = assign(socket, undo_stack: rest) |> sync_run_state(world)
 
             case safe_current_frame(pid) do
               {:ok, frame} ->
@@ -322,12 +353,15 @@ defmodule ChronosWeb.SimLive do
                 |> put_frame(frame)
                 |> push_event("sim_frame", frame)
                 |> set_scene_baseline(Scenario.world(id))
+                |> sync_run_state(nil)
 
               {:error, reason} ->
-                assign(socket,
-                  scenario: id,
-                  custom_world: false,
-                  error: "Simulation error: #{reason}"
+                sync_run_state(
+                  assign(socket,
+                    scenario: id,
+                    custom_world: false,
+                    error: "Simulation error: #{reason}"
+                  )
                 )
             end
         end
@@ -482,67 +516,35 @@ defmodule ChronosWeb.SimLive do
     apply_panel_edit(socket, fn world, _bounds -> PanelEdit.remove_wall(world, id) end)
   end
 
-  # -- Scene save/load (#36) ------------------------------------------------
-  # The LiveView is server-side, so it calls Chronos.SceneStore directly
-  # rather than HTTP-looping through /api/scenes: same validation, caps and
-  # oldest-first eviction, without a network round-trip to itself. The JSON
-  # controllers remain the public API surface. Scene names are validated
-  # server-side by SceneStore (traversal-safe, <= 64 chars); client input is
-  # never trusted.
+  # -- URL share + plain-text config (F2/F3) --------------------------------
+  # Copying the share URL patches the canonical URL (handle_params then
+  # re-validates it; an unchanged state is a no-op there) and pushes the URL
+  # to the clipboard hook. Importing a config decodes through the same
+  # RunState schema as the URL, applies it (restarting SimServer when it
+  # changed), and patches the URL to match.
 
-  def handle_event("set_scene_name", %{"name" => name}, socket) when is_binary(name) do
-    {:noreply, assign(socket, scene_name_input: name)}
+  def handle_event("copy_share_url", _params, socket) do
+    url = socket.assigns.share_url
+
+    {:noreply,
+     socket
+     |> push_patch(to: url)
+     |> push_event("copy_share_url", %{url: url})}
   end
 
-  def handle_event("save_scene", params, socket) when is_map(params) do
-    name =
-      case Map.get(params, "name", socket.assigns.scene_name_input) do
-        value when is_binary(value) -> String.trim(value)
-        _other -> ""
-      end
-
-    case socket.assigns.sim do
-      nil ->
-        {:noreply,
-         put_scene_message(socket, :error, "Start the simulation before saving a scene.")}
-
-      pid ->
-        case safe_get_world(pid) do
-          {:ok, world, _bounds} ->
-            save_world_scene(socket, world, name)
-
-          {:error, reason} ->
-            {:noreply, put_scene_message(socket, :error, "Could not read the world: #{reason}")}
-        end
-    end
-  end
-
-  def handle_event("load_scene", %{"name" => name}, socket) do
-    cond do
-      not is_binary(name) ->
-        {:noreply, put_scene_message(socket, :error, scene_error_message(:invalid_name))}
-
-      is_nil(socket.assigns.sim) ->
-        {:noreply,
-         put_scene_message(socket, :error, "Start the simulation before loading a scene.")}
-
-      true ->
-        load_world_scene(socket, socket.assigns.sim, name)
-    end
-  end
-
-  def handle_event("delete_scene", %{"name" => name}, socket) do
-    result = if is_binary(name), do: SceneStore.delete(name), else: {:error, :invalid_name}
-
-    socket = assign(socket, scenes: scene_names())
-
-    case result do
-      :ok ->
-        {:noreply, put_scene_message(socket, :info, "Deleted scene \"#{name}\".")}
+  def handle_event("import_config", %{"config" => text}, socket) when is_binary(text) do
+    case RunState.from_text(text) do
+      {:ok, state} ->
+        socket = apply_run_state(socket, state)
+        {:noreply, push_patch(socket, to: socket.assigns.share_url)}
 
       {:error, reason} ->
-        {:noreply, put_scene_message(socket, :error, scene_error_message(reason, name))}
+        {:noreply, put_field_error(socket, "config", "Invalid config: #{reason}")}
     end
+  end
+
+  def handle_event("import_config", _params, socket) do
+    {:noreply, put_field_error(socket, "config", "Invalid config: config must be text")}
   end
 
   # Last clause: malformed or unknown client events must not kill the session.
@@ -616,12 +618,11 @@ defmodule ChronosWeb.SimLive do
             undo_stack={@undo_stack}
             scene_dirty={@scene_dirty}
           />
-          <.scenes_panel
-            scenes={@scenes}
-            max_scenes={@max_scenes}
-            scene_dirty={@scene_dirty}
-            scene_name_input={@scene_name_input}
-            scene_message={@scene_message}
+          <.config_panel
+            share_url={@share_url}
+            config_text={@config_text}
+            config_input={@config_input}
+            field_errors={@field_errors}
           />
           <.editing_panel panel={@panel} materials={@materials} field_errors={@field_errors} />
         </aside>
@@ -652,13 +653,14 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp build_frame(scenario, opts) do
-    scenario
-    |> Scenario.world()
+    world = Keyword.get(opts, :world) || Scenario.world(scenario)
+
+    world
     |> SimFrame.from_world(
       [
         tick: 0,
-        seed: @seed,
-        bounds: Scenario.bounds(scenario),
+        seed: Keyword.get(opts, :seed, @seed),
+        bounds: frame_bounds(opts, scenario),
         sample_rate: Keyword.fetch!(opts, :sample_rate),
         noise_power: Keyword.fetch!(opts, :noise_power),
         tx_power: Keyword.fetch!(opts, :tx_power),
@@ -667,7 +669,8 @@ defmodule ChronosWeb.SimLive do
         rx_gain_dbi: Keyword.fetch!(opts, :rx_gain_dbi),
         delay_scale: Keyword.fetch!(opts, :delay_scale),
         noise_figure_db: Keyword.fetch!(opts, :noise_figure_db),
-        bandwidth_hz: Keyword.fetch!(opts, :bandwidth_hz)
+        bandwidth_hz: Keyword.fetch!(opts, :bandwidth_hz),
+        cable_loss_db: Keyword.get(opts, :cable_loss_db, ApiParams.default_cable_loss_db())
       ] ++ Scenario.channel_opts(scenario)
     )
   end
@@ -675,7 +678,7 @@ defmodule ChronosWeb.SimLive do
   defp start_sim(scenario, opts) do
     SimSupervisor.start_sim(
       scenario: scenario,
-      seed: @seed,
+      seed: Keyword.get(opts, :seed, @seed),
       noise_power: Keyword.fetch!(opts, :noise_power),
       tx_power: Keyword.fetch!(opts, :tx_power),
       link_budget: Keyword.fetch!(opts, :link_budget),
@@ -683,14 +686,17 @@ defmodule ChronosWeb.SimLive do
       rx_gain_dbi: Keyword.fetch!(opts, :rx_gain_dbi),
       delay_scale: Keyword.fetch!(opts, :delay_scale),
       sample_rate: Keyword.fetch!(opts, :sample_rate),
-      noise_figure_db: Keyword.fetch!(opts, :noise_figure_db),
-      bandwidth_hz: Keyword.fetch!(opts, :bandwidth_hz),
+      noise_figure_db: Keyword.get(opts, :noise_figure_db, ApiParams.default_noise_figure_db()),
+      bandwidth_hz: Keyword.get(opts, :bandwidth_hz, ApiParams.default_bandwidth_hz()),
+      cable_loss_db: Keyword.get(opts, :cable_loss_db, ApiParams.default_cable_loss_db()),
+      world: Keyword.get(opts, :world),
       owner: self()
     )
   end
 
   defp sim_opts(assigns) do
     [
+      seed: Map.get(assigns, :seed, @seed),
       noise_power: assigns.noise_power,
       tx_power: assigns.tx_power,
       link_budget: assigns.link_budget,
@@ -698,8 +704,9 @@ defmodule ChronosWeb.SimLive do
       rx_gain_dbi: assigns.rx_gain_dbi,
       delay_scale: StatisticalTDL.default_delay_scale(),
       sample_rate: assigns.sample_rate,
-      noise_figure_db: ApiParams.default_noise_figure_db(),
-      bandwidth_hz: ApiParams.default_bandwidth_hz()
+      noise_figure_db: Map.get(assigns, :noise_figure_db, ApiParams.default_noise_figure_db()),
+      bandwidth_hz: Map.get(assigns, :bandwidth_hz, ApiParams.default_bandwidth_hz()),
+      cable_loss_db: Map.get(assigns, :cable_loss_db, ApiParams.default_cable_loss_db())
     ]
   end
 
@@ -781,6 +788,7 @@ defmodule ChronosWeb.SimLive do
     |> put_frame(frame)
     |> push_event("sim_frame", frame)
     |> set_scene_baseline(Scenario.world(scenario_id))
+    |> sync_run_state(nil)
   end
 
   # One validated antenna-gain change (#70): the shared API validator rejects
@@ -813,7 +821,7 @@ defmodule ChronosWeb.SimLive do
   # (with a live simulation) apply the option and push the re-rendered frame so
   # the canvas and readouts update immediately, including while paused.
   defp apply_render_option(socket, assigns, set) do
-    socket = assign(socket, assigns)
+    socket = socket |> assign(assigns) |> sync_run_state()
 
     case socket.assigns.sim do
       nil ->
@@ -927,6 +935,7 @@ defmodule ChronosWeb.SimLive do
           socket
           |> push_undo(pre_edit)
           |> assign(custom_world: true, show_first_run_cue: false)
+          |> sync_run_state(updated)
 
         case safe_next_frame(pid) do
           {:ok, frame} ->
@@ -958,78 +967,6 @@ defmodule ChronosWeb.SimLive do
       {:error, "process unavailable"}
   end
 
-  # -- Scene save/load helpers (#36) ----------------------------------------
-
-  defp scene_names, do: Enum.map(SceneStore.list(), & &1["name"])
-
-  # Persists the current world under `name`. SceneStore.save overwrites a
-  # same-named scene (refreshing its mtime) and enforces every cap. Eviction is
-  # detected by diffing the scene-name set before/after (a different name
-  # disappeared): overwriting at the cap is not misreported as an eviction, and
-  # a total-byte-cap eviction below the count cap is still caught. On success
-  # the dirty baseline becomes the saved world.
-  defp save_world_scene(socket, world, name) do
-    names_before = scene_names()
-
-    case SceneStore.save(World.to_scene(world, name)) do
-      :ok ->
-        names_after = scene_names()
-        evicted? = Enum.any?(names_before, fn n -> n != name and n not in names_after end)
-
-        message =
-          "Saved scene \"#{name}\"." <>
-            if evicted? do
-              " The oldest scene was evicted to make room (capped store)."
-            else
-              ""
-            end
-
-        {:noreply,
-         socket
-         |> set_scene_baseline(world)
-         |> assign(scenes: scene_names(), scene_name_input: "")
-         |> put_scene_message(:info, message)}
-
-      {:error, reason} ->
-        {:noreply, put_scene_message(socket, :error, scene_error_message(reason))}
-    end
-  end
-
-  # Loads a stored scene and replaces the session world through
-  # SimServer.update_world/2 (bounds recompute, custom stepping). The loaded
-  # world becomes the dirty baseline + revert target and the undo history
-  # clears (#37).
-  defp load_world_scene(socket, pid, name) do
-    with {:ok, scene} <- SceneStore.get(name),
-         {:ok, world} <- SceneStore.scene_to_world(scene),
-         :ok <- SimServer.update_world(pid, world) do
-      case safe_next_frame(pid) do
-        {:ok, frame} ->
-          {:noreply,
-           socket
-           |> put_frame(frame)
-           |> push_event("sim_frame", frame)
-           |> set_scene_baseline(world)
-           |> assign(custom_world: true, show_first_run_cue: false)
-           |> put_scene_message(
-             :info,
-             "Loaded scene \"#{name}\" — it replaced the current world."
-           )}
-
-        {:error, reason} ->
-          {:noreply, assign(socket, error: "Simulation error: #{reason}")}
-      end
-    else
-      {:error, reason} ->
-        # The list may have changed under us (delete/eviction by another
-        # session); refresh it alongside the error.
-        {:noreply,
-         socket
-         |> assign(scenes: scene_names())
-         |> put_scene_message(:error, scene_error_message(reason, name))}
-    end
-  end
-
   # Sets the dirty-state baseline to `world` (last save/load/reset), keeps the
   # restorable world for "Revert to saved" (#37) — the normalized snapshot has
   # no velocities and cannot be restored directly — clears the dirty dot, and
@@ -1056,7 +993,8 @@ defmodule ChronosWeb.SimLive do
              |> put_frame(frame)
              |> push_event("sim_frame", frame)
              |> set_scene_baseline(world)
-             |> assign(custom_world: true, show_first_run_cue: false)}
+             |> assign(custom_world: true, show_first_run_cue: false)
+             |> sync_run_state(world)}
 
           {:error, reason} ->
             {:noreply, assign(socket, error: "Simulation error: #{reason}")}
@@ -1086,55 +1024,6 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
-  defp put_scene_message(socket, kind, text) do
-    assign(socket, scene_message: %{kind: kind, text: text})
-  end
-
-  # The one error channel: the banner (`error`) and the per-field messages
-  # (`field_errors`) are written together so a field never shows a message the
-  # banner contradicts. `put_error/2` is for session-level failures that have
-  # no field; `put_field_error/3` narrows the same channel to one field id,
-  # with a nil message clearing it.
-  defp put_error(socket, message) when is_binary(message) do
-    assign(socket, error: message, field_errors: %{})
-  end
-
-  defp put_field_error(socket, nil, _message), do: socket
-
-  defp put_field_error(socket, field, message) when is_binary(field) do
-    field_errors =
-      if message,
-        do: Map.put(socket.assigns.field_errors, field, message),
-        else: Map.delete(socket.assigns.field_errors, field)
-
-    assign(socket, field_errors: field_errors)
-  end
-
-  # Uniform friendly messages for every SceneStore failure mode.
-  defp scene_error_message(reason, name \\ nil)
-
-  defp scene_error_message(:invalid_name, _name) do
-    "Invalid scene name: use 1–64 lowercase letters, digits, \"-\" or \"_\"."
-  end
-
-  defp scene_error_message(:invalid_scene, name) when is_binary(name) do
-    "Scene \"#{name}\" is invalid or too large to load."
-  end
-
-  defp scene_error_message(:invalid_scene, _name) do
-    "This world is too large or invalid to save (64 KiB per scene, 1024 nodes/walls)."
-  end
-
-  defp scene_error_message(:not_found, name) when is_binary(name) do
-    "Scene \"#{name}\" was not found — it may have been deleted or evicted."
-  end
-
-  defp scene_error_message(:not_found, _name), do: "Scene not found."
-
-  defp scene_error_message(reason, _name) do
-    "Scene storage error: #{inspect(reason)}."
-  end
-
   defp reset_simulation(socket) do
     case socket.assigns.sim do
       nil ->
@@ -1158,13 +1047,204 @@ defmodule ChronosWeb.SimLive do
                 socket
                 |> set_scene_baseline(world)
                 |> assign(custom_world: false)
+                |> sync_run_state(world)
 
               {:error, _reason} ->
-                assign(socket, custom_world: false)
+                sync_run_state(assign(socket, custom_world: false))
             end
 
           {:error, reason} ->
             assign(socket, error: "Simulation error: #{reason}")
+        end
+    end
+  end
+
+  defp frame_bounds(opts, scenario) do
+    case Keyword.get(opts, :world) do
+      %World{} = world -> Chronos.Scene.bounds(world)
+      _other -> Scenario.bounds(scenario)
+    end
+  end
+
+  # -- RunState (URL F2 + plain-text config F3) --------------------------------
+  # The canonical run state lives in the `run_state` assign alongside the
+  # scalar assigns it mirrors. `share_url`/`config_text` are derived from it
+  # on every sync (scenario/option/world/undo/reset/restore), so the URL,
+  # the share field and the export textarea can never drift apart.
+
+  defp canonical_run_state(%RunState{} = state) do
+    if state.world && state.world == Scenario.world(state.scenario) do
+      %{state | world: nil}
+    else
+      state
+    end
+  end
+
+  defp share_url_for(%RunState{} = state) do
+    case RunState.to_query(state) do
+      query when map_size(query) == 0 -> "/"
+      query -> "/?" <> URI.encode_query(query)
+    end
+  end
+
+  defp build_run_state(socket, world) do
+    assigns = socket.assigns
+
+    canonical_run_state(%RunState{
+      scenario: Map.get(assigns, :scenario, Scenario.default_id()),
+      seed: Map.get(assigns, :seed, @seed),
+      tx_power: Map.get(assigns, :tx_power, @default_tx_power),
+      link_budget: Map.get(assigns, :link_budget, ApiParams.default_link_budget()),
+      tx_gain_dbi: Map.get(assigns, :tx_gain_dbi, ApiParams.default_antenna_gain()),
+      rx_gain_dbi: Map.get(assigns, :rx_gain_dbi, ApiParams.default_antenna_gain()),
+      sample_rate: Map.get(assigns, :sample_rate, ApiParams.default_sample_rate()),
+      noise_power: Map.get(assigns, :noise_power, @default_noise_power),
+      noise_figure_db: Map.get(assigns, :noise_figure_db, ApiParams.default_noise_figure_db()),
+      bandwidth_hz: Map.get(assigns, :bandwidth_hz, ApiParams.default_bandwidth_hz()),
+      cable_loss_db: Map.get(assigns, :cable_loss_db, ApiParams.default_cable_loss_db()),
+      world: world
+    })
+  end
+
+  defp sync_run_state(socket) do
+    world =
+      case Map.get(socket.assigns, :run_state) do
+        %RunState{world: world} -> world
+        _other -> nil
+      end
+
+    sync_run_state(socket, world)
+  end
+
+  defp sync_run_state(socket, world) do
+    state = build_run_state(socket, world)
+
+    assign(socket,
+      run_state: state,
+      share_url: share_url_for(state),
+      config_text: RunState.to_text(state),
+      config_input: ""
+    )
+  end
+
+  # The one error channel: the banner (`error`) and the per-field messages
+  # (`field_errors`) are written together so a field never shows a message the
+  # banner contradicts. `put_error/2` is for session-level failures that have
+  # no field; `put_field_error/3` narrows the same channel to one field id,
+  # with a nil message clearing it.
+  defp put_error(socket, message) when is_binary(message) do
+    assign(socket, error: message, field_errors: %{})
+  end
+
+  defp put_field_error(socket, nil, _message), do: socket
+
+  defp put_field_error(socket, field, message) when is_binary(field) do
+    field_errors =
+      if message,
+        do: Map.put(socket.assigns.field_errors, field, message),
+        else: Map.delete(socket.assigns.field_errors, field)
+
+    assign(socket, field_errors: field_errors)
+  end
+
+  defp run_state_opts(%RunState{} = state) do
+    [
+      seed: state.seed,
+      noise_power: state.noise_power,
+      tx_power: state.tx_power,
+      link_budget: state.link_budget,
+      tx_gain_dbi: state.tx_gain_dbi,
+      rx_gain_dbi: state.rx_gain_dbi,
+      delay_scale: StatisticalTDL.default_delay_scale(),
+      sample_rate: state.sample_rate,
+      noise_figure_db: state.noise_figure_db,
+      bandwidth_hz: state.bandwidth_hz,
+      cable_loss_db: state.cable_loss_db,
+      world: state.world
+    ]
+  end
+
+  # Applies a decoded RunState (URL params or imported config): assigns the
+  # scalar options, then restarts SimServer when the canonical state changed
+  # (or rebuilds the frame when no sim is running). An unchanged state (the
+  # handle_params echo of our own push_patch) only re-syncs the share assigns.
+  defp apply_run_state(socket, %RunState{} = decoded) do
+    state = canonical_run_state(decoded)
+    current = Map.get(socket.assigns, :run_state)
+
+    changed? =
+      is_nil(current) or
+        RunState.to_query(canonical_run_state(current)) != RunState.to_query(state)
+
+    socket =
+      socket
+      |> put_field_error("config", nil)
+      |> assign(
+        scenario: state.scenario,
+        seed: state.seed,
+        tx_power: state.tx_power,
+        link_budget: state.link_budget,
+        tx_gain_dbi: state.tx_gain_dbi,
+        rx_gain_dbi: state.rx_gain_dbi,
+        sample_rate: state.sample_rate,
+        noise_power: state.noise_power,
+        noise_figure_db: state.noise_figure_db,
+        bandwidth_hz: state.bandwidth_hz,
+        cable_loss_db: state.cable_loss_db,
+        panel: %{socket.assigns.panel | tx_power: state.tx_power}
+      )
+      |> sync_run_state(state.world)
+
+    if changed?, do: restart_with_run_state(socket, state), else: socket
+  end
+
+  defp restart_with_run_state(socket, %RunState{} = state) do
+    effective_world = state.world || Scenario.world(state.scenario)
+    custom? = not is_nil(state.world)
+
+    case socket.assigns.sim do
+      nil ->
+        frame = build_frame(state.scenario, run_state_opts(state))
+
+        socket
+        |> put_frame(frame)
+        |> push_event("sim_frame", frame)
+        |> set_scene_baseline(effective_world)
+        |> assign(custom_world: custom?)
+
+      pid ->
+        SimSupervisor.stop_sim(pid)
+        if ref = socket.assigns.sim_ref, do: Process.demonitor(ref, [:flush])
+
+        case start_sim(state.scenario, run_state_opts(state)) do
+          {:ok, new_pid} ->
+            ref = Process.monitor(new_pid)
+            socket = assign(socket, sim: new_pid, sim_ref: ref)
+
+            case safe_current_frame(new_pid) do
+              {:ok, frame} ->
+                socket
+                |> put_frame(frame)
+                |> push_event("sim_frame", frame)
+                |> set_scene_baseline(effective_world)
+                |> assign(custom_world: custom?)
+
+              {:error, reason} ->
+                assign(socket,
+                  sim: nil,
+                  sim_ref: nil,
+                  running: false,
+                  error: "Simulation error: #{reason}"
+                )
+            end
+
+          {:error, reason} ->
+            assign(socket,
+              sim: nil,
+              sim_ref: nil,
+              running: false,
+              error: "Could not start the simulation: #{inspect(reason)}"
+            )
         end
     end
   end
@@ -1189,6 +1269,7 @@ defmodule ChronosWeb.SimLive do
             |> put_frame(frame)
             |> push_event("sim_frame", frame)
             |> set_scene_baseline(Scenario.world(socket.assigns.scenario))
+            |> sync_run_state(nil)
 
           {:error, reason} ->
             assign(socket,

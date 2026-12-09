@@ -1149,7 +1149,7 @@ defmodule ChronosWeb.SimLiveTest do
       end
     end
 
-    test "every scenario carries a one-sentence plain cue", %{conn: conn} do
+    test "every scenario carries a one-sentence plain cue", %{conn: _conn} do
       for scenario <- Scenario.list() do
         assert is_binary(scenario.cue) and scenario.cue != ""
       end
@@ -1533,7 +1533,8 @@ defmodule ChronosWeb.SimLiveTest do
       assert body =~ "WEBGL_lose_context"
       assert body =~ "forceContextLoss"
       assert body =~ ~s(pushEvent("view_mode")
-      assert body =~ "lineDistance"
+      assert body =~ "TubeGeometry"
+      assert body =~ "EdgesGeometry"
       refute body =~ "computeLineDistances"
       assert body =~ "ShapeUtils.triangulateShape"
     end

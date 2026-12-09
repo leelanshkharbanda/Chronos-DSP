@@ -48,8 +48,6 @@ defmodule Chronos.RunStateTest do
              seed: 1,
              tx_power: 10,
              link_budget: :absolute,
-             tx_gain_dbi: 0.0,
-             rx_gain_dbi: 0.0,
              sample_rate: 48_000.0,
              noise_power: 0.01,
              noise_figure_db: 40.0,
@@ -57,6 +55,9 @@ defmodule Chronos.RunStateTest do
              cable_loss_db: 2.0,
              world: nil
            } = RunState.new()
+
+    assert RunState.new().tx_gain_dbi == 0.0
+    assert RunState.new().rx_gain_dbi == 0.0
   end
 
   test "to_query omits every default field and from_query restores defaults" do
@@ -175,8 +176,8 @@ defmodule Chronos.RunStateTest do
     assert RunState.from_text(text) == {:ok, state}
 
     [_line, rest] = String.split(text, "world=", parts: 2)
-    [_encoded, _tail] = String.split(rest, "\n", parts: 2)
-    assert RunState.from_query(%{"world" => _encoded}) == {:ok, state}
+    [encoded, _tail] = String.split(rest, "\n", parts: 2)
+    assert RunState.from_query(%{"world" => encoded}) == {:ok, state}
   end
 
   test "from_text accepts comments, blanks, quoted values and a JSON object" do
