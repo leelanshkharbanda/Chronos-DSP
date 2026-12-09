@@ -107,6 +107,7 @@ defmodule ChronosWeb.SimComponents do
         phx-hook="SimCanvas"
         phx-update="ignore"
         data-view={@view_mode}
+        hidden={@view_mode == "three_d"}
       >
         <canvas aria-label={view_canvas_label(@view_mode)}></canvas>
       </div>
@@ -117,7 +118,7 @@ defmodule ChronosWeb.SimComponents do
         phx-hook="ThreeScene"
         phx-update="ignore"
         data-view={@view_mode}
-        hidden
+        hidden={@view_mode != "three_d"}
       >
         <p class="scene-3d-hud" hidden></p>
         <p class="scene-3d-hint" aria-hidden="true">
