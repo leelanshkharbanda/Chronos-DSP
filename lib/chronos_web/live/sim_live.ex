@@ -595,6 +595,8 @@ defmodule ChronosWeb.SimLive do
           <span class={["engine-badge", @nif_loaded && "is-native"]}>
             <%= if @nif_loaded, do: "Native NIF", else: "Reference fallback" %>
           </span>
+          <button type="button" class="button ghost small topbar-cmd-btn" data-action="command-palette" title="Command palette (Cmd/Ctrl+K)">Commands <kbd>⌘K</kbd></button>
+          <button type="button" class="button ghost small topbar-cmd-btn" data-action="shortcuts" title="Keyboard shortcuts (?)">?</button>
         </div>
       </header>
 
@@ -612,7 +614,13 @@ defmodule ChronosWeb.SimLive do
           <.telemetry_panel />
         </div>
 
-        <aside class="side">
+        <aside class="side" id="inspector-rail">
+          <div class="rail-tabs" role="tablist" aria-label="Inspector">
+            <button type="button" role="tab" class="rail-tab is-active" data-rail-tab="controls" aria-selected="true">Controls</button>
+            <button type="button" role="tab" class="rail-tab" data-rail-tab="scene" aria-selected="false">Scene &amp; Walls</button>
+            <button type="button" role="tab" class="rail-tab" data-rail-tab="share" aria-selected="false">Config</button>
+          </div>
+          <div class="rail-page" data-rail-page="controls">
           <.controls_panel
             field_errors={@field_errors}
             running={@running}
@@ -632,13 +640,18 @@ defmodule ChronosWeb.SimLive do
             undo_stack={@undo_stack}
             scene_dirty={@scene_dirty}
           />
+          </div>
+          <div class="rail-page" data-rail-page="share" hidden>
           <.config_panel
             share_url={@share_url}
             config_text={@config_text}
             config_input={@config_input}
             field_errors={@field_errors}
           />
+          </div>
+          <div class="rail-page" data-rail-page="scene" hidden>
           <.editing_panel panel={@panel} materials={@materials} field_errors={@field_errors} />
+          </div>
         </aside>
       </section>
 
