@@ -127,9 +127,47 @@ select {
   font: inherit;
 }
 
-button:focus-visible {
-  outline: 2px solid var(--cyan);
+/* Every interactive control carries the same focus ring: a 2px
+   --accent-primary outline. The component selectors restate it so the
+   contract is explicit next to each control group. */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible,
+.button:focus-visible,
+.segment:focus-visible,
+.scene-3d-reset:focus-visible,
+.export-menu a:focus-visible {
+  outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
+}
+
+/* Disabled controls are muted and refuse the pointer. */
+button:disabled,
+input:disabled,
+select:disabled {
+  cursor: not-allowed;
+}
+
+/* LiveView in-flight states: dim and lock the originating control (and,
+   for a submitting form, its fields) instead of adding a spinner. */
+button.phx-click-loading,
+button.phx-submit-loading,
+input.phx-click-loading,
+input.phx-submit-loading,
+select.phx-click-loading,
+select.phx-submit-loading,
+a.phx-click-loading,
+a.phx-submit-loading,
+.button.phx-click-loading,
+.segment.phx-click-loading,
+.scene-3d-reset.phx-click-loading,
+form.phx-submit-loading input,
+form.phx-submit-loading select,
+form.phx-submit-loading button {
+  opacity: 0.55;
+  pointer-events: none;
+  cursor: wait;
 }
 
 ::selection {
@@ -518,6 +556,18 @@ button:focus-visible {
   border-color: var(--border-slate);
 }
 
+.scene-3d-reset:active {
+  color: var(--text);
+  background: var(--slate-a12);
+  transform: translateY(1px);
+}
+
+.scene-3d-reset:disabled {
+  opacity: 0.45;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
 .scene-3d-reset[hidden] {
   display: none;
 }
@@ -730,9 +780,20 @@ button:focus-visible {
   font-family: var(--font-mono);
 }
 
+.scene-save-form input[type="text"]:hover,
+.scene-save-form input[type="text"]:active {
+  border-color: var(--border-slate);
+}
+
 .scene-save-form input[type="text"]:focus-visible {
-  outline: 2px solid var(--cyan);
-  outline-offset: 1px;
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.scene-save-form input[type="text"]:disabled {
+  opacity: 0.5;
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
 .banner-info {
@@ -786,9 +847,14 @@ button:focus-visible {
   cursor: pointer;
 }
 
+.slider-row input[type="range"]:hover,
+.slider-row input[type="range"]:active {
+  accent-color: var(--text-cyan-pale);
+}
+
 .slider-row input[type="range"]:disabled {
   opacity: 0.45;
-  cursor: default;
+  cursor: not-allowed;
 }
 
 .slider-value {
@@ -828,10 +894,58 @@ button:focus-visible {
   font-size: 12px;
 }
 
+.field-row input[type="number"]:hover,
+.field-row select:hover,
+.field-row input[type="number"]:active,
+.field-row select:active {
+  border-color: var(--border-slate);
+}
+
 .field-row input[type="number"]:focus-visible,
 .field-row select:focus-visible {
-  outline: 2px solid var(--cyan);
-  outline-offset: 1px;
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.field-row input[type="number"]:disabled,
+.field-row select:disabled {
+  opacity: 0.5;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+/* Selects and number inputs rendered directly in control groups (sample
+   rate, link budget, delay scale) share the field-row treatment. */
+.control-group select,
+.control-group input[type="number"] {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.control-group select:hover,
+.control-group input[type="number"]:hover,
+.control-group select:active,
+.control-group input[type="number"]:active {
+  border-color: var(--border-slate);
+}
+
+.control-group select:focus-visible,
+.control-group input[type="number"]:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.control-group select:disabled,
+.control-group input[type="number"]:disabled {
+  opacity: 0.5;
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
 .wall-head {
@@ -876,7 +990,8 @@ button:focus-visible {
 
 .button:disabled {
   opacity: 0.45;
-  cursor: default;
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
 .checkbox-row {
@@ -892,6 +1007,21 @@ button:focus-visible {
 .checkbox-row input[type="checkbox"] {
   accent-color: var(--cyan);
   cursor: pointer;
+}
+
+.checkbox-row input[type="checkbox"]:hover,
+.checkbox-row input[type="checkbox"]:active {
+  accent-color: var(--text-cyan-pale);
+}
+
+.checkbox-row input[type="checkbox"]:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.checkbox-row:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .button-row {
@@ -982,6 +1112,11 @@ button:focus-visible {
   color: var(--text-cyan-pale);
 }
 
+.export-menu a:active {
+  background: var(--cyan-a16);
+  color: var(--text-cyan-pale);
+}
+
 .export-note {
   margin: 4px 0 0;
   padding: 0 8px;
@@ -1038,6 +1173,18 @@ button:focus-visible {
 .segment:hover {
   color: var(--text);
   border-color: var(--border-strong);
+}
+
+.segment:active {
+  color: var(--text);
+  background: var(--slate-a12);
+  transform: translateY(1px);
+}
+
+.segment:disabled {
+  opacity: 0.45;
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
 .segment.is-active {
