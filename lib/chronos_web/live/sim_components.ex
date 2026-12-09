@@ -222,6 +222,7 @@ defmodule ChronosWeb.SimComponents do
             <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="pdp" aria-selected="false">CIR</button>
             <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="ber" aria-selected="false">BER</button>
           </div>
+          <button type="button" class="button ghost small" data-telemetry-freeze aria-pressed="false" title="Freeze ghost reference trace (T)">Freeze</button>
           <button type="button" class="button ghost small" data-telemetry-expand aria-pressed="false">Expand</button>
         </div>
       </div>

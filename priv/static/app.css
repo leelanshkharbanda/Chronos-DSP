@@ -746,6 +746,52 @@ form.phx-submit-loading button {
   color: var(--text-primary);
 }
 
+.scene-3d-hover-card[hidden] {
+  display: none;
+}
+
+.scene-3d-hover-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border-divider);
+  font-weight: 600;
+}
+
+.scene-3d-hover-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+.scene-3d-hover-row .scene-3d-hover-row-label {
+  color: var(--text-dim);
+}
+
+.scene-3d-hover-row .scene-3d-hover-row-value {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.scene-3d-heat-probe {
+  border-top: 1px solid var(--border-divider);
+  padding-top: 4px;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.scene-3d-heat-probe[hidden] {
+  display: none;
+}
+
 /* The fallback floats over the stage, so the note is the pill itself. */
 .scene-3d.is-fallback .scene-3d-note {
   position: static;
@@ -1063,6 +1109,12 @@ html[data-rail-tab="share"] .rail-page[data-rail-page="share"] {
   border-color: var(--border-ui);
 }
 
+button[data-telemetry-freeze].is-active {
+  background: var(--cyan-a14);
+  color: var(--text-primary);
+  border-color: var(--accent-primary);
+}
+
 .edit-panel {
   padding: 14px 16px;
   border-bottom: 1px solid var(--border-divider);
@@ -1365,6 +1417,14 @@ input[type="range"]::-moz-range-thumb {
   border-radius: 7px;
   padding: 10px 12px;
   background: var(--bg-canvas);
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
+}
+
+.wall-card.is-selected {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 1px var(--cyan-a30), inset 0 1px 0 var(--white-a08);
 }
 
 .wall-card-head {

@@ -135,6 +135,15 @@ function activate(valueAttrs, values, phxClicks, texts) {
   return clickByText(texts);
 }
 
+function toggleTelemetryFreeze() {
+  const btn = document.querySelector("button[data-telemetry-freeze]");
+  if (!btn || isDisabledEl(btn)) return false;
+  const wasFrozen = btn.getAttribute("aria-pressed") === "true" || btn.classList.contains("is-active");
+  btn.click();
+  toast(wasFrozen ? "Trace unfrozen" : "Trace frozen");
+  return true;
+}
+
 // --- Transport actions (shared by hotkeys and the palette) -----------------
 
 function togglePlayPause() {
@@ -255,6 +264,32 @@ function initRailTabs() {
 }
 window.initRailTabs = initRailTabs;
 
+// --- 3D wall selection -> inspector sync -------------------------------------
+
+let wallSelectTimer = null;
+
+window.addEventListener("chronos:wall-select", (e) => {
+  const id = e.detail && e.detail.id;
+  if (id === undefined || id === null || id === "") return;
+  selectRailTab("scene");
+  document.querySelectorAll(".wall-card.is-selected").forEach((card) => {
+    card.classList.remove("is-selected");
+  });
+  if (wallSelectTimer) {
+    clearTimeout(wallSelectTimer);
+    wallSelectTimer = null;
+  }
+  const card = document.getElementById("wall-card-" + id);
+  if (!card) return;
+  card.classList.add("is-selected");
+  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  toast("Selected " + id);
+  wallSelectTimer = setTimeout(() => {
+    card.classList.remove("is-selected");
+    wallSelectTimer = null;
+  }, 3500);
+});
+
 // --- Command palette -------------------------------------------------------
 
 const COMMANDS = [
@@ -271,6 +306,8 @@ const COMMANDS = [
   { id: "scenario-orbit", title: "Orbit + corner walls", keywords: "scenario orbit corner walls", run: () => activate(["phx-value-scenario", "data-scenario"], "orbit", ["set_scenario", "scenario"], ["orbit + corner walls", "orbit"]) },
   { id: "scenario-open-field", title: "Open field", keywords: "scenario open field empty", run: () => activate(["phx-value-scenario", "data-scenario"], "open_field", ["set_scenario", "scenario"], ["open field"]) },
   { id: "scenario-statistical-tdl", title: "Statistical TDL", keywords: "scenario statistical tdl fading", run: () => activate(["phx-value-scenario", "data-scenario"], "statistical_tdl", ["set_scenario", "scenario"], ["statistical tdl", "statistical"]) },
+  { id: "scenario-corridor", title: "L-corridor", keywords: "scenario corridor l corridor", run: () => activate(["phx-value-scenario", "data-scenario"], "corridor", ["set_scenario", "scenario"], ["l-corridor", "l corridor", "corridor"]) },
+  { id: "scenario-office-glass", title: "Glass partition", keywords: "scenario glass partition office glass", run: () => activate(["phx-value-scenario", "data-scenario"], "office_glass", ["set_scenario", "scenario"], ["glass partition", "office glass", "glass"]) },
   // View and camera
   { id: "view-3d", title: "3D View", keywords: "view camera 3d three_d scene", run: () => ensureThreeDView() },
   { id: "view-2d", title: "Top-down 2D View", keywords: "view camera 2d top down two_d plan", run: () => activate(["phx-value-view", "data-view"], ["two_d", "2d", "top_down"], ["set_view", "view"], ["top-down 2d view", "top-down", "2d view"]) },
@@ -289,6 +326,7 @@ const COMMANDS = [
   { id: "telemetry-overview", title: "Telemetry Overview", keywords: "telemetry overview summary", run: () => activate(["phx-value-telemetry", "data-telemetry"], ["overview"], ["telemetry_overview", "set_telemetry", "telemetry"], ["telemetry overview", "overview"]) },
   { id: "telemetry-all", title: "Telemetry All 5", keywords: "telemetry all five show all panels", run: () => activate(["phx-value-telemetry", "data-telemetry"], ["all", "all5", "all_5"], ["telemetry_all", "set_telemetry", "telemetry"], ["all 5", "all five", "show all"]) },
   { id: "telemetry-expand", title: "Telemetry Expand", keywords: "telemetry expand collapse", run: () => activate(["phx-value-telemetry", "data-telemetry"], ["expand"], ["telemetry_expand", "set_telemetry", "toggle_telemetry", "telemetry"], ["expand"]) },
+  { id: "telemetry-freeze", title: "Freeze / Unfreeze telemetry trace", hint: "T", keywords: "telemetry freeze unfreeze trace ghost compare toggle", run: () => toggleTelemetryFreeze() },
   { id: "inspector-controls", title: "Inspector Controls", keywords: "inspector controls tab rail", run: () => selectRailTab("controls") },
   { id: "inspector-scene", title: "Inspector: Scene & Walls", keywords: "inspector scene walls tab rail", run: () => selectRailTab("scene") },
   { id: "inspector-config", title: "Inspector: Config", keywords: "inspector config share tab rail settings", run: () => selectRailTab("share") },
@@ -546,6 +584,7 @@ const SHORTCUT_ROWS = [
   ["2", "Top camera"],
   ["3", "Isometric camera"],
   ["F", "Fit camera"],
+  ["T", "Freeze / Unfreeze telemetry trace"],
   ["?", "Show keyboard shortcuts"],
   ["Esc", "Close dialog"]
 ];
@@ -656,6 +695,9 @@ window.addEventListener("keydown", (event) => {
   } else if (lower === "w") {
     event.preventDefault();
     dispatchLayerToggle("wavefront", "Wavefront Pulses toggled");
+  } else if (lower === "t") {
+    event.preventDefault();
+    toggleTelemetryFreeze();
   } else if (key === "1" || key === "2" || key === "3" || lower === "f") {
     const stage = document.getElementById("sim-3d");
     if (stage && (target === stage || (typeof stage.contains === "function" && stage.contains(target)))) {
