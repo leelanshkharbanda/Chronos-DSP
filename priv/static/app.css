@@ -2156,6 +2156,10 @@ dialog.cmdk .cmdk-input {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 
+  .chart-grid[data-telemetry-mode="all"] .chart-card-wide {
+    grid-column: auto;
+  }
+
   .chart-grid[data-telemetry-mode="constellation"] .chart-card,
   .chart-grid[data-telemetry-mode="waveform"] .chart-card,
   .chart-grid[data-telemetry-mode="spectrum"] .chart-card,
@@ -2199,6 +2203,11 @@ dialog.cmdk .cmdk-input {
     grid-auto-rows: 210px;
     align-content: start;
     overflow-y: auto;
+  }
+
+  .telemetry[data-dock="expanded"] .chart-grid[data-telemetry-mode="all"] .chart-card-wide,
+  html[data-dock="expanded"] .telemetry .chart-grid[data-telemetry-mode="all"] .chart-card-wide {
+    grid-column: 1 / -1;
   }
 
   .chart-card figcaption {

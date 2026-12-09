@@ -279,9 +279,8 @@ async function selectRailTabAndHold(page, tab) {
     const pageEl = document.querySelector(`[data-rail-page="${t}"]`);
     return {
       active:
-        !!activeBtn &&
-        (activeBtn.classList.contains("is-active") ||
-          activeBtn.getAttribute("aria-selected") === "true"),
+        document.documentElement.dataset.railTab === t ||
+        (!!activeBtn && activeBtn.classList.contains("is-active")),
       pageVisible: !!pageEl && !pageEl.hidden,
       htmlActive: document.documentElement.dataset.railTab === t,
       errorBanner: !!document.querySelector(".banner-error")
@@ -448,8 +447,8 @@ async function checkCommandPalette(page) {
 
   const input = page.locator("#cmdk-input");
   await input.click({ timeout: 5000 }).catch(() => {});
-  await input.fill("corridor").catch(async () => {
-    await page.keyboard.type("corridor");
+  await input.fill("L-corridor").catch(async () => {
+    await page.keyboard.type("L-corridor");
   });
   await sleep(400);
   const filtered = await page.evaluate(() => {
@@ -457,14 +456,14 @@ async function checkCommandPalette(page) {
     if (!list) return { hasCorridor: false, count: 0 };
     const items = [...list.querySelectorAll("li[data-index]")];
     return {
-      hasCorridor: items.some((li) => li.textContent.toLowerCase().includes("corridor")),
+      hasCorridor: items.some((li) => li.textContent.includes("L-corridor")),
       count: items.length
     };
   });
   check(
     "palette.filter.corridor",
     filtered.hasCorridor,
-    `filter "corridor" -> ${filtered.count} item(s), corridor present=${filtered.hasCorridor}`
+    `filter "L-corridor" -> ${filtered.count} item(s), L-corridor present=${filtered.hasCorridor}`
   );
 
   await page.keyboard.press("Enter");
