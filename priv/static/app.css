@@ -2546,6 +2546,70 @@ textarea {
   white-space: normal;
 }
 
+.topbar-right {
+  position: relative;
+}
+
+.lab-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-ui);
+  border-radius: 8px;
+  padding: 4px;
+  z-index: 40;
+  min-width: 240px;
+}
+
+.lab-popover-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.lab-popover-item:hover {
+  background: var(--surface-hover, var(--surface-raised));
+}
+
+.lab-banner {
+  background: var(--bg-a88);
+  border-bottom: 1px solid var(--border-divider);
+  font-size: 11px;
+  padding: 5px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+
+.lab-banner[hidden] {
+  display: none;
+}
+
+.lab-banner-close {
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  font-size: 11px;
+  padding: 2px 4px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.walk-metric-toggle {
+  display: inline-flex;
+  gap: 2px;
+}
+
 @media (max-width: 760px) {
   .first-run-cue {
     white-space: normal;
