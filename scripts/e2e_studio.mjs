@@ -13,16 +13,20 @@
 // phx.server` on :4001 (use `localhost` there: the test endpoint's check_origin
 // allows the localhost origin, while a 127.0.0.1 Origin is rejected on the
 // LiveView websocket). Playwright resolves via NODE_PATH (the sibling
-// ui_oracle tooling), PLAYWRIGHT_MODULE, normal node resolution, or the known
-// main-repo location.
+// ui_oracle tooling, read by createRequire's CJS loader which honors
+// NODE_PATH natively), PLAYWRIGHT_MODULE, normal node resolution, or the
+// repo-relative tools/ui_oracle fallback.
 //
 // Exits 0 only when every assertion passed and zero console/page errors were
 // captured; otherwise exits 1 and prints the failure list. A crisp JSON
 // summary (passed assertions + captured errors) is printed either way.
 
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+const require = createRequire(import.meta.url);
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const URL_ARG = process.argv[2] || "http://127.0.0.1:4000/";
@@ -40,30 +44,33 @@ async function loadPlaywright() {
   if (process.env.PLAYWRIGHT_MODULE) {
     return import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
   }
+  // createRequire's CJS loader honors NODE_PATH natively (ESM `import`
+  // does not), so this resolves playwright from NODE_PATH on any machine.
+  try {
+    return require("playwright");
+  } catch {
+    /* fall through to normal ESM resolution */
+  }
   try {
     return await import("playwright");
   } catch {
-    /* fall through to known locations */
+    /* fall through to repo-relative locations */
   }
   const candidates = [
-    "../../../tools/ui_oracle/node_modules/playwright/index.mjs",
-    "../../tools/ui_oracle/node_modules/playwright/index.mjs",
-    "/Users/leelanshkharbanda/Chronos-DSP/tools/ui_oracle/node_modules/playwright/index.mjs"
+    resolve(HERE, "../tools/ui_oracle/node_modules/playwright/index.js"),
+    resolve(HERE, "../../tools/ui_oracle/node_modules/playwright/index.js"),
+    resolve(HERE, "../../../tools/ui_oracle/node_modules/playwright/index.js")
   ];
   for (const candidate of candidates) {
     try {
-      const spec = candidate.startsWith("/")
-        ? pathToFileURL(candidate).href
-        : new URL(candidate, import.meta.url).href;
-      return await import(spec);
+      return require(candidate);
     } catch {
       /* try next */
     }
   }
   throw new Error(
     "playwright not found. Run with NODE_PATH=tools/ui_oracle/node_modules, " +
-      "or set PLAYWRIGHT_MODULE to the playwright entry, e.g. " +
-      "PLAYWRIGHT_MODULE=/Users/leelanshkharbanda/Chronos-DSP/tools/ui_oracle/node_modules/playwright/index.mjs"
+      `or set PLAYWRIGHT_MODULE to the playwright entry, e.g. PLAYWRIGHT_MODULE=${resolve(HERE, "../tools/ui_oracle/node_modules/playwright/index.js")}`
   );
 }
 

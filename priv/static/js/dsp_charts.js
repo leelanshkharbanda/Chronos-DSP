@@ -451,7 +451,7 @@ export const DspCharts = {
   },
 
   onFrame(frame) {
-    if (!this.charts.constellation) return;
+    if (!this.charts || !window.echarts) return;
 
     if (typeof frame.tick === "number" && frame.tick <= this.lastTick) {
       this.history = [];
