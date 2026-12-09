@@ -41,7 +41,7 @@ export const ECHARTS_THEME = {
 // incoherent sum of its taps. Without a positive rate the chart falls back to
 // one bar per geometric path (the historic behavior).
 function buildPdpData(paths, sampleRate) {
-  if (!paths || !paths.length) return { unit: "ns", items: [], axisMax: null, yMax: 6, spread: 0 };
+  if (!paths || !paths.length) return { unit: "ns", items: [], axisMax: null, yMax: 6, spread: 0, rmsSpread: 0 };
 
   const delays = paths.map((p) => Number(p.delay_s) || 0);
   const minDelay = Math.min(...delays);
@@ -109,7 +109,16 @@ function buildPdpData(paths, sampleRate) {
   const peakDb = items.length ? Math.max(...items.map((i) => i.value[1])) : 0;
   const yMax = items.length ? Math.ceil(peakDb + 6) : 6;
 
-  return { unit, items, axisMax, yMax, spread: spanScaled };
+  let tauMean = 0;
+  let meanTau2 = 0;
+  const totalPowerTmp = items.reduce((s, i) => s + Math.pow(10, i.value[1] / 10), 0);
+  if (totalPowerTmp > 0) {
+    tauMean = items.reduce((s, i) => s + i.value[0] * Math.pow(10, i.value[1] / 10), 0) / totalPowerTmp;
+    meanTau2 = items.reduce((s, i) => s + i.value[0] * i.value[0] * Math.pow(10, i.value[1] / 10), 0) / totalPowerTmp;
+  }
+  const rmsSpread = Math.sqrt(Math.max(0, meanTau2 - tauMean * tauMean));
+
+  return { unit, items, axisMax, yMax, spread: spanScaled, rmsSpread };
 }
 
 const FONT = {
@@ -189,6 +198,7 @@ export const DspCharts = {
     this.observer = null;
     this.observers = [];
     this._lastFrame = null;
+    this._frozen = null;
     this.badges = {};
     this.el.querySelectorAll("[data-chart-badge]").forEach((badge) => {
       this.badges[badge.dataset.chartBadge] = badge;
@@ -234,6 +244,49 @@ export const DspCharts = {
           localStorage.setItem("chronos.telemetryMode", tab);
         } catch (e) {}
         requestAnimationFrame(() => this.resizeVisible());
+        return;
+      }
+      const freezeBtn = event.target.closest("button[data-telemetry-freeze]");
+      if (freezeBtn) {
+        const isFrozen = freezeBtn.getAttribute("aria-pressed") === "true";
+        if (!isFrozen) {
+          const dspF = (this._lastFrame && this._lastFrame.dsp) || {};
+          const srF = this.resolveSampleRate(this._lastFrame);
+          const specRawF = dspF.spectrum || [];
+          const nBinsF = specRawF.length;
+          const halfF = Math.floor(nBinsF / 2) + 1;
+          this._frozen = {
+            constellation: (dspF.constellation || []).map((p) => [p[0], p[1]]),
+            waveform: (dspF.waveform || []).map((v, i) => [i, v]),
+            spectrum: specRawF.slice(0, halfF).map((v, i) => [spectrumHz(i, nBinsF, srF), 20 * Math.log10(Math.max(Number(v) || 0, 1e-6))])
+          };
+          const ghostC = this.charts.constellation;
+          const ghostCE = document.getElementById("chart-constellation");
+          if (ghostC && ghostCE && ghostCE.clientWidth >= 8) ghostC.setOption({ series: [{}, {}, {}, { data: this._frozen.constellation }] });
+          const ghostW = this.charts.waveform;
+          const ghostWE = document.getElementById("chart-waveform");
+          if (ghostW && ghostWE && ghostWE.clientWidth >= 8) ghostW.setOption({ series: [{}, { data: this._frozen.waveform }] });
+          const ghostS = this.charts.spectrum;
+          const ghostSE = document.getElementById("chart-spectrum");
+          if (ghostS && ghostSE && ghostSE.clientWidth >= 8) ghostS.setOption({ series: [{}, { data: this._frozen.spectrum }] });
+          freezeBtn.setAttribute("aria-pressed", "true");
+          freezeBtn.classList.add("is-active");
+          freezeBtn.textContent = "Unfreeze";
+        } else {
+          this._frozen = null;
+          const ghostC = this.charts.constellation;
+          const ghostCE = document.getElementById("chart-constellation");
+          if (ghostC && ghostCE && ghostCE.clientWidth >= 8) ghostC.setOption({ series: [{}, {}, {}, { data: [] }] });
+          const ghostW = this.charts.waveform;
+          const ghostWE = document.getElementById("chart-waveform");
+          if (ghostW && ghostWE && ghostWE.clientWidth >= 8) ghostW.setOption({ series: [{}, { data: [] }] });
+          const ghostS = this.charts.spectrum;
+          const ghostSE = document.getElementById("chart-spectrum");
+          if (ghostS && ghostSE && ghostSE.clientWidth >= 8) ghostS.setOption({ series: [{}, { data: [] }] });
+          freezeBtn.setAttribute("aria-pressed", "false");
+          freezeBtn.classList.remove("is-active");
+          freezeBtn.textContent = "Freeze";
+        }
         return;
       }
       const expandBtn = event.target.closest("button[data-telemetry-expand]");
@@ -462,6 +515,20 @@ export const DspCharts = {
     if (!Number.isFinite(a) || a <= 0) a = bound * 0.55;
     a = Math.min(Math.max(a, bound * 0.12), bound * 0.75);
 
+    let meanErrSq = 0;
+    if (constellation.length) {
+      let errSum = 0;
+      for (const p of constellation) {
+        const i = Number(p && p[0]) || 0;
+        const q = Number(p && p[1]) || 0;
+        const ti = i >= 0 ? a : -a;
+        const tq = q >= 0 ? a : -a;
+        errSum += (i - ti) * (i - ti) + (q - tq) * (q - tq);
+      }
+      meanErrSq = errSum / constellation.length;
+    }
+    const evmPct = a > 1e-9 ? Math.sqrt(meanErrSq / (2 * a * a)) * 100 : null;
+
     const constellationEl = document.getElementById("chart-constellation");
     if (this.charts.constellation && constellationEl && constellationEl.clientWidth >= 8) {
       this.charts.constellation.setOption({
@@ -470,13 +537,14 @@ export const DspCharts = {
         series: [
           { data: constellation },
           { data: [[-a, -a], [a, -a], [a, a], [-a, a]] },
-          { data: constellation }
+          { data: constellation },
+          { data: this._frozen ? this._frozen.constellation : [] }
         ]
       });
     }
     const waveformEl = document.getElementById("chart-waveform");
     if (this.charts.waveform && waveformEl && waveformEl.clientWidth >= 8) {
-      this.charts.waveform.setOption({ series: [{ data: waveform }] });
+      this.charts.waveform.setOption({ series: [{ data: waveform }, { data: this._frozen ? this._frozen.waveform : [] }] });
     }
     // Spectrum peak for markPoint and badge.
     let peak = null;
@@ -524,7 +592,8 @@ export const DspCharts = {
               },
               data: peak ? [{ name: "peak", coord: peak }] : []
             }
-          }
+          },
+          { data: this._frozen ? this._frozen.spectrum : [] }
         ]
       });
     }
@@ -552,7 +621,7 @@ export const DspCharts = {
     }
     // Live badges.
     if (this.badges) {
-      if (this.badges.constellation) this.badges.constellation.textContent = "QPSK";
+      if (this.badges.constellation) this.badges.constellation.textContent = evmPct != null ? "QPSK \u00b7 EVM " + evmPct.toFixed(1) + "%" : "QPSK";
       if (this.badges.waveform) {
         let maxAbs = 0;
         for (const w of waveform) {
@@ -571,9 +640,8 @@ export const DspCharts = {
         this.badges.ber.textContent = lastBer != null ? `BER ${fmtNum(lastBer, 4)}` : "";
       }
       if (this.badges.pdp) {
-        const nPaths = (frame.paths || []).length;
-        const spreadVal = pdp.spread != null ? pdp.spread : 0;
-        this.badges.pdp.textContent = `${fmtNum(spreadVal, 1)} ${pdp.unit} · ${nPaths} paths`;
+        const pathsLen = (frame.paths || []).length;
+        this.badges.pdp.textContent = "\u03c3\u03c4 " + pdp.rmsSpread.toFixed(1) + " " + pdp.unit + " \u00b7 " + pathsLen + " paths";
       }
     }
   },
@@ -686,6 +754,15 @@ export const DspCharts = {
               data: [{ xAxis: 0 }, { yAxis: 0 }],
               lineStyle: { color: ECHARTS_THEME.axis.line, width: 1 }
             }
+          },
+          {
+            type: "scatter",
+            data: [],
+            symbolSize: 4,
+            itemStyle: { color: ECHARTS_THEME.axis.label, opacity: 0.35 },
+            silent: true,
+            tooltip: { show: false },
+            z: 1
           }
         ]
       };
@@ -755,6 +832,14 @@ export const DspCharts = {
                 ]
               }
             }
+          },
+          {
+            type: "line",
+            data: [],
+            showSymbol: false,
+            smooth: true,
+            silent: true,
+            lineStyle: { color: ECHARTS_THEME.axis.label, width: 1, type: "dashed", opacity: 0.4 }
           }
         ]
       };
@@ -980,6 +1065,14 @@ export const DspCharts = {
             },
             data: []
           }
+        },
+        {
+          type: "line",
+          data: [],
+          showSymbol: false,
+          smooth: true,
+          silent: true,
+          lineStyle: { color: ECHARTS_THEME.axis.label, width: 1, type: "dashed", opacity: 0.4 }
         }
       ]
     };
@@ -990,6 +1083,7 @@ export const DspCharts = {
   },
 
   destroyed() {
+    this._frozen = null;
     if (this.observers && this.observers.length) {
       this.observers.forEach((obs) => obs.disconnect());
       this.observers = [];
