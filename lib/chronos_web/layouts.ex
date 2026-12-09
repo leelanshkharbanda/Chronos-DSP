@@ -10,6 +10,7 @@ defmodule ChronosWeb.Layouts do
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="dark" />
+        <meta name="theme-color" content="#08090a" />
         <meta
           name="description"
           content="Chronos-DSP is a real-time wireless propagation simulator with an Elixir control plane and Rust DSP data plane."

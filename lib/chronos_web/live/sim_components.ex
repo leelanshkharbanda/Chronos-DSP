@@ -276,6 +276,8 @@ defmodule ChronosWeb.SimComponents do
         </button>
         <button class="button" phx-click="step"><.step_icon />Step</button>
         <button class="button ghost" phx-click="reset"><.reset_icon />Reset</button>
+      </div>
+      <div class="button-row-secondary">
         <button
           class="button ghost"
           phx-click="undo"
