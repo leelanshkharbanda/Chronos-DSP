@@ -392,7 +392,19 @@ defmodule ChronosWeb.SimComponents do
         </p>
       </form>
 
-      <form phx-change="set_carrier_freq" class="control-row"><label for="carrier-freq">Carrier band</label><select id="carrier-freq" name="value"><option :for={hz <- @carrier_freqs} value={hz} selected={@carrier_freq_hz == hz}><%= carrier_freq_label(hz) %></option></select></form><.field_message field="carrier_freq_hz" field_errors={@field_errors} />
+      <form class="control-group" phx-change="set_carrier_freq" onsubmit="return false;">
+        <label class="control-label" for="carrier-freq">Carrier band</label>
+        <span class="select-wrap"><select id="carrier-freq" name="value">
+          <option
+            :for={hz <- @carrier_freqs}
+            value={hz}
+            selected={@carrier_freq_hz == hz}
+          >
+            <%= carrier_freq_label(hz) %>
+          </option>
+        </select></span>
+        <.field_message field="carrier_freq_hz" field_errors={@field_errors} />
+      </form>
 
       <form class="control-group" onsubmit="return false;">
         <label class="control-label" for="link-budget">Link budget</label>

@@ -1999,7 +1999,14 @@ const csrfToken = document.querySelector("meta[name='csrf-token']")?.getAttribut
 if (window.LiveView && window.Phoenix) {
   const liveSocket = new window.LiveView.LiveSocket("/live", window.Phoenix.Socket, {
     params: { _csrf_token: csrfToken },
-    hooks: Hooks
+    hooks: Hooks,
+    dom: {
+      onBeforeElUpdated(from, to) {
+        if (from.tagName === "DETAILS" && from.open) {
+          to.setAttribute("open", "");
+        }
+      }
+    }
   });
 
   liveSocket.connect();
