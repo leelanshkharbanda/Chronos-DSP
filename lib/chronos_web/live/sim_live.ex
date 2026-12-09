@@ -611,6 +611,7 @@ defmodule ChronosWeb.SimLive do
             view_mode={@view_mode}
             show_first_run_cue={@show_first_run_cue}
             tick={@frame.tick}
+            frame={@frame}
           />
           <.stats_strip frame={@frame} baseline={@baseline} />
           <div class="dock-splitter" data-splitter="dock" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Resize telemetry dock" title="Drag to resize · double-click to reset"></div>
