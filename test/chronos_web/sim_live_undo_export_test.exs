@@ -3,7 +3,7 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
   # the scene store, dirty dot and export menu are gone; `scene_dirty`
   # tracks the session-local baseline that `import_config` (or reset /
   # scenario switch) re-establishes, and the old "Revert to saved" button
-  # now reads "Redo" while dirty.
+  # now reads "Revert" while dirty.
   use ChronosWeb.ConnCase, async: false
 
   import ChronosWeb.LiveViewHelpers
@@ -128,23 +128,23 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       {:ok, view, _html} = live(conn, "/")
       pause_reset_drain(view)
 
-      # An imported baseline, then an edit away from it: dirty, Redo enabled.
+      # An imported baseline, then an edit away from it: dirty, Revert enabled.
       drag_tx1(view, [1.5, -0.5])
       rebaseline(view)
       assert assigns(view).scene_dirty == false
-      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Redo")
+      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Revert")
 
       drag_tx1(view, [2.5, 1.0])
       assert assigns(view).scene_dirty == true
       refute view |> has_element?("button[phx-click='revert_to_saved'][disabled]")
-      assert view |> has_element?("button[phx-click='revert_to_saved']", "Redo")
+      assert view |> has_element?("button[phx-click='revert_to_saved']", "Revert")
 
-      # Undo lands exactly on the baseline: clean, Redo disabled again.
+      # Undo lands exactly on the baseline: clean, Revert disabled again.
       render_click(view, "undo")
       assert_push_event(view, "sim_frame", %{nodes: nodes})
       assert Enum.find(nodes, &(&1.id == "tx1")).pos == [1.5, -0.5, 0.0]
       assert assigns(view).scene_dirty == false
-      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Redo")
+      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Revert")
     end
 
     test "undo that leaves earlier edits re-derives a dirty panel state", %{conn: conn} do
@@ -162,7 +162,7 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       # Prior edit still differs from the baseline: stays dirty.
       assert assigns(view).scene_dirty == true
       refute view |> has_element?("button[phx-click='revert_to_saved'][disabled]")
-      assert view |> has_element?("button[phx-click='revert_to_saved']", "Redo")
+      assert view |> has_element?("button[phx-click='revert_to_saved']", "Revert")
 
       # The last undo returns to the baseline and clears it again.
       render_click(view, "undo")
@@ -298,19 +298,19 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
     end
   end
 
-  describe "redo baseline (#37)" do
-    test "renders a disabled Redo button that enables while dirty", %{conn: conn} do
+  describe "revert baseline (#37)" do
+    test "renders a disabled Revert button that enables while dirty", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
 
-      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Redo")
+      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Revert")
 
       pause_reset_drain(view)
       drag_tx1(view, [1.5, -0.5])
       refute view |> has_element?("button[phx-click='revert_to_saved'][disabled]")
-      assert view |> has_element?("button[phx-click='revert_to_saved']", "Redo")
+      assert view |> has_element?("button[phx-click='revert_to_saved']", "Revert")
     end
 
-    test "redo restores the starting scenario world when nothing was imported", %{conn: conn} do
+    test "revert restores the starting scenario world when nothing was imported", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_reset_drain(view)
 
@@ -325,10 +325,10 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       assert Enum.find(walls, &(&1.id == "wall_x")).material == "brick"
       assert assigns(view).scene_dirty == false
       assert assigns(view).undo_stack == []
-      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Redo")
+      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Revert")
     end
 
-    test "redo restores the imported baseline, not the scenario", %{conn: conn} do
+    test "revert restores the imported baseline, not the scenario", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_reset_drain(view)
 
@@ -350,12 +350,12 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       assert assigns(view).undo_stack == []
     end
 
-    test "redo after import restores the imported world", %{conn: conn} do
+    test "revert after import restores the imported world", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_reset_drain(view)
 
       # Import a config carrying the dragged world (with a changed scalar):
-      # that import becomes the baseline redo returns to.
+      # that import becomes the baseline revert returns to.
       drag_tx1(view, [2.0, 1.0])
       {:ok, state} = RunState.from_text(assigns(view).config_text)
       import_config(view, RunState.to_text(%{state | seed: 7}))
@@ -373,7 +373,7 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       assert assigns(view).undo_stack == []
     end
 
-    test "redo is a no-op while clean", %{conn: conn} do
+    test "revert is a no-op while clean", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_reset_drain(view)
 
@@ -381,12 +381,12 @@ defmodule ChronosWeb.SimLiveUndoExportTest do
       refute_receive {_, {:push_event, "sim_frame", _}}, 50
       assert assigns(view).undo_stack == []
 
-      # Edit, undo back to clean: redo stays disabled and inert.
+      # Edit, undo back to clean: revert stays disabled and inert.
       drag_tx1(view, [1.5, -0.5])
       render_click(view, "undo")
       assert_push_event(view, "sim_frame", %{nodes: _})
       assert assigns(view).scene_dirty == false
-      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Redo")
+      assert view |> has_element?("button[phx-click='revert_to_saved'][disabled]", "Revert")
 
       render_click(view, "revert_to_saved")
       refute_receive {_, {:push_event, "sim_frame", _}}, 50

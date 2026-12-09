@@ -285,9 +285,9 @@ defmodule ChronosWeb.SimComponents do
           class="button ghost"
           phx-click="revert_to_saved"
           disabled={not @scene_dirty}
-          title="Redo: restore the last saved/loaded snapshot"
+          title="Revert to baseline snapshot"
         >
-          <.redo_icon />Redo
+          <.redo_icon />Revert
         </button>
         <button :if={!@baseline} class="button ghost" phx-click="pin_baseline">Pin baseline</button>
         <button :if={@baseline} class="button ghost" phx-click="clear_baseline">Clear baseline</button>

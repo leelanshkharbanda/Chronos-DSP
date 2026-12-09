@@ -173,7 +173,7 @@ overrides). The body must be `application/json` and at most 1 MB.
 | `sample_rate` | number | 1,000–100,000,000 | `48000` |
 | `noise_power` | number | 0–1 | `0.01` |
 | `tx_power` | integer | 0–30 dBm | `10` |
-| `link_budget` | string | `normalized`, `physical`, `absolute` | `normalized` |
+| `link_budget` | string | `normalized`, `physical`, `absolute` | `absolute` |
 | `tx_gain_dbi` | number | -10–30 dBi | `0` |
 | `rx_gain_dbi` | number | -10–30 dBi | `0` |
 | `noise_figure_db` | number | 0–100 dB | `5` |
