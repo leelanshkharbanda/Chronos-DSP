@@ -41,7 +41,7 @@ export const ECHARTS_THEME = {
 // incoherent sum of its taps. Without a positive rate the chart falls back to
 // one bar per geometric path (the historic behavior).
 function buildPdpData(paths, sampleRate) {
-  if (!paths || !paths.length) return { unit: "ns", items: [], axisMax: null, yMax: 6 };
+  if (!paths || !paths.length) return { unit: "ns", items: [], axisMax: null, yMax: 6, spread: 0 };
 
   const delays = paths.map((p) => Number(p.delay_s) || 0);
   const minDelay = Math.min(...delays);
@@ -67,6 +67,7 @@ function buildPdpData(paths, sampleRate) {
     if (existing) {
       existing.power += gain * gain;
       existing.count += 1;
+      existing.indices.push(index);
       // The bin takes its color/label from its strongest tap.
       if (gain > existing.peakGain) {
         existing.peakGain = gain;
@@ -74,7 +75,7 @@ function buildPdpData(paths, sampleRate) {
         existing.index = index;
       }
     } else {
-      bins.set(bin, { bin, power: gain * gain, count: 1, peakGain: gain, kind, index });
+      bins.set(bin, { bin, power: gain * gain, count: 1, peakGain: gain, kind, index, indices: [index] });
     }
   });
 
@@ -91,6 +92,7 @@ function buildPdpData(paths, sampleRate) {
         itemStyle: { color: pathHexColor(b.kind) },
         kind: b.kind,
         index: b.index,
+        indices: b.indices,
         count: b.count
       };
     });
@@ -107,7 +109,7 @@ function buildPdpData(paths, sampleRate) {
   const peakDb = items.length ? Math.max(...items.map((i) => i.value[1])) : 0;
   const yMax = items.length ? Math.ceil(peakDb + 6) : 6;
 
-  return { unit, items, axisMax, yMax };
+  return { unit, items, axisMax, yMax, spread: spanScaled };
 }
 
 const FONT = {
@@ -185,9 +187,107 @@ export const DspCharts = {
     this.currentSampleRate = this.resolveSampleRate(null);
     this.raf = null;
     this.observer = null;
+    this.observers = [];
+    this._lastFrame = null;
+    this.badges = {};
+    this.el.querySelectorAll("[data-chart-badge]").forEach((badge) => {
+      this.badges[badge.dataset.chartBadge] = badge;
+    });
+    this._boundPdpHover = null;
+    this._boundPathHover = null;
+    this._boundDockClick = null;
+    this._highlightedPdpIdx = null;
+    this._pdpKey = null;
+    this._chartBars = {};
+
+    const validModes = ["overview", "all", "constellation", "waveform", "spectrum", "pdp", "ber"];
+    let restoredMode = null;
+    try {
+      const stored = localStorage.getItem("chronos.telemetryMode");
+      if (stored && validModes.includes(stored)) restoredMode = stored;
+    } catch (e) {
+      restoredMode = null;
+    }
+    if (restoredMode) {
+      this.el.dataset.telemetryMode = restoredMode;
+    } else {
+      this.el.dataset.telemetryMode = this.el.dataset.telemetryMode || "overview";
+    }
 
     this.resize = this.resize.bind(this);
     this.renderFrame = this.renderFrame.bind(this);
+    this.resizeVisible = this.resizeVisible.bind(this);
+
+    const telemetryRoot = this.el.closest(".telemetry") || this.el;
+    this._telemetryRoot = telemetryRoot;
+    this._boundDockClick = (event) => {
+      const tabBtn = event.target.closest("button[data-telemetry-tab]");
+      if (tabBtn) {
+        const tab = tabBtn.dataset.telemetryTab;
+        this.el.dataset.telemetryMode = tab;
+        telemetryRoot.querySelectorAll("button[data-telemetry-tab]").forEach((btn) => {
+          const isActive = btn === tabBtn;
+          btn.classList.toggle("is-active", isActive);
+          btn.setAttribute("aria-selected", isActive ? "true" : "false");
+        });
+        try {
+          localStorage.setItem("chronos.telemetryMode", tab);
+        } catch (e) {}
+        requestAnimationFrame(() => this.resizeVisible());
+        return;
+      }
+      const expandBtn = event.target.closest("button[data-telemetry-expand]");
+      if (expandBtn) {
+        const telemetryEl = this.el.closest(".telemetry") || telemetryRoot;
+        const workspaceMain = document.querySelector(".workspace-main");
+        const isExpanded = telemetryEl.getAttribute("data-dock") === "expanded";
+        if (isExpanded) {
+          telemetryEl.removeAttribute("data-dock");
+          if (workspaceMain) workspaceMain.removeAttribute("data-dock");
+        } else {
+          telemetryEl.setAttribute("data-dock", "expanded");
+          if (workspaceMain) workspaceMain.setAttribute("data-dock", "expanded");
+        }
+        expandBtn.textContent = isExpanded ? "Expand" : "Compact";
+        expandBtn.setAttribute("aria-pressed", isExpanded ? "false" : "true");
+        requestAnimationFrame(() => this.resizeVisible());
+      }
+    };
+    telemetryRoot.addEventListener("click", this._boundDockClick);
+
+    this._boundPathHover = (event) => {
+      if (!this.charts.pdp) return;
+      const detail = event.detail || {};
+      const idx = typeof detail.index === "number" ? detail.index : null;
+      const key = detail.key != null ? String(detail.key) : null;
+      if (this._highlightedPdpIdx === idx && this._pdpKey === key) return;
+      this._highlightedPdpIdx = idx;
+      this._pdpKey = key;
+      const items = this._pdpItems || [];
+      const nextItems = items.map((item) => {
+        const isMatch =
+          idx != null &&
+          (item.index === idx || (item.indices && item.indices.includes(idx)));
+        const base = { ...item, itemStyle: { ...(item.originalItemStyle || item.itemStyle || {}) } };
+        if (isMatch) {
+          const color =
+            (item.itemStyle && item.itemStyle.color) ||
+            (item.originalItemStyle && item.originalItemStyle.color);
+          base.itemStyle = {
+            ...(item.originalItemStyle || item.itemStyle || {}),
+            color,
+            borderColor: ECHARTS_THEME.tooltip.textStyle.color,
+            borderWidth: 2
+          };
+        }
+        return base;
+      });
+      const el = document.getElementById("chart-pdp");
+      if (el && el.clientWidth >= 8) {
+        this.charts.pdp.setOption({ series: [{ data: nextItems }] });
+      }
+    };
+    window.addEventListener("chronos:path-hover", this._boundPathHover);
 
     if (!window.echarts) {
       this.el.querySelectorAll(".chart").forEach((el) => {
@@ -201,19 +301,78 @@ export const DspCharts = {
       if (!el) return;
       const chart = window.echarts.init(el, null, { renderer: "canvas" });
       this.charts[id] = chart;
-      chart.setOption(this.optionsFor(id), true);
+      if (el.clientWidth >= 8) chart.setOption(this.optionsFor(id), true);
     });
+
+    const pdpChart = this.charts.pdp;
+    if (pdpChart) {
+      this._boundPdpHover = (params) => {
+        const d = params && params.data;
+        if (!d) return;
+        const key = d.kind && d.index != null ? `${d.kind}:${d.index}` : null;
+        window.dispatchEvent(
+          new CustomEvent("chronos:pdp-hover", {
+            detail: { origin: "pdp", key, index: d.index != null ? d.index : null, kind: d.kind || null, indices: d.indices || null, count: d.count != null ? d.count : null }
+          })
+        );
+      };
+      pdpChart.on("mouseover", this._boundPdpHover);
+      pdpChart.on("mouseout", () => {
+        window.dispatchEvent(new CustomEvent("chronos:pdp-hover", { detail: { origin: "pdp", key: null } }));
+      });
+    }
+    if (pdpChart) {
+      this._pdpMouseout = () => {};
+    }
 
     this.handleEvent("sim_frame", (frame) => this.onFrame(frame));
 
     if (typeof ResizeObserver !== "undefined") {
-      this.observer = new ResizeObserver(this.resize);
-      this.observer.observe(this.el);
+      this.observers = [];
+      ["constellation", "waveform", "spectrum", "ber", "pdp"].forEach((id) => {
+        const el = document.getElementById(`chart-${id}`);
+        if (!el) return;
+        const observer = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const width = entry.contentRect ? entry.contentRect.width : entry.target.clientWidth;
+            const height = entry.contentRect ? entry.contentRect.height : entry.target.clientHeight;
+            if (width < 8 || height < 8) continue;
+            const targetId = entry.target.id.replace("chart-", "");
+            let chart = this.charts[targetId];
+            if (!chart) {
+              if (!window.echarts) continue;
+              chart = window.echarts.init(entry.target, null, { renderer: "canvas" });
+              this.charts[targetId] = chart;
+              if (entry.target.clientWidth >= 8) chart.setOption(this.optionsFor(targetId), true);
+              if (targetId === "pdp" && this._boundPdpHover && !chart.__pdpBound) {
+                chart.__pdpBound = true;
+                chart.on("mouseover", this._boundPdpHover);
+                chart.on("mouseout", () => {
+                  window.dispatchEvent(new CustomEvent("chronos:pdp-hover", { detail: { origin: "pdp", key: null } }));
+                });
+              }
+            }
+            chart.resize();
+            if (this._lastFrame) this.renderFrame(this._lastFrame);
+          }
+        });
+        observer.observe(el);
+        this.observers.push(observer);
+      });
     } else {
       window.addEventListener("resize", this.resize);
     }
 
-    requestAnimationFrame(this.resize);
+    requestAnimationFrame(() => this.resizeVisible());
+  },
+
+  resizeVisible() {
+    Object.entries(this.charts).forEach(([id, chart]) => {
+      const el = document.getElementById(`chart-${id}`);
+      if (!el) return;
+      if (el.clientWidth < 8 || el.clientHeight < 8) return;
+      chart.resize();
+    });
   },
 
   onFrame(frame) {
@@ -263,6 +422,10 @@ export const DspCharts = {
     this._sampleRate = sampleRate;
     this.currentSampleRate = sampleRate;
     this._pdpUnit = pdp.unit;
+    this._lastFrame = frame;
+    this._pdpItems = pdp.items;
+    this._pdpSpread = pdp.spread;
+    this._pdpUnitForBadge = pdp.unit;
 
     // Symmetric autoscale around the actual peak |I|,|Q| with 1.25x headroom.
     // In :absolute mode received amplitudes are ~0.002..0.005, so the floor
@@ -282,33 +445,134 @@ export const DspCharts = {
     }
     const tickInterval = bound / 2.5;
 
-    if (this.charts.constellation) {
+    // Ideal QPSK target crosshairs from mean-square power.
+    let meanSq = 0;
+    if (constellation.length) {
+      let sum = 0;
+      for (const p of constellation) {
+        const i = Number(p && p[0]) || 0;
+        const q = Number(p && p[1]) || 0;
+        sum += i * i + q * q;
+      }
+      meanSq = sum / constellation.length;
+    }
+    let a = meanSq > 0 ? Math.sqrt(meanSq / 2) : bound * 0.55;
+    if (!Number.isFinite(a) || a <= 0) a = bound * 0.55;
+    a = Math.min(Math.max(a, bound * 0.12), bound * 0.75);
+
+    const constellationEl = document.getElementById("chart-constellation");
+    if (this.charts.constellation && constellationEl && constellationEl.clientWidth >= 8) {
       this.charts.constellation.setOption({
         xAxis: { min: -bound, max: bound, interval: tickInterval },
         yAxis: { min: -bound, max: bound, interval: tickInterval },
-        series: [{ data: constellation }]
+        series: [
+          { data: constellation },
+          { data: [[-a, -a], [a, -a], [a, a], [-a, a]] },
+          { data: constellation }
+        ]
       });
     }
-    this.charts.waveform && this.charts.waveform.setOption({ series: [{ data: waveform }] });
-    if (this.charts.spectrum) {
+    const waveformEl = document.getElementById("chart-waveform");
+    if (this.charts.waveform && waveformEl && waveformEl.clientWidth >= 8) {
+      this.charts.waveform.setOption({ series: [{ data: waveform }] });
+    }
+    // Spectrum peak for markPoint and badge.
+    let peak = null;
+    let peakHz = null;
+    let peakDb = null;
+    if (spectrum.length) {
+      let bestIdx = 0;
+      let bestVal = -Infinity;
+      for (let i = 0; i < spectrum.length; i++) {
+        const v = spectrum[i][1];
+        if (v > bestVal) {
+          bestVal = v;
+          bestIdx = i;
+        }
+      }
+      peakHz = spectrum[bestIdx][0];
+      peakDb = spectrum[bestIdx][1];
+      peak = [peakHz, peakDb];
+    }
+    const spectrumEl = document.getElementById("chart-spectrum");
+    if (this.charts.spectrum && spectrumEl && spectrumEl.clientWidth >= 8) {
       const fMax = sampleRate / 2;
       this.charts.spectrum.setOption({
         xAxis: {
           name: formatHz(fMax).split(" ").pop(),
           max: fMax
         },
-        series: [{ data: spectrum }]
+        series: [
+          {
+            data: spectrum,
+            markPoint: {
+              symbol: "circle",
+              symbolSize: 7,
+              label: {
+                show: true,
+                position: "top",
+                distance: 6,
+                fontSize: 11,
+                color: ECHARTS_THEME.tooltip.textStyle.color,
+                formatter: (params) => {
+                  const c = params && params.data && params.data.coord;
+                  if (!c) return "";
+                  return `${formatHz(c[0])} · ${fmtNum(c[1], 1)} dB`;
+                }
+              },
+              data: peak ? [{ name: "peak", coord: peak }] : []
+            }
+          }
+        ]
       });
     }
-    this.charts.ber && this.charts.ber.setOption({ series: [{ data: ber }] });
+    const berEl = document.getElementById("chart-ber");
+    if (this.charts.ber && berEl && berEl.clientWidth >= 8) {
+      this.charts.ber.setOption({ series: [{ data: ber }] });
+    }
     if (this.charts.pdp) {
       const xAxis = { name: pdp.unit };
       if (pdp.axisMax != null) xAxis.max = pdp.axisMax;
-      this.charts.pdp.setOption({
-        xAxis,
-        yAxis: { min: undefined, max: pdp.yMax },
-        series: [{ data: pdp.items }]
-      });
+      const pdpEl = document.getElementById("chart-pdp");
+      const itemsWithStyle = pdp.items.map((item) => ({
+        ...item,
+        itemStyle: { ...(item.itemStyle || {}) },
+        originalItemStyle: { ...(item.itemStyle || {}) }
+      }));
+      this._pdpItems = itemsWithStyle;
+      if (pdpEl && pdpEl.clientWidth >= 8) {
+        this.charts.pdp.setOption({
+          xAxis,
+          yAxis: { min: undefined, max: pdp.yMax },
+          series: [{ data: itemsWithStyle }]
+        });
+      }
+    }
+    // Live badges.
+    if (this.badges) {
+      if (this.badges.constellation) this.badges.constellation.textContent = "QPSK";
+      if (this.badges.waveform) {
+        let maxAbs = 0;
+        for (const w of waveform) {
+          const v = Math.abs(Number(w[1]) || 0);
+          if (v > maxAbs) maxAbs = v;
+        }
+        this.badges.waveform.textContent = `±${fmtNum(maxAbs, 3)}`;
+      }
+      if (this.badges.spectrum) {
+        this.badges.spectrum.textContent =
+          peakHz != null && peakDb != null ? `${formatHz(peakHz)} · ${fmtNum(peakDb, 1)} dB` : "";
+      }
+      if (this.badges.ber) {
+        let lastBer = null;
+        if (ber.length) lastBer = ber[ber.length - 1][1];
+        this.badges.ber.textContent = lastBer != null ? `BER ${fmtNum(lastBer, 4)}` : "";
+      }
+      if (this.badges.pdp) {
+        const nPaths = (frame.paths || []).length;
+        const spreadVal = pdp.spread != null ? pdp.spread : 0;
+        this.badges.pdp.textContent = `${fmtNum(spreadVal, 1)} ${pdp.unit} · ${nPaths} paths`;
+      }
     }
   },
 
@@ -389,8 +653,103 @@ export const DspCharts = {
           {
             type: "scatter",
             data: [],
+            symbolSize: 9,
+            itemStyle: { color: ECHARTS_THEME.area.constellation, opacity: 0.55 },
+            silent: true,
+            tooltip: { show: false },
+            z: 2
+          },
+          {
+            type: "scatter",
+            data: [],
+            symbol: "cross",
+            symbolSize: 13,
+            itemStyle: { color: ECHARTS_THEME.axis.label },
+            silent: true,
+            tooltip: { show: false },
+            z: 2
+          },
+          {
+            type: "scatter",
+            data: [],
             symbolSize: 5,
-            itemStyle: { color: ECHARTS_THEME.series.constellation, opacity: 0.85 }
+            itemStyle: { color: ECHARTS_THEME.series.constellation, opacity: 0.9 },
+            z: 3,
+            markLine: {
+              silent: true,
+              symbol: "none",
+              data: [{ xAxis: 0 }, { yAxis: 0 }],
+              lineStyle: { color: ECHARTS_THEME.axis.line, width: 1 }
+            }
+          }
+        ]
+      };
+    }
+
+    if (id === "waveform") {
+      const sampleRateW = this.resolveSampleRate(null);
+      return {
+        ...base,
+        grid: { left: 48, right: 40, top: 14, bottom: 24, containLabel: true },
+        tooltip: {
+          ...tooltipBase(),
+          trigger: "item",
+          axisPointer: { type: "line" },
+          formatter: (params) => {
+            const d = params && params.data;
+            if (!d) return "";
+            const pair = Array.isArray(d) ? d : params.value;
+            const x = pair ? pair[0] : null;
+            const y = pair ? pair[1] : null;
+            const liveRate = this.currentSampleRate;
+            const timeMs = x != null && liveRate ? (Number(x) / liveRate) * 1000 : null;
+            const head = timeMs != null && Number.isFinite(timeMs) ? `t ${fmtNum(timeMs, 3)} ms<br/>` : "";
+            return `${head}amp ${fmtNum(y, 4)}`;
+          }
+        },
+        xAxis: {
+          type: "value",
+          name: "sample",
+          nameLocation: "end",
+          nameGap: 8,
+          nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
+          splitNumber: 3,
+          axisLabel: {
+            color: ECHARTS_THEME.axis.label,
+            fontSize: 11,
+            hideOverlap: true,
+            ...FONT
+          },
+          splitLine: { show: false }
+        },
+        yAxis: {
+          type: "value",
+          scale: true,
+          name: "",
+          splitNumber: 4,
+          axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
+          splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
+        },
+        series: [
+          {
+            type: "line",
+            data: [],
+            showSymbol: false,
+            smooth: true,
+            lineStyle: { color: ECHARTS_THEME.series.waveform, width: 1.5 },
+            areaStyle: {
+              color: {
+                type: "linear",
+                x: 0,
+                y: 0,
+                x2: 0,
+                y2: 1,
+                colorStops: [
+                  { offset: 0, color: ECHARTS_THEME.area.waveform },
+                  { offset: 1, color: "transparent" }
+                ]
+              }
+            }
           }
         ]
       };
@@ -431,7 +790,28 @@ export const DspCharts = {
             data: [],
             showSymbol: false,
             smooth: false,
-            lineStyle: { color: ECHARTS_THEME.series.ber, width: 1.5 }
+            step: "middle",
+            lineStyle: { color: ECHARTS_THEME.series.ber, width: 1.5 },
+            areaStyle: {
+              color: {
+                type: "linear",
+                x: 0,
+                y: 0,
+                x2: 0,
+                y2: 1,
+                colorStops: [
+                  { offset: 0, color: ECHARTS_THEME.area.ber },
+                  { offset: 1, color: "transparent" }
+                ]
+              }
+            },
+            markLine: {
+              silent: true,
+              symbol: "none",
+              data: [{ yAxis: 0.05, name: "BER 0.05" }],
+              lineStyle: { color: ECHARTS_THEME.axis.label, width: 1, type: "dashed" },
+              label: { show: true, position: "insideEndTop", fontSize: 11, color: ECHARTS_THEME.axis.label, formatter: "BER 0.05" }
+            }
           }
         ]
       };
@@ -471,7 +851,12 @@ export const DspCharts = {
           {
             type: "bar",
             barWidth: 5,
-            data: []
+            data: [],
+            itemStyle: { borderRadius: [3, 3, 0, 0] },
+            emphasis: {
+              focus: "self",
+              itemStyle: { borderColor: ECHARTS_THEME.tooltip.textStyle.color, borderWidth: 1.5 }
+            }
           }
         ]
       };
@@ -557,8 +942,38 @@ export const DspCharts = {
           showSymbol: false,
           smooth: true,
           lineStyle: {
-            color: id === "waveform" ? ECHARTS_THEME.series.waveform : ECHARTS_THEME.series.spectrum,
+            color: ECHARTS_THEME.series.spectrum,
             width: 1.5
+          },
+          areaStyle: {
+            color: {
+              type: "linear",
+              x: 0,
+              y: 0,
+              x2: 0,
+              y2: 1,
+              colorStops: [
+                { offset: 0, color: ECHARTS_THEME.area.spectrum },
+                { offset: 1, color: "transparent" }
+              ]
+            }
+          },
+          markPoint: {
+            symbol: "circle",
+            symbolSize: 7,
+            label: {
+              show: true,
+              position: "top",
+              distance: 6,
+              fontSize: 11,
+              color: ECHARTS_THEME.tooltip.textStyle.color,
+              formatter: (params) => {
+                const c = params && params.data && params.data.coord;
+                if (!c) return "";
+                return `${formatHz(c[0])} · ${fmtNum(c[1], 1)} dB`;
+              }
+            },
+            data: []
           }
         }
       ]
@@ -566,14 +981,34 @@ export const DspCharts = {
   },
 
   resize() {
-    Object.values(this.charts).forEach((chart) => chart.resize());
+    this.resizeVisible();
   },
 
   destroyed() {
-    if (this.observer) this.observer.disconnect();
-    else window.removeEventListener("resize", this.resize);
+    if (this.observers && this.observers.length) {
+      this.observers.forEach((obs) => obs.disconnect());
+      this.observers = [];
+    }
+    if (this.observer) {
+      this.observer.disconnect();
+      this.observer = null;
+    } else if (typeof window !== "undefined") {
+      window.removeEventListener("resize", this.resize);
+    }
+    if (this._boundPathHover) {
+      window.removeEventListener("chronos:path-hover", this._boundPathHover);
+      this._boundPathHover = null;
+    }
+    if (this._boundDockClick && this._telemetryRoot) {
+      this._telemetryRoot.removeEventListener("click", this._boundDockClick);
+      this._boundDockClick = null;
+    }
+    if (this.charts && this.charts.pdp && this._boundPdpHover) {
+      this.charts.pdp.off("mouseover", this._boundPdpHover);
+      this._boundPdpHover = null;
+    }
     if (this.raf) cancelAnimationFrame(this.raf);
-    Object.values(this.charts).forEach((chart) => chart.dispose());
+    Object.values(this.charts || {}).forEach((chart) => chart.dispose());
     this.charts = {};
   }
 };
