@@ -1843,6 +1843,55 @@ async function main() {
       );
     }
 
+    {
+      let multiFresnel = null;
+      try {
+        const fresnelOn = await page.evaluate(() => document.documentElement.dataset.chronosFresnel === "on");
+        if (!fresnelOn) {
+          await page.keyboard.press("f");
+          await waitFor(
+            () => page.evaluate(() => document.documentElement.dataset.chronosFresnel === "on"),
+            5000
+          );
+        }
+        const countOf = () =>
+          page.evaluate(() => document.documentElement.dataset.chronosFresnelCount);
+        const oneTx = await waitFor(
+          async () => ((await countOf()) === "1" ? true : null),
+          10000
+        );
+        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 }).catch(() => {});
+        await sleep(300);
+        const addBtn = page.locator('button[phx-click="add_tx"]').first();
+        await addBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await addBtn.click({ timeout: 5000 });
+        const twoTx = await waitFor(
+          async () => ((await countOf()) === "2" ? true : null),
+          15000
+        );
+        const removeBtn = page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').first();
+        if ((await page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').count()) > 0) {
+          await removeBtn.click({ timeout: 5000 }).catch(() => {});
+        }
+        const backToOne = await waitFor(
+          async () => ((await countOf()) === "1" ? true : null),
+          15000
+        );
+        multiFresnel = {
+          oneTx: Boolean(oneTx),
+          twoTx: Boolean(twoTx),
+          backToOne: Boolean(backToOne)
+        };
+      } catch {}
+      check(
+        "three.multi-fresnel",
+        Boolean(multiFresnel && multiFresnel.oneTx && multiFresnel.twoTx && multiFresnel.backToOne),
+        multiFresnel
+          ? `chronosFresnelCount 1=${multiFresnel.oneTx} 2=${multiFresnel.twoTx} backTo1=${multiFresnel.backToOne}`
+          : "chronosFresnelCount did not track 1 -> 2 -> 1 across add_tx / remove_tx tx2"
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {

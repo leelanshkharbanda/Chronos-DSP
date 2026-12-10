@@ -297,7 +297,7 @@ function fresnelColorsFor(host, colors) {
   };
 }
 
-function applyFresnelTint(host, minQ) {
+function tintHexForMinQ(host, minQ) {
   const palette = fresnelColorsFor(host, host.fresnelColors);
   let colorHex;
   if (minQ == null) colorHex = palette.clear;
@@ -306,21 +306,136 @@ function applyFresnelTint(host, minQ) {
   else colorHex = palette.clear;
   if (colorHex == null || !Number.isFinite(Number(colorHex))) colorHex = palette.fallback;
   const hex = Number(colorHex);
+  return Number.isFinite(hex) ? hex : 0;
+}
 
-  if (host.fresnelMesh && host.fresnelMesh.material && host.fresnelMesh.material.color) {
-    host.fresnelMesh.material.color.setHex(hex);
+function applyTintToMaterial(mat, hex, opacity) {
+  if (!mat) return;
+  if (mat.color && typeof mat.color.setHex === "function") {
+    mat.color.setHex(hex);
   }
-  if (host.fresnelWireMesh && host.fresnelWireMesh.material && host.fresnelWireMesh.material.color) {
-    host.fresnelWireMesh.material.color.setHex(hex);
+  mat.opacity = opacity;
+}
+
+function tintFresnelEntry(host, entry, minQ) {
+  const hex = tintHexForMinQ(host, minQ);
+  if (!entry) return hex;
+  applyTintToMaterial(entry.mat, hex, 0.14);
+  applyTintToMaterial(entry.wireMat, hex, 0.32);
+  if (entry.mesh && entry.mesh.material && entry.mesh.material !== entry.mat) {
+    applyTintToMaterial(entry.mesh.material, hex, 0.14);
   }
-  if (host.fresnelMesh && host.fresnelMesh.material) {
-    host.fresnelMesh.material.opacity = 0.14;
+  if (entry.wireMesh && entry.wireMesh.material && entry.wireMesh.material !== entry.wireMat) {
+    applyTintToMaterial(entry.wireMesh.material, hex, 0.32);
   }
-  if (host.fresnelWireMesh && host.fresnelWireMesh.material) {
-    host.fresnelWireMesh.material.opacity = 0.32;
+  return hex;
+}
+
+function applyFresnelTint(host, minQ) {
+  const entries = host.fresnelEntries instanceof Map ? Array.from(host.fresnelEntries.values()) : [];
+  const entry = entries.length ? entries[0] : null;
+  let hex;
+  if (entry) {
+    hex = tintFresnelEntry(host, entry, minQ);
+  } else {
+    hex = tintHexForMinQ(host, minQ);
+    applyTintToMaterial(host.fresnelMesh && host.fresnelMesh.material, hex, 0.14);
+    applyTintToMaterial(host.fresnelWireMesh && host.fresnelWireMesh.material, hex, 0.32);
   }
   host.fresnelMinQ = minQ;
   return hex;
+}
+
+function fresnelInitialHex(host) {
+  const palette = fresnelColorsFor(host, host.fresnelColors);
+  const clearHex = Number(palette.clear);
+  if (Number.isFinite(clearHex)) return clearHex;
+  const fallbackHex = Number(palette.fallback);
+  return Number.isFinite(fallbackHex) ? fallbackHex : 0;
+}
+
+function createFresnelEntry(THREE, host) {
+  const initialColor = fresnelInitialHex(host);
+  const mat = new THREE.MeshBasicMaterial({
+    color: initialColor,
+    transparent: true,
+    opacity: 0.14,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const mesh = new THREE.Mesh(undefined, mat);
+  mesh.renderOrder = 3;
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  const wireMat = new THREE.MeshBasicMaterial({
+    color: initialColor,
+    transparent: true,
+    opacity: 0.32,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    wireframe: true
+  });
+  const wireMesh = new THREE.Mesh(undefined, wireMat);
+  wireMesh.renderOrder = 3;
+  wireMesh.frustumCulled = false;
+  wireMesh.visible = false;
+  return { mesh, wireMesh, mat, wireMat, hash: "" };
+}
+
+function disposeFresnelEntry(host, entry) {
+  if (!entry) return;
+  const geometries = new Set();
+  const materials = new Set();
+  const meshes = [entry.mesh, entry.wireMesh];
+  meshes.forEach((mesh) => {
+    if (!mesh) return;
+    if (host.fresnelGroup && typeof host.fresnelGroup.remove === "function") {
+      try {
+        host.fresnelGroup.remove(mesh);
+      } catch (_error) {
+        // Ignore removal errors during teardown.
+      }
+    } else if (host.world && typeof host.world.remove === "function") {
+      try {
+        host.world.remove(mesh);
+      } catch (_error) {
+        // Ignore removal errors during teardown.
+      }
+    }
+    if (mesh.geometry) geometries.add(mesh.geometry);
+    if (mesh.material) materials.add(mesh.material);
+  });
+  if (entry.mat) materials.add(entry.mat);
+  if (entry.wireMat) materials.add(entry.wireMat);
+  geometries.forEach((geometry) => {
+    if (host.releaseGeometry) host.releaseGeometry(geometry);
+    else if (geometry.dispose) geometry.dispose();
+  });
+  materials.forEach((material) => {
+    if (material && material.dispose) material.dispose();
+  });
+}
+
+function syncFresnelLegacyPointers(host, preferredEntry) {
+  let entry = preferredEntry || null;
+  if (!entry && host.fresnelEntries instanceof Map && host.fresnelEntries.size > 0) {
+    entry = host.fresnelEntries.values().next().value || null;
+  }
+  host.fresnelMesh = entry ? entry.mesh : null;
+  host.fresnelWireMesh = entry ? entry.wireMesh : null;
+  if (host.materials && typeof host.materials === "object") {
+    if (entry) {
+      host.materials.fresnel = entry.mat;
+      host.materials.fresnelWire = entry.wireMat;
+    } else {
+      // Delete rather than null: ThreeScene.destroyed() iterates
+      // Object.values(host.materials) calling .dispose() on each entry.
+      delete host.materials.fresnel;
+      delete host.materials.fresnelWire;
+      delete host.materials.fresnelRing;
+    }
+  }
+  return entry;
 }
 
 function buildFresnelGeometry(THREE, txPos, rxPos, lambda) {
@@ -395,42 +510,12 @@ export function buildFresnel(host, colors) {
     host.fresnelGroup = new THREE.Group();
     host.fresnelGroup.frustumCulled = false;
     host.world.add(host.fresnelGroup);
+  } else {
+    host.fresnelGroup.frustumCulled = false;
   }
 
-  const palette = fresnelColorsFor(host, colors);
-  const initialColor = palette.clear != null && Number.isFinite(Number(palette.clear)) ? Number(palette.clear) : (palette.fallback || 0);
-
-  if (!host.fresnelMesh) {
-    const meshMat = new THREE.MeshBasicMaterial({
-      color: initialColor,
-      transparent: true,
-      opacity: 0.14,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    });
-    host.fresnelMesh = new THREE.Mesh(undefined, meshMat);
-    host.fresnelMesh.renderOrder = 3;
-    host.fresnelMesh.frustumCulled = false;
-    host.fresnelMesh.visible = false;
-    host.fresnelGroup.add(host.fresnelMesh);
-    host.materials.fresnel = meshMat;
-  }
-
-  if (!host.fresnelWireMesh) {
-    const wireMat = new THREE.MeshBasicMaterial({
-      color: initialColor,
-      transparent: true,
-      opacity: 0.32,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      wireframe: true
-    });
-    host.fresnelWireMesh = new THREE.Mesh(undefined, wireMat);
-    host.fresnelWireMesh.renderOrder = 3;
-    host.fresnelWireMesh.frustumCulled = false;
-    host.fresnelWireMesh.visible = false;
-    host.fresnelGroup.add(host.fresnelWireMesh);
-    host.materials.fresnelWire = wireMat;
+  if (!(host.fresnelEntries instanceof Map)) {
+    host.fresnelEntries = new Map();
   }
 
   const state = host.fresnelOn === true || host.fresnelOn === "on";
@@ -446,6 +531,8 @@ export function buildFresnel(host, colors) {
   if (host.fresnelGroup) host.fresnelGroup.visible = Boolean(host.fresnelOn);
   host.fresnelHash = "";
   host.fresnelMinQ = null;
+  host.fresnelCount = 0;
+  syncFresnelLegacyPointers(host, null);
 }
 
 function previewPosFor(previewPosById, node) {
@@ -455,92 +542,187 @@ function previewPosFor(previewPosById, node) {
   return override != null ? override : node.pos;
 }
 
-export function updateFresnel(host, previewPosById) {
+export function updateFresnel(host, previewPositions) {
   const THREE = host && host.THREE;
   if (!THREE || !host.world || !host.fresnelGroup) return;
+  if (!(host.fresnelEntries instanceof Map)) {
+    host.fresnelEntries = new Map();
+  }
+
   const frame = host.lastFrame || host.frame;
   if (!frame) {
     host.fresnelGroup.visible = false;
+    host.fresnelEntries.forEach((entry) => {
+      if (entry.mesh) entry.mesh.visible = false;
+      if (entry.wireMesh) entry.wireMesh.visible = false;
+    });
     if (host.fresnelMesh) host.fresnelMesh.visible = false;
     if (host.fresnelWireMesh) host.fresnelWireMesh.visible = false;
-    return;
-  }
-
-  const on = host.fresnelOn === true;
-  host.fresnelGroup.visible = on;
-  if (!on) {
-    if (host.fresnelMesh) host.fresnelMesh.visible = false;
-    if (host.fresnelWireMesh) host.fresnelWireMesh.visible = false;
+    host.fresnelCount = 0;
+    host.fresnelHash = "";
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.chronosFresnelCount = "0";
+    }
     return;
   }
 
   const nodes = frame.nodes || [];
-  const txNode = firstNodeOfType(nodes, "tx");
-  const rxNode = firstNodeOfType(nodes, "rx");
-  if (!txNode || !rxNode || !txNode.pos || !rxNode.pos) {
+  const txNodes = nodes.filter((n) => n && n.type === "tx");
+  const rx = firstNodeOfType(nodes, "rx");
+  const activeTxIds = new Set(txNodes.map((n) => String(n.id)));
+
+  // Prune entries for removed transmitters even when Fresnel is hidden,
+  // so stale geometry/materials are not retained while toggled off.
+  Array.from(host.fresnelEntries.keys()).forEach((txId) => {
+    if (!activeTxIds.has(txId)) {
+      disposeFresnelEntry(host, host.fresnelEntries.get(txId));
+      host.fresnelEntries.delete(txId);
+    }
+  });
+
+  if (!host.fresnelOn || !rx || txNodes.length === 0) {
+    host.fresnelGroup.visible = false;
+    host.fresnelEntries.forEach((entry) => {
+      if (entry.mesh) entry.mesh.visible = false;
+      if (entry.wireMesh) entry.wireMesh.visible = false;
+    });
     if (host.fresnelMesh) host.fresnelMesh.visible = false;
     if (host.fresnelWireMesh) host.fresnelWireMesh.visible = false;
+    host.fresnelCount = 0;
     host.fresnelHash = "";
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.chronosFresnelCount = "0";
+    }
     return;
   }
 
-  const txPos = toVec3(previewPosFor(previewPosById, txNode));
-  const rxPos = toVec3(previewPosFor(previewPosById, rxNode));
-  const d = Math.hypot(rxPos.x - txPos.x, rxPos.y - txPos.y, rxPos.z - txPos.z);
-  if (!Number.isFinite(d) || d < 1e-6) {
-    if (host.fresnelMesh) host.fresnelMesh.visible = false;
-    if (host.fresnelWireMesh) host.fresnelWireMesh.visible = false;
-    host.fresnelHash = "";
-    return;
-  }
+  host.fresnelGroup.visible = true;
 
   const metrics = frame.metrics || frame.meta || {};
   const carrierFreqHz = Number.isFinite(metrics.carrier_freq_hz) ? metrics.carrier_freq_hz : 2.4e9;
   const lambda = 299792458 / carrierFreqHz;
+  const rxPos = toVec3(previewPosFor(previewPositions, rx));
+  const walls = frame.walls || [];
+  let visibleCount = 0;
+  let firstEntry = null;
+  let firstMinQ = null;
+  let firstHash = "";
 
-  const hash = [txPos.x, txPos.y, txPos.z, rxPos.x, rxPos.y, rxPos.z, carrierFreqHz].join("|");
-
-  if (hash !== host.fresnelHash || !host.fresnelMesh || !host.fresnelMesh.geometry) {
-    const geometry = buildFresnelGeometry(THREE, txPos, rxPos, lambda);
-    const tracked = host.trackGeometry ? host.trackGeometry(geometry) : geometry;
-    const oldGeometry = host.fresnelMesh ? host.fresnelMesh.geometry : null;
-    if (host.fresnelMesh) host.fresnelMesh.geometry = tracked;
-    if (host.fresnelWireMesh) host.fresnelWireMesh.geometry = tracked;
-    if (oldGeometry && oldGeometry !== tracked) {
-      if (host.releaseGeometry) host.releaseGeometry(oldGeometry);
-      else if (oldGeometry.dispose) oldGeometry.dispose();
+  txNodes.forEach((tx) => {
+    const txId = String(tx.id);
+    activeTxIds.add(txId);
+    const txPos = toVec3(previewPosFor(previewPositions, tx));
+    const d = Math.hypot(rxPos.x - txPos.x, rxPos.y - txPos.y, rxPos.z - txPos.z);
+    if (!Number.isFinite(d) || d < 1e-6) {
+      const staleEntry = host.fresnelEntries.get(txId);
+      if (staleEntry) {
+        if (staleEntry.mesh) staleEntry.mesh.visible = false;
+        if (staleEntry.wireMesh) staleEntry.wireMesh.visible = false;
+      }
+      return;
     }
-    host.fresnelHash = hash;
+
+    let entry = host.fresnelEntries.get(txId);
+    if (!entry) {
+      entry = createFresnelEntry(THREE, host);
+      host.fresnelEntries.set(txId, entry);
+      host.fresnelGroup.add(entry.mesh);
+      host.fresnelGroup.add(entry.wireMesh);
+    }
+
+    const hash = [txPos.x, txPos.y, txPos.z, rxPos.x, rxPos.y, rxPos.z, carrierFreqHz].join("|");
+    const needsGeometry = hash !== entry.hash || !entry.mesh.geometry || entry.mesh.geometry !== entry.wireMesh.geometry;
+    if (needsGeometry) {
+      const geometry = buildFresnelGeometry(THREE, txPos, rxPos, lambda);
+      const tracked = host.trackGeometry ? host.trackGeometry(geometry) : geometry;
+      const oldGeometries = new Set();
+      if (entry.mesh.geometry) oldGeometries.add(entry.mesh.geometry);
+      if (entry.wireMesh.geometry) oldGeometries.add(entry.wireMesh.geometry);
+      entry.mesh.geometry = tracked;
+      entry.wireMesh.geometry = tracked;
+      oldGeometries.forEach((oldGeometry) => {
+        if (oldGeometry && oldGeometry !== tracked) {
+          if (host.releaseGeometry) host.releaseGeometry(oldGeometry);
+          else if (oldGeometry.dispose) oldGeometry.dispose();
+        }
+      });
+      entry.hash = hash;
+    }
+
+    const minQ = minClearanceQ(txPos, rxPos, lambda, walls);
+    tintFresnelEntry(host, entry, minQ);
+    entry.mesh.visible = true;
+    entry.wireMesh.visible = true;
+    visibleCount += 1;
+
+    if (!firstEntry) {
+      firstEntry = entry;
+      firstMinQ = minQ;
+      firstHash = hash;
+    }
+  });
+
+  Array.from(host.fresnelEntries.keys()).forEach((txId) => {
+    if (!activeTxIds.has(txId)) {
+      const entry = host.fresnelEntries.get(txId);
+      disposeFresnelEntry(host, entry);
+      host.fresnelEntries.delete(txId);
+    }
+  });
+
+  host.fresnelCount = visibleCount;
+  host.fresnelHash = firstHash;
+  host.fresnelMinQ = firstMinQ;
+  syncFresnelLegacyPointers(host, firstEntry);
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.chronosFresnelCount = String(visibleCount);
   }
-
-  const minQ = minClearanceQ(txPos, rxPos, lambda, frame.walls || []);
-  applyFresnelTint(host, minQ);
-
-  if (host.fresnelMesh) host.fresnelMesh.visible = true;
-  if (host.fresnelWireMesh) host.fresnelWireMesh.visible = true;
 }
 
 export function disposeFresnel(host) {
   if (!host) return;
-  if (host.fresnelMesh) {
-    if (host.fresnelGroup) host.fresnelGroup.remove(host.fresnelMesh);
-    else if (host.world) host.world.remove(host.fresnelMesh);
-    if (host.fresnelMesh.geometry) {
-      if (host.releaseGeometry) host.releaseGeometry(host.fresnelMesh.geometry);
+  const entryMeshes = new Set();
+  if (host.fresnelEntries instanceof Map) {
+    Array.from(host.fresnelEntries.values()).forEach((entry) => {
+      if (entry.mesh) entryMeshes.add(entry.mesh);
+      if (entry.wireMesh) entryMeshes.add(entry.wireMesh);
+      disposeFresnelEntry(host, entry);
+    });
+    host.fresnelEntries.clear();
+  } else {
+    host.fresnelEntries = new Map();
+  }
+
+  const legacyMeshes = new Set();
+  if (host.fresnelMesh && !entryMeshes.has(host.fresnelMesh)) legacyMeshes.add(host.fresnelMesh);
+  if (host.fresnelWireMesh && !entryMeshes.has(host.fresnelWireMesh)) legacyMeshes.add(host.fresnelWireMesh);
+  legacyMeshes.forEach((mesh) => {
+    if (host.fresnelGroup) host.fresnelGroup.remove(mesh);
+    else if (host.world) host.world.remove(mesh);
+    if (mesh.geometry) {
+      if (host.releaseGeometry) host.releaseGeometry(mesh.geometry);
+      else if (mesh.geometry.dispose) mesh.geometry.dispose();
     }
-    if (host.fresnelMesh.material && host.fresnelMesh.material.dispose) host.fresnelMesh.material.dispose();
-    host.fresnelMesh = null;
+    if (mesh.material && mesh.material.dispose) mesh.material.dispose();
+  });
+  host.fresnelMesh = null;
+  host.fresnelWireMesh = null;
+  if (host.materials && typeof host.materials === "object") {
+    // Delete rather than null: ThreeScene.destroyed() iterates
+    // Object.values(host.materials) calling .dispose() on each entry.
+    delete host.materials.fresnel;
+    delete host.materials.fresnelWire;
+    delete host.materials.fresnelRing;
   }
-  if (host.fresnelWireMesh) {
-    if (host.fresnelGroup) host.fresnelGroup.remove(host.fresnelWireMesh);
-    else if (host.world) host.world.remove(host.fresnelWireMesh);
-    if (host.fresnelWireMesh.material && host.fresnelWireMesh.material.dispose) host.fresnelWireMesh.material.dispose();
-    host.fresnelWireMesh = null;
-  }
+
   if (host.fresnelGroup) {
     if (host.world) host.world.remove(host.fresnelGroup);
     host.fresnelGroup = null;
   }
   host.fresnelHash = "";
   host.fresnelMinQ = null;
+  host.fresnelCount = 0;
+  if (typeof document !== "undefined") {
+    delete document.documentElement.dataset.chronosFresnelCount;
+  }
 }
