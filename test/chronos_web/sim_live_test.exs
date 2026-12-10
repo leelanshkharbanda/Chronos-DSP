@@ -1857,6 +1857,17 @@ defmodule ChronosWeb.SimLiveTest do
     end
   end
 
+  test "renders the live link-budget breakdown panel and grid readouts", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+
+    assert view |> has_element?("[data-link-budget-panel]")
+    assert view |> has_element?("#link-budget-grid[phx-update='ignore']")
+
+    for attr <- ~w(data-lb-tx data-lb-fspl data-lb-excess data-lb-rx data-lb-noise data-lb-snr data-lb-req data-lb-margin) do
+      assert view |> has_element?("#link-budget-grid [#{attr}]")
+    end
+  end
+
   # The exact frame SimServer will render next (the last tick already
   # advanced the server past the frame held in assigns), so an option
   # change can be compared without tick/seed noise.
