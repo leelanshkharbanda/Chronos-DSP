@@ -470,6 +470,8 @@ export const SimCanvas = {
     this.walkSamples = [];
     this.walkMetric = "rssi";
     this._onWalkTest = null;
+    this.highlightedRayIdx = null;
+    this.onChronosHighlightRay = null;
 
     this.scheduleDraw = this.scheduleDraw.bind(this);
     this.onResize = this.onResize.bind(this);
@@ -529,6 +531,13 @@ export const SimCanvas = {
     this._onWalkTest = (e) => { const d = e.detail || {}; this.walkSamples = Array.isArray(d.samples) ? d.samples : []; this.walkMetric = d.metric === "snr" ? "snr" : "rssi"; if (this.lastFrame) this.scheduleDraw(); };
     if (typeof window !== "undefined" && window.addEventListener) {
       window.addEventListener("chronos:walktest", this._onWalkTest);
+    }
+    this.onChronosHighlightRay = (e) => {
+      this.highlightedRayIdx = e.detail?.index ?? null;
+      if (this.lastFrame) this.scheduleDraw();
+    };
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("chronos:highlight-ray", this.onChronosHighlightRay);
     }
 
     this.handleEvent("sim_frame", (frame) => {
@@ -1361,12 +1370,12 @@ export const SimCanvas = {
   },
 
   drawPaths(ctx, paths, project) {
-    annotateStatisticalPaths(paths).forEach(({ path, statIndex, statTotal }) =>
-      this.drawPath(ctx, path, project, statIndex, statTotal)
+    annotateStatisticalPaths(paths).forEach(({ path, statIndex, statTotal }, index) =>
+      this.drawPath(ctx, path, project, statIndex, statTotal, index)
     );
   },
 
-  drawPath(ctx, path, project, statIndex = -1, statTotal = 0) {
+  drawPath(ctx, path, project, statIndex = -1, statTotal = 0, pathIndex = -1) {
     const points = (path.points || []).map(project);
     if (points.length < 2) return;
 
@@ -1423,7 +1432,17 @@ export const SimCanvas = {
       ctx.globalAlpha = 0.95;
     }
 
+    if (this.highlightedRayIdx !== null && this.highlightedRayIdx !== undefined) {
+      if (pathIndex === this.highlightedRayIdx) {
+        ctx.globalAlpha = 1.0;
+        ctx.lineWidth += 1.5;
+      } else {
+        ctx.globalAlpha = 0.18;
+      }
+    }
+
     ctx.stroke();
+    ctx.globalAlpha = 1.0;
     ctx.restore();
   },
 
@@ -1756,6 +1775,7 @@ export const SimCanvas = {
         kind: "path",
         id: String(path.kind ?? "path"),
         index,
+        pathIndex: index,
         depth: centroidDepth(path.points),
         element: path,
         statIndex,
@@ -1779,7 +1799,7 @@ export const SimCanvas = {
     items.forEach((item) => {
       if (item.kind === "wall") this.drawWall(ctx, item.element, project);
       else if (item.kind === "path")
-        this.drawPath(ctx, item.element, project, item.statIndex, item.statTotal);
+        this.drawPath(ctx, item.element, project, item.statIndex, item.statTotal, item.pathIndex);
       else this.drawNode(ctx, item.element, project);
     });
   },
@@ -2500,6 +2520,10 @@ export const SimCanvas = {
   },
 
   destroyed() {
+    if (this.onChronosHighlightRay && typeof window !== "undefined" && window.removeEventListener) {
+      window.removeEventListener("chronos:highlight-ray", this.onChronosHighlightRay);
+    }
+    this.onChronosHighlightRay = null;
     if (this._onWalkTest && typeof window !== "undefined" && window.removeEventListener) {
       window.removeEventListener("chronos:walktest", this._onWalkTest);
     }
