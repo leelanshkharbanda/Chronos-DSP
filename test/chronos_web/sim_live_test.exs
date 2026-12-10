@@ -890,6 +890,35 @@ defmodule ChronosWeb.SimLiveTest do
       assert view |> has_element?("#wall-card-wall_y")
     end
 
+    test "apply_template replaces walls, toasts, and undo restores them", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      assert view |> has_element?(".edit-panel .panel-head .muted", "2/1024 walls")
+      assert view |> has_element?(".wall-templates button[data-template='office']", "Office")
+
+      html = render_click(view, "apply_template", %{"template" => "office"})
+      assert html =~ "3/1024 walls"
+      assert_push_event(view, "sim_frame", %{walls: walls})
+      assert length(walls) == 3
+      assert Enum.count(walls, &(&1.material == "glass")) == 2
+      assert Enum.count(walls, &(&1.material == "concrete")) == 1
+      assert Enum.map(walls, & &1.id) |> Enum.sort() ==
+               ["template_wall_1", "template_wall_2", "template_wall_3"]
+      assert_push_event(view, "chronos_toast", %{message: "Applied Office layout"})
+
+      # Unknown template names are logged and ignored.
+      render_click(view, "apply_template", %{"template" => "castle"})
+      refute_receive {_, {:push_event, "sim_frame", _}}, 50
+
+      # One-step undo restores the previous walls.
+      render_click(view, "undo")
+      assert_push_event(view, "sim_frame", %{walls: walls})
+      assert length(walls) == 2
+      assert Enum.map(walls, & &1.id) |> Enum.sort() == ["wall_x", "wall_y"]
+      assert view |> has_element?(".edit-panel .panel-head .muted", "2/1024 walls")
+    end
+
     test "add_tx adds an AP, undo removes it, remove_tx deletes it again", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)

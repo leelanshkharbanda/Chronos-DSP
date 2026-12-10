@@ -200,6 +200,8 @@ transmission loss (`m · … dB`); **Undo** removes it cleanly.
 **coverage %** readout (`.scene-3d-heat-coverage` / `[data-heat-coverage-pct]`,
 0–100) — the share of floor cells above the coverage threshold.
 
+**1-Click Architectural Floorplan Templates** (`Room`, `Corridor`, `Office` in **Scene & Walls** & `⌘K`, undoable) and **RF Coverage Iso-Contour Boundary Overlay** on 3D & 2D heatmaps (v2.0.0): bounds-fitted layouts with a doorway gap, concrete hallway, and glass partitions.
+
 **Multi-AP Site-Survey Mode**: use **Add AP (TX)** / **Add Access Point (TX)** to add transmitters (up to 4 transmitters) and **Remove** to delete an extra AP; best-server logic drives the 3D/2D heatmaps and the live spatial coverage % readout, so each added AP boosts covered floor area. In Multi-AP scenes the **3D First Fresnel Zones** render independently per AP (cyan/amber/red clearance per link) and the **3D Floor Probe** reports the best-server AP ID (`tx1`/`tx2`/…) alongside the local value, distance, and wall count.
 
 **Telemetry dock** (v1.0.0): Overview (constellation/waveform/spectrum), All 5

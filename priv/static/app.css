@@ -1524,6 +1524,18 @@ input[type="range"]::-moz-range-thumb {
   gap: 8px;
 }
 
+.wall-templates {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wall-templates .button {
+  font-size: var(--text-label);
+  white-space: nowrap;
+}
+
 .empty-note {
   font-family: var(--font-sans);
   font-size: 11px;

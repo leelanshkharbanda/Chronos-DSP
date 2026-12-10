@@ -27,6 +27,9 @@ defmodule Chronos.PanelEdit do
     * Add wall — creates a short default vertical wall near the viewport
       center, bounded by the scene item cap (`Chronos.SceneStore`, 1024
       walls) so edited worlds stay saveable.
+    * Floorplan templates — `apply_template/3` replaces all walls with a
+      deterministic Room/Corridor/Office layout fitted inside the current
+      scene bounds (15%+ inset), in one undoable step.
   """
 
   alias Chronos.Channel.Physics
@@ -300,6 +303,159 @@ defmodule Chronos.PanelEdit do
   @spec clear_walls(World.t()) :: {:ok, World.t()} | {:error, :empty}
   def clear_walls(%World{walls: walls}) when map_size(walls) == 0, do: {:error, :empty}
   def clear_walls(%World{} = world), do: {:ok, %{world | walls: %{}}}
+
+  # -- floorplan templates (v2.0.0) ------------------------------------------
+  # Deterministic 1-click layouts replacing every wall. Geometry is fitted
+  # inside the supplied bounds with a 15% inset margin, so templates never
+  # push the viewport out and always sit strictly inside the scene bounds.
+  # Walls are vertical quads spanning z -1..1 (the same shape drawn walls
+  # use), with `template_wall_N` ids and Auto (nil) attenuation.
+
+  @template_inset_frac 0.15
+
+  @doc """
+  Replaces every wall with the named floorplan template fitted inside
+  `bounds` (`%{min: {x0, y0}, max: {x1, y1}}`, 15% inset margin).
+
+    * `"room"` — 4-wall drywall enclosure around the inner 60% of the
+      floorplan, with a ~25% doorway gap in the right wall (segmented as
+      top, bottom, left, partial-right).
+    * `"corridor"` — 2 parallel horizontal concrete hallway walls spanning
+      70% of the width at mid-height ±20%, plus 1 vertical glass
+      cross-partition at mid-width.
+    * `"office"` — central concrete core wall plus 2 perpendicular glass
+      conference partitions (3 walls).
+
+  Nodes and time are preserved; existing walls are replaced. Returns
+  `{:ok, updated_world, label}` or `{:error, :unknown_template}`.
+  """
+  @spec apply_template(World.t(), Chronos.Scene.bounds(), String.t()) ::
+          {:ok, World.t(), String.t()} | {:error, :unknown_template}
+  def apply_template(%World{} = world, bounds, template) do
+    case template_segments(bounds, template) do
+      {:ok, segments, label} ->
+        updated =
+          segments
+          |> Enum.with_index(1)
+          |> Enum.reduce(%{world | walls: %{}}, fn {{p1, p2, material}, n}, acc ->
+            World.add_wall(acc, template_wall(p1, p2, material, "template_wall_#{n}"))
+          end)
+
+        {:ok, updated, label}
+
+      :error ->
+        {:error, :unknown_template}
+    end
+  end
+
+  defp template_segments(_bounds, template)
+       when template not in ["room", "corridor", "office"],
+       do: :error
+
+  defp template_segments(%{min: {x0, y0}, max: {x1, y1}}, "room") do
+    {ix0, iy0, ix1, iy1} = inset_box(x0, y0, x1, y1, @template_inset_frac)
+    {rx0, ry0, rx1, ry1} = centered_box(x0, y0, x1, y1, 0.6)
+    # Right wall keeps the lower 75% of its span; the upper quarter is the
+    # doorway gap. Segments: top, bottom, left, partial-right.
+    gap_y = ry0 + 0.75 * (ry1 - ry0)
+
+    segments = [
+      {{rx0, ry1}, {rx1, ry1}, :drywall},
+      {{rx1, ry0}, {rx0, ry0}, :drywall},
+      {{rx0, ry0}, {rx0, ry1}, :drywall},
+      {{rx1, ry0}, {rx1, gap_y}, :drywall}
+    ]
+
+    {:ok, shrink_segments(segments, ix0, iy0, ix1, iy1), "Room"}
+  end
+
+  defp template_segments(%{min: {x0, y0}, max: {x1, y1}}, "corridor") do
+    {ix0, iy0, ix1, iy1} = inset_box(x0, y0, x1, y1, @template_inset_frac)
+    width = x1 - x0
+    height = y1 - y0
+    cx0 = x0 + 0.15 * width
+    cx1 = x0 + 0.85 * width
+    cy = (y0 + y1) / 2.0
+    y_lo = cy - 0.20 * height
+    y_hi = cy + 0.20 * height
+    mx = (x0 + x1) / 2.0
+
+    segments = [
+      {{cx0, y_lo}, {cx1, y_lo}, :concrete},
+      {{cx1, y_hi}, {cx0, y_hi}, :concrete},
+      {{mx, iy0}, {mx, iy1}, :glass}
+    ]
+
+    {:ok, shrink_segments(segments, ix0, iy0, ix1, iy1), "Corridor"}
+  end
+
+  defp template_segments(%{min: {x0, y0}, max: {x1, y1}}, "office") do
+    {ix0, iy0, ix1, iy1} = inset_box(x0, y0, x1, y1, @template_inset_frac)
+    width = x1 - x0
+    height = y1 - y0
+    mx = (x0 + x1) / 2.0
+    my = (y0 + y1) / 2.0
+    core_half = 0.35 * width
+    part_half = 0.25 * height
+
+    segments = [
+      {{mx - core_half, my}, {mx + core_half, my}, :concrete},
+      {{mx, my - part_half}, {mx, my + part_half}, :glass},
+      {{mx - core_half, my}, {mx - core_half, my + 0.8 * part_half}, :glass}
+    ]
+
+    {:ok, shrink_segments(segments, ix0, iy0, ix1, iy1), "Office"}
+  end
+
+  # Inset box at fraction `frac` of the width/height from each edge.
+  defp inset_box(x0, y0, x1, y1, frac) do
+    width = x1 - x0
+    height = y1 - y0
+    {x0 + frac * width, y0 + frac * height, x1 - frac * width, y1 - frac * height}
+  end
+
+  # Centered box spanning `frac` of the width/height around the center.
+  defp centered_box(x0, y0, x1, y1, frac) do
+    width = x1 - x0
+    height = y1 - y0
+    mx = (x0 + x1) / 2.0
+    my = (y0 + y1) / 2.0
+    {mx - frac * width / 2.0, my - frac * height / 2.0, mx + frac * width / 2.0,
+     my + frac * height / 2.0}
+  end
+
+  # Move every endpoint towards the box center until it sits inside the
+  # inset box (floorplan segments are already inside by construction, so
+  # this only ever clamps a point that rounding pushed to the edge).
+  defp shrink_segments(segments, ix0, iy0, ix1, iy1) do
+    Enum.map(segments, fn {{ax, ay}, {bx, by}, material} ->
+      {{clamp_coord(ax, ix0, ix1), clamp_coord(ay, iy0, iy1)},
+       {clamp_coord(bx, ix0, ix1), clamp_coord(by, iy0, iy1)}, material}
+    end)
+  end
+
+  defp clamp_coord(value, low, high), do: value |> max(low) |> min(high)
+
+  # One vertical wall quad from XY endpoints p1 -> p2, z -1..1, with the
+  # normalized horizontal normal (same shape as SceneEdit.drawn walls).
+  defp template_wall({x1, y1}, {x2, y2}, material, id) do
+    dx = x2 - x1
+    dy = y2 - y1
+    len = :math.sqrt(dx * dx + dy * dy)
+
+    normal =
+      if len > 0.0 and Physics.finite?(len),
+        do: {-dy / len, dx / len, 0.0},
+        else: {1.0, 0.0, 0.0}
+
+    %World.Wall{
+      id: id,
+      vertices: [{x1, y1, -1.0}, {x2, y2, -1.0}, {x2, y2, 1.0}, {x1, y1, 1.0}],
+      normal: normal,
+      material: material,
+      attenuation_db: nil
+    }
+  end
 
   # -- validation (pure; mirrors the ChronosWeb.ApiParams form validators) --
 

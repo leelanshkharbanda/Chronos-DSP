@@ -362,4 +362,94 @@ defmodule Chronos.PanelEditTest do
       assert {:error, :invalid_payload} = PanelEdit.remove_tx(world(), :tx1)
     end
   end
+
+  describe "apply_template/3" do
+    defp assert_walls_inside_bounds(walls, b) do
+      %{min: {x0, y0}, max: {x1, y1}} = b
+
+      for wall <- walls, {x, y, _z} <- wall.vertices do
+        assert x >= x0 and x <= x1
+        assert y >= y0 and y <= y1
+      end
+    end
+
+    test "room replaces all walls with a 4-wall drywall enclosure" do
+      original = world()
+      assert {:ok, updated, "Room"} = PanelEdit.apply_template(original, bounds(), "room")
+
+      walls = Map.values(updated.walls)
+      assert length(walls) == 4
+      assert Enum.all?(walls, &(&1.material == :drywall))
+      assert Enum.all?(walls, &(&1.attenuation_db == nil))
+      assert Enum.map(walls, & &1.id) |> Enum.sort() ==
+               ["template_wall_1", "template_wall_2", "template_wall_3", "template_wall_4"]
+      assert updated.nodes == original.nodes
+      assert_walls_inside_bounds(walls, bounds())
+    end
+
+    test "room has a ~25% doorway gap on the right wall" do
+      {:ok, updated, "Room"} = PanelEdit.apply_template(world(), bounds(), "room")
+      walls = Map.values(updated.walls)
+      # Right wall is the vertical segment at maximal x, spanning 75% of its
+      # full side (lower portion kept; upper quarter is the doorway gap).
+      %{min: {_x0, y0}, max: {_x1, y1}} = bounds()
+      full_span = 0.6 * (y1 - y0)
+      right_x = walls |> Enum.flat_map(& &1.vertices) |> Enum.map(&elem(&1, 0)) |> Enum.max()
+      right = Enum.find(walls, fn w -> Enum.all?(w.vertices, &(elem(&1, 0) == right_x)) end)
+      assert right
+      ys = Enum.map(right.vertices, &elem(&1, 1))
+      span = Enum.max(ys) - Enum.min(ys)
+      assert_in_delta span / full_span, 0.75, 0.01
+      # Gap reaches the top corner: max y is below the top edge (ry1).
+      refute Enum.max(ys) == Enum.max(Enum.flat_map(walls, &Enum.map(&1.vertices, &elem(&1, 1))))
+    end
+
+    test "corridor replaces all walls with 2 concrete + 1 glass cross-partition walls" do
+      assert {:ok, updated, "Corridor"} =
+               PanelEdit.apply_template(world(), bounds(), "corridor")
+
+      walls = Map.values(updated.walls)
+      assert length(walls) == 3
+      assert Enum.count(walls, &(&1.material == :concrete)) == 2
+      assert Enum.count(walls, &(&1.material == :glass)) == 1
+      # Concrete walls are horizontal (constant y, spanning x); the glass
+      # partition is vertical (constant x, spanning y).
+      concrete = Enum.filter(walls, &(&1.material == :concrete))
+      glass = Enum.find(walls, &(&1.material == :glass))
+      for w <- concrete, do: assert(length(Enum.uniq(Enum.map(w.vertices, &elem(&1, 1)))) == 1)
+      assert length(Enum.uniq(Enum.map(glass.vertices, &elem(&1, 0)))) == 1
+      assert_walls_inside_bounds(walls, bounds())
+    end
+
+    test "office replaces all walls with 1 concrete core + 2 glass partitions" do
+      assert {:ok, updated, "Office"} = PanelEdit.apply_template(world(), bounds(), "office")
+
+      walls = Map.values(updated.walls)
+      assert length(walls) == 3
+      assert Enum.count(walls, &(&1.material == :concrete)) == 1
+      assert Enum.count(walls, &(&1.material == :glass)) == 2
+      assert_walls_inside_bounds(walls, bounds())
+    end
+
+    test "templates fit inside bounds with ~15% inset margin" do
+      for template <- ["room", "corridor", "office"] do
+        {:ok, updated, _label} = PanelEdit.apply_template(world(), bounds(), template)
+        %{min: {x0, y0}, max: {x1, y1}} = bounds()
+        width = x1 - x0
+        height = y1 - y0
+
+        for wall <- Map.values(updated.walls), {x, y, _z} <- wall.vertices do
+          assert x >= x0 + 0.15 * width - 1.0e-9 and x <= x1 - 0.15 * width + 1.0e-9
+          assert y >= y0 + 0.15 * height - 1.0e-9 and y <= y1 - 0.15 * height + 1.0e-9
+        end
+      end
+    end
+
+    test "unknown template names are rejected" do
+      for bad <- ["castle", "", "ROOM", :room, nil, 42] do
+        assert {:error, :unknown_template} =
+                 PanelEdit.apply_template(world(), bounds(), bad)
+      end
+    end
+  end
 end
