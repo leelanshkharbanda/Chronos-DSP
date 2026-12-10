@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-10
+
+### Added
+
+- **Real-Time RF Coverage Iso-Contour Boundary Overlay** (`priv/static/js/three_heatmap.js`, `priv/static/js/sim_canvas.js`): renders a crisp 4-neighbor coverage-threshold iso-contour perimeter directly inside the 3D `DataTexture` and 2D floorplan heatmap with zero extra WebGL draw calls, dynamically tracking the active coverage threshold tier (`High` / `Nominal` / `Edge`), Multi-AP additions, and wall moves; exposes `document.documentElement.dataset.chronosHeatContourCells`.
+- **1-Click Undoable Architectural Floorplan Templates** (`PanelEdit.apply_template/3`, `SimLive` `"apply_template"`, `Scene & Walls`, `⌘K`): instant bounds-fitted `Room` (4 drywall walls with a 25% doorway gap), `Corridor` (parallel concrete hallway + glass partition), and `Office` (concrete core + perpendicular glass partitions) layouts with distinct template-scoped wall IDs, 1-step `⌘Z` undo restoring exact pre-edit survey bounds, and commit-gated server toasts.
+- Expanded ExUnit suite to **925+ tests/properties** and `scripts/e2e_studio.mjs` to **60 end-to-end assertions** (`scene.floorplan-template`).
+
+### Fixed
+
+- Fixed Y-axis row sampling in `three_heatmap.js` (`row / (N - 1)` matching unflipped `DataTexture` UV orientation) so 3D heatmap shading and coverage contours align identically with 3D walls, floor probe, and the 2D floorplan.
+- Preserved and restored exact pre-edit survey bounds on `undo` after `keep_bounds: true` edits (templates / Multi-AP).
+- Gated `"Applied <Template> layout"` toast on a committed simulation edit so it never fires when the simulation is stopped.
+
 ## [1.9.0] - 2026-12-10
 
 ### Added
