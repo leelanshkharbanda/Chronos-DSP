@@ -220,6 +220,8 @@ with a `[data-ray-count]` total (`N paths`).
 **Walk-Test Recorder** (`#walk-test`): record a walk test, view **Outage %**
 (frame SNR outage), switch SNR/BER metric, and export **CSV**. While recording, a **Live 3D & 2D Walk-Test Breadcrumb Trail** color-codes each walked point by live SNR/RSSI quality on both the 3D scene and the 2D floorplan, and clears immediately on Clear.
 
+**Live RF Link-Budget Breakdown** (Controls rail, `#link-budget-grid`): TX power → FSPL → Excess/wall loss → RSSI → Noise floor → SNR → Fade margin, and the `W` Walk-Test shortcut starts/stops recording.
+
 **9 Guided RF Labs** (`[data-lab-menu]` → `[data-lab-popover]` and `⌘K`): guided
 experiments including `mmwave-28` (28 GHz multi-band carrier), `urban-canyon`,
 `warehouse-metal`, and `amc-orbit` (Auto (AMC) live MCS stepping). Picking a lab
@@ -260,7 +262,7 @@ NODE_PATH=tools/ui_oracle/node_modules node scripts/e2e_studio.mjs [url] [outDir
 
 Defaults to `http://127.0.0.1:4000/`; pass an `outDir` to save
 `e2e_desktop.png`, `e2e_tablet.png`, and `e2e_mobile.png` screenshots. Exits
-non-zero on any console error, page exception, or failed assertion. (61 assertions in v2.1.0 layout & chart polish, including `desktop.no-stage-clip`.)
+non-zero on any console error, page exception, or failed assertion. (62 assertions in v2.2.0, including `desktop.no-stage-clip` and `controls.link-budget-breakdown`.)
 
 ## JSON API
 
