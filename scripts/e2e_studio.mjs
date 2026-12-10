@@ -909,6 +909,136 @@ async function main() {
       );
     }
 
+    {
+      let carrier = null;
+      try {
+        const readFspl = async () =>
+          page.evaluate(() => {
+            const el = document.querySelector(".stats");
+            const text = el ? el.textContent || "" : "";
+            const m = text.match(/FSPL\s+([0-9.]+)\s*dB/);
+            return m ? parseFloat(m[1]) : null;
+          });
+        const beforeFspl = await readFspl();
+        const summary = page.locator("details.rf-disclosure summary").first();
+        await summary.scrollIntoViewIfNeeded().catch(() => {});
+        await summary.click({ timeout: 5000 });
+        await sleep(350);
+        const freq = page.locator("#carrier-freq").first();
+        const freqVisible = await freq.isVisible().catch(() => false);
+        await freq.selectOption("28000000000", { timeout: 5000 });
+        await sleep(450);
+        const afterFspl = await readFspl();
+        const delta =
+          beforeFspl != null && afterFspl != null ? afterFspl - beforeFspl : null;
+        const deltaOk = delta != null && delta >= 20.5 && delta <= 22.0;
+        carrier = { beforeFspl, afterFspl, delta, freqVisible, deltaOk };
+        await freq.selectOption("2400000000", { timeout: 5000 }).catch(() => {});
+        await summary.click({ timeout: 5000 }).catch(() => {});
+      } catch {}
+      check(
+        "rf.carrier-28ghz",
+        Boolean(carrier && carrier.freqVisible && carrier.deltaOk),
+        carrier
+          ? `FSPL ${carrier.beforeFspl} -> ${carrier.afterFspl} dB delta=${carrier.delta} visible=${carrier.freqVisible}`
+          : "carrier 28 GHz FSPL interaction failed"
+      );
+    }
+
+    {
+      let waterfall = null;
+      try {
+        const tab = page.locator('[data-telemetry-tab="overview"]').first();
+        await tab.scrollIntoViewIfNeeded().catch(() => {});
+        await tab.click({ timeout: 5000 });
+        const toggle = page.locator("[data-waterfall-toggle]").first();
+        await toggle.scrollIntoViewIfNeeded().catch(() => {});
+        await toggle.click({ timeout: 5000 });
+        await sleep(400);
+        const box = await page
+          .locator("#chart-spectrum-waterfall")
+          .first()
+          .boundingBox()
+          .catch(() => null);
+        waterfall = box ? { width: box.width, height: box.height } : null;
+        await toggle.click({ timeout: 5000 }).catch(() => {});
+      } catch {}
+      check(
+        "dsp.waterfall",
+        Boolean(waterfall && waterfall.width > 120 && waterfall.height > 50),
+        waterfall
+          ? `#chart-spectrum-waterfall ${Math.round(waterfall.width)}x${Math.round(waterfall.height)}`
+          : "#chart-spectrum-waterfall did not render >120x>50 after [data-waterfall-toggle]"
+      );
+    }
+
+    {
+      let ray = null;
+      try {
+        const sceneTab = page.locator('[data-rail-tab="scene"]').first();
+        await sceneTab.scrollIntoViewIfNeeded().catch(() => {});
+        await sceneTab.click({ timeout: 5000 });
+        await sleep(300);
+        const count = await page.locator("[data-ray-rows] tr").count();
+        const countText =
+          (await page
+            .locator("[data-ray-count]")
+            .first()
+            .textContent()
+            .catch(() => "")) || "";
+        ray = { count, countText: countText.trim() };
+        const controlsTab = page.locator('[data-rail-tab="controls"]').first();
+        await controlsTab.scrollIntoViewIfNeeded().catch(() => {});
+        await controlsTab.click({ timeout: 5000 }).catch(() => {});
+      } catch {}
+      check(
+        "rail.ray-inspector",
+        Boolean(ray && ray.count >= 2 && ray.countText.includes("paths")),
+        ray
+          ? `[data-ray-rows] tr=${ray.count} [data-ray-count]="${ray.countText}"`
+          : "ray inspector interaction failed"
+      );
+    }
+
+    {
+      let reportVisible = false;
+      try {
+        const btn = page.locator('[data-action="export-report"]').first();
+        await btn.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+        reportVisible = await btn.isVisible().catch(() => false);
+      } catch {}
+      check(
+        "topbar.report",
+        reportVisible,
+        reportVisible
+          ? '[data-action="export-report"] visible'
+          : '[data-action="export-report"] not visible'
+      );
+    }
+
+    {
+      let mmwave = null;
+      try {
+        const menu = page.locator("[data-lab-menu]").first();
+        await menu.scrollIntoViewIfNeeded().catch(() => {});
+        await menu.click({ timeout: 5000 });
+        const exists = await waitFor(() =>
+          page.evaluate(() => {
+            const pop = document.querySelector("[data-lab-popover]");
+            return !!pop && !!pop.querySelector('[data-lab-item="mmwave-28"]');
+          }), 5000);
+        mmwave = { exists: Boolean(exists) };
+        await page.keyboard.press("Escape");
+      } catch {}
+      check(
+        "lab.mmwave28",
+        Boolean(mmwave && mmwave.exists),
+        mmwave
+          ? `[data-lab-item="mmwave-28"] exists inside [data-lab-popover]=${mmwave.exists}`
+          : "[data-lab-menu]/[data-lab-popover] mmWave 28 GHz lab interaction failed"
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {
