@@ -107,7 +107,7 @@ defmodule ChronosWeb.SimLive do
         carrier_freqs: ApiParams.carrier_freq_presets(),
         sample_rates: ApiParams.sample_rate_presets(),
         materials: Material.list(),
-        panel: panel_view(frame, @default_tx_power),
+        panel: panel_view(frame, @default_tx_power, carrier_freq_hz),
         seed: @seed,
         noise_figure_db: noise_figure_db,
         bandwidth_hz: bandwidth_hz,
@@ -798,28 +798,34 @@ defmodule ChronosWeb.SimLive do
   defp put_frame(socket, frame) do
     assign(socket,
       frame: frame,
-      panel: panel_view(frame, socket.assigns.tx_power),
+      panel: panel_view(frame, socket.assigns.tx_power, socket.assigns[:carrier_freq_hz]),
       error: nil
     )
   end
 
-  defp panel_view(frame, tx_power) do
+  defp panel_view(frame, tx_power, carrier_freq_hz) do
+    freq_hz = carrier_freq_hz || Chronos.Channel.Physics.default_carrier_freq_hz()
+
     %{
       tx_power: tx_power,
       nodes:
         Enum.map(frame.nodes, fn node ->
           %{id: node.id, type: node.type, z: Enum.at(node.pos, 2)}
         end),
-      walls: Enum.map(frame.walls, &panel_wall/1),
+      walls: Enum.map(frame.walls, &panel_wall(&1, freq_hz)),
       wall_count: length(frame.walls),
       max_walls: PanelEdit.max_walls()
     }
   end
 
-  defp panel_wall(wall) do
+  defp panel_wall(wall, carrier_freq_hz) do
     material = Material.get(wall.material)
     zs = Enum.map(wall.vertices, &Enum.at(&1, 2))
     z = if zs == [], do: 0.0, else: Enum.sum(zs) / length(zs)
+    length_m = wall_length_m(wall.vertices)
+
+    transmission_loss_db =
+      Float.round(Material.transmission_loss_db(wall, carrier_freq_hz) * 1.0, 1)
 
     %{
       id: wall.id,
@@ -828,8 +834,66 @@ defmodule ChronosWeb.SimLive do
       attenuation_db: wall.attenuation_db,
       display_attenuation: wall.attenuation_db || material.reflection_loss_db,
       material_reflection_db: material.reflection_loss_db,
-      z: z
+      z: z,
+      length_m: length_m,
+      transmission_loss_db: transmission_loss_db
     }
+  end
+
+  # XY Euclidean length as the maximum pairwise distance between all valid
+  # vertices; independent of vertex order (an imported wall may start with a
+  # vertical edge {x, y, -1}, {x, y, 1}). Returns 0.0 when fewer than two
+  # finite XY points. Frames carry vertices as lists, world walls as tuples,
+  # so both shapes are accepted. Walls have ~4 vertices, so O(n^2) is fine.
+  defp wall_length_m(vertices) when is_list(vertices) do
+    points =
+      Enum.flat_map(vertices, fn
+        {x, y, _} -> finite_xy_point(x, y)
+        [x, y | _] -> finite_xy_point(x, y)
+        _ -> []
+      end)
+
+    case points do
+      [_single] ->
+        0.0
+
+      [] ->
+        0.0
+
+      _ ->
+        distances =
+          for {{x1, y1}, i} <- Enum.with_index(points),
+              {{x2, y2}, j} <- Enum.with_index(points),
+              j > i do
+            wall_length_distance(x1, y1, x2, y2)
+          end
+
+        Enum.max(distances, &>=/2, fn -> 0.0 end)
+    end
+  end
+
+  defp wall_length_m(_vertices), do: 0.0
+
+  defp finite_xy_point(x, y) when is_number(x) and is_number(y) do
+    if Chronos.Channel.Physics.finite?(x) and Chronos.Channel.Physics.finite?(y) do
+      [{x, y}]
+    else
+      []
+    end
+  end
+
+  defp finite_xy_point(_x, _y), do: []
+
+  defp wall_length_distance(x1, y1, x2, y2) do
+    if Chronos.Channel.Physics.finite?(x1) and Chronos.Channel.Physics.finite?(y1) and
+         Chronos.Channel.Physics.finite?(x2) and Chronos.Channel.Physics.finite?(y2) do
+      dx = x2 - x1
+      dy = y2 - y1
+      distance = :math.sqrt(dx * dx + dy * dy)
+      if Chronos.Channel.Physics.finite?(distance), do: Float.round(distance * 1.0, 2), else: 0.0
+    else
+      0.0
+    end
   end
 
   defp apply_float_panel_edit(socket, field, raw_value, range, validator, edit) do

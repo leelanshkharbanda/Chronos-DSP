@@ -676,6 +676,7 @@ const COMMANDS = [
   { id: "layer-wavefront", title: "Toggle Wavefront Pulses", hint: "W", keywords: "layer wavefront pulses toggle overlay", run: () => dispatchLayerToggle("wavefront", "Wavefront Pulses toggled") },
   { id: "layer-fresnel", title: "Toggle Fresnel Zones", hint: "F", keywords: "layer fresnel zones toggle overlay", run: () => dispatchLayerToggle("fresnel", "Fresnel zones toggled") },
   { id: "toggle-antenna", title: "Toggle Antenna Radiation Patterns", hint: "A", keywords: "3d layer antenna pattern dipole lobe toggle", run: () => dispatchLayerToggle("antenna", "Antenna patterns toggled") },
+  { id: "layer-measure", title: "Measure RF Distance (3D Tape)", hint: "M", keywords: "measure tape distance fspl fresnel ruler", run: () => dispatchLayerToggle("measure", "RF tape measure toggled") },
   { id: "color-kind", title: "Color by Kind", keywords: "layer color by kind category", run: () => activate(["phx-value-color_by", "phx-value-color-by", "data-color-by", "phx-value-color"], "kind", ["set_color_by", "color_by", "set_color_mode", "color_mode"], ["color by kind", "kind"]) },
   { id: "color-gain", title: "Color by Gain", keywords: "layer color by gain power", run: () => activate(["phx-value-color_by", "phx-value-color-by", "data-color-by", "phx-value-color"], "gain", ["set_color_by", "color_by", "set_color_mode", "color_mode"], ["color by gain", "gain"]) },
   { id: "color-delay", title: "Color by Delay", keywords: "layer color by delay time", run: () => activate(["phx-value-color_by", "phx-value-color-by", "data-color-by", "phx-value-color"], "delay", ["set_color_by", "color_by", "set_color_mode", "color_mode"], ["color by delay", "delay"]) },
@@ -951,6 +952,7 @@ const SHORTCUT_ROWS = [
   ["0", "Fit camera"],
   ["F", "Toggle Fresnel zones"],
   ["A", "Toggle antenna patterns"],
+  ["M", "Toggle 3D RF tape measure"],
   ["T", "Freeze / Unfreeze telemetry trace"],
   ["?", "Show keyboard shortcuts"],
   ["Esc", "Close dialog"]
@@ -1009,7 +1011,7 @@ function openShortcuts() {
 document.addEventListener("click", (event) => {
   const actionButton = closestFrom(
     event.target,
-    '[data-action="command-palette"], [data-action="shortcuts"], [data-action="snapshot-png"], [data-action="copy-scene-json"], [data-action="export-report"]'
+    '[data-action="command-palette"], [data-action="shortcuts"], [data-action="snapshot-png"], [data-action="copy-scene-json"], [data-action="export-report"], [data-action="download-config"], [data-action="load-config"]'
   );
   if (actionButton) {
     const action = actionButton.getAttribute("data-action");
@@ -1021,6 +1023,22 @@ document.addEventListener("click", (event) => {
       copySceneJson();
     } else if (action === "export-report") {
       exportRfReport();
+    } else if (action === "download-config") {
+      const exportEl = document.getElementById("config-export");
+      const text = exportEl ? exportEl.value : "";
+      const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "chronos-config.txt";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast("Config downloaded");
+    } else if (action === "load-config") {
+      const fileInput = document.getElementById("config-file-input");
+      if (fileInput) fileInput.click();
     } else {
       toggleCommandPalette();
     }
@@ -1031,6 +1049,36 @@ document.addEventListener("click", (event) => {
     if (value === "pin_baseline") toast("Baseline pinned");
     else if (value === "clear_baseline") toast("Baseline cleared");
     else if (value === "add_wall") toast("Wall added");
+  }
+});
+
+let configFileReadSeq = 0;
+
+document.addEventListener("change", (event) => {
+  const input = closestFrom(event.target, "#config-file-input");
+  if (!input) return;
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const seq = ++configFileReadSeq;
+  const done = (text) => {
+    if (seq !== configFileReadSeq) return;
+    const importEl = document.getElementById("config-import");
+    if (importEl) importEl.value = text;
+    document.getElementById("config-import-form")?.requestSubmit();
+    input.value = "";
+    toast("Config loaded");
+  };
+  if (typeof file.text === "function") {
+    file.text().then(done).catch(() => {
+      input.value = "";
+    });
+  } else {
+    const reader = new FileReader();
+    reader.onload = () => done(String(reader.result || ""));
+    reader.onerror = () => {
+      input.value = "";
+    };
+    reader.readAsText(file);
   }
 });
 
@@ -1080,6 +1128,14 @@ window.addEventListener("keydown", (event) => {
     }
     event.preventDefault();
     dispatchLayerToggle("antenna", "Antenna patterns toggled");
+  } else if (lower === "m") {
+    if (event.repeat) return;
+    const stage = document.getElementById("sim-3d");
+    if (stage && (target === stage || (typeof stage.contains === "function" && stage.contains(target)))) {
+      return;
+    }
+    event.preventDefault();
+    dispatchLayerToggle("measure", "RF tape measure toggled");
   } else if (key === "1" || key === "2" || key === "3" || key === "4" || key === "0" || lower === "f") {
     if (lower === "f" && event.repeat) return;
     const stage = document.getElementById("sim-3d");

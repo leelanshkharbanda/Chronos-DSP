@@ -1652,6 +1652,53 @@ defmodule ChronosWeb.SimLiveTest do
     end
   end
 
+  describe "Wave 6 wall metrics and config file share" do
+    test "wall cards render length and frequency-scaled transmission loss; Share renders download/load",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      # Default 2.4 GHz: wall_x (brick, 5.2 m) 10.00 dB, wall_y (concrete, 3.6 m) 18.00 dB.
+      assert view |> has_element?("#wall-card-wall_x .wall-meta", "5.2 m")
+      assert view |> has_element?("#wall-card-wall_y .wall-meta", "3.6 m")
+
+      panel = assigns(view).panel
+      wall_x = Enum.find(panel.walls, &(&1.id == "wall_x" or &1.id == :wall_x))
+      wall_y = Enum.find(panel.walls, &(&1.id == "wall_y" or &1.id == :wall_y))
+      assert wall_x.length_m == 5.2
+      assert wall_x.transmission_loss_db == 10.0
+      assert wall_y.length_m == 3.6
+      assert wall_y.transmission_loss_db == 18.0
+
+      assert view |> has_element?(".wall-meta", "dB")
+
+      assert view
+             |> has_element?(
+               "#download-config-btn[data-action='download-config']",
+               "Download .txt"
+             )
+
+      assert view |> has_element?("#load-config-btn[data-action='load-config']", "Load .txt")
+      assert view |> has_element?("#config-file-input[type='file'][accept='.txt,text/plain']")
+
+      # Transmission loss scales with carrier frequency above the 2.4 GHz reference.
+      render_change(view, "set_carrier_freq", %{"value" => "28000000000"})
+      panel = assigns(view).panel
+      wall_x = Enum.find(panel.walls, &(&1.id == "wall_x" or &1.id == :wall_x))
+      wall_y = Enum.find(panel.walls, &(&1.id == "wall_y" or &1.id == :wall_y))
+
+      expected_brick = Float.round(10.0 + 14.0 * :math.log10(28.0e9 / 2.4e9), 1)
+      expected_concrete = Float.round(18.0 + 18.0 * :math.log10(28.0e9 / 2.4e9), 1)
+
+      assert wall_x.transmission_loss_db == expected_brick
+      assert wall_y.transmission_loss_db == expected_concrete
+      assert wall_x.length_m == 5.2
+
+      html = render(view)
+      assert html =~ "wall-meta"
+    end
+  end
+
   # The exact frame SimServer will render next (the last tick already
   # advanced the server past the frame held in assigns), so an option
   # change can be compared without tick/seed noise.

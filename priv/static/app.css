@@ -568,6 +568,17 @@ body.is-rail-dragging * {
   transform: translate(-50%, -100%);
 }
 
+.scene-3d-label.is-measure {
+  background: var(--bg-a88, var(--bg));
+  color: var(--text);
+  border-color: var(--accent);
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .scene-3d-label.is-tx {
   color: var(--cyan);
   border-color: var(--cyan-a40);
@@ -734,9 +745,9 @@ body.is-rail-dragging * {
   z-index: 6;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   flex-wrap: wrap;
-  padding: 4px 8px;
+  padding: 3px 7px;
   border: 1px solid var(--border-divider);
   border-radius: 7px;
   background: var(--bg-a88);
@@ -788,7 +799,7 @@ body.is-rail-dragging * {
   color: var(--text-secondary);
   border: 1px solid transparent;
   border-radius: 4px;
-  padding: 2px 6px;
+  padding: 3px 7px;
   font-family: var(--font-mono);
   font-size: 11px;
   cursor: pointer;
