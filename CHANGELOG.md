@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-10
+
+### Added
+
+- **Live RF Link-Budget Breakdown** (`lib/chronos_web/live/sim_components.ex`, `priv/static/app.js`, `priv/static/app.css`): collapsible `Link Budget` panel (`#link-budget-grid`, `phx-update="ignore"`) in the `Controls` rail showing live TX power, FSPL, Excess/wall loss (computed against the full free-space budget including TX/RX antenna gains and cable loss), RX power (RSSI), Noise floor, Link SNR, Required SNR (with active MCS/AMC label), and Fade Margin (synced with `linkHealth()` thresholds), plus `Excess / Multipath Loss` in the exported Markdown RF Report.
+- **Shortcut Sheet Sync & `W` Walk-Test Hotkey**: updated the `?` keyboard shortcut reference with `M` (3D Tape Measure), `A` (2D Draw Wall), and `W` (Toggle Walk-Test Recording), removing the conflicting `W` binding from `ThreeScene.handleStageKeyDown`.
+- Expanded ExUnit suite to **929 tests/properties** and `scripts/e2e_studio.mjs` to **62 end-to-end assertions** (`controls.link-budget-breakdown`).
+
+### Fixed
+
+- Preserved both open and collapsed states of `[data-link-budget-panel]` across 100 ms LiveView patches in `onBeforeElUpdated`.
+- Laid out `.link-budget-grid` as single-column label/value rows so long AMC modulation labels never clip at 260 px rail width.
+
 ## [2.1.0] - 2026-12-10
 
 ### Fixed
