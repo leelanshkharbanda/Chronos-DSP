@@ -424,8 +424,16 @@ function syncFresnelLegacyPointers(host, preferredEntry) {
   host.fresnelMesh = entry ? entry.mesh : null;
   host.fresnelWireMesh = entry ? entry.wireMesh : null;
   if (host.materials && typeof host.materials === "object") {
-    host.materials.fresnel = entry ? entry.mat : null;
-    host.materials.fresnelWire = entry ? entry.wireMat : null;
+    if (entry) {
+      host.materials.fresnel = entry.mat;
+      host.materials.fresnelWire = entry.wireMat;
+    } else {
+      // Delete rather than null: ThreeScene.destroyed() iterates
+      // Object.values(host.materials) calling .dispose() on each entry.
+      delete host.materials.fresnel;
+      delete host.materials.fresnelWire;
+      delete host.materials.fresnelRing;
+    }
   }
   return entry;
 }
@@ -561,6 +569,16 @@ export function updateFresnel(host, previewPositions) {
   const nodes = frame.nodes || [];
   const txNodes = nodes.filter((n) => n && n.type === "tx");
   const rx = firstNodeOfType(nodes, "rx");
+  const activeTxIds = new Set(txNodes.map((n) => String(n.id)));
+
+  // Prune entries for removed transmitters even when Fresnel is hidden,
+  // so stale geometry/materials are not retained while toggled off.
+  Array.from(host.fresnelEntries.keys()).forEach((txId) => {
+    if (!activeTxIds.has(txId)) {
+      disposeFresnelEntry(host, host.fresnelEntries.get(txId));
+      host.fresnelEntries.delete(txId);
+    }
+  });
 
   if (!host.fresnelOn || !rx || txNodes.length === 0) {
     host.fresnelGroup.visible = false;
@@ -585,7 +603,6 @@ export function updateFresnel(host, previewPositions) {
   const lambda = 299792458 / carrierFreqHz;
   const rxPos = toVec3(previewPosFor(previewPositions, rx));
   const walls = frame.walls || [];
-  const activeTxIds = new Set();
   let visibleCount = 0;
   let firstEntry = null;
   let firstMinQ = null;
@@ -691,8 +708,11 @@ export function disposeFresnel(host) {
   host.fresnelMesh = null;
   host.fresnelWireMesh = null;
   if (host.materials && typeof host.materials === "object") {
-    host.materials.fresnel = null;
-    host.materials.fresnelWire = null;
+    // Delete rather than null: ThreeScene.destroyed() iterates
+    // Object.values(host.materials) calling .dispose() on each entry.
+    delete host.materials.fresnel;
+    delete host.materials.fresnelWire;
+    delete host.materials.fresnelRing;
   }
 
   if (host.fresnelGroup) {
