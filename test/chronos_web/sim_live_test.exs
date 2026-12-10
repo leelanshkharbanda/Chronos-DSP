@@ -1869,6 +1869,24 @@ defmodule ChronosWeb.SimLiveTest do
     end
   end
 
+  test "channel bandwidth select renders, switches, and validates (v2.9.0)", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    assert view |> has_element?("#bandwidth-select")
+
+    render_change(view, "bandwidth_hz", %{"value" => "20000000"})
+    assert view |> has_element?("#bandwidth-select option[value='20000000'][selected]")
+
+    assert_push_event(view, "sim_frame", frame)
+    assert frame.metrics.bandwidth_hz == 20_000_000.0
+    assert assigns(view).share_url =~ "bandwidth_hz=20000000"
+
+    render_change(view, "bandwidth_hz", %{"value" => "not_a_number"})
+    assert view |> has_element?("[role='alert']")
+    assert view |> has_element?("#bandwidth-select option[value='20000000'][selected]")
+  end
+
   test "renders the per-AP serving summary inside the Ray Inspector container", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
 

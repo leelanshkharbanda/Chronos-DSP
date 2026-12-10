@@ -284,6 +284,7 @@ defmodule ChronosWeb.SimComponents do
     default: [915_000_000, 2_400_000_000, 5_800_000_000, 28_000_000_000, 60_000_000_000]
   )
 
+  attr(:bandwidth_hz, :float, default: 100_000_000.0)
   attr(:link_budget, :atom, required: true)
   attr(:link_budget_modes, :list, required: true)
   attr(:modulation, :atom, default: :qpsk)
@@ -420,6 +421,20 @@ defmodule ChronosWeb.SimComponents do
           </option>
         </select></span>
         <.field_message field="carrier_freq_hz" field_errors={@field_errors} />
+      </form>
+
+      <form class="control-group" onsubmit="return false;">
+        <label class="control-label" for="bandwidth-select">Channel bandwidth</label>
+        <span class="select-wrap"><select id="bandwidth-select" name="value" phx-change="bandwidth_hz">
+          <option
+            :for={hz <- bandwidth_options(@bandwidth_hz)}
+            value={bandwidth_value(hz)}
+            selected={@bandwidth_hz == hz}
+          >
+            <%= bandwidth_label(hz) %>
+          </option>
+        </select></span>
+        <.field_message field_errors={@field_errors} field="bandwidth_hz" />
       </form>
 
       <form class="control-group" phx-change="modulation" onsubmit="return false;">
@@ -837,6 +852,30 @@ defmodule ChronosWeb.SimComponents do
     if current in presets, do: presets, else: [current | presets]
   end
 
+  def bandwidth_value(hz) when is_number(hz) do
+    f = hz * 1.0
+
+    if f == Float.round(f),
+      do: Integer.to_string(trunc(f)),
+      else: :erlang.float_to_binary(f, [:compact, decimals: 6])
+  end
+
+  # Wi-Fi / 5G NR channel presets, plus the live bandwidth when it is not
+  # one of them (e.g. loaded from a shared URL). The select must be able
+  # to show the value the server actually holds.
+  defp bandwidth_options(current) do
+    presets = [
+      20_000_000.0,
+      40_000_000.0,
+      80_000_000.0,
+      100_000_000.0,
+      160_000_000.0,
+      400_000_000.0
+    ]
+
+    if current in presets, do: presets, else: [current | presets]
+  end
+
   def scenario_name(id), do: Scenario.name(id)
 
   def scenario_description(id) do
@@ -1097,6 +1136,21 @@ defmodule ChronosWeb.SimComponents do
   defp carrier_freq_label(28_000_000_000), do: "28 GHz mmWave"
   defp carrier_freq_label(60_000_000_000), do: "60 GHz V-Band"
   defp carrier_freq_label(hz), do: "#{Float.round(hz / 1.0e9, 2)} GHz"
+
+  defp bandwidth_label(20_000_000.0), do: "20 MHz (Wi-Fi)"
+  defp bandwidth_label(40_000_000.0), do: "40 MHz (Wi-Fi)"
+  defp bandwidth_label(80_000_000.0), do: "80 MHz (Wi-Fi 6)"
+  defp bandwidth_label(100_000_000.0), do: "100 MHz (default)"
+  defp bandwidth_label(160_000_000.0), do: "160 MHz (Wi-Fi 6E)"
+  defp bandwidth_label(400_000_000.0), do: "400 MHz (5G mmWave)"
+
+  defp bandwidth_label(hz) when hz >= 1_000_000.0,
+    do: "#{format_scale(hz / 1.0e6)} MHz (custom)"
+
+  defp bandwidth_label(hz) when hz >= 1_000.0,
+    do: "#{format_scale(hz / 1.0e3)} kHz (custom)"
+
+  defp bandwidth_label(hz), do: "#{format_scale(hz)} Hz (custom)"
 
   defp modulation_label(scheme), do: Chronos.Modem.label(scheme)
 end

@@ -2641,6 +2641,81 @@ async function main() {
       );
     }
 
+    {
+      let bandwidth = null;
+      try {
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
+        await sleep(300);
+        const disclosure = page.locator("details.advanced-rf, details.rf-disclosure").first();
+        const isOpen = await disclosure.evaluate((el) => el.open === true).catch(() => false);
+        if (!isOpen) {
+          await disclosure.locator("summary").first().click({ timeout: 5000 }).catch(() => {});
+          await sleep(300);
+        }
+        const ofBtn = page.locator('button[phx-click="scenario"][phx-value-id="open_field"]').first();
+        await ofBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await ofBtn.click({ timeout: 5000 }).catch(() => {});
+        await waitForScenario(page, "open_field", "Open field").catch(() => null);
+        const select = page.locator("#bandwidth-select").first();
+        await select.scrollIntoViewIfNeeded().catch(() => {});
+        await select.selectOption("100000000", { timeout: 5000 });
+        await waitFor(
+          () =>
+            page.evaluate(
+              () => window.lastFrame?.metrics?.bandwidth_hz === 100000000
+            ),
+          10000
+        );
+        const readMbps = () =>
+          page.evaluate(() => {
+            const el = document.querySelector("[data-link-hud] [data-hud-capacity]");
+            const text = el ? el.textContent || "" : "";
+            const m = text.match(/([0-9]+(?:\.[0-9]+)?)\s*Mbps/);
+            return m ? parseFloat(m[1]) : null;
+          });
+        const mbps100 = await waitFor(
+          async () => {
+            const v = await readMbps();
+            return v != null && Number.isFinite(v) && v > 0 ? v : null;
+          },
+          10000
+        );
+        await select.selectOption("20000000", { timeout: 5000 });
+        await waitFor(
+          () =>
+            page.evaluate(
+              () => window.lastFrame?.metrics?.bandwidth_hz === 20000000
+            ),
+          10000
+        );
+        const mbps20 = await waitFor(
+          async () => {
+            const v = await readMbps();
+            return v != null && mbps100 != null && v < mbps100 * 0.5 ? v : null;
+          },
+          3000,
+          100
+        );
+        bandwidth = {
+          mbps100: mbps100 ?? null,
+          mbps20: mbps20 ?? (await readMbps().catch(() => null))
+        };
+        await select.selectOption("100000000", { timeout: 5000 }).catch(() => {});
+      } catch {}
+      check(
+        "rf.channel-bandwidth",
+        Boolean(
+          bandwidth &&
+            bandwidth.mbps100 > 0 &&
+            bandwidth.mbps20 > 0 &&
+            bandwidth.mbps20 < bandwidth.mbps100 * 0.5
+        ),
+        bandwidth
+          ? `Mbps@100MHz=${bandwidth.mbps100} Mbps@20MHz=${bandwidth.mbps20}`
+          : "#bandwidth-select 100MHz -> 20MHz did not drop [data-link-hud] capacity below 50%"
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {

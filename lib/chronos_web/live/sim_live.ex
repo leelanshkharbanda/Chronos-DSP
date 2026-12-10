@@ -482,6 +482,21 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
+  # Channel bandwidth: a render option, validated server-side against the
+  # shared range. Out-of-range values clamp to the nearest bound and the
+  # validator's message is shown next to the select.
+  def handle_event("bandwidth_hz", %{"value" => value}, socket) when is_binary(value) do
+    case parse_clamped(value, ApiParams.bandwidth_range(), &ApiParams.validate_bandwidth/1) do
+      {:ok, bw, note} ->
+        socket
+        |> put_field_error("bandwidth_hz", note)
+        |> apply_render_option([bandwidth_hz: bw], &SimServer.set_bandwidth_hz(&1, bw))
+
+      {:error, message} ->
+        {:noreply, put_field_error(socket, "bandwidth_hz", message)}
+    end
+  end
+
   def handle_event("set_wall_attenuation", %{"id" => id, "value" => value}, socket)
       when is_binary(id) and is_binary(value) do
     apply_float_panel_edit(
@@ -801,6 +816,7 @@ defmodule ChronosWeb.SimLive do
             sample_rates={@sample_rates}
             carrier_freq_hz={@carrier_freq_hz}
             carrier_freqs={@carrier_freqs}
+            bandwidth_hz={@bandwidth_hz}
             link_budget={@link_budget}
             link_budget_modes={@link_budget_modes}
             modulation={@modulation}
