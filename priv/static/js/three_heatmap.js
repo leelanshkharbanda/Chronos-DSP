@@ -43,6 +43,7 @@ function wallLossForRay(txX, txY, px, py, wallGroups) {
 export function buildHeatmap(host, SCENE3D_COLORS) {
   const THREE = host.THREE;
   if (!THREE || !host.world) return;
+  host.SCENE3D_COLORS = SCENE3D_COLORS || host.SCENE3D_COLORS || null;
   host.covTier = readChronosUiState().covTier;
   const stops = [SCENE3D_COLORS.background, SCENE3D_COLORS.gridStrong, SCENE3D_COLORS.statistical, SCENE3D_COLORS.los, SCENE3D_COLORS.reflection];
   const lut = new Uint8Array(256 * 3);
@@ -380,7 +381,7 @@ export function updateHeatmapIfDirty(host) {
   const N = 64;
   const vals = new Float32Array(N * N);
   const aboveMask = contourActive ? new Uint8Array(N * N) : null;
-  const handoffActive = metric !== "shadow" && txNodes.length > 1;
+  const handoffActive = txNodes.length > 1;
   const bestTxIdx = handoffActive ? new Uint8Array(N * N) : null;
   let peak = -Infinity;
   let floorVal = Infinity;
@@ -406,6 +407,7 @@ export function updateHeatmapIfDirty(host) {
             best = value;
             bestRssi = rssiDbm;
             bestWall = wallLoss;
+            winIdx = tIdx;
           }
         } else if (value > best) {
           best = value;
@@ -477,14 +479,22 @@ export function updateHeatmapIfDirty(host) {
   }
   let handoffCells = 0;
   if (bestTxIdx) {
+    const handoffColor = [
+      host.THREE_PALETTE?.rx ?? host.palette?.rx ?? host.SCENE3D_COLORS?.rx,
+      host.THREE_PALETTE?.reflection ?? host.palette?.reflection ?? host.SCENE3D_COLORS?.reflection
+    ].find((v) => Number.isFinite(Number(v)) && Number(v) > 0);
+    const handoffHex = Number(handoffColor) || 0;
+    const hr = (handoffHex >> 16) & 255;
+    const hg = (handoffHex >> 8) & 255;
+    const hb = handoffHex & 255;
     for (let row = 0; row < N; row += 1) {
       for (let col = 0; col < N; col += 1) {
         const idx = row * N + col;
         if (!((col + 1 < N && bestTxIdx[idx] !== bestTxIdx[idx + 1]) || (row + 1 < N && bestTxIdx[idx] !== bestTxIdx[idx + N]))) continue;
         const p = idx * 4;
-        host.heatmapData[p] = Math.round(host.heatmapData[p] * 0.25 + 250 * 0.75);
-        host.heatmapData[p + 1] = Math.round(host.heatmapData[p + 1] * 0.25 + 195 * 0.75);
-        host.heatmapData[p + 2] = Math.round(host.heatmapData[p + 2] * 0.25 + 65 * 0.75);
+        host.heatmapData[p] = Math.round(host.heatmapData[p] * 0.25 + hr * 0.75);
+        host.heatmapData[p + 1] = Math.round(host.heatmapData[p + 1] * 0.25 + hg * 0.75);
+        host.heatmapData[p + 2] = Math.round(host.heatmapData[p + 2] * 0.25 + hb * 0.75);
         host.heatmapData[p + 3] = Math.max(host.heatmapData[p + 3], 240);
         handoffCells += 1;
       }

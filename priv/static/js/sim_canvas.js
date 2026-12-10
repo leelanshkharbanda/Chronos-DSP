@@ -1172,7 +1172,7 @@ export const SimCanvas = {
     const contourThreshold2d = metric === "snr" ? thresholdsCov.snrDb : thresholdsCov.rssiDbm;
     const contourActive2d = metric !== "shadow" && txNodes.length > 0 && Number.isFinite(contourThreshold2d);
     const aboveMask = contourActive2d ? new Uint8Array(HEATMAP_GRID * HEATMAP_GRID) : null;
-    const handoffActive2d = metric !== "shadow" && txNodes.length > 1;
+    const handoffActive2d = txNodes.length > 1;
     const bestTxIdx = handoffActive2d ? new Uint8Array(HEATMAP_GRID * HEATMAP_GRID) : null;
 
     const N = 64;
@@ -1255,14 +1255,18 @@ export const SimCanvas = {
     setContourCells(contourCells);
     let handoffCells = 0;
     if (bestTxIdx) {
+      const handoffHex = String(COLORS.rx || COLORS.reflection || "").slice(1);
+      const hr = parseInt(handoffHex.slice(0, 2), 16) || 0;
+      const hg = parseInt(handoffHex.slice(2, 4), 16) || 0;
+      const hb = parseInt(handoffHex.slice(4, 6), 16) || 0;
       for (let row = 0; row < N; row += 1) {
         for (let col = 0; col < N; col += 1) {
           const idx = row * N + col;
           if (!((col + 1 < N && bestTxIdx[idx] !== bestTxIdx[idx + 1]) || (row + 1 < N && bestTxIdx[idx] !== bestTxIdx[idx + N]))) continue;
           const p = ((N - 1 - row) * N + col) * 4;
-          data[p] = Math.round(data[p] * 0.25 + 250 * 0.75);
-          data[p + 1] = Math.round(data[p + 1] * 0.25 + 195 * 0.75);
-          data[p + 2] = Math.round(data[p + 2] * 0.25 + 65 * 0.75);
+          data[p] = Math.round(data[p] * 0.25 + hr * 0.75);
+          data[p + 1] = Math.round(data[p + 1] * 0.25 + hg * 0.75);
+          data[p + 2] = Math.round(data[p + 2] * 0.25 + hb * 0.75);
           data[p + 3] = Math.max(data[p + 3], 240);
           handoffCells += 1;
         }
@@ -1305,6 +1309,17 @@ export const SimCanvas = {
       if (!canvas) return;
       this.heatmapCanvas = canvas;
       this.heatmapKey = key;
+    } else {
+      const canvasVisible =
+        Boolean(this.el) &&
+        !this.el.hidden &&
+        !(this.el.classList && this.el.classList.contains("hidden")) &&
+        this.active !== false &&
+        (!this.el.offsetParent || this.el.offsetParent !== null) &&
+        (!this.canvas || this.canvas.offsetParent !== null);
+      if (canvasVisible && Number.isFinite(this.heatHandoffCells) && typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+        document.documentElement.dataset.chronosHandoffCells = String(this.heatHandoffCells);
+      }
     }
     const [x0, y0] = view.project([view.minX, view.maxY]);
     const [x1, y1] = view.project([view.maxX, view.minY]);
