@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-10
+
+### Added
+
+- **Multi-AP 3D First Fresnel Zones** (`priv/static/js/three_fresnel.js`): renders independent per-TX First Fresnel Zone ellipsoids (cyan/amber/red clearance coloring per link) from every active transmitter to the receiver, exposing `host.fresnelCount` and `document.documentElement.dataset.chronosFresnelCount`.
+- **Best-Server AP ID in 3D Floor Probe** (`priv/static/js/three_heatmap.js`): when hovering the 3D floor heatmap in Multi-AP scenes (`txs.length > 1`), the live probe readout displays the winning best-server AP ID (`tx1`, `tx2`, …) alongside the local RSSI/SNR/shadow value, distance, and wall count.
+- Expanded `scripts/e2e_studio.mjs` to **58 end-to-end assertions** (`three.multi-fresnel` verifying live `chronosFresnelCount` transitions `1 → 2 → 1` on AP add/remove).
+
+### Fixed
+
+- Deleted Fresnel keys from `host.materials` instead of assigning `null` in `disposeFresnel` and `syncFresnelLegacyPointers`, preventing a WebGL teardown throw during `ThreeScene.destroyed()`.
+- Pruned removed-AP Fresnel geometry/materials before the hidden early return in `updateFresnel` so stale meshes are released immediately even when Fresnel is toggled off.
+
 ## [1.7.0] - 2026-12-10
 
 ### Added
