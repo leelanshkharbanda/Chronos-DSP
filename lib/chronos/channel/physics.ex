@@ -36,6 +36,13 @@ defmodule Chronos.Channel.Physics do
 
   @default_speed_of_light 299_792_458.0
   @default_carrier_freq_hz 2.4e9
+  @carrier_freq_presets [
+    915_000_000,
+    2_400_000_000,
+    5_800_000_000,
+    28_000_000_000,
+    60_000_000_000
+  ]
   @default_tx_power_dbm 10
   @min_tx_power_dbm 0
   @max_tx_power_dbm 30
@@ -103,6 +110,18 @@ defmodule Chronos.Channel.Physics do
   @doc "Carrier frequency in hertz (default `2.4e9`)."
   @spec carrier_freq_hz(opts()) :: float()
   def carrier_freq_hz(opts), do: Keyword.get(opts, :carrier_freq_hz, @default_carrier_freq_hz)
+
+  @doc "Multi-band carrier-frequency presets in Hz (915 MHz .. 60 GHz)."
+  @spec carrier_freq_presets() :: [pos_integer()]
+  def carrier_freq_presets, do: @carrier_freq_presets
+
+  @doc "Default carrier frequency preset, `2_400_000_000` Hz (2.4 GHz)."
+  @spec default_carrier_freq_hz() :: pos_integer()
+  def default_carrier_freq_hz, do: 2_400_000_000
+
+  @doc "Returns true when `hz` is one of the carrier-frequency presets."
+  @spec valid_carrier_freq_hz?(term()) :: boolean()
+  def valid_carrier_freq_hz?(hz), do: is_integer(hz) and hz in @carrier_freq_presets
 
   @doc "Carrier wavelength in metres."
   @spec wavelength(opts()) :: float()

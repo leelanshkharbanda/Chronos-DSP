@@ -143,6 +143,30 @@ defmodule ChronosWeb.ApiParams do
   end
 
   @doc """
+  The multi-band carrier-frequency presets in Hz, matching
+  `Chronos.Channel.Physics.carrier_freq_presets/0`.
+  """
+  @spec carrier_freq_presets() :: [pos_integer()]
+  def carrier_freq_presets, do: Chronos.Channel.Physics.carrier_freq_presets()
+
+  @doc "The default carrier frequency, 2.4 GHz."
+  @spec default_carrier_freq() :: pos_integer()
+  def default_carrier_freq, do: 2_400_000_000
+
+  @doc """
+  Validates a `carrier_freq_hz` value: must be one of the presets.
+  Returns `{:ok, hz}` or `{:error, message}`.
+  """
+  @spec validate_carrier_freq(term()) :: {:ok, pos_integer()} | {:error, String.t()}
+  def validate_carrier_freq(value) do
+    if Chronos.Channel.Physics.valid_carrier_freq_hz?(value) do
+      {:ok, value}
+    else
+      {:error, "must be one of 915 MHz, 2.4 GHz, 5.8 GHz, 28 GHz, or 60 GHz"}
+    end
+  end
+
+  @doc """
   The supported sample-rate range in Hz, `{1_000.0, 100_000_000.0}`,
   matching `Chronos.SampleRate.range/0`. Shared by the simulation controller,
   CSV export endpoints and the LiveView sample-rate control.

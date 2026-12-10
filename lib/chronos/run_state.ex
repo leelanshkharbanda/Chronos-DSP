@@ -62,6 +62,7 @@ defmodule Chronos.RunState do
             tx_gain_dbi: 0.0,
             rx_gain_dbi: 0.0,
             sample_rate: 48_000.0,
+            carrier_freq_hz: 2_400_000_000,
             noise_power: 0.01,
             noise_figure_db: 40.0,
             bandwidth_hz: 100_000_000.0,
@@ -76,6 +77,7 @@ defmodule Chronos.RunState do
           tx_gain_dbi: float(),
           rx_gain_dbi: float(),
           sample_rate: float(),
+          carrier_freq_hz: pos_integer(),
           noise_power: float(),
           noise_figure_db: float(),
           bandwidth_hz: float(),
@@ -179,6 +181,7 @@ defmodule Chronos.RunState do
       {"tx_gain_dbi", number_value(state.tx_gain_dbi)},
       {"rx_gain_dbi", number_value(state.rx_gain_dbi)},
       {"sample_rate", number_value(state.sample_rate)},
+      {"carrier_freq_hz", number_value(state.carrier_freq_hz)},
       {"noise_power", number_value(state.noise_power)},
       {"noise_figure_db", number_value(state.noise_figure_db)},
       {"bandwidth_hz", number_value(state.bandwidth_hz)},
@@ -298,6 +301,7 @@ defmodule Chronos.RunState do
          {:ok, tx_gain_dbi} <- tx_gain_field(params),
          {:ok, rx_gain_dbi} <- rx_gain_field(params),
          {:ok, sample_rate} <- sample_rate_field(params),
+         {:ok, carrier_freq_hz} <- carrier_freq_field(params),
          {:ok, noise_power} <- noise_power_field(params),
          {:ok, noise_figure_db} <- noise_figure_field(params),
          {:ok, bandwidth_hz} <- bandwidth_field(params),
@@ -312,6 +316,7 @@ defmodule Chronos.RunState do
          tx_gain_dbi: tx_gain_dbi,
          rx_gain_dbi: rx_gain_dbi,
          sample_rate: sample_rate,
+         carrier_freq_hz: carrier_freq_hz,
          noise_power: noise_power,
          noise_figure_db: noise_figure_db,
          bandwidth_hz: bandwidth_hz,
@@ -388,6 +393,29 @@ defmodule Chronos.RunState do
       ApiParams.sample_rate_range(),
       &ApiParams.validate_sample_rate/1
     )
+  end
+
+  defp carrier_freq_field(params) do
+    case Map.fetch(params, "carrier_freq_hz") do
+      :error ->
+        {:ok, ApiParams.default_carrier_freq()}
+
+      {:ok, value} when is_binary(value) ->
+        with {:ok, hz} <-
+               ApiParams.parse_query_integer(
+                 params,
+                 "carrier_freq_hz",
+                 ApiParams.default_carrier_freq(),
+                 915_000_000,
+                 60_000_000_000
+               ),
+             {:ok, hz} <- ApiParams.validate_carrier_freq(hz) do
+          {:ok, hz}
+        end
+
+      {:ok, value} ->
+        ApiParams.validate_carrier_freq(value)
+    end
   end
 
   defp noise_power_field(params) do

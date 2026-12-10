@@ -114,6 +114,18 @@ defmodule Chronos.SimServer do
     do: GenServer.call(pid, {:set_delay_scale, delay_scale}, @call_timeout)
 
   @doc """
+  Changes the carrier frequency (multi-band preset).
+
+  A render option like `sample_rate`: it survives `reset/1` and
+  `set_scenario/2` without touching the world. The value must be one of
+  `Chronos.Channel.Physics.carrier_freq_presets/0`; anything else is rejected
+  with `{:error, :invalid_value}`.
+  """
+  @spec set_carrier_freq(pid(), pos_integer()) :: :ok | {:error, :invalid_value}
+  def set_carrier_freq(pid, hz),
+    do: GenServer.call(pid, {:set_carrier_freq, hz}, @call_timeout)
+
+  @doc """
   Changes the render sample rate.
 
   A render option like `delay_scale`: it survives `reset/1` and
@@ -184,6 +196,7 @@ defmodule Chronos.SimServer do
       tx_gain_dbi: normalize_antenna_gain(Keyword.get(opts, :tx_gain_dbi)),
       rx_gain_dbi: normalize_antenna_gain(Keyword.get(opts, :rx_gain_dbi)),
       delay_scale: normalize_delay_scale(Keyword.get(opts, :delay_scale)),
+      carrier_freq_hz: normalize_carrier_freq(Keyword.get(opts, :carrier_freq_hz)),
       sample_rate: normalize_sample_rate(Keyword.get(opts, :sample_rate)),
       noise_figure_db:
         normalize_noise_term(
@@ -359,6 +372,14 @@ defmodule Chronos.SimServer do
     {:reply, {:error, :invalid_value}, state}
   end
 
+  def handle_call({:set_carrier_freq, hz}, _from, state) do
+    if Physics.valid_carrier_freq_hz?(hz) do
+      {:reply, :ok, %{state | carrier_freq_hz: hz}}
+    else
+      {:reply, {:error, :invalid_value}, state}
+    end
+  end
+
   def handle_call({:set_scenario, scenario}, _from, state) do
     scenario = normalize_scenario(scenario)
     world = Scenario.world(scenario)
@@ -395,6 +416,7 @@ defmodule Chronos.SimServer do
           seed: state.seed,
           bounds: state.bounds,
           sample_rate: state.sample_rate,
+          carrier_freq_hz: state.carrier_freq_hz,
           noise_power: state.noise_power,
           tx_power: state.tx_power,
           link_budget: state.link_budget,
@@ -552,6 +574,10 @@ defmodule Chronos.SimServer do
     else
       StatisticalTDL.default_delay_scale()
     end
+  end
+
+  defp normalize_carrier_freq(hz) do
+    if Physics.valid_carrier_freq_hz?(hz), do: hz, else: Physics.default_carrier_freq_hz()
   end
 
   # Like the other render options, an invalid start option falls back to the

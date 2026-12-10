@@ -248,8 +248,8 @@ defmodule ChronosWeb.SimComponents do
           <div id="chart-waveform" class="chart"></div>
         </figure>
         <figure class="chart-card" data-chart="spectrum">
-          <figcaption><span>Spectrum</span><span class="chart-badge" data-chart-badge="spectrum">dB</span></figcaption>
-          <div id="chart-spectrum" class="chart"></div>
+          <figcaption><span>Spectrum</span><button type="button" class="button ghost small" data-waterfall-toggle aria-pressed="false">Waterfall</button><span class="chart-badge" data-chart-badge="spectrum">dB</span></figcaption>
+          <div id="chart-spectrum" class="chart"></div><canvas id="chart-spectrum-waterfall" class="waterfall-canvas" hidden aria-label="Real-time RF spectrogram waterfall"></canvas>
         </figure>
         <figure class="chart-card" data-chart="ber">
           <figcaption><span>BER history</span><span class="chart-badge" data-chart-badge="ber">BER</span></figcaption>
@@ -278,6 +278,12 @@ defmodule ChronosWeb.SimComponents do
   attr(:scenarios, :list, required: true)
   attr(:sample_rate, :float, required: true)
   attr(:sample_rates, :list, required: true)
+  attr(:carrier_freq_hz, :integer, default: 2_400_000_000)
+
+  attr(:carrier_freqs, :list,
+    default: [915_000_000, 2_400_000_000, 5_800_000_000, 28_000_000_000, 60_000_000_000]
+  )
+
   attr(:link_budget, :atom, required: true)
   attr(:link_budget_modes, :list, required: true)
   attr(:tx_gain_dbi, :float, required: true)
@@ -384,6 +390,20 @@ defmodule ChronosWeb.SimComponents do
           10/100 MHz resolve taps into distinct samples. Higher rates shorten
           each block's time span and cost more NIF work per second.
         </p>
+      </form>
+
+      <form class="control-group" phx-change="set_carrier_freq" onsubmit="return false;">
+        <label class="control-label" for="carrier-freq">Carrier band</label>
+        <span class="select-wrap"><select id="carrier-freq" name="value">
+          <option
+            :for={hz <- @carrier_freqs}
+            value={hz}
+            selected={@carrier_freq_hz == hz}
+          >
+            <%= carrier_freq_label(hz) %>
+          </option>
+        </select></span>
+        <.field_message field="carrier_freq_hz" field_errors={@field_errors} />
       </form>
 
       <form class="control-group" onsubmit="return false;">
@@ -676,6 +696,7 @@ defmodule ChronosWeb.SimComponents do
           <.field_message field_errors={@field_errors} field={"wall_z-#{wall.id}"} />
         </div>
       </div>
+      <div id="ray-inspector" class="ray-inspector-wrap" phx-update="ignore"><div class="panel-subhead"><span>Multipath Rays</span><span class="muted" data-ray-count>0 paths</span></div><div class="ray-inspector"><table class="ray-table"><thead><tr><th>#</th><th>Kind</th><th>Delay</th><th>Power</th><th>Doppler</th></tr></thead><tbody data-ray-rows></tbody></table></div></div>
     </section>
     """
   end
@@ -954,4 +975,11 @@ defmodule ChronosWeb.SimComponents do
   defp sample_rate_label(10_000_000.0), do: "10 MHz (high rate)"
   defp sample_rate_label(100_000_000.0), do: "100 MHz (high rate)"
   defp sample_rate_label(rate), do: "#{format_scale(rate / 1000)} kHz (clamped)"
+
+  defp carrier_freq_label(915_000_000), do: "915 MHz ISM"
+  defp carrier_freq_label(2_400_000_000), do: "2.4 GHz Wi-Fi"
+  defp carrier_freq_label(5_800_000_000), do: "5.8 GHz UNII"
+  defp carrier_freq_label(28_000_000_000), do: "28 GHz mmWave"
+  defp carrier_freq_label(60_000_000_000), do: "60 GHz V-Band"
+  defp carrier_freq_label(hz), do: "#{Float.round(hz / 1.0e9, 2)} GHz"
 end

@@ -175,6 +175,7 @@ defmodule Chronos.SimFrame do
         Keyword.take(opts, [
           :channel_model,
           :delay_scale,
+          :carrier_freq_hz,
           :noise_figure_db,
           :bandwidth_hz,
           :cable_loss_db,
