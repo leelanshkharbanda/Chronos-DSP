@@ -403,7 +403,8 @@ defmodule Chronos.PanelEditTest do
       span = Enum.max(ys) - Enum.min(ys)
       assert_in_delta span / full_span, 0.75, 0.01
       # Gap reaches the top corner: max y is below the top edge (ry1).
-      refute Enum.max(ys) == Enum.max(Enum.flat_map(walls, &Enum.map(&1.vertices, &elem(&1, 1))))
+      all_ys = Enum.flat_map(walls, fn w -> Enum.map(w.vertices, &elem(&1, 1)) end)
+      refute Enum.max(ys) == Enum.max(all_ys)
     end
 
     test "corridor replaces all walls with 2 concrete + 1 glass cross-partition walls" do
