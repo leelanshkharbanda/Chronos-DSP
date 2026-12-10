@@ -26,7 +26,6 @@ defmodule Chronos.SimFrame do
   @constellation_points 128
   @waveform_points 128
   @spectrum_points 64
-  @bit_count @constellation_points * 2
 
   @default_noise_power 0.01
   @default_tx_power 10

@@ -55,6 +55,7 @@ defmodule ChronosWeb.SimLive do
     rx_gain_dbi = ApiParams.default_antenna_gain()
     noise_figure_db = ApiParams.default_noise_figure_db()
     bandwidth_hz = ApiParams.default_bandwidth_hz()
+    modulation = :qpsk
 
     initial_opts = [
       seed: @seed,
@@ -68,7 +69,8 @@ defmodule ChronosWeb.SimLive do
       carrier_freq_hz: carrier_freq_hz,
       noise_figure_db: noise_figure_db,
       bandwidth_hz: bandwidth_hz,
-      cable_loss_db: ApiParams.default_cable_loss_db()
+      cable_loss_db: ApiParams.default_cable_loss_db(),
+      modulation: modulation
     ]
 
     initial_run_state = %RunState{
@@ -83,7 +85,8 @@ defmodule ChronosWeb.SimLive do
       noise_power: @default_noise_power,
       noise_figure_db: noise_figure_db,
       bandwidth_hz: bandwidth_hz,
-      cable_loss_db: ApiParams.default_cable_loss_db()
+      cable_loss_db: ApiParams.default_cable_loss_db(),
+      modulation: modulation
     }
 
     frame = build_frame(scenario, initial_opts)
@@ -99,6 +102,8 @@ defmodule ChronosWeb.SimLive do
         tx_power: @default_tx_power,
         link_budget: link_budget,
         link_budget_modes: ApiParams.link_budget_modes(),
+        modulation: modulation,
+        modulation_schemes: ApiParams.modulation_schemes(),
         tx_gain_dbi: tx_gain_dbi,
         rx_gain_dbi: rx_gain_dbi,
         antenna_gain_range: ApiParams.antenna_gain_range(),
@@ -413,6 +418,16 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
+  def handle_event("modulation", %{"value" => value}, socket) when is_binary(value) do
+    case ApiParams.validate_modulation(value) do
+      {:ok, scheme} ->
+        apply_render_option(socket, [modulation: scheme], &SimServer.set_modulation(&1, scheme))
+
+      {:error, message} ->
+        {:noreply, put_field_error(socket, "modulation", message)}
+    end
+  end
+
   # Antenna gains (#70): render options like link_budget, validated server-side
   # against the shared range. They only matter in physical/absolute mode (the
   # sliders are disabled in normalized mode) but are kept across mode switches.
@@ -673,7 +688,7 @@ defmodule ChronosWeb.SimLive do
           />
           <.stats_strip frame={@frame} baseline={@baseline} />
           <div class="dock-splitter" data-splitter="dock" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Resize telemetry dock" title="Drag to resize · double-click to reset"></div>
-          <.telemetry_panel />
+          <.telemetry_panel frame={@frame} />
         </div>
 
         <div class="rail-splitter" data-splitter="rail" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize inspector" title="Drag to resize · double-click to reset"></div>
@@ -697,6 +712,8 @@ defmodule ChronosWeb.SimLive do
             carrier_freqs={@carrier_freqs}
             link_budget={@link_budget}
             link_budget_modes={@link_budget_modes}
+            modulation={@modulation}
+            modulation_schemes={@modulation_schemes}
             tx_gain_dbi={@tx_gain_dbi}
             rx_gain_dbi={@rx_gain_dbi}
             antenna_gain_range={@antenna_gain_range}
@@ -758,6 +775,7 @@ defmodule ChronosWeb.SimLive do
         noise_power: Keyword.fetch!(opts, :noise_power),
         tx_power: Keyword.fetch!(opts, :tx_power),
         link_budget: Keyword.fetch!(opts, :link_budget),
+        modulation: Keyword.get(opts, :modulation, :qpsk),
         tx_gain_dbi: Keyword.fetch!(opts, :tx_gain_dbi),
         rx_gain_dbi: Keyword.fetch!(opts, :rx_gain_dbi),
         delay_scale: Keyword.fetch!(opts, :delay_scale),
@@ -775,6 +793,7 @@ defmodule ChronosWeb.SimLive do
       noise_power: Keyword.fetch!(opts, :noise_power),
       tx_power: Keyword.fetch!(opts, :tx_power),
       link_budget: Keyword.fetch!(opts, :link_budget),
+      modulation: Keyword.get(opts, :modulation, :qpsk),
       tx_gain_dbi: Keyword.fetch!(opts, :tx_gain_dbi),
       rx_gain_dbi: Keyword.fetch!(opts, :rx_gain_dbi),
       delay_scale: Keyword.fetch!(opts, :delay_scale),
@@ -794,6 +813,7 @@ defmodule ChronosWeb.SimLive do
       noise_power: assigns.noise_power,
       tx_power: assigns.tx_power,
       link_budget: assigns.link_budget,
+      modulation: Map.get(assigns, :modulation, :qpsk),
       tx_gain_dbi: assigns.tx_gain_dbi,
       rx_gain_dbi: assigns.rx_gain_dbi,
       delay_scale: StatisticalTDL.default_delay_scale(),
@@ -1258,6 +1278,7 @@ defmodule ChronosWeb.SimLive do
       seed: Map.get(assigns, :seed, @seed),
       tx_power: Map.get(assigns, :tx_power, @default_tx_power),
       link_budget: Map.get(assigns, :link_budget, ApiParams.default_link_budget()),
+      modulation: Map.get(assigns, :modulation, :qpsk),
       tx_gain_dbi: Map.get(assigns, :tx_gain_dbi, ApiParams.default_antenna_gain()),
       rx_gain_dbi: Map.get(assigns, :rx_gain_dbi, ApiParams.default_antenna_gain()),
       sample_rate: Map.get(assigns, :sample_rate, ApiParams.default_sample_rate()),
@@ -1317,6 +1338,7 @@ defmodule ChronosWeb.SimLive do
       noise_power: state.noise_power,
       tx_power: state.tx_power,
       link_budget: state.link_budget,
+      modulation: Map.get(state, :modulation, :qpsk),
       tx_gain_dbi: state.tx_gain_dbi,
       rx_gain_dbi: state.rx_gain_dbi,
       delay_scale: StatisticalTDL.default_delay_scale(),
@@ -1349,6 +1371,7 @@ defmodule ChronosWeb.SimLive do
         seed: state.seed,
         tx_power: state.tx_power,
         link_budget: state.link_budget,
+        modulation: Map.get(state, :modulation, :qpsk),
         tx_gain_dbi: state.tx_gain_dbi,
         rx_gain_dbi: state.rx_gain_dbi,
         sample_rate: state.sample_rate,

@@ -795,14 +795,51 @@ export const DspCharts = {
     if (!Number.isFinite(a) || a <= 0) a = bound * 0.55;
     a = Math.min(Math.max(a, bound * 0.12), bound * 0.75);
 
+    const modId = (frame && frame.metrics && frame.metrics.modulation) || "qpsk";
+    const modLabel = (frame && frame.metrics && frame.metrics.modulation_label) || (modId === "bpsk" ? "BPSK" : modId === "qam16" ? "16-QAM" : modId === "qam64" ? "64-QAM" : "QPSK");
+    const evmScale = a * Math.sqrt(2);
+    const qam16Levels = [-3, -1, 1, 3].map((v) => v / Math.sqrt(10));
+    const qam64Levels = [-7, -5, -3, -1, 1, 3, 5, 7].map((v) => v / Math.sqrt(42));
+    const nearestLevel = (levels, value) => {
+      let best = levels[0];
+      let bestDist = Math.abs(value - best);
+      for (let k = 1; k < levels.length; k++) {
+        const dist = Math.abs(value - levels[k]);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = levels[k];
+        }
+      }
+      return best;
+    };
+
     let meanErrSq = 0;
     if (constellation.length) {
       let errSum = 0;
       for (const p of constellation) {
         const i = Number(p && p[0]) || 0;
         const q = Number(p && p[1]) || 0;
-        const ti = i >= 0 ? a : -a;
-        const tq = q >= 0 ? a : -a;
+        let refI;
+        let refQ;
+        if (modId === "bpsk") {
+          refI = i >= 0 ? 1 : -1;
+          refQ = 0;
+        } else if (modId === "qam16") {
+          const ui = evmScale > 0 ? i / evmScale : 0;
+          const uq = evmScale > 0 ? q / evmScale : 0;
+          refI = nearestLevel(qam16Levels, ui);
+          refQ = nearestLevel(qam16Levels, uq);
+        } else if (modId === "qam64") {
+          const ui = evmScale > 0 ? i / evmScale : 0;
+          const uq = evmScale > 0 ? q / evmScale : 0;
+          refI = nearestLevel(qam64Levels, ui);
+          refQ = nearestLevel(qam64Levels, uq);
+        } else {
+          refI = i >= 0 ? 1 / Math.sqrt(2) : -1 / Math.sqrt(2);
+          refQ = q >= 0 ? 1 / Math.sqrt(2) : -1 / Math.sqrt(2);
+        }
+        const ti = refI * evmScale;
+        const tq = refQ * evmScale;
         errSum += (i - ti) * (i - ti) + (q - tq) * (q - tq);
       }
       meanErrSq = errSum / constellation.length;
@@ -955,7 +992,7 @@ export const DspCharts = {
     }
     // Live badges.
     if (this.badges) {
-      if (this.badges.constellation) this.badges.constellation.textContent = evmPct != null ? "QPSK \u00b7 EVM " + evmPct.toFixed(1) + "%" : "QPSK";
+      if (this.badges.constellation) this.badges.constellation.textContent = evmPct != null ? `${modLabel} \u00b7 EVM ${evmPct.toFixed(1)}%` : modLabel;
       if (this.badges.waveform) {
         let maxAbs = 0;
         for (const w of waveform) {
