@@ -2226,6 +2226,79 @@ async function main() {
       );
     }
 
+    {
+      let highlight = null;
+      try {
+        const sceneTab = page.locator('[data-rail-tab="scene"]').first();
+        await sceneTab.scrollIntoViewIfNeeded().catch(() => {});
+        await sceneTab.click({ timeout: 5000 });
+        await sleep(300);
+        await page.evaluate(() => {
+          const host = document.querySelector("#ray-inspector");
+          const details = host
+            ? host.closest("details")
+            : document.querySelector("[data-ray-rows]")?.closest("details");
+          if (details && !details.open) details.open = true;
+        });
+        const row = page.locator("[data-ray-rows] tr[data-ray-idx]").first();
+        await row.scrollIntoViewIfNeeded().catch(() => {});
+        const idx =
+          (await row.getAttribute("data-ray-idx").catch(() => null)) || "0";
+        await row.click({ timeout: 5000 });
+        const locked = await waitFor(
+          () =>
+            page.evaluate(
+              (expected) =>
+                document.documentElement.dataset.chronosHighlightedRay === expected,
+              idx
+            ),
+          2000,
+          100
+        );
+        const rowAgain = page
+          .locator(`[data-ray-rows] tr[data-ray-idx="${idx}"]`)
+          .first();
+        await rowAgain.scrollIntoViewIfNeeded().catch(() => {});
+        await rowAgain.click({ timeout: 5000 });
+        const unlocked = await waitFor(
+          () =>
+            page.evaluate(
+              () => document.documentElement.dataset.chronosHighlightedRay === ""
+            ),
+          2000,
+          100
+        );
+        const menu = page.locator("[data-lab-menu]").first();
+        await menu.scrollIntoViewIfNeeded().catch(() => {});
+        await menu.click({ timeout: 5000 });
+        const labExists = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const pop = document.querySelector("[data-lab-popover]");
+              return !!pop && !!pop.querySelector('[data-lab-item="multi-ap-survey"]');
+            }),
+          5000
+        );
+        await page.keyboard.press("Escape");
+        highlight = {
+          idx,
+          locked: Boolean(locked),
+          unlocked: Boolean(unlocked),
+          labExists: Boolean(labExists)
+        };
+        const controlsTab = page.locator('[data-rail-tab="controls"]').first();
+        await controlsTab.scrollIntoViewIfNeeded().catch(() => {});
+        await controlsTab.click({ timeout: 5000 }).catch(() => {});
+      } catch {}
+      check(
+        "rail.ray-highlight",
+        Boolean(highlight && highlight.locked && highlight.unlocked && highlight.labExists),
+        highlight
+          ? `data-ray-idx=${highlight.idx} locked=${highlight.locked} unlocked=${highlight.unlocked} [data-lab-item="multi-ap-survey"]=${highlight.labExists}`
+          : '[data-ray-rows] tr[data-ray-idx] click did not set/clear chronosHighlightedRay, or [data-lab-item="multi-ap-survey"] missing'
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {
