@@ -1981,6 +1981,59 @@ async function main() {
       );
     }
 
+    {
+      let floorplanTemplate = null;
+      try {
+        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 });
+        await sleep(300);
+        const wallIds = () =>
+          page.evaluate(() =>
+            [...document.querySelectorAll('[id^="wall-card-"]')].map((c) => c.id).sort()
+          );
+        const idsMatch = (a, b) =>
+          Array.isArray(a) &&
+          Array.isArray(b) &&
+          a.length === b.length &&
+          a.every((id, i) => id === b[i]);
+        const beforeIds = await wallIds();
+        const officeBtn = page.locator('[data-template="office"]').first();
+        await officeBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await officeBtn.click({ timeout: 5000 });
+        const applied = await waitFor(
+          async () => {
+            const ids = await wallIds();
+            return ids.length === 3 && !idsMatch(ids, beforeIds) ? { ids } : null;
+          },
+          10000
+        );
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 });
+        await page.locator('button[phx-click="undo"]').first().click({ timeout: 5000 });
+        const restored = Boolean(
+          await waitFor(
+            async () => (idsMatch(await wallIds(), beforeIds) ? true : null),
+            10000
+          )
+        );
+        floorplanTemplate = {
+          before: beforeIds.length,
+          applied: Boolean(applied),
+          restored
+        };
+      } catch {}
+      check(
+        "scene.floorplan-template",
+        Boolean(
+          floorplanTemplate &&
+            floorplanTemplate.before != null &&
+            floorplanTemplate.applied &&
+            floorplanTemplate.restored
+        ),
+        floorplanTemplate
+          ? `wallsBefore=${floorplanTemplate.before} officeApplied3=${floorplanTemplate.applied} restoredAfterUndo=${floorplanTemplate.restored}`
+          : "[data-template=\"office\"] floorplan template interaction failed"
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {

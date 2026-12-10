@@ -619,6 +619,41 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
+  # Floorplan templates (v2.0.0): replace all walls with a Room/Corridor/
+  # Office layout fitted inside the current bounds, in one undoable step
+  # (keep_bounds keeps the survey bounds fixed). The toast only fires when
+  # the edit committed; unknown names are logged and ignored.
+  def handle_event("apply_template", %{"template" => template}, socket)
+      when is_binary(template) and template in ["room", "corridor", "office"] do
+    label = %{"room" => "Room", "corridor" => "Corridor", "office" => "Office"}[template]
+
+    case apply_panel_edit(
+           socket,
+           fn world, bounds ->
+             case PanelEdit.apply_template(world, bounds, template) do
+               {:ok, updated, _label} -> {:ok, updated}
+               {:error, reason} -> {:error, reason}
+             end
+           end,
+           nil,
+           nil,
+           keep_bounds: true
+         ) do
+      {:noreply, updated_socket} ->
+        {:noreply,
+         push_event(updated_socket, "chronos_toast", %{message: "Applied #{label} layout"})}
+
+      other ->
+        other
+    end
+  end
+
+  def handle_event("apply_template", %{"template" => template}, socket)
+      when is_binary(template) do
+    Logger.warning("Ignoring unknown floorplan template: #{inspect(template)}")
+    {:noreply, socket}
+  end
+
   # -- URL share + plain-text config (F2/F3) --------------------------------
   # Copying the share URL patches the canonical URL (handle_params then
   # re-validates it; an unchanged state is a no-op there) and pushes the URL
