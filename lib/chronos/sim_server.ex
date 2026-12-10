@@ -101,6 +101,18 @@ defmodule Chronos.SimServer do
     do: GenServer.call(pid, {:set_link_budget, mode}, @call_timeout)
 
   @doc """
+  Changes the modulation scheme (`:bpsk`, `:qpsk`, `:qam16`, or `:qam64`).
+
+  A render option like `link_budget`: it selects the test block's
+  modulation without touching the world, and survives `reset/1` and
+  `set_scenario/2`. Any other value is rejected with
+  `{:error, :invalid_value}`.
+  """
+  @spec set_modulation(pid(), Chronos.Modem.scheme()) :: :ok | {:error, :invalid_value}
+  def set_modulation(pid, scheme),
+    do: GenServer.call(pid, {:set_modulation, scheme}, @call_timeout)
+
+  @doc """
   Changes the statistical TDL delay scale.
 
   A render option like `link_budget`: it multiplies the profile's excess tap
@@ -198,6 +210,7 @@ defmodule Chronos.SimServer do
       delay_scale: normalize_delay_scale(Keyword.get(opts, :delay_scale)),
       carrier_freq_hz: normalize_carrier_freq(Keyword.get(opts, :carrier_freq_hz)),
       sample_rate: normalize_sample_rate(Keyword.get(opts, :sample_rate)),
+      modulation: normalize_modulation(Keyword.get(opts, :modulation)),
       noise_figure_db:
         normalize_noise_term(
           Keyword.get(opts, :noise_figure_db),
@@ -332,6 +345,15 @@ defmodule Chronos.SimServer do
     {:reply, {:error, :invalid_value}, state}
   end
 
+  def handle_call({:set_modulation, scheme}, _from, state)
+      when scheme in [:bpsk, :qpsk, :qam16, :qam64] do
+    {:reply, :ok, %{state | modulation: scheme}}
+  end
+
+  def handle_call({:set_modulation, _value}, _from, state) do
+    {:reply, {:error, :invalid_value}, state}
+  end
+
   def handle_call({:set_antenna_gain, key, value}, _from, state)
       when key in @antenna_gain_keys do
     if is_number(value) and Physics.finite?(value) do
@@ -423,6 +445,7 @@ defmodule Chronos.SimServer do
           tx_gain_dbi: state.tx_gain_dbi,
           rx_gain_dbi: state.rx_gain_dbi,
           delay_scale: state.delay_scale,
+          modulation: state.modulation,
           noise_figure_db: state.noise_figure_db,
           bandwidth_hz: state.bandwidth_hz,
           cable_loss_db: state.cable_loss_db,
@@ -589,4 +612,7 @@ defmodule Chronos.SimServer do
       @default_sample_rate
     end
   end
+
+  defp normalize_modulation(scheme) when scheme in [:bpsk, :qpsk, :qam16, :qam64], do: scheme
+  defp normalize_modulation(_scheme), do: :qpsk
 end
