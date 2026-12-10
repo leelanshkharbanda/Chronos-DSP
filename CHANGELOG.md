@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-10
+
+### Added
+
+- **Explicit `tx / refl` Wall Loss Badges in 3D & 2D** (`priv/static/js/three_scene.js`, `priv/static/js/sim_canvas.js`): wall badges now show both through-wall penetration loss and reflection loss side by side (e.g., `metal · 40 dB tx / 0.5 dB refl · 4m`), eliminating ambiguity on reflective metal/concrete surfaces.
+- **Responsive Badge Bounds & Overlap Avoidance**: 2D badges measure text width and clamp/wrap inside narrow canvases so neither losses nor wall height clip; 3D `resolveLabelOverlaps()` uses actual measured `offsetWidth`/`offsetHeight` bounding boxes instead of a fixed 110 px threshold.
+- **Multipath Summary Rows in Markdown RF Report** (`priv/static/app.js`): exports power-weighted `RMS Delay Spread (στ)` (preserving sub-picosecond spreads in `ps` precision) and `Coherence Bandwidth (Bc = 0.2 / στ)` in `GHz`/`MHz`/`kHz`/`Hz`, distinguishing `N/A (no paths)` on empty scenes from `Flat (zero delay spread)` on single-path channels.
+- Expanded `scripts/e2e_studio.mjs` to **71 end-to-end assertions** (`topbar.report-multipath` verifying exported multipath rows).
+
 ## [3.0.0] - 2026-12-10
 
 ### Added
