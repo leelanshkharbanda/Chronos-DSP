@@ -254,7 +254,38 @@ defmodule Chronos.SimFrame do
         rx_map = Sim.render(world, tx_block, opts, %{rx.id => paths})
         rx_block = Map.get(rx_map, rx.id, <<>>)
         samples = Packing.unpack_complex!(rx_block)
-        rx_bits = Modem.demodulate(samples, modulation)
+
+        # 1-tap complex AGC + carrier phase recovery before QAM slicing:
+        # estimate dominant channel gain h_hat = <rx, tx> / <tx, tx> and
+        # divide rx by h_hat so unit-average-power QAM thresholds align with
+        # the received constellation. Raw samples stay untouched for power
+        # measurements and constellation display.
+        demod_rx =
+          if modulation in [:qam16, :qam64] do
+            tx_samples = Packing.unpack_complex!(tx_block)
+
+            {num_re, num_im, den} =
+              Enum.zip(samples, tx_samples)
+              |> Enum.reduce({0.0, 0.0, 0.0}, fn {{ri, rq}, {ti, tq}}, {nr, ni, d} ->
+                {nr + ri * ti + rq * tq, ni + rq * ti - ri * tq, d + ti * ti + tq * tq}
+              end)
+
+            h_re = if den > 1.0e-12, do: num_re / den, else: 0.0
+            h_im = if den > 1.0e-12, do: num_im / den, else: 0.0
+            h_sq = h_re * h_re + h_im * h_im
+
+            if h_sq > 1.0e-12 do
+              Enum.map(samples, fn {i, q} ->
+                {(i * h_re + q * h_im) / h_sq, (q * h_re - i * h_im) / h_sq}
+              end)
+            else
+              samples
+            end
+          else
+            samples
+          end
+
+        rx_bits = Modem.demodulate(demod_rx, modulation)
 
         metrics =
           link
@@ -558,20 +589,41 @@ defmodule Chronos.SimFrame do
   @bit_pattern [0, 0, 0, 1, 1, 1, 1, 0]
 
   @doc """
-  Builds the deterministic test block shared by the frame and CSV export:
-  the fixed bit pattern cycled to `bit_count` bits, modulated and packed.
-  Returns `{bits, packed_block}` so callers can compute BER against `bits`.
+  Builds the deterministic test block shared by the frame and CSV export,
+  modulated and packed. Returns `{bits, packed_block}` so callers can
+  compute BER against `bits`.
 
   The scheme defaults to `:qpsk`, so `default_tx_block/1` keeps producing
-  the exact historical block; `default_tx_block/2` modulates with the given
-  scheme (`bit_count` must be a multiple of its bits-per-symbol).
+  the exact historical block (the fixed bit pattern cycled to `bit_count`
+  bits). The other schemes (`:bpsk`, `:qam16`, `:qam64`) use a balanced
+  stream instead: symbol index `rem(idx * 7 + 3, M)` for successive symbols
+  (`M` = constellation size), which is a permutation hitting every symbol
+  equally — over the 128-symbol frame block each symbol appears equally
+  often, so the block has exact unit average power. `bit_count` must be a
+  multiple of the scheme's bits-per-symbol.
   """
   @spec default_tx_block(pos_integer()) :: {[0 | 1], binary()}
   def default_tx_block(bit_count), do: default_tx_block(bit_count, :qpsk)
 
   @spec default_tx_block(pos_integer(), Modem.scheme()) :: {[0 | 1], binary()}
   def default_tx_block(bit_count, modulation) do
-    bits = @bit_pattern |> Stream.cycle() |> Enum.take(bit_count)
+    bits =
+      case modulation do
+        scheme when scheme in [:bpsk, :qam16, :qam64] ->
+          bits_per_symbol = Modem.bits_per_symbol(scheme)
+          modulus = Bitwise.bsl(1, bits_per_symbol)
+          symbol_count = div(bit_count + bits_per_symbol - 1, bits_per_symbol)
+
+          Enum.flat_map(0..(symbol_count - 1), fn idx ->
+            digits = Integer.digits(rem(idx * 7 + 3, modulus), 2)
+            List.duplicate(0, bits_per_symbol - length(digits)) ++ digits
+          end)
+          |> Enum.take(bit_count)
+
+        _other ->
+          @bit_pattern |> Stream.cycle() |> Enum.take(bit_count)
+      end
+
     {bits, bits |> Modem.modulate(modulation) |> Packing.pack_complex()}
   end
 

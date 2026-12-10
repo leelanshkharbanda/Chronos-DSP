@@ -688,7 +688,7 @@ defmodule ChronosWeb.SimLive do
           />
           <.stats_strip frame={@frame} baseline={@baseline} />
           <div class="dock-splitter" data-splitter="dock" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Resize telemetry dock" title="Drag to resize · double-click to reset"></div>
-          <.telemetry_panel frame={@frame} />
+          <.telemetry_panel />
         </div>
 
         <div class="rail-splitter" data-splitter="rail" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize inspector" title="Drag to resize · double-click to reset"></div>

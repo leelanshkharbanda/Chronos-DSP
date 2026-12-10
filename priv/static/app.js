@@ -1929,7 +1929,9 @@ function buildRfReportMarkdown() {
       ? 10.0 + 10.0 * Math.log10(receivedPower)
       : null;
   const coherentSnrDb = rxDbm !== null && noiseDbm !== null ? rxDbm - noiseDbm : null;
-  const linkMarginDb = coherentSnrDb !== null ? coherentSnrDb - 10.0 : null;
+  const requiredSnrDb = metrics.required_snr_db ?? 10;
+  const modulationLabel = metrics.modulation_label || "QPSK";
+  const linkMarginDb = coherentSnrDb !== null ? coherentSnrDb - requiredSnrDb : null;
   let capacityMbps = null;
   const noiseLinear = noiseDbm !== null ? Math.pow(10.0, (noiseDbm - 10.0) / 10.0) : null;
   if (
@@ -1991,6 +1993,8 @@ function buildRfReportMarkdown() {
     `| Carrier Band | ${rfReportCell(carrierBand)} |`,
     `| Sample Rate | ${rfReportCell(sampleRateText)} |`,
     `| Link Budget Mode | ${rfReportCell(linkBudgetMode)} |`,
+    `| Modulation | ${rfReportCell(modulationLabel)} |`,
+    `| Required SNR (dB) | ${rfReportFmt(requiredSnrDb, 2)} |`,
     `| Share URL | ${rfReportCell(shareUrl)} |`,
     "",
     "## Link Budget",

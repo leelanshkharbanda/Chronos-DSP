@@ -1700,7 +1700,7 @@ async function main() {
         const health = await waitFor(
           () =>
             page.evaluate(() => {
-              const hud = document.querySelector("[data-link-health-hud]");
+              const hud = document.querySelector("[data-link-hud]");
               const badge =
                 document.querySelector('[data-chart-badge="constellation"]')?.textContent || "";
               const hudText = hud ? hud.textContent || "" : "";

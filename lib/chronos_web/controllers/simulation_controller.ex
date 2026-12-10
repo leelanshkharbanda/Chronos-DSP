@@ -42,7 +42,10 @@ defmodule ChronosWeb.SimulationController do
   default: the sample rate), and `cable_loss_db` (0–1000 dB, default 2) tune
   the absolute-power readout and are validated by
   `ChronosWeb.ApiParams.validate_noise_figure/1`,
-  `validate_bandwidth/1`, and `validate_cable_loss/1`. `delay_scale` is an optional finite
+  `validate_bandwidth/1`, and `validate_cable_loss/1`. `modulation` is an
+  optional `bpsk`, `qpsk` (default), `qam16`, or `qam64` string, validated by
+  `ChronosWeb.ApiParams.validate_modulation/1`; it selects the test block's
+  scheme. `delay_scale` is an optional finite
   number in `0.1..1000.0` (default `1.0`), validated by
   `ChronosWeb.ApiParams.validate_delay_scale/1`; it multiplies the statistical
   TDL profile's excess tap delays and is only accepted with
@@ -88,6 +91,7 @@ defmodule ChronosWeb.SimulationController do
           noise_power: options.noise_power,
           tx_power: options.tx_power,
           link_budget: options.link_budget,
+          modulation: options.modulation,
           tx_gain_dbi: options.tx_gain_dbi,
           rx_gain_dbi: options.rx_gain_dbi,
           noise_figure_db: options.noise_figure_db,
@@ -143,6 +147,7 @@ defmodule ChronosWeb.SimulationController do
          {:ok, noise_power} <- validate_noise_power(params),
          {:ok, tx_power} <- validate_tx_power(params),
          {:ok, link_budget} <- validate_link_budget(params),
+         {:ok, modulation} <- validate_modulation(params),
          {:ok, tx_gain_dbi} <- validate_tx_gain(params),
          {:ok, rx_gain_dbi} <- validate_rx_gain(params),
          {:ok, noise_figure_db} <- validate_noise_figure(params),
@@ -158,6 +163,7 @@ defmodule ChronosWeb.SimulationController do
          noise_power: noise_power,
          tx_power: tx_power,
          link_budget: link_budget,
+         modulation: modulation,
          tx_gain_dbi: tx_gain_dbi,
          rx_gain_dbi: rx_gain_dbi,
          noise_figure_db: noise_figure_db,
@@ -218,6 +224,10 @@ defmodule ChronosWeb.SimulationController do
     ApiParams.validate_link_budget(
       Map.get(params, "link_budget", ApiParams.default_link_budget())
     )
+  end
+
+  defp validate_modulation(params) do
+    ApiParams.validate_modulation(Map.get(params, "modulation", ApiParams.default_modulation()))
   end
 
   defp validate_tx_gain(params) do

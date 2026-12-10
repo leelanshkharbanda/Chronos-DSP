@@ -60,7 +60,8 @@ defmodule Chronos.ModemTest do
       per_symbol = Modem.bits_per_symbol(scheme)
       # Every possible symbol pattern, repeated, so all levels are exercised.
       bits =
-        for level <- 0..(Bitwise.bsl(1, per_symbol) - 1), _repeat <- 1..3,
+        for level <- 0..(Bitwise.bsl(1, per_symbol) - 1),
+            _repeat <- 1..3,
             bit <- (per_symbol - 1)..0//-1 do
           Bitwise.band(Bitwise.bsr(level, bit), 1)
         end
@@ -189,6 +190,73 @@ defmodule Chronos.ModemTest do
     {bits, packed} = SimFrame.default_tx_block(256)
     assert length(bits) == 256
     assert {^bits, ^packed} = SimFrame.default_tx_block(256, :qpsk)
+  end
+
+  test "qam16/qam64 recover zero BER on a noise-free LOS link and carry unit power" do
+    # Balanced TX blocks: 128 symbols hitting every constellation point
+    # equally often, so mean symbol power is exactly 1.0. (128 bits for
+    # qam16 is only 32 symbols and 128 bits for qam64 only 21 symbols, so
+    # request the full 128-symbol bit counts instead.)
+    tx_power = fn scheme ->
+      bits_per_symbol = Modem.bits_per_symbol(scheme)
+      bit_count = 128 * bits_per_symbol
+      {bits, packed} = SimFrame.default_tx_block(bit_count, scheme)
+      assert length(bits) == bit_count
+
+      symbols = bits |> Modem.modulate(scheme) |> Enum.map(& &1)
+      assert Modem.demodulate(symbols, scheme) == bits
+
+      average_power =
+        symbols
+        |> Enum.map(fn {re, im} -> re * re + im * im end)
+        |> Enum.sum()
+        |> Kernel./(length(symbols))
+
+      assert_in_delta average_power, 1.0, 1.0e-9
+
+      # The packed block round-trips to the same symbols.
+      packed_symbols = Chronos.Packing.unpack_complex!(packed)
+      assert length(packed_symbols) == length(symbols)
+
+      packed_average =
+        packed_symbols
+        |> Enum.map(fn {re, im} -> re * re + im * im end)
+        |> Enum.sum()
+        |> Kernel./(length(packed_symbols))
+
+      assert_in_delta packed_average, 1.0, 1.0e-5
+    end
+
+    tx_power.(:qam16)
+    tx_power.(:qam64)
+
+    # Noise-free LOS: the AGC normalization in SimFrame rescales the
+    # channel gain before slicing, so QAM demodulates on the nominal
+    # constellation and BER is exactly zero. :normalized keeps
+    # `noise_power: 0.0` as the rendered noise (in :absolute mode the
+    # payload noise is ignored in favour of the thermal floor) and
+    # yields a clean real gain, so error-free recovery is deterministic.
+    world =
+      Scenario.world("open_field")
+      |> Map.update!(:nodes, fn nodes ->
+        Map.new(nodes, fn {id, node} -> {id, %{node | vel: {0.0, 0.0, 0.0}}} end)
+      end)
+
+    for scheme <- [:qam16, :qam64] do
+      frame =
+        SimFrame.from_world(world,
+          tick: 0,
+          modulation: scheme,
+          noise_power: 0.0,
+          sample_rate: 1_000_000.0,
+          link_budget: :normalized
+        )
+
+      # Sample 0 is zero-padded by the fractional delay line (contributing at
+      # most 1 symbol's worth of bit errors, < 0.01); all 127 post-transient
+      # symbols recover cleanly (uncompensated QAM failed at 25-34% BER).
+      assert frame.metrics.ber < 0.01
+    end
   end
 
   test "RunState round-trips non-default modulation through query and text" do

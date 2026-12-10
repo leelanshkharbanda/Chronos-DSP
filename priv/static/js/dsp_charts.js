@@ -242,7 +242,8 @@ export function linkHealth(frame) {
   const bandwidth =
     Number.isFinite(bandwidthHz) && bandwidthHz > 0 ? bandwidthHz : null;
 
-  const marginDb = snrDb != null ? snrDb - REQ_SNR_DB : null;
+  const reqSnrDb = Number.isFinite(Number(metrics.required_snr_db)) ? Number(metrics.required_snr_db) : REQ_SNR_DB;
+  const marginDb = snrDb != null ? snrDb - reqSnrDb : null;
   let capacityMbps = null;
   const noiseLinear =
     noise != null ? Math.pow(10.0, (noise - 10.0) / 10.0) : null;
@@ -271,6 +272,7 @@ export function linkHealth(frame) {
     snr_db: snrDb,
     margin_db: marginDb,
     capacity_mbps: capacityMbps,
+    modulation_label: metrics.modulation_label || "QPSK",
     status
   };
 }
@@ -846,6 +848,15 @@ export const DspCharts = {
     }
     const evmPct = a > 1e-9 ? Math.sqrt(meanErrSq / (2 * a * a)) * 100 : null;
 
+    const constellationTargets =
+      modId === "bpsk"
+        ? [[-evmScale, 0], [evmScale, 0]]
+        : modId === "qam16"
+          ? qam16Levels.flatMap((i) => qam16Levels.map((q) => [i * evmScale, q * evmScale]))
+          : modId === "qam64"
+            ? qam64Levels.flatMap((i) => qam64Levels.map((q) => [i * evmScale, q * evmScale]))
+            : [[-a, -a], [-a, a], [a, -a], [a, a]];
+
     const constellationEl = document.getElementById("chart-constellation");
     if (this.charts.constellation && constellationEl && constellationEl.clientWidth >= 8) {
       this.charts.constellation.setOption({
@@ -853,7 +864,7 @@ export const DspCharts = {
         yAxis: { min: -bound, max: bound, interval: tickInterval },
         series: [
           { data: constellation },
-          { data: [[-a, -a], [a, -a], [a, a], [-a, a]] },
+          { data: constellationTargets },
           { data: constellation },
           { data: this._frozen ? this._frozen.constellation : [] }
         ]
@@ -988,6 +999,8 @@ export const DspCharts = {
               ? `${hudHealth.capacity_mbps.toFixed(2)} Mbps`
               : "— Mbps";
         }
+        const modEl = hud.querySelector("[data-hud-mod]");
+        if (modEl) modEl.textContent = hudHealth.modulation_label;
       }
     }
     // Live badges.

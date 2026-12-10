@@ -107,7 +107,7 @@ defmodule ChronosWeb.SimComponents do
         <span class="link-hud-dot" data-hud-dot></span>
         <span>SNR <strong data-hud-snr><%= format_db(health.snr_db) %> dB</strong></span>
         <span>Margin <strong data-hud-margin><%= format_db(health.margin_db) %> dB</strong></span>
-        <span><%= health.modulation_label %></span>
+        <span data-hud-mod><%= health.modulation_label %></span>
         <span><strong data-hud-capacity><%= format_capacity(health.capacity_mbps) %></strong></span>
       </div>
 
@@ -216,8 +216,6 @@ defmodule ChronosWeb.SimComponents do
     """
   end
 
-  attr(:frame, :map, default: nil)
-
   def telemetry_panel(assigns) do
     ~H"""
     <section class="panel telemetry">
@@ -242,7 +240,7 @@ defmodule ChronosWeb.SimComponents do
 
       <div id="dsp-charts" phx-hook="DspCharts" phx-update="ignore" class="chart-grid" data-telemetry-mode="overview">
         <figure class="chart-card" data-chart="constellation">
-          <figcaption><span>Constellation</span><span class="chart-badge" data-chart-badge="constellation"><%= (@frame && Map.get(@frame.metrics, :modulation_label)) || "QPSK" %></span></figcaption>
+          <figcaption><span>Constellation</span><span class="chart-badge" data-chart-badge="constellation">QPSK</span></figcaption>
           <div id="chart-constellation" class="chart"></div>
         </figure>
         <figure class="chart-card" data-chart="waveform">
