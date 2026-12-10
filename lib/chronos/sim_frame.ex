@@ -237,20 +237,29 @@ defmodule Chronos.SimFrame do
 
     case nodes_of_type(world, :rx) do
       [] ->
+        requested = Keyword.get(opts, :modulation, :qpsk)
+        empty_effective = if requested == :auto, do: :bpsk, else: requested
+
         {:empty,
          empty_metrics()
          |> Map.merge(link)
          |> Map.merge(absolute_metrics([], opts))
-         |> Map.merge(modulation_metrics(opts)), opts, cache}
+         |> Map.merge(modulation_metrics(requested, empty_effective)), opts, cache}
 
       [rx | _] ->
-        modulation = Keyword.get(opts, :modulation, :qpsk)
-        bits_count = @constellation_points * Modem.bits_per_symbol(modulation)
-        {bits, tx_block} = default_tx_block(bits_count, modulation)
-
         # Compute this receiver's paths once and reuse them for the rendered
         # block and the path count (previously two separate calls).
         {paths, cache} = cached_paths(cache, world, rx.id, opts)
+
+        requested = Keyword.get(opts, :modulation, :qpsk)
+
+        effective_mod =
+          if requested == :auto,
+            do: Modem.select_amc(estimate_amc_snr_db(paths, opts)),
+            else: requested
+
+        bits_count = @constellation_points * Modem.bits_per_symbol(effective_mod)
+        {bits, tx_block} = default_tx_block(bits_count, effective_mod)
         rx_map = Sim.render(world, tx_block, opts, %{rx.id => paths})
         rx_block = Map.get(rx_map, rx.id, <<>>)
         samples = Packing.unpack_complex!(rx_block)
@@ -261,7 +270,7 @@ defmodule Chronos.SimFrame do
         # the received constellation. Raw samples stay untouched for power
         # measurements and constellation display.
         demod_rx =
-          if modulation in [:qam16, :qam64] do
+          if effective_mod in [:qam16, :qam64] do
             tx_samples = Packing.unpack_complex!(tx_block)
 
             {num_re, num_im, den} =
@@ -285,7 +294,7 @@ defmodule Chronos.SimFrame do
             samples
           end
 
-        rx_bits = Modem.demodulate(demod_rx, modulation)
+        rx_bits = Modem.demodulate(demod_rx, effective_mod)
 
         metrics =
           link
@@ -296,7 +305,7 @@ defmodule Chronos.SimFrame do
             rx_id: to_string(rx.id)
           })
           |> Map.merge(absolute_metrics(paths, opts))
-          |> Map.merge(modulation_metrics(modulation))
+          |> Map.merge(modulation_metrics(requested, effective_mod))
 
         {:ok, metrics, samples, opts, cache}
     end
@@ -369,21 +378,44 @@ defmodule Chronos.SimFrame do
     end
   end
 
+  # Estimated SNR (dB) the AMC selector consumes.
+  #
+  # In `:absolute` mode this is the readout's own `snr_db` from
+  # `absolute_metrics/2` (recomputed from the same paths and opts, so the
+  # selection and the displayed readout agree). In the other modes there
+  # is no dBm readout, so the SNR is the coherent-gain signal power over
+  # the linear `:noise_power` scalar (`@default_noise_power` when absent):
+  # a zero/negative noise power means a noise-free link (40.0 dB when
+  # there is signal, `nil` when there is none).
+  defp estimate_amc_snr_db(paths, opts) do
+    if Physics.link_budget_mode(opts) == :absolute do
+      absolute_metrics(paths, opts)[:snr_db]
+    else
+      sum_gain = Enum.reduce(paths, 0.0, fn p, acc -> acc + abs(p.gain) end)
+      sig_pow = sum_gain * sum_gain
+      noise_pow = Keyword.get(opts, :noise_power, @default_noise_power)
+
+      cond do
+        noise_pow <= 0.0 and sig_pow > 0.0 -> 40.0
+        noise_pow <= 0.0 -> nil
+        true -> 10.0 * :math.log10(max(sig_pow, 1.0e-18) / noise_pow)
+      end
+    end
+  end
+
   # Modulation readout for the metrics map: the active scheme as a string
   # (so the frame stays JSON-safe and matches the API values), its display
-  # label, and the approximate SNR it needs.
-  defp modulation_metrics(opts_or_modulation) do
-    modulation =
-      if is_list(opts_or_modulation) do
-        Keyword.get(opts_or_modulation, :modulation, :qpsk)
-      else
-        opts_or_modulation
-      end
-
+  # label, and the approximate SNR it needs. With AMC the string is the
+  # effective (selected) scheme and the label carries the `AMC · ` prefix
+  # so the readouts show both the requested mode and the selected scheme.
+  defp modulation_metrics(requested, effective_mod) do
     %{
-      modulation: Atom.to_string(modulation),
-      modulation_label: Modem.label(modulation),
-      required_snr_db: Modem.required_snr_db(modulation)
+      modulation: Atom.to_string(effective_mod),
+      modulation_label:
+        if requested == :auto,
+          do: "AMC · #{Modem.label(effective_mod)}",
+          else: Modem.label(effective_mod),
+      required_snr_db: Modem.required_snr_db(effective_mod)
     }
   end
 
