@@ -765,7 +765,9 @@ defmodule ChronosWeb.SimComponents do
               aria-label={"#{wall.id} attenuation override"}
             />
             <span class="slider-value">
-              <%= if wall.auto, do: "auto · #{wall.material_reflection_db} dB", else: "#{wall.attenuation_db} dB" %>
+              <%= if wall.auto,
+                do: "auto · refl #{wall.material_reflection_db} dB",
+                else: "refl #{wall.attenuation_db} dB" %>
             </span>
           </form>
           <.field_message field_errors={@field_errors} field={"wall_att-#{wall.id}"} />
