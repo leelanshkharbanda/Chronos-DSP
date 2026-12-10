@@ -2711,6 +2711,17 @@ dialog.cmdk .cmdk-input {
   outline-offset: 2px;
 }
 
+.link-budget-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.link-budget-summary > span {
+  margin-right: auto;
+}
+
 .link-budget-grid {
   display: flex;
   flex-direction: column;
