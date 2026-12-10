@@ -2321,6 +2321,11 @@ async function main() {
             .evaluate(() => document.documentElement.dataset.chronosHeatMetric || "")
             .catch(() => "")) || "(current RSSI/SNR)";
         await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
+        const covBefore = Number(
+          await page
+            .evaluate(() => document.querySelector("[data-heat-coverage-pct]")?.dataset.heatCoveragePct)
+            .catch(() => NaN)
+        );
         await page.locator('button[phx-click="pin_baseline"]').first().click({ timeout: 5000 });
         await sleep(300);
         await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 }).catch(() => {});
@@ -2347,6 +2352,18 @@ async function main() {
               .evaluate(() => document.documentElement.dataset.chronosCovDelta || "")
               .catch(() => "");
         const deltaText = deltaInfo ? deltaInfo.text : "";
+        const covAfter = Number(
+          await page
+            .evaluate(() => document.querySelector("[data-heat-coverage-pct]")?.dataset.heatCoveragePct)
+            .catch(() => NaN)
+        );
+        const expectedDelta = covAfter - covBefore;
+        const deltaMatches =
+          Number.isFinite(covBefore) &&
+          Number.isFinite(covAfter) &&
+          Number.isFinite(Number(deltaRaw)) &&
+          Math.abs(Number(deltaRaw) - expectedDelta) <= 0.2 &&
+          deltaText.includes(`+${expectedDelta.toFixed(1)}%`);
         const removeBtn = page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').first();
         if ((await page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').count().catch(() => 0)) > 0) {
           await removeBtn.click({ timeout: 5000 }).catch(() => {});
@@ -2361,7 +2378,12 @@ async function main() {
         await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
         await page.locator('button[phx-click="clear_baseline"]').first().click({ timeout: 5000 });
         const cleared = await waitFor(
-          () => page.evaluate(() => document.documentElement.dataset.chronosCovDelta === ""),
+          () =>
+            page.evaluate(
+              () =>
+                document.documentElement.dataset.chronosCovDelta === "" &&
+                document.querySelector("[data-heat-cov-delta]") === null
+            ),
           2000,
           100
         );
@@ -2370,6 +2392,10 @@ async function main() {
           heatMetric,
           delta: deltaRaw,
           deltaText,
+          covBefore,
+          covAfter,
+          expectedDelta,
+          deltaMatches,
           removed: Boolean(removed),
           cleared: Boolean(cleared)
         };
@@ -2381,10 +2407,11 @@ async function main() {
             baselineCov.warehouseActive &&
             Number(baselineCov.delta) > 0 &&
             baselineCov.deltaText.includes("+") &&
+            baselineCov.deltaMatches &&
             baselineCov.cleared
         ),
         baselineCov
-          ? `warehouse=${baselineCov.warehouseActive} heatMetric=${baselineCov.heatMetric} chronosCovDelta=${baselineCov.delta} [data-heat-cov-delta]="${baselineCov.deltaText}" removedTx2=${baselineCov.removed} cleared=${baselineCov.cleared}`
+          ? `warehouse=${baselineCov.warehouseActive} heatMetric=${baselineCov.heatMetric} chronosCovDelta=${baselineCov.delta} expectedDelta=${baselineCov.expectedDelta} covBefore=${baselineCov.covBefore} covAfter=${baselineCov.covAfter} deltaMatches=${baselineCov.deltaMatches} [data-heat-cov-delta]="${baselineCov.deltaText}" removedTx2=${baselineCov.removed} cleared=${baselineCov.cleared}`
           : "pin_baseline / add_tx tx2 did not produce a positive chronosCovDelta with + delta text, or clear_baseline did not clear it"
       );
     }

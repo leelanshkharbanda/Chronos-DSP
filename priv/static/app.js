@@ -1075,6 +1075,18 @@ function openShortcuts() {
 
 // --- Global wiring ---------------------------------------------------------
 
+let baselinePinnedAt = 0;
+
+function reconcileBaselineCov() {
+  if (!window.__chronosBaselineCov) return;
+  if (Date.now() - baselinePinnedAt <= 1500) return;
+  if (!document.querySelector('button[phx-click="pin_baseline"]')) return;
+  window.__chronosBaselineCov = null;
+  window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: null }));
+}
+
+window.__chronosReconcileBaselineCov = reconcileBaselineCov;
+
 document.addEventListener("click", (event) => {
   const actionButton = closestFrom(
     event.target,
@@ -1116,8 +1128,9 @@ document.addEventListener("click", (event) => {
     if (value === "pin_baseline") {
       const snap = window.__chronosCoverageState ? { ...window.__chronosCoverageState } : null;
       window.__chronosBaselineCov = snap;
+      baselinePinnedAt = Date.now();
       window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: snap }));
-      toast("Baseline pinned");
+      toast(snap ? "Baseline pinned" : "Baseline pinned (link metrics only)");
     } else if (value === "clear_baseline") {
       window.__chronosBaselineCov = null;
       window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: null }));
@@ -1818,6 +1831,7 @@ function initWalkTest() {
     const frame = event.detail;
     lastFrame = frame;
     window.lastFrame = frame;
+    reconcileBaselineCov();
     updateLinkBudgetBreakdown(frame);
     if (!walkRecording || !frame) return;
     const sample = coherentWalkSample(frame);
@@ -2188,9 +2202,30 @@ function buildRfReportMarkdown() {
     `| Shannon Capacity (Mbps) | ${rfReportFmt(capacityMbps, 2)} |`,
     `| BER | ${ber !== null ? ber.toFixed(4) : "—"} |`,
     "",
-    ...(window.__chronosBaselineCov && window.__chronosCoverageState && Number.isFinite(window.__chronosBaselineCov.pct) && Number.isFinite(window.__chronosCoverageState.pct) && window.__chronosBaselineCov.metric === window.__chronosCoverageState.metric && window.__chronosBaselineCov.tier === window.__chronosCoverageState.tier && window.__chronosCoverageState.metric !== "shadow"
-      ? [`- **Spatial Coverage vs Baseline:** ${window.__chronosBaselineCov.pct.toFixed(1)}% → ${window.__chronosCoverageState.pct.toFixed(1)}% (Δ ${(window.__chronosCoverageState.pct - window.__chronosBaselineCov.pct).toFixed(1)}%)`, ""]
-      : []),
+    ...(() => {
+      const base = window.__chronosBaselineCov;
+      const cur = window.__chronosCoverageState;
+      if (
+        !base ||
+        !cur ||
+        !Number.isFinite(base.pct) ||
+        !Number.isFinite(cur.pct) ||
+        base.metric !== cur.metric ||
+        base.tier !== cur.tier ||
+        base.boundsKey !== cur.boundsKey ||
+        cur.metric === "shadow" ||
+        cur.frameTick !== tick
+      ) {
+        return [];
+      }
+      const delta = cur.pct - base.pct;
+      const deltaStr = delta > 0 ? `+${delta.toFixed(1)}%` : `${delta.toFixed(1)}%`;
+      const thresholdLabel = cur.thresholdLabel || "";
+      return [
+        `- **Spatial Coverage vs Baseline (${thresholdLabel}):** ${cur.pct.toFixed(1)}% (${deltaStr} vs ${base.pct.toFixed(1)}%)`,
+        ""
+      ];
+    })(),
     "## Multipath Propagation Rays",
     ""
   ];

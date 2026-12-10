@@ -154,7 +154,21 @@ function syncCoverageState(host, metric) {
   const covPct = host.heatCoveragePct;
   const visible = host.heatmapOn !== false;
   if (visible && activeMetric !== "shadow" && Number.isFinite(covPct)) {
-    window.__chronosCoverageState = { pct: covPct, metric: activeMetric, tier: normalizeCovTier(host.covTier) };
+    const frame = host.frame;
+    const bounds = host.currentBounds || (frame && typeof host.frameBounds === "function" ? host.frameBounds(frame) : null);
+    const thresholds = covThresholds(host.covTier);
+    const threshold = activeMetric === "snr" ? thresholds.snrDb : thresholds.rssiDbm;
+    window.__chronosCoverageState = {
+      pct: covPct,
+      metric: activeMetric,
+      tier: normalizeCovTier(host.covTier),
+      boundsKey:
+        bounds && [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY].every((v) => Number.isFinite(v))
+          ? `${bounds.minX.toFixed(2)},${bounds.minY.toFixed(2)},${bounds.maxX.toFixed(2)},${bounds.maxY.toFixed(2)}`
+          : null,
+      frameTick: frame && Number.isFinite(Number(frame.tick)) ? Math.round(Number(frame.tick)) : null,
+      thresholdLabel: activeMetric === "snr" ? `SNR ≥ ${threshold} dB` : `RSSI ≥ ${threshold} dBm`
+    };
   } else {
     window.__chronosCoverageState = null;
   }
@@ -166,12 +180,16 @@ function syncCoverageDelta(host, metric) {
   const activeMetric = normalizeHeatMetric(metric !== undefined && metric !== null ? metric : host.heatMetric);
   const covPct = host.heatCoveragePct;
   const base = typeof window !== "undefined" ? window.__chronosBaselineCov : null;
+  const cur = typeof window !== "undefined" ? window.__chronosCoverageState : null;
   let delta = null;
   if (
     base &&
+    cur &&
     Number.isFinite(base.pct) &&
-    base.metric === activeMetric &&
-    base.tier === normalizeCovTier(host.covTier) &&
+    Number.isFinite(cur.pct) &&
+    base.metric === cur.metric &&
+    base.tier === cur.tier &&
+    base.boundsKey === cur.boundsKey &&
     activeMetric !== "shadow" &&
     Number.isFinite(covPct)
   ) {
