@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-10
+
+### Added
+
+- **Interactive Cable / Feeder Loss Slider (`0–15 dB`, dynamic max for imported URLs)** (`SimServer.set_cable_loss_db/2`, `SimLive` `"cable_loss_db"` with `replace: true` history preservation, `Advanced RF` `#cable-loss-slider`): completes 100% interactive control of the full Friis RF front-end link budget (`TX Power`, `TX Gain`, `RX Gain`, `Cable Loss`, `Carrier Frequency`, `Channel Bandwidth`, `Modulation / AMC`, `Noise Floor`).
+- **1-Click Copy Link Budget Markdown** (`[data-action="copy-link-budget"]` in `Link Budget` header): copies a complete, reconciled Friis Markdown link-budget table (`TX Power`, `TX Gain`, `RX Gain`, `Cable Loss`, `FSPL`, `Excess / wall loss`, `RX Power`, `Noise Floor`, `Link SNR`, `Required SNR`, `Fade Margin`) to the clipboard without collapsing the panel.
+- Expanded ExUnit suite to **933 tests/properties** (zero warnings) and `scripts/e2e_studio.mjs` to **70 end-to-end assertions** (`rf.cable-loss-and-copy` verifying live `cable_loss_db` updates and exact clipboard Markdown payload).
+
 ## [2.9.0] - 2026-12-10
 
 ### Added
