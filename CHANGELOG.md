@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-10
+
+### Added
+
+- **2D Spatial Coverage % Delta Parity (`SimCanvas`)**: aligned `SimCanvas.buildHeatmap` to the exact same 64×64 endpoint grid and sampled `boundsKey` as 3D `three_heatmap.js` so switching views on an unchanged frame reports identical coverage % (`0.0%` delta), displays live `ΔCov` on the 2D legend, and ensures only the active visible view publishes `__chronosCoverageState`.
+- **Walk-Test Structured JSON Export** (`lib/chronos_web/live/sim_components.ex`, `priv/static/app.js`): added a `JSON` export button (`[data-walk-action="export-json"]`) downloading `chronos-walk-test-tick<N>.json` with per-sample `carrier_freq_hz` and `scenario` metadata, summary statistics (omitting invalid RSSI aggregates for mixed-unit buffers), and full recorded sample arrays.
+- Expanded ExUnit suite to **931 tests/properties** and `scripts/e2e_studio.mjs` to **66 end-to-end assertions** (`walktest.export-json` verifying live download, schema, and `Promise.all` safety).
+
 ## [2.5.0] - 2026-12-10
 
 ### Added
