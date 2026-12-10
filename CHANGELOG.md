@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-10
+
+### Added
+
+- Two new built-in RF scenarios (`urban_canyon` with reinforced-concrete & brick street facades, and `warehouse` with 40 dB metallic racking aisles + drywall partition), wired into the Controls rail, `⌘K` Command Palette, and full ExUnit bounds/kinematics tests.
+- Live Spatial RF Coverage % readout computed at zero extra loop cost inside both the 3D (`three_heatmap.js`) and 2D (`sim_canvas.js`) heatmap grids (`Cov XX.X% ≥ -75 dBm`, `Cov XX.X% ≥ 10 dB`, `Shadowed XX.X%`), with multi-TX parity across 3D and 2D.
+- Expanded `scripts/e2e_studio.mjs` from 44 to **51 end-to-end assertions** (covering `urban_canyon`, `warehouse`, spatial coverage %, 3D tape measure lock & Escape clear, 2D glass brush draw + wall-meta + Undo, Share `.txt` download, and Command Palette `Measure`), plus updated `README.md`.
+
+### Fixed
+
+- Fixed a 2D ray-segment determinant sign bug and multi-edge double-counting in `priv/static/js/three_heatmap.js` so 3D and 2D heatmaps, floor probes, and spatial coverage % match accurately behind every wall.
+- Reset 2D spatial coverage when importing transmitter-free configs, sized the 2D legend backdrop to enclose the coverage readout cleanly, and added `max-width` / `justify-content: flex-end` to `.scene-3d-craft-hud` so toolbar controls never clip.
+
 ## [1.2.0] - 2026-12-10
 
 ### Added
