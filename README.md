@@ -204,6 +204,8 @@ transmission loss (`m · … dB`); **Undo** removes it cleanly.
 
 **Multi-AP Site-Survey Mode**: use **Add AP (TX)** / **Add Access Point (TX)** to add transmitters (up to 4 transmitters) and **Remove** to delete an extra AP; best-server logic drives the 3D/2D heatmaps and the live spatial coverage % readout, so each added AP boosts covered floor area. In Multi-AP scenes the **3D First Fresnel Zones** render independently per AP (cyan/amber/red clearance per link) and the **3D Floor Probe** reports the best-server AP ID (`tx1`/`tx2`/…) alongside the local value, distance, and wall count. The **Ray Inspector** also shows a **Multi-AP Per-AP Serving Summary** (`[data-ap-summary]`) listing each AP's serving share in multi-AP scenes, with **2D Best-Server Floor Probe parity** so the top-down view reports the winning AP the same way as 3D.
 
+**Multi-AP RF Handoff / Roaming Boundary Overlay** (v2.7.0): amber-gold wall-aware best-server boundary lines appear on both 3D & 2D heatmaps when 2+ APs are active.
+
 **Telemetry dock** (v1.0.0): Overview (constellation/waveform/spectrum), All 5
 panels, and single-panel tabs (Constellation, Waveform, Spectrum, CIR/PDP,
 BER, `|H(f)|`). The `|H(f)|` panel shows **$B_c$ + Deep-Fade Notch Markers**.
@@ -267,7 +269,7 @@ NODE_PATH=tools/ui_oracle/node_modules node scripts/e2e_studio.mjs [url] [outDir
 
 Defaults to `http://127.0.0.1:4000/`; pass an `outDir` to save
 `e2e_desktop.png`, `e2e_tablet.png`, and `e2e_mobile.png` screenshots. Exits
-non-zero on any console error, page exception, or failed assertion. (66 assertions in v2.6.0, including `walktest.export-json`, `desktop.no-stage-clip`, `controls.link-budget-breakdown`, `rail.multi-ap-summary`, `rail.ray-highlight`, and `three.baseline-cov-delta`.) v2.5.0 adds **Live Spatial Coverage % Delta (`ΔCov`) on Pin Baseline**: pinning a baseline from the Controls rail shows the live coverage change (`+x.x%`) in the 3D heat legend until cleared. v2.6.0 adds the Walk-Test **JSON** export (`chronos-walk-test-tick<N>.json`, guarded by `walktest.export-json`) and **2D `ΔCov` parity** between the 3D and top-down heatmaps.
+non-zero on any console error, page exception, or failed assertion. (67 assertions in v2.7.0, including `walktest.export-json`, `desktop.no-stage-clip`, `controls.link-budget-breakdown`, `rail.multi-ap-summary`, `rail.ray-highlight`, `three.baseline-cov-delta`, and `three.handoff-boundary`.) v2.5.0 adds **Live Spatial Coverage % Delta (`ΔCov`) on Pin Baseline**: pinning a baseline from the Controls rail shows the live coverage change (`+x.x%`) in the 3D heat legend until cleared. v2.6.0 adds the Walk-Test **JSON** export (`chronos-walk-test-tick<N>.json`, guarded by `walktest.export-json`) and **2D `ΔCov` parity** between the 3D and top-down heatmaps. v2.7.0 adds the **Multi-AP RF Handoff / Roaming Boundary Overlay** on both 3D & 2D heatmaps when 2+ APs are active, guarded by `three.handoff-boundary`.
 
 ## JSON API
 

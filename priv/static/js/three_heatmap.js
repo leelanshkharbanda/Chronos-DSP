@@ -43,6 +43,7 @@ function wallLossForRay(txX, txY, px, py, wallGroups) {
 export function buildHeatmap(host, SCENE3D_COLORS) {
   const THREE = host.THREE;
   if (!THREE || !host.world) return;
+  host.SCENE3D_COLORS = SCENE3D_COLORS || host.SCENE3D_COLORS || null;
   host.covTier = readChronosUiState().covTier;
   const stops = [SCENE3D_COLORS.background, SCENE3D_COLORS.gridStrong, SCENE3D_COLORS.statistical, SCENE3D_COLORS.los, SCENE3D_COLORS.reflection];
   const lut = new Uint8Array(256 * 3);
@@ -282,6 +283,9 @@ export function updateHeatmapIfDirty(host) {
     if (!host.heatmapOn && typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
       document.documentElement.dataset.chronosHeatContourCells = "0";
     }
+    if (!host.heatmapOn && isHostVisible(host) && typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+      document.documentElement.dataset.chronosHandoffCells = "0";
+    }
     return;
   }
   host.heatmapDirty = false;
@@ -291,6 +295,9 @@ export function updateHeatmapIfDirty(host) {
     syncCoverageDelta(host, normalizeHeatMetric(host.heatMetric));
     if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
       document.documentElement.dataset.chronosHeatContourCells = "0";
+    }
+    if (isHostVisible(host) && typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+      document.documentElement.dataset.chronosHandoffCells = "0";
     }
     return;
   }
@@ -332,6 +339,9 @@ export function updateHeatmapIfDirty(host) {
     if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
       document.documentElement.dataset.chronosHeatContourCells = "0";
     }
+    if (isHostVisible(host) && typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+      document.documentElement.dataset.chronosHandoffCells = "0";
+    }
     return;
   }
   const metrics = frame.metrics || frame.meta || {};
@@ -371,6 +381,8 @@ export function updateHeatmapIfDirty(host) {
   const N = 64;
   const vals = new Float32Array(N * N);
   const aboveMask = contourActive ? new Uint8Array(N * N) : null;
+  const handoffActive = txNodes.length > 1;
+  const bestTxIdx = handoffActive ? new Uint8Array(N * N) : null;
   let peak = -Infinity;
   let floorVal = Infinity;
   let covered = 0;
@@ -380,7 +392,8 @@ export function updateHeatmapIfDirty(host) {
       const x = bounds.minX + (col / (N - 1)) * (bounds.maxX - bounds.minX);
       let best = metric === "shadow" ? Infinity : -Infinity;
       let bestRssi = -Infinity, bestWall = 0;
-      txNodes.forEach((tx) => {
+      let winIdx = 0;
+      txNodes.forEach((tx, tIdx) => {
         const txX = Number(tx.pos[0]) || 0;
         const tyY = Number(tx.pos[1]) || 0;
         const tzZ = Number(tx.pos[2]) || 0;
@@ -394,13 +407,16 @@ export function updateHeatmapIfDirty(host) {
             best = value;
             bestRssi = rssiDbm;
             bestWall = wallLoss;
+            winIdx = tIdx;
           }
         } else if (value > best) {
           best = value;
           bestRssi = rssiDbm;
           bestWall = wallLoss;
+          winIdx = tIdx;
         }
       });
+      if (bestTxIdx) bestTxIdx[row * N + col] = winIdx;
       if (txNodes.length > 0) {
         const thresholds = covThresholds(host.covTier);
         const rssiThreshold = thresholds.rssiDbm;
@@ -460,6 +476,33 @@ export function updateHeatmapIfDirty(host) {
   host.heatContourCells = contourCells;
   if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
     document.documentElement.dataset.chronosHeatContourCells = String(contourCells);
+  }
+  let handoffCells = 0;
+  if (bestTxIdx) {
+    const handoffColor = [
+      host.THREE_PALETTE?.rx ?? host.palette?.rx ?? host.SCENE3D_COLORS?.rx,
+      host.THREE_PALETTE?.reflection ?? host.palette?.reflection ?? host.SCENE3D_COLORS?.reflection
+    ].find((v) => Number.isFinite(Number(v)) && Number(v) > 0);
+    const handoffHex = Number(handoffColor) || 0;
+    const hr = (handoffHex >> 16) & 255;
+    const hg = (handoffHex >> 8) & 255;
+    const hb = handoffHex & 255;
+    for (let row = 0; row < N; row += 1) {
+      for (let col = 0; col < N; col += 1) {
+        const idx = row * N + col;
+        if (!((col + 1 < N && bestTxIdx[idx] !== bestTxIdx[idx + 1]) || (row + 1 < N && bestTxIdx[idx] !== bestTxIdx[idx + N]))) continue;
+        const p = idx * 4;
+        host.heatmapData[p] = Math.round(host.heatmapData[p] * 0.25 + hr * 0.75);
+        host.heatmapData[p + 1] = Math.round(host.heatmapData[p + 1] * 0.25 + hg * 0.75);
+        host.heatmapData[p + 2] = Math.round(host.heatmapData[p + 2] * 0.25 + hb * 0.75);
+        host.heatmapData[p + 3] = Math.max(host.heatmapData[p + 3], 240);
+        handoffCells += 1;
+      }
+    }
+  }
+  host.heatHandoffCells = handoffCells;
+  if (isHostVisible(host) && typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+    document.documentElement.dataset.chronosHandoffCells = String(handoffCells);
   }
   if (host.heatmapTexture) host.heatmapTexture.needsUpdate = true;
   host.heatPeak = Number.isFinite(peak) ? peak : null;
@@ -561,6 +604,9 @@ export function disposeHeatmap(host) {
   if (typeof window !== "undefined") window.__chronosCoverageState = null;
   if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
     document.documentElement.dataset.chronosCovDelta = "";
+  }
+  if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+    document.documentElement.dataset.chronosHandoffCells = "0";
   }
   host.heatWallSegs = null;
   host.heatTxFlat = null;
