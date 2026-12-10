@@ -615,7 +615,14 @@ defmodule ChronosWeb.SimComponents do
         <div :for={wall <- @panel.walls} class="wall-card" id={"wall-card-#{wall.id}"}>
           <div class="wall-card-head">
             <strong><%= wall.id %></strong>
-            <span :if={Map.has_key?(wall, :length_m) or Map.has_key?(wall, :transmission_loss_db)} class="wall-meta"><%= format_z(Map.get(wall, :length_m)) %> m · <%= format_db(Map.get(wall, :transmission_loss_db)) %></span>
+            <span
+              :if={Map.has_key?(wall, :length_m) or Map.has_key?(wall, :transmission_loss_db)}
+              class="wall-meta"
+            >
+              <%= format_z(Map.get(wall, :length_m)) %> m · <%= format_db(
+                Map.get(wall, :transmission_loss_db)
+              ) %> dB
+            </span>
             <button
               class="button ghost small"
               phx-click="remove_wall"

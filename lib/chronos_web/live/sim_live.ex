@@ -803,14 +803,16 @@ defmodule ChronosWeb.SimLive do
     )
   end
 
-  defp panel_view(frame, tx_power, carrier_freq_hz \\ Chronos.Channel.Physics.default_carrier_freq_hz()) do
+  defp panel_view(frame, tx_power, carrier_freq_hz) do
+    freq_hz = carrier_freq_hz || Chronos.Channel.Physics.default_carrier_freq_hz()
+
     %{
       tx_power: tx_power,
       nodes:
         Enum.map(frame.nodes, fn node ->
           %{id: node.id, type: node.type, z: Enum.at(node.pos, 2)}
         end),
-      walls: Enum.map(frame.walls, &panel_wall(&1, carrier_freq_hz)),
+      walls: Enum.map(frame.walls, &panel_wall(&1, freq_hz)),
       wall_count: length(frame.walls),
       max_walls: PanelEdit.max_walls()
     }
@@ -821,7 +823,9 @@ defmodule ChronosWeb.SimLive do
     zs = Enum.map(wall.vertices, &Enum.at(&1, 2))
     z = if zs == [], do: 0.0, else: Enum.sum(zs) / length(zs)
     length_m = wall_length_m(wall.vertices)
-    transmission_loss_db = Float.round(Material.transmission_loss_db(wall, carrier_freq_hz) * 1.0, 1)
+
+    transmission_loss_db =
+      Float.round(Material.transmission_loss_db(wall, carrier_freq_hz) * 1.0, 1)
 
     %{
       id: wall.id,
@@ -839,11 +843,13 @@ defmodule ChronosWeb.SimLive do
   # XY Euclidean length between the first two vertices; 0.0 when fewer than
   # two vertices or non-finite coordinates. Frames carry vertices as lists,
   # world walls as tuples, so both shapes are accepted.
-  defp wall_length_m([{x1, y1, _}, {x2, y2, _} | _]) when is_number(x1) and is_number(y1) and is_number(x2) and is_number(y2) do
+  defp wall_length_m([{x1, y1, _}, {x2, y2, _} | _])
+       when is_number(x1) and is_number(y1) and is_number(x2) and is_number(y2) do
     wall_length_distance(x1, y1, x2, y2)
   end
 
-  defp wall_length_m([[x1, y1 | _], [x2, y2 | _] | _]) when is_number(x1) and is_number(y1) and is_number(x2) and is_number(y2) do
+  defp wall_length_m([[x1, y1 | _], [x2, y2 | _] | _])
+       when is_number(x1) and is_number(y1) and is_number(x2) and is_number(y2) do
     wall_length_distance(x1, y1, x2, y2)
   end
 
@@ -852,7 +858,9 @@ defmodule ChronosWeb.SimLive do
   defp wall_length_distance(x1, y1, x2, y2) do
     if Chronos.Channel.Physics.finite?(x1) and Chronos.Channel.Physics.finite?(y1) and
          Chronos.Channel.Physics.finite?(x2) and Chronos.Channel.Physics.finite?(y2) do
-      distance = :math.hypot(x2 - x1, y2 - y1)
+      dx = x2 - x1
+      dy = y2 - y1
+      distance = :math.sqrt(dx * dx + dy * dy)
       if Chronos.Channel.Physics.finite?(distance), do: Float.round(distance * 1.0, 2), else: 0.0
     else
       0.0
