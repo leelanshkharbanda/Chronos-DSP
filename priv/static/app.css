@@ -2607,6 +2607,89 @@ dialog.cmdk .cmdk-input {
   white-space: nowrap;
 }
 
+/* Live link-budget breakdown: client-patched summary at the top of the
+   Controls rail (phx-update="ignore" so 100ms ticks never morph it). */
+.link-budget-panel {
+  margin-top: 12px;
+  border-top: 1px solid var(--border-divider);
+  padding-top: 10px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.link-budget-panel > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.link-budget-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.link-budget-panel > summary::before {
+  content: "▸";
+  flex: none;
+  color: var(--cyan);
+  font-size: var(--text-label);
+  line-height: 1;
+}
+
+.link-budget-panel[open] > summary::before {
+  content: "▾";
+}
+
+.link-budget-panel > summary:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.link-budget-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 12px;
+  margin: 0;
+  padding: 6px 4px 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.link-budget-grid dt {
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.link-budget-grid dd {
+  margin: 0;
+  color: var(--text-primary);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.link-budget-grid dd.is-good {
+  color: var(--delta-good);
+}
+
+.link-budget-grid dd.is-warn {
+  color: var(--series-warn);
+}
+
+.link-budget-grid dd.is-bad {
+  color: var(--delta-bad);
+}
+
 /* Walk-test bar: sleek compact strip pinned to the bottom of the
    telemetry dock; the canvas strip draws the recorded RSSI trace. */
 .walk-test {

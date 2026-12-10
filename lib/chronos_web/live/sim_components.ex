@@ -353,6 +353,20 @@ defmodule ChronosWeb.SimComponents do
         <p class="scenario-cue muted"><%= scenario_cue(@scenario) %></p>
       </div>
 
+      <details class="link-budget-panel" data-link-budget-panel open>
+        <summary>Link Budget</summary>
+        <dl class="link-budget-grid" id="link-budget-grid" phx-update="ignore">
+          <div><dt>TX power</dt><dd data-lb-tx>—</dd></div>
+          <div><dt>Free-space (FSPL)</dt><dd data-lb-fspl>—</dd></div>
+          <div><dt>Excess / wall loss</dt><dd data-lb-excess>—</dd></div>
+          <div><dt>RX power (RSSI)</dt><dd data-lb-rx>—</dd></div>
+          <div><dt>Noise floor</dt><dd data-lb-noise>—</dd></div>
+          <div><dt>Link SNR</dt><dd data-lb-snr>—</dd></div>
+          <div><dt>Required SNR</dt><dd data-lb-req>—</dd></div>
+          <div><dt>Fade margin</dt><dd data-lb-margin>—</dd></div>
+        </dl>
+      </details>
+
       <details class="rf-disclosure">
         <summary>Advanced RF</summary>
 
