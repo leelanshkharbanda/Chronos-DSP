@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-10
+
+### Added
+
+- **Bidirectional Wall Selection Sync (3D/2D ↔ Inspector)** (`lib/chronos_web/live/sim_components.ex`, `priv/static/app.js`, `priv/static/app.css`, `priv/static/js/three_scene.js`, `priv/static/js/sim_canvas.js`): clicking a wall in 3D or 2D opens `Scene & Walls`, highlights its `#wall-card-<id>`, and scrolls it into view; clicking or keyboard-activating a wall card's semantic `[data-select-wall]` button highlights that wall in both 3D and 2D (preserving `.is-selected` and `aria-pressed` across LiveView validation patches, emitting once per completed 2D click, guarding against `"null"` IDs, and clearing cleanly on `Esc`).
+- Expanded `scripts/e2e_studio.mjs` to **68 end-to-end assertions** (`scene.wall-selection-sync` verifying inspector, 3D, and 2D selection state and `Escape` clearing).
+
 ## [2.7.0] - 2026-12-10
 
 ### Added
