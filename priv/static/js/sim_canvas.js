@@ -359,6 +359,11 @@ export const SimCanvas = {
     this.heatMetricSelect = null;
     this.onHeatMetricChange = null;
     this.onHeatMetricEvent = null;
+    this.drawWallMode = false;
+    this.drawWallPreview = null;
+    this.drawWallBtn = null;
+    this.onDrawWallToggle = null;
+    this.drawWallPointerId = null;
     this.snap = this.el.dataset.snap === "true";
     this.isometric = this.el.dataset.view === "isometric";
     this.reducedMotion =
@@ -381,6 +386,7 @@ export const SimCanvas = {
     this.observer.observe(this.el);
 
     this.mountHeatMetricSelect();
+    this.mountDrawWallButton();
     this.onHeatMetricEvent = (event) => {
       const detail = (event && event.detail) || {};
       const raw =
@@ -415,6 +421,8 @@ export const SimCanvas = {
       this.isometric = mode === "isometric";
       this.drag = null;
       this.hover = null;
+      this.drawWallPreview = null;
+      this.drawWallPointerId = null;
       this.updateCanvasLabel();
       this.scheduleDraw();
     });
@@ -474,6 +482,54 @@ export const SimCanvas = {
     select.addEventListener("change", this.onHeatMetricChange);
     this.el.appendChild(select);
     this.heatMetricSelect = select;
+  },
+
+  mountDrawWallButton() {
+    if (!this.el || typeof document === "undefined" || typeof document.createElement !== "function") return;
+    if (this.drawWallBtn) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "scene-3d-craft-btn draw-wall-btn";
+    btn.setAttribute("aria-pressed", "false");
+    btn.title = "Draw a new wall by dragging on the floorplan";
+    btn.textContent = "Draw Wall";
+    btn.style.cssText = "position:absolute;top:12px;right:calc(12px + 128px);z-index:6;";
+    this.onDrawWallToggle = () => {
+      this.setDrawWallMode(!this.drawWallMode);
+    };
+    btn.addEventListener("click", this.onDrawWallToggle);
+    this.el.appendChild(btn);
+    this.drawWallBtn = btn;
+  },
+
+  setDrawWallMode(on) {
+    this.drawWallMode = Boolean(on);
+    if (!this.drawWallMode) {
+      this.drawWallPreview = null;
+      this.drawWallPointerId = null;
+    }
+    if (this.drawWallBtn) {
+      this.drawWallBtn.setAttribute("aria-pressed", this.drawWallMode ? "true" : "false");
+      this.drawWallBtn.classList.toggle("is-active", this.drawWallMode);
+    }
+    if (this.canvas) {
+      this.canvas.style.cursor = this.drawWallMode ? "crosshair" : "";
+    }
+    this.scheduleDraw();
+  },
+
+  exitDrawWallMode() {
+    this.drawWallMode = false;
+    this.drawWallPreview = null;
+    this.drawWallPointerId = null;
+    if (this.drawWallBtn) {
+      this.drawWallBtn.setAttribute("aria-pressed", "false");
+      this.drawWallBtn.classList.remove("is-active");
+    }
+    if (this.canvas) {
+      this.canvas.style.cursor = "";
+    }
+    this.scheduleDraw();
   },
 
   setHeatMetric(metric, dispatchEvent) {
@@ -592,6 +648,7 @@ export const SimCanvas = {
     if (statCount > 0) this.drawTdlBadge(ctx, statCount);
 
     if (this.hover) this.drawHover(ctx, view);
+    if (this.drawWallPreview) this.drawDrawWallPreview(ctx, view);
     if (this.drag && this.drag.preview) this.drawDragCue(ctx);
     if (!view.isometric) this.drawHeatLegend(ctx, w, h);
     this.drawScaleBar(ctx, { w, h, ...view });
@@ -1217,6 +1274,45 @@ export const SimCanvas = {
     ctx.restore();
   },
 
+  drawDrawWallPreview(ctx, view) {
+    const preview = this.drawWallPreview;
+    if (!preview || !preview.p1 || !preview.p2) return;
+    const [x1, y1] = view.project([preview.p1[0], preview.p1[1]]);
+    const [x2, y2] = view.project([preview.p2[0], preview.p2[1]]);
+    const length = Math.hypot(preview.p2[0] - preview.p1[0], preview.p2[1] - preview.p1[1]);
+    const label = `${formatNumber(length)}m`;
+    ctx.save();
+    ctx.strokeStyle = COLORS.los;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([6, 4]);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    [ [x1, y1], [x2, y2] ].forEach(([px, py]) => {
+      ctx.beginPath();
+      ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = COLORS.los;
+      ctx.fill();
+    });
+    ctx.font = "600 11px ui-monospace, SFMono-Regular, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const width = ctx.measureText(label).width;
+    const midX = (x1 + x2) / 2;
+    const midY = (y1 + y2) / 2;
+    ctx.fillStyle = COLORS.backdropStrong;
+    ctx.strokeStyle = COLORS.badgeStroke;
+    ctx.lineWidth = 1;
+    ctx.fillRect(midX - width / 2 - 6, midY - 19, width + 12, 18);
+    ctx.strokeRect(midX - width / 2 - 6, midY - 19, width + 12, 18);
+    ctx.fillStyle = COLORS.badgeText;
+    ctx.fillText(label, midX, midY - 9);
+    ctx.restore();
+  },
+
   drawDragCue(ctx) {
     const pointer = this.dragPointer;
     const preview = this.drag && this.drag.preview;
@@ -1363,6 +1459,19 @@ export const SimCanvas = {
   onPointerDown(event) {
     if (event.pointerType !== "mouse" || event.button !== 0) return;
     if (!this.frame || !this.view || this.drag) return;
+    if (this.drawWallMode) {
+      const [px, py] = this.pointerPos(event);
+      const [wx, wy] = this.view.unproject(px, py);
+      this.drawWallPreview = { p1: [wx, wy], p2: [wx, wy] };
+      this.drawWallPointerId = event.pointerId;
+      try {
+        this.canvas.setPointerCapture(event.pointerId);
+      } catch (_error) {}
+      this.canvas.style.cursor = "crosshair";
+      this.scheduleDraw();
+      event.preventDefault();
+      return;
+    }
     const [px, py] = this.pointerPos(event);
     const target = this.hitTest(px, py);
     // Path hover is inspection-only: never start a drag (or capture) from it.
@@ -1403,8 +1512,21 @@ export const SimCanvas = {
   onPointerMove(event) {
     const [px, py] = this.pointerPos(event);
 
+    if (this.drawWallMode && this.drawWallPreview) {
+      if (event.pointerId !== this.drawWallPointerId) return;
+      if (!this.view) return;
+      const [wx, wy] = this.view.unproject(px, py);
+      this.drawWallPreview.p2 = [wx, wy];
+      this.scheduleDraw();
+      return;
+    }
+
     if (!this.drag) {
       if (this.canvas && event.pointerType === "mouse") {
+        if (this.drawWallMode) {
+          this.canvas.style.cursor = "crosshair";
+          return;
+        }
         const hit = this.hitTest(px, py);
         const key = hit
           ? hit.kind === "path"
@@ -1509,6 +1631,16 @@ export const SimCanvas = {
   },
 
   onPointerUp(event) {
+    if (this.drawWallMode && this.drawWallPreview) {
+      if (event.pointerId !== this.drawWallPointerId || event.button !== 0) return;
+      const [p1, p2] = [this.drawWallPreview.p1, this.drawWallPreview.p2];
+      const distance = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+      if (distance >= 0.25) {
+        this.pushEvent("add_wall_at", { p1, p2 });
+      }
+      this.exitDrawWallMode();
+      return;
+    }
     if (!this.drag || event.pointerId !== this.drag.pointerId || event.button !== 0) return;
     const [upX, upY] = this.pointerPos(event);
     const { preview } = this.drag;
@@ -1547,14 +1679,31 @@ export const SimCanvas = {
   },
 
   onPointerCancel(event) {
+    if (this.drawWallPreview && event.pointerId === this.drawWallPointerId) {
+      this.drawWallPreview = null;
+      this.drawWallPointerId = null;
+      this.scheduleDraw();
+      return;
+    }
     if (this.drag && event.pointerId === this.drag.pointerId) this.cancelDrag();
   },
 
   onLostPointerCapture(event) {
+    if (this.drawWallPreview && event.pointerId === this.drawWallPointerId) {
+      this.drawWallPreview = null;
+      this.drawWallPointerId = null;
+      this.scheduleDraw();
+      return;
+    }
     if (this.drag && event.pointerId === this.drag.pointerId) this.cancelDrag();
   },
 
   onWindowBlur() {
+    if (this.drawWallPreview) {
+      this.drawWallPreview = null;
+      this.drawWallPointerId = null;
+      this.scheduleDraw();
+    }
     if (this.drag) this.cancelDrag();
   },
 
@@ -1574,7 +1723,13 @@ export const SimCanvas = {
   },
 
   onKeyDown(event) {
-    if (event.key !== "Escape" || !this.drag) return;
+    if (event.key !== "Escape") return;
+    if (this.drawWallMode) {
+      event.preventDefault();
+      this.exitDrawWallMode();
+      return;
+    }
+    if (!this.drag) return;
     event.preventDefault();
     this.cancelDrag();
   },
@@ -1621,6 +1776,19 @@ export const SimCanvas = {
       }
       this.heatMetricSelect = null;
     }
+    if (this.drawWallBtn) {
+      if (this.onDrawWallToggle) {
+        this.drawWallBtn.removeEventListener("click", this.onDrawWallToggle);
+      }
+      this.onDrawWallToggle = null;
+      if (this.drawWallBtn.parentNode) {
+        this.drawWallBtn.parentNode.removeChild(this.drawWallBtn);
+      }
+      this.drawWallBtn = null;
+    }
+    this.drawWallMode = false;
+    this.drawWallPreview = null;
+    this.drawWallPointerId = null;
     if (this.canvas) {
       this.canvas.removeEventListener("pointerdown", this.onPointerDown);
       this.canvas.removeEventListener("pointermove", this.onPointerMove);
