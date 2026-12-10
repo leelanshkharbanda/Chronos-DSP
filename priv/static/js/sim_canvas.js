@@ -890,7 +890,7 @@ export const SimCanvas = {
     const barW = 96;
     const barH = 8;
     const x = 18;
-    const barY = h - 52;
+    const barY = h - 72;
     const labelW = (() => {
       ctx.save();
       ctx.font = "600 11px ui-monospace, SFMono-Regular, monospace";
