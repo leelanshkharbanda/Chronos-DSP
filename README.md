@@ -163,9 +163,10 @@ Run `mix phx.server` and open the dashboard (<http://localhost:4000>) for the
 studio workspace: a 3D scene stage with an inspector rail, a telemetry dock,
 and a command palette.
 
-**Built-in scenarios** (Controls rail): `orbit` (Orbit + corner walls),
-`open_field`, `statistical_tdl` (ITU-R M.1225 Indoor A), `corridor`
-(L-corridor), and `office_glass` (Glass partition).
+**Built-in scenarios** (Controls rail): 7 scenarios — `orbit` (Orbit + corner
+walls), `open_field`, `statistical_tdl` (ITU-R M.1225 Indoor A), `corridor`
+(L-corridor), `office_glass` (Glass partition), `urban_canyon` (Urban canyon),
+and `warehouse` (Metal warehouse).
 
 **3D stage** (v1.0.0): free-orbit 3D view (vendored three.js + OrbitControls,
 WebGL2 with a Canvas 2D fallback). Drag TX/RX in 3D — **Shift+Drag Z-elevation**:
@@ -176,6 +177,23 @@ peak/floor readout) and a **floor probe** — hover the floor to read local powe
 — plus wavefront pulses. Multi-Band Carrier 915 MHz–60 GHz with
 frequency-dependent wall penetration loss (RF disclosure, `#carrier-freq`). The
 Top-down 2D view is the Canvas 2D fallback and the wall-drag surface.
+
+**3D RF Tape Measure** (`M`, v1.2.0): toggle the 3D tape measure (`M` or the
+command palette `Measure RF Distance`), click two floor points, and read the
+distance with live **FSPL** (at the current carrier) and first-Fresnel radius
+**r₁** — `… m · FSPL … dB · r₁ … m`. Focus the 3D canvas and press `Esc` to
+clear it.
+
+**2D Draw Wall Tool** (v1.1.0–v1.2.0): in Top-down 2D, click **Draw Wall**
+(`.draw-wall-btn`), pick a material from the 11-material RF brush
+(`.draw-wall-material`: concrete, brick, drywall, glass, metal, plaster,
+plywood, reinforced concrete, soil, water, wood), then drag across the
+floorplan to add the wall. The Scene inspector lists each wall's length and
+transmission loss (`m · … dB`); **Undo** removes it cleanly.
+
+**Spatial RF coverage %** (v1.3.0): both the 3D and 2D heatmaps show a live
+**coverage %** readout (`.scene-3d-heat-coverage` / `[data-heat-coverage-pct]`,
+0–100) — the share of floor cells above the coverage threshold.
 
 **Telemetry dock** (v1.0.0): Overview (constellation/waveform/spectrum), All 5
 panels, and single-panel tabs (Constellation, Waveform, Spectrum, CIR/PDP,
@@ -200,6 +218,11 @@ shows its banner.
 **Exports**: PNG snapshot, JSON scene copy, and Markdown Report Export
 (`[data-action="export-report"]`).
 
+**Config file round-trip** (v1.2.0, Share rail): **Download .txt**
+(`#download-config-btn`) saves `chronos-config.txt` (plain-text `key=value`
+lines including `scenario=`); **Load .txt** imports it back through the same
+config parser.
+
 **Keyboard shortcuts** (`?` opens the shortcut sheet, `Esc` closes dialogs):
 
 | Key | Action |
@@ -215,6 +238,7 @@ shows its banner.
 | `1` / `2` / `3` | Perspective / Top / Isometric camera |
 | `F` | 3D First Fresnel Zone toggle (camera Fit is now only via the view button) |
 | `A` | 3D Antenna Radiation Lobes toggle |
+| `M` | 3D RF Tape Measure toggle (FSPL + Fresnel r₁; `Esc` on the focused 3D canvas clears) |
 | `Shift`+Drag | Z-elevation (change TX/RX Z height in 3D) |
 | `⌘Z` | Undo |
 

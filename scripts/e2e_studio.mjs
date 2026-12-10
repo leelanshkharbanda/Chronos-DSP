@@ -1174,6 +1174,364 @@ async function main() {
       );
     }
 
+    // v1.1.0-v1.3.0 assertions (desktop 1440x900, before the tablet/mobile
+    // sessions): new scenarios, spatial coverage %, 3D tape measure,
+    // draw-wall brush, config download, and the palette measure entry.
+
+    {
+      let scenarioOk = false;
+      const before = errors.length;
+      try {
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
+        const btn = page.locator('button[phx-click="scenario"][phx-value-id="urban_canyon"]').first();
+        await btn.scrollIntoViewIfNeeded().catch(() => {});
+        await btn.click({ timeout: 5000 });
+        scenarioOk = Boolean(await waitForScenario(page, "urban_canyon", "Urban canyon"));
+        await sleep(300);
+      } catch {}
+      check(
+        "scenario.urban_canyon",
+        scenarioOk && errors.length === before,
+        `clicked scenario urban_canyon active=${scenarioOk} newErrors=${errors.length - before}`
+      );
+    }
+
+    {
+      let scenarioOk = false;
+      const before = errors.length;
+      try {
+        const btn = page.locator('button[phx-click="scenario"][phx-value-id="warehouse"]').first();
+        await btn.scrollIntoViewIfNeeded().catch(() => {});
+        await btn.click({ timeout: 5000 });
+        scenarioOk = Boolean(await waitForScenario(page, "warehouse", "Metal warehouse"));
+        await sleep(300);
+      } catch {}
+      check(
+        "scenario.warehouse",
+        scenarioOk && errors.length === before,
+        `clicked scenario warehouse active=${scenarioOk} newErrors=${errors.length - before}`
+      );
+    }
+
+    {
+      let coverage = null;
+      try {
+        coverage = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const el = document.querySelector(".scene-3d-heat-coverage");
+              const pctEl = document.querySelector("[data-heat-coverage-pct]");
+              const raw = pctEl ? pctEl.getAttribute("data-heat-coverage-pct") : null;
+              const pct = raw == null ? NaN : Number(raw);
+              const text = el ? el.textContent || "" : "";
+              return text.includes("%") && Number.isFinite(pct) && pct >= 0 && pct <= 100
+                ? { text: text.trim(), pct }
+                : null;
+            }),
+          10000
+        );
+      } catch {}
+      check(
+        "three.coverage-pct",
+        Boolean(coverage),
+        coverage
+          ? `.scene-3d-heat-coverage="${coverage.text}" data-heat-coverage-pct=${coverage.pct}`
+          : ".scene-3d-heat-coverage with % text and [data-heat-coverage-pct] in [0, 100] not found"
+      );
+    }
+
+    {
+      let measure = null;
+      try {
+        await page.keyboard.press("m");
+        const on = await waitFor(
+          () => page.evaluate(() => document.documentElement.dataset.chronosMeasure === "on"),
+          5000
+        );
+        let canvas = page.locator('#sim-3d canvas[data-engine]').first();
+        if ((await canvas.count()) === 0) canvas = page.locator("#sim-3d canvas").first();
+        const canvasBox = await canvas.boundingBox().catch(() => null);
+        if (on && canvasBox) {
+          await page.mouse.click(canvasBox.x + canvasBox.width * 0.35, canvasBox.y + canvasBox.height * 0.5);
+          await page.mouse.click(canvasBox.x + canvasBox.width * 0.65, canvasBox.y + canvasBox.height * 0.5);
+        }
+        const label = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const el = document.querySelector(".scene-3d-label.is-measure");
+              const text = el ? el.textContent || "" : "";
+              return text.includes("m · FSPL") && text.includes("r₁") ? text.trim() : null;
+            }),
+          10000
+        );
+        const lockedText = label ? String(label).trim() : "";
+        let afterMoveText = "";
+        if (canvasBox && lockedText) {
+          await page.mouse.move(canvasBox.x + canvasBox.width * 0.8, canvasBox.y + canvasBox.height * 0.25);
+          await sleep(150);
+          afterMoveText =
+            (await page
+              .evaluate(() => {
+                const el = document.querySelector(".scene-3d-label.is-measure");
+                return el ? (el.textContent || "").trim() : "";
+              })
+              .catch(() => "")) || "";
+        }
+        const locked = Boolean(lockedText) && afterMoveText === lockedText;
+        await canvas.focus().catch(() => {});
+        await page.keyboard.press("Escape");
+        await sleep(300);
+        const cleared = await waitFor(
+          () =>
+            page.evaluate(
+              () => document.querySelectorAll(".scene-3d-label.is-measure").length === 0
+            ),
+          5000
+        );
+        measure = { on: Boolean(on), label: lockedText || label, locked, afterMoveText, cleared: Boolean(cleared) };
+      } catch {}
+      check(
+        "three.measure",
+        Boolean(measure && measure.on && measure.label && measure.locked && measure.cleared),
+        measure
+          ? `measureOn=${measure.on} label="${measure.label || ""}" locked=${measure.locked} afterMove="${measure.afterMoveText || ""}" cleared=${measure.cleared}`
+          : "3D RF tape measure interaction failed"
+      );
+    }
+
+    {
+      let drawWall = null;
+      try {
+        const topBtn = page
+          .locator('button[phx-click="view_mode"][phx-value-mode="top_down"]')
+          .first();
+        await topBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await topBtn.click({ timeout: 5000 });
+        await waitFor(
+          () =>
+            page.evaluate(() => {
+              const canvas = document.querySelector("#sim-canvas canvas");
+              const wrap = document.getElementById("sim-canvas");
+              const rect = canvas ? canvas.getBoundingClientRect() : null;
+              return (
+                !!wrap && !wrap.hidden && !!canvas && !!rect && rect.width > 0 && rect.height > 0
+              );
+            }),
+          10000
+        );
+        const wallCount = () =>
+          page.evaluate(() => document.querySelectorAll(".wall-card").length);
+        const before = await wallCount();
+        const beforeWallCardIds = await page.evaluate(() =>
+          [...document.querySelectorAll('[id^="wall-card-"]')].map((el) => el.id)
+        );
+        const drawBtn = page.locator(".draw-wall-btn").first();
+        await drawBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await drawBtn.click({ timeout: 5000 });
+        const materialVisible = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const el = document.querySelector(".draw-wall-material");
+              if (!el || el.hidden) return null;
+              const rect = el.getBoundingClientRect();
+              return rect.width > 0 && rect.height > 0 ? true : null;
+            }),
+          5000
+        );
+        await page.locator(".draw-wall-material").first().selectOption("glass", { timeout: 5000 });
+        const canvasBox = await page.locator("#sim-canvas canvas").first().boundingBox();
+        if (canvasBox) {
+          const y = canvasBox.y + canvasBox.height * 0.5;
+          await page.mouse.move(canvasBox.x + canvasBox.width * 0.35, y);
+          await page.mouse.down();
+          await page.mouse.move(canvasBox.x + canvasBox.width * 0.65, y, { steps: 12 });
+          await page.mouse.up();
+        }
+        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 });
+        const newWallCardId = await waitFor(
+          async () => {
+            const ids = await page.evaluate(() =>
+              [...document.querySelectorAll('[id^="wall-card-"]')].map((el) => el.id)
+            );
+            const found = ids.find((id) => !beforeWallCardIds.includes(id));
+            return found || null;
+          },
+          10000
+        );
+        const added = await waitFor(
+          async () => ((await wallCount()) === before + 1 ? true : null),
+          10000
+        );
+        const newWall = newWallCardId
+          ? await page.evaluate((cardId) => {
+              const card = document.getElementById(cardId);
+              if (!card) return { found: false, material: "", metaText: "" };
+              const select = card.querySelector("select");
+              const metaEl = card.querySelector(".wall-meta");
+              return {
+                found: true,
+                material: select ? select.value || "" : "",
+                metaText: metaEl ? metaEl.textContent || "" : ""
+              };
+            }, newWallCardId)
+          : { found: false, material: "", metaText: "" };
+        const meta = newWall.metaText || "";
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 });
+        await page.locator('button[phx-click="undo"]').first().click({ timeout: 5000 });
+        const reverted = await waitFor(
+          async () => ((await wallCount()) === before ? true : null),
+          10000
+        );
+        const newWallRemoved = newWallCardId
+          ? await waitFor(
+              () =>
+                page.evaluate((cardId) => !document.getElementById(cardId), newWallCardId),
+              5000
+            )
+          : null;
+        drawWall = {
+          materialVisible: Boolean(materialVisible),
+          added: Boolean(added),
+          newWallCardId: newWallCardId || "",
+          isGlass: newWall.material === "glass",
+          material: newWall.material || "",
+          foundNewWall: Boolean(newWall.found),
+          metaText: meta,
+          metaOk: meta.includes("m ·") && meta.includes("dB"),
+          removedAfterUndo: Boolean(newWallRemoved),
+          reverted: Boolean(reverted)
+        };
+        const btn3d = page
+          .locator('button[phx-click="view_mode"][phx-value-mode="three_d"]')
+          .first();
+        await btn3d.click({ timeout: 5000 }).catch(() => {});
+        await sleep(500);
+      } catch {}
+      check(
+        "view.draw-wall-brush",
+        Boolean(
+          drawWall &&
+            drawWall.materialVisible &&
+            drawWall.added &&
+            drawWall.foundNewWall &&
+            drawWall.isGlass &&
+            drawWall.metaOk &&
+            drawWall.removedAfterUndo &&
+            drawWall.reverted
+        ),
+        drawWall
+          ? `materialVisible=${drawWall.materialVisible} added=${drawWall.added} newWall="${drawWall.newWallCardId}" material="${drawWall.material}" wall-meta="${drawWall.metaText}" removedAfterUndo=${drawWall.removedAfterUndo} reverted=${drawWall.reverted}`
+          : "draw-wall brush interaction failed"
+      );
+    }
+
+    {
+      let share = null;
+      try {
+        await page.locator('[data-rail-tab="share"]').first().click({ timeout: 5000 });
+        await sleep(300);
+        const details = page.locator("details:has(#download-config-btn)").first();
+        const isOpen = await details.evaluate((el) => el.open === true).catch(() => false);
+        if (!isOpen) {
+          await details.locator("summary").first().click({ timeout: 5000 });
+          await sleep(300);
+        }
+        const btn = page.locator("#download-config-btn").first();
+        await btn.scrollIntoViewIfNeeded().catch(() => {});
+        await btn.waitFor({ state: "visible", timeout: 5000 });
+        const downloadPromise = page.waitForEvent("download", { timeout: 10000 });
+        await btn.click({ timeout: 5000 });
+        const download = await downloadPromise;
+        let content = null;
+        try {
+          const stream = await download.createReadStream();
+          if (stream) {
+            const chunks = [];
+            for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+            content = Buffer.concat(chunks).toString("utf8");
+          }
+        } catch {}
+        if (!content) {
+          const filePath = await download.path().catch(() => null);
+          if (filePath) {
+            try {
+              content = readFileSync(filePath, "utf8");
+            } catch {}
+          }
+        }
+        const suggested =
+          typeof download.suggestedFilename === "function" ? download.suggestedFilename() : "";
+        share = {
+          fileName: suggested,
+          hasScenario: !!content && content.includes("scenario=")
+        };
+      } catch {}
+      check(
+        "share.download-config",
+        Boolean(share && share.fileName === "chronos-config.txt" && share.hasScenario),
+        share
+          ? `file="${share.fileName}" hasScenario=${share.hasScenario}`
+          : "#download-config-btn download check failed"
+      );
+    }
+
+    {
+      let paletteMeasure = null;
+      try {
+        await page.keyboard.press("Meta+k").catch(() => {});
+        let dialogOpen = await waitFor(
+          () => page.evaluate(() => document.querySelector("dialog#cmdk")?.open === true),
+          3000,
+          200
+        );
+        if (!dialogOpen) {
+          const btn = page.locator('button[data-action="command-palette"]').first();
+          if ((await btn.count()) > 0) await btn.click({ timeout: 5000 });
+          dialogOpen = await waitFor(
+            () => page.evaluate(() => document.querySelector("dialog#cmdk")?.open === true),
+            3000,
+            200
+          );
+        }
+        if (dialogOpen) {
+          const input = page.locator("#cmdk-input").first();
+          await input.click({ timeout: 5000 }).catch(() => {});
+          await input.fill("Measure").catch(async () => {
+            await page.keyboard.type("Measure");
+          });
+          paletteMeasure = await waitFor(
+            () =>
+              page.evaluate(() => {
+                const list = document.getElementById("cmdk-list");
+                if (!list) return null;
+                const item = [...list.querySelectorAll("li[data-index]")].find((li) =>
+                  (li.textContent || "").includes("Measure RF Distance")
+                );
+                return item ? item.textContent.trim() : null;
+              }),
+            5000
+          );
+        }
+        await page.keyboard.press("Escape");
+        await sleep(400);
+        const closed = await page.evaluate(
+          () => document.querySelector("dialog#cmdk")?.open !== true
+        );
+        if (!closed) {
+          await page
+            .evaluate(() => document.querySelector("dialog#cmdk")?.close())
+            .catch(() => {});
+        }
+      } catch {}
+      check(
+        "palette.measure",
+        Boolean(paletteMeasure),
+        paletteMeasure
+          ? `palette item "${paletteMeasure}" for filter "Measure"`
+          : 'filter "Measure" did not reveal "Measure RF Distance" item'
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {
