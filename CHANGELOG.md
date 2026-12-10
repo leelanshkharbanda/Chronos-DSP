@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-10
+
+### Added
+
+- **Channel Bandwidth Selector (20–400 MHz Wi-Fi / 5G NR)** (`SimServer.set_bandwidth_hz/2`, `SimLive` `"bandwidth_hz"`, `Advanced RF` `#bandwidth-select`, `⌘K`, Markdown RF Report): live channel bandwidth switching (`20 MHz`, `40 MHz`, `80 MHz`, `100 MHz`, `160 MHz`, `400 MHz`, plus custom URL-loaded bandwidths in Hz/kHz/MHz) that dynamically updates $kTB$ thermal noise floor and Shannon-Hartley capacity (Mbps) in real time, round-trips through URL share & `.txt` config, and exports unit-precise bandwidth in the Markdown RF Report.
+- Expanded ExUnit suite to **932 tests/properties** and `scripts/e2e_studio.mjs` to **69 end-to-end assertions** (`rf.channel-bandwidth` verifying live Shannon-Hartley scaling from `100 MHz → 20 MHz`).
+
 ## [2.8.0] - 2026-12-10
 
 ### Added
