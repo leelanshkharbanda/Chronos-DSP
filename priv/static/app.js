@@ -1405,6 +1405,11 @@ let walkWired = false;
 let walkMetric = "rssi";
 const WALK_CAPACITY = 6000;
 
+function emitWalkTest() {
+  window.__chronosWalkState = { samples: walkBuffer, metric: walkMetric, recording: walkRecording };
+  window.dispatchEvent(new CustomEvent("chronos:walktest", { detail: { samples: walkBuffer, metric: walkMetric, recording: walkRecording } }));
+}
+
 function walkFinite(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
@@ -1640,6 +1645,7 @@ function clearWalkTest() {
   updateWalkHud();
   syncWalkExportButton();
   drawWalkSparkline();
+  emitWalkTest();
 }
 
 function downloadBlob(blob, filename) {
@@ -1682,6 +1688,7 @@ function setWalkRecording(next) {
     toggle.classList.toggle("is-active", walkRecording);
   }
   if (walkRecording) walkPrevRx = frameRxPos(lastFrame);
+  emitWalkTest();
 }
 
 function initWalkTest() {
@@ -1709,6 +1716,7 @@ function initWalkTest() {
     syncWalkExportButton();
     updateWalkHud();
     drawWalkSparkline();
+    emitWalkTest();
   });
   document.addEventListener("click", (event) => {
     const root = document.getElementById("walk-test");
@@ -1730,6 +1738,7 @@ function initWalkTest() {
       });
       updateWalkHud();
       drawWalkSparkline();
+      emitWalkTest();
       return;
     }
     const btn = closestFrom(event.target, "[data-walk-action]");
@@ -1748,6 +1757,7 @@ function initWalkTest() {
   syncWalkExportButton();
   updateWalkHud();
   drawWalkSparkline();
+  emitWalkTest();
 }
 window.initWalkTest = initWalkTest;
 
