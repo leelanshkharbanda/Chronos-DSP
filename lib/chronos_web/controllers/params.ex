@@ -264,6 +264,46 @@ defmodule ChronosWeb.ApiParams do
     "link_budget must be one of: #{Enum.map_join(@link_budget_modes, ", ", &Atom.to_string/1)}"
   end
 
+  @modulation_schemes [:bpsk, :qpsk, :qam16, :qam64]
+  @default_modulation :qpsk
+
+  @doc """
+  The supported modulation schemes, `[:bpsk, :qpsk, :qam16, :qam64]`,
+  matching `Chronos.Modem.schemes/0`. Shared by the simulation controller
+  and the LiveView control bar.
+  """
+  @spec modulation_schemes() :: [atom()]
+  def modulation_schemes, do: @modulation_schemes
+
+  @doc """
+  The default modulation scheme for the web surfaces, `:qpsk` — the scheme
+  the simulator has always rendered, so default runs are unchanged.
+  """
+  @spec default_modulation() :: :qpsk
+  def default_modulation, do: @default_modulation
+
+  @doc """
+  Validates a `modulation` value from a JSON body or a LiveView form:
+  `bpsk`, `qpsk`, `qam16`, or `qam64`, as a string or an atom. Anything
+  else is rejected uniformly (never defaulted). Returns `{:ok, atom}` or
+  `{:error, message}`.
+  """
+  @spec validate_modulation(term()) :: {:ok, atom()} | {:error, String.t()}
+  def validate_modulation(value) when value in @modulation_schemes, do: {:ok, value}
+
+  def validate_modulation(value) when is_binary(value) do
+    case Enum.find(@modulation_schemes, &(Atom.to_string(&1) == value)) do
+      nil -> {:error, modulation_message()}
+      scheme -> {:ok, scheme}
+    end
+  end
+
+  def validate_modulation(_value), do: {:error, modulation_message()}
+
+  defp modulation_message do
+    "modulation must be one of: #{Enum.map_join(@modulation_schemes, ", ", &Atom.to_string/1)}"
+  end
+
   @doc """
   The antenna-gain range in dBi, `{-10.0, 30.0}`, matching
   `Chronos.Channel.Physics.antenna_gain_range/0`. Shared by the simulation

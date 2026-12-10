@@ -5,7 +5,8 @@ defmodule Chronos.RunState do
   A run state is the scenario, the noise seed, every render option the
   simulator surfaces expose (`tx_power`, `link_budget`, `tx_gain_dbi`,
   `rx_gain_dbi`, `sample_rate`, `noise_power`, `noise_figure_db`,
-  `bandwidth_hz`, `cable_loss_db`) and, optionally, an edited world geometry.
+  `bandwidth_hz`, `cable_loss_db`, `modulation`) and, optionally, an edited
+  world geometry.
   This module is the one place that turns that state into a URL and back, and
   into a portable plain-text config and back, so the LiveView URL, `push_patch`
   params and the F3 config import/export can never drift apart.
@@ -67,6 +68,7 @@ defmodule Chronos.RunState do
             noise_figure_db: 40.0,
             bandwidth_hz: 100_000_000.0,
             cable_loss_db: 2.0,
+            modulation: :qpsk,
             world: nil
 
   @type t :: %__MODULE__{
@@ -82,6 +84,7 @@ defmodule Chronos.RunState do
           noise_figure_db: float(),
           bandwidth_hz: float(),
           cable_loss_db: float(),
+          modulation: :bpsk | :qpsk | :qam16 | :qam64,
           world: World.t() | nil
         }
 
@@ -185,7 +188,8 @@ defmodule Chronos.RunState do
       {"noise_power", number_value(state.noise_power)},
       {"noise_figure_db", number_value(state.noise_figure_db)},
       {"bandwidth_hz", number_value(state.bandwidth_hz)},
-      {"cable_loss_db", number_value(state.cable_loss_db)}
+      {"cable_loss_db", number_value(state.cable_loss_db)},
+      {"modulation", string_value(state.modulation)}
     ]
   end
 
@@ -306,6 +310,7 @@ defmodule Chronos.RunState do
          {:ok, noise_figure_db} <- noise_figure_field(params),
          {:ok, bandwidth_hz} <- bandwidth_field(params),
          {:ok, cable_loss_db} <- cable_loss_field(params),
+         {:ok, modulation} <- modulation_field(params),
          {:ok, world} <- world_field(params) do
       {:ok,
        %__MODULE__{
@@ -321,6 +326,7 @@ defmodule Chronos.RunState do
          noise_figure_db: noise_figure_db,
          bandwidth_hz: bandwidth_hz,
          cable_loss_db: cable_loss_db,
+         modulation: modulation,
          world: world
        }}
     end
@@ -452,6 +458,13 @@ defmodule Chronos.RunState do
       ApiParams.cable_loss_range(),
       &ApiParams.validate_cable_loss/1
     )
+  end
+
+  defp modulation_field(params) do
+    case Map.fetch(params, "modulation") do
+      :error -> {:ok, ApiParams.default_modulation()}
+      {:ok, value} -> ApiParams.validate_modulation(value)
+    end
   end
 
   defp int_field(params, key, default, minimum, maximum, validator) do
