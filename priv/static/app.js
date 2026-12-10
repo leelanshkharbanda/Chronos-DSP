@@ -1399,6 +1399,7 @@ window.initLayoutSplitters = initLayoutSplitters;
 let lastFrame = null;
 let walkRecording = false;
 let walkBuffer = [];
+let walkSegmentId = 0;
 let walkDistance = 0;
 let walkPrevRx = null;
 let walkWired = false;
@@ -1481,6 +1482,8 @@ function coherentWalkSample(frame) {
     rx_x: pos ? pos.x : 0,
     rx_y: pos ? pos.y : 0,
     rx_z: pos ? pos.z : 0,
+    has_pos: Boolean(pos),
+    segment: walkSegmentId,
     rssi,
     rssi_dbm: unit === "dBm" ? rssi : null,
     rssi_unit: unit,
@@ -1640,6 +1643,7 @@ function drawWalkSparkline() {
 
 function clearWalkTest() {
   walkBuffer = [];
+  walkSegmentId = 0;
   walkDistance = 0;
   walkPrevRx = null;
   updateWalkHud();
@@ -1680,7 +1684,9 @@ function exportWalkCsv() {
 }
 
 function setWalkRecording(next) {
+  const wasRecording = walkRecording;
   walkRecording = Boolean(next);
+  if (walkRecording && !wasRecording) walkSegmentId += 1;
   const toggle = document.querySelector('#walk-test [data-walk-action="toggle"]');
   if (toggle) {
     toggle.setAttribute("aria-pressed", walkRecording ? "true" : "false");

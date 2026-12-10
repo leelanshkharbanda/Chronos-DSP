@@ -1,34 +1,47 @@
-import { clamp } from "./shared.js";
+import { COLORS, clamp } from "./shared.js";
 
 // Live 3D walk-test breadcrumb trail for the propagation stage.
 // Host-object pattern mirrors three_measure.js / three_fresnel.js: this
 // module operates on the host ThreeScene object, reaches Three.js only
 // through host.THREE, and parents its group under host.world.
 //
-// Colors resolve from host.THREE_PALETTE / host.palette when present,
-// then from CSS custom properties (--bad / --warn / --good plus the
-// design-token aliases), then numeric fallback constants mirroring the
-// delta/series tokens. Coordinates use the scene's direct mapping:
-// world [x, y, z] becomes Three.js (x, y, z) in a Z-up stage.
+// Colors resolve from host.THREE_PALETTE / host.palette / SCENE3D_COLORS
+// (all generated tokens) when present, then from CSS custom properties,
+// then from the generated COLORS map in shared.js. No hand-authored color
+// literals live in this module. Coordinates use the scene's direct
+// mapping: world [x, y, z] becomes Three.js (x, y, z) in a Z-up stage.
 
 const WALK_TRAIL_CAPACITY = 6000;
 
-// Numeric fallbacks mirroring the --delta-bad / --series-warn /
-// --delta-good design tokens, used when no palette or CSS value resolves.
-const FALLBACK_BAD = 0xf87171;
-const FALLBACK_WARN = 0xfbbf24;
-const FALLBACK_GOOD = 0x34d399;
+// Unit-aware RSSI color ramp (quality t in [0, 1]). See trailQualityT.
+const LEGEND_RSSI_WIDTH_DBM = 25;
+const RSSI_DBM_FLOOR = -85;
 
 const STOP_CSS_NAMES = {
-  bad: ["--bad", "--delta-bad", "--red"],
-  warn: ["--warn", "--series-warn", "--orange", "--accent-warm"],
-  good: ["--good", "--delta-good", "--green"]
+  bad: ["--bad", "--delta-bad", "--red", "--series-pink"],
+  warn: ["--warn", "--series-warn", "--orange", "--accent-warm", "--accent-primary"],
+  good: ["--good", "--delta-good", "--green", "--series-sky"],
+  neutral: ["--muted", "--ink-2", "--text-secondary", "--neutral-slate"]
 };
 
+// Generated-token palette keys checked in priority order against
+// host.THREE_PALETTE / host.palette / host.SCENE3D_COLORS. Semantic stops
+// (bad/warn/good/neutral) are preferred; scene keys mirror the 2D trail
+// tiers (sim_canvas: bad=transmission, warn=rx, good=statistical, neutral=muted).
 const STOP_PALETTE_KEYS = {
-  bad: ["bad", "deltaBad", "red"],
-  warn: ["warn", "warning", "seriesWarn", "orange"],
-  good: ["good", "deltaGood", "green"]
+  bad: ["bad", "deltaBad", "red", "transmission", "gridStrong", "tx", "los"],
+  warn: ["warn", "warning", "seriesWarn", "orange", "rx", "reflection", "accentWarm"],
+  good: ["good", "deltaGood", "green", "statistical", "los", "tx", "accentPrimary"],
+  neutral: ["neutral", "muted", "ink2", "textSecondary", "gridStrong", "wall", "borderUi"]
+};
+
+// Generated-token fallback colors (shared.js COLORS, mirroring
+// SCENE3D_COLORS). Used only when no host palette or CSS value resolves.
+const FALLBACK_KEYS = {
+  bad: "transmission",
+  warn: "rx",
+  good: "statistical",
+  neutral: "muted"
 };
 
 function clamp01(value) {
@@ -100,6 +113,9 @@ function paletteColor(THREE, host, keys) {
   const palettes = [];
   if (host.THREE_PALETTE) palettes.push(host.THREE_PALETTE);
   if (host.palette) palettes.push(host.palette);
+  if (host.SCENE3D_COLORS) palettes.push(host.SCENE3D_COLORS);
+  if (host.fresnelColors) palettes.push(host.fresnelColors);
+  if (host.antennaColors) palettes.push(host.antennaColors);
   for (const palette of palettes) {
     for (const key of keys) {
       const value = palette[key];
@@ -113,49 +129,126 @@ function paletteColor(THREE, host, keys) {
   return null;
 }
 
+function fallbackColor(THREE, stop) {
+  const key = FALLBACK_KEYS[stop];
+  const value = key ? COLORS[key] : null;
+  const color = value != null ? colorFromCssString(THREE, value) : null;
+  return color || new THREE.Color();
+}
+
 function resolveTrailStops(THREE, host) {
-  const resolveStop = (stop, fallback) =>
+  const resolveStop = (stop) =>
     paletteColor(THREE, host, STOP_PALETTE_KEYS[stop]) ||
     cssColor(THREE, STOP_CSS_NAMES[stop]) ||
-    new THREE.Color(fallback);
+    fallbackColor(THREE, stop);
   return {
-    bad: resolveStop("bad", FALLBACK_BAD),
-    warn: resolveStop("warn", FALLBACK_WARN),
-    good: resolveStop("good", FALLBACK_GOOD)
+    bad: resolveStop("bad"),
+    warn: resolveStop("warn"),
+    good: resolveStop("good"),
+    neutral: resolveStop("neutral")
   };
+}
+
+function finiteSampleValue(value) {
+  if (value == null) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
 }
 
 function rssiDbmOf(sample) {
   if (!sample) return null;
   const unit = sample.rssi_unit;
   if (sample.rssi_dbm != null && (unit == null || unit === "dBm")) {
-    const value = Number(sample.rssi_dbm);
-    if (Number.isFinite(value)) return value;
+    return finiteSampleValue(sample.rssi_dbm);
   }
-  if (sample.rssi != null && unit === "dBm") {
-    const value = Number(sample.rssi);
-    if (Number.isFinite(value)) return value;
-  }
+  if (sample.rssi != null && unit === "dBm") return finiteSampleValue(sample.rssi);
   return null;
 }
 
-function trailQualityT(sample, metric) {
-  if (metric === "rssi") {
+function sampleRssiValue(sample) {
+  if (!sample) return null;
+  const rssi = finiteSampleValue(sample.rssi);
+  if (rssi !== null) return rssi;
+  return finiteSampleValue(sample.rssi_dbm);
+}
+
+function rssiUnitOf(sample) {
+  if (!sample) return null;
+  if (sample.rssi_unit) return String(sample.rssi_unit);
+  const mode = sample.link_budget_mode ? String(sample.link_budget_mode) : "";
+  if (mode === "absolute") return "dBm";
+  if (mode === "physical") return "dB";
+  if (mode === "normalized") return "lin";
+  if (sample.rssi_dbm != null && finiteSampleValue(sample.rssi_dbm) !== null) return "dBm";
+  return null;
+}
+
+function rssiRangeOverBuffer(samples) {
+  let minVal = null;
+  let maxVal = null;
+  const list = Array.isArray(samples) ? samples : [];
+  for (const sample of list) {
+    const value = sampleRssiValue(sample);
+    if (value === null) continue;
+    if (minVal === null || value < minVal) minVal = value;
+    if (maxVal === null || value > maxVal) maxVal = value;
+  }
+  return { minVal, maxVal };
+}
+
+function trailQualityT(sample, metric, rssiRange) {
+  if (!sample) return null;
+  if (metric === "snr") {
+    const snrDb = finiteSampleValue(sample.snr_db);
+    if (snrDb === null) return null;
+    return clamp01((snrDb - 3) / 19);
+  }
+  const unit = rssiUnitOf(sample);
+  if (unit === "dBm") {
     const rssiDbm = rssiDbmOf(sample);
-    if (rssiDbm !== null) return clamp01((rssiDbm + 85) / 25);
+    if (rssiDbm === null) return null;
+    return clamp01((rssiDbm - RSSI_DBM_FLOOR) / LEGEND_RSSI_WIDTH_DBM);
   }
-  if (sample && sample.snr_db != null) {
-    const snrDb = Number(sample.snr_db);
-    if (Number.isFinite(snrDb)) return clamp01((snrDb - 3) / 19);
+  if (unit === "dB") {
+    const value = sampleRssiValue(sample);
+    if (value === null) return null;
+    const range = rssiRange || {};
+    const minVal = range.minVal;
+    const maxVal = range.maxVal;
+    if (minVal != null && maxVal != null && maxVal - minVal >= 1e-6) {
+      const span = maxVal - minVal;
+      const denom = Math.max(6, span);
+      const centeredStart = minVal - (denom - span) / 2;
+      return clamp01((value - centeredStart) / denom);
+    }
+    return clamp01((value + 40) / 40);
   }
-  return 0;
+  if (unit === "lin") {
+    const value = sampleRssiValue(sample);
+    if (value === null) return null;
+    const range = rssiRange || {};
+    const minVal = range.minVal;
+    const maxVal = range.maxVal;
+    if (minVal != null && maxVal != null && maxVal - minVal >= 1e-9) {
+      return clamp01((value - minVal) / (maxVal - minVal));
+    }
+    return 0.5;
+  }
+  // Unknown/unit-less samples: keep the legacy dBm ramp when a dBm value is
+  // present, otherwise fall back to the SNR ramp (may be null -> neutral).
+  const rssiDbm = rssiDbmOf(sample);
+  if (rssiDbm !== null) {
+    return clamp01((rssiDbm - RSSI_DBM_FLOOR) / LEGEND_RSSI_WIDTH_DBM);
+  }
+  const snrDb = finiteSampleValue(sample.snr_db);
+  if (snrDb !== null) return clamp01((snrDb - 3) / 19);
+  return null;
 }
 
 function isTrailSample(sample) {
+  if (!sample || sample.has_pos === false) return false;
   return (
-    Boolean(sample) &&
-    finiteCoord(sample.rx_x) !== null &&
-    finiteCoord(sample.rx_y) !== null
+    finiteCoord(sample.rx_x) !== null && finiteCoord(sample.rx_y) !== null
   );
 }
 
@@ -177,23 +270,68 @@ function markDynamic(THREE, attribute) {
 }
 
 function trailBuffers(host) {
-  const geometry = host.walkTrailGeometry;
-  if (!geometry) return null;
+  const pointGeometry = host.walkTrailPointsGeometry || host.walkTrailGeometry;
+  if (!pointGeometry) return null;
   let positionAttribute = host._walkTrailPositionAttribute || null;
   let colorAttribute = host._walkTrailColorAttribute || null;
   if (
     (!positionAttribute || !colorAttribute) &&
-    typeof geometry.getAttribute === "function"
+    typeof pointGeometry.getAttribute === "function"
   ) {
-    positionAttribute = positionAttribute || geometry.getAttribute("position");
-    colorAttribute = colorAttribute || geometry.getAttribute("color");
+    positionAttribute = positionAttribute || pointGeometry.getAttribute("position");
+    colorAttribute = colorAttribute || pointGeometry.getAttribute("color");
   }
   const positions =
     (positionAttribute && positionAttribute.array) || host._walkTrailPositions || null;
   const colors =
     (colorAttribute && colorAttribute.array) || host._walkTrailColors || null;
   if (!positions || !colors) return null;
-  return { geometry, positionAttribute, colorAttribute, positions, colors };
+
+  const lineGeometry = host.walkTrailLineGeometry || null;
+  let linePositionAttribute = host._walkTrailLinePositionAttribute || null;
+  let lineColorAttribute = host._walkTrailLineColorAttribute || null;
+  let linePositions = null;
+  let lineColors = null;
+  if (lineGeometry) {
+    if (
+      (!linePositionAttribute || !lineColorAttribute) &&
+      typeof lineGeometry.getAttribute === "function"
+    ) {
+      linePositionAttribute =
+        linePositionAttribute || lineGeometry.getAttribute("position");
+      lineColorAttribute = lineColorAttribute || lineGeometry.getAttribute("color");
+    }
+    linePositions =
+      (linePositionAttribute && linePositionAttribute.array) ||
+      host._walkTrailLinePositions ||
+      null;
+    lineColors =
+      (lineColorAttribute && lineColorAttribute.array) ||
+      host._walkTrailLineColors ||
+      null;
+    if (!linePositions || !lineColors) return null;
+  }
+
+  return {
+    geometry: pointGeometry,
+    pointGeometry,
+    lineGeometry,
+    positionAttribute,
+    colorAttribute,
+    positions,
+    colors,
+    linePositionAttribute,
+    lineColorAttribute,
+    linePositions,
+    lineColors
+  };
+}
+
+function trackTrailGeometry(host, geometry) {
+  return (
+    (typeof host.trackGeometry === "function" ? host.trackGeometry(geometry) : geometry) ||
+    geometry
+  );
 }
 
 export function initWalkTrail(host) {
@@ -212,18 +350,30 @@ export function initWalkTrail(host) {
 
   const positions = new Float32Array(WALK_TRAIL_CAPACITY * 3);
   const colors = new Float32Array(WALK_TRAIL_CAPACITY * 3);
-  const geometry = new THREE.BufferGeometry();
+  const pointGeometry = new THREE.BufferGeometry();
   const positionAttribute = new THREE.Float32BufferAttribute(positions, 3);
   const colorAttribute = new THREE.Float32BufferAttribute(colors, 3);
   markDynamic(THREE, positionAttribute);
   markDynamic(THREE, colorAttribute);
-  geometry.setAttribute("position", positionAttribute);
-  geometry.setAttribute("color", colorAttribute);
-  geometry.setDrawRange(0, 0);
-  const trackedGeometry =
-    (typeof host.trackGeometry === "function"
-      ? host.trackGeometry(geometry)
-      : geometry) || geometry;
+  pointGeometry.setAttribute("position", positionAttribute);
+  pointGeometry.setAttribute("color", colorAttribute);
+  pointGeometry.setDrawRange(0, 0);
+  const trackedPointGeometry = trackTrailGeometry(host, pointGeometry);
+
+  // LineSegments holds paired vertices (p[i-1], p[i]) only for consecutive
+  // samples in the same recording segment, so paused/resumed recordings
+  // never draw a phantom connecting line across the gap.
+  const linePositions = new Float32Array((WALK_TRAIL_CAPACITY - 1) * 2 * 3);
+  const lineColors = new Float32Array((WALK_TRAIL_CAPACITY - 1) * 2 * 3);
+  const lineGeometry = new THREE.BufferGeometry();
+  const linePositionAttribute = new THREE.Float32BufferAttribute(linePositions, 3);
+  const lineColorAttribute = new THREE.Float32BufferAttribute(lineColors, 3);
+  markDynamic(THREE, linePositionAttribute);
+  markDynamic(THREE, lineColorAttribute);
+  lineGeometry.setAttribute("position", linePositionAttribute);
+  lineGeometry.setAttribute("color", lineColorAttribute);
+  lineGeometry.setDrawRange(0, 0);
+  const trackedLineGeometry = trackTrailGeometry(host, lineGeometry);
 
   const lineMaterial = new THREE.LineBasicMaterial({
     vertexColors: true,
@@ -238,12 +388,13 @@ export function initWalkTrail(host) {
     opacity: 0.95
   });
 
-  const line = new THREE.Line(trackedGeometry, lineMaterial);
+  const LineSegments = THREE.LineSegments || THREE.Line;
+  const line = new LineSegments(trackedLineGeometry, lineMaterial);
   line.frustumCulled = false;
   line.renderOrder = 4;
   line.raycast = () => {};
 
-  const points = new THREE.Points(trackedGeometry, pointsMaterial);
+  const points = new THREE.Points(trackedPointGeometry, pointsMaterial);
   points.frustumCulled = false;
   points.renderOrder = 4;
   points.raycast = () => {};
@@ -259,13 +410,19 @@ export function initWalkTrail(host) {
   host.walkTrailGroup = group;
   host.walkTrailLine = line;
   host.walkTrailPoints = points;
-  host.walkTrailGeometry = trackedGeometry;
+  host.walkTrailGeometry = trackedPointGeometry;
+  host.walkTrailPointsGeometry = trackedPointGeometry;
+  host.walkTrailLineGeometry = trackedLineGeometry;
   host.walkTrailLineMaterial = lineMaterial;
   host.walkTrailPointsMaterial = pointsMaterial;
   host._walkTrailPositions = positions;
   host._walkTrailColors = colors;
   host._walkTrailPositionAttribute = positionAttribute;
   host._walkTrailColorAttribute = colorAttribute;
+  host._walkTrailLinePositions = linePositions;
+  host._walkTrailLineColors = lineColors;
+  host._walkTrailLinePositionAttribute = linePositionAttribute;
+  host._walkTrailLineColorAttribute = lineColorAttribute;
   setWalkTrailCount(host, 0);
 
   const pending = host._walkTrailPendingDetail;
@@ -314,34 +471,22 @@ export function updateWalkTrail(host, detail) {
     host._walkTrailScratchColor = scratch;
   }
 
-  const geometry = buffers.geometry;
+  const pointGeometry = buffers.pointGeometry;
   const positions = buffers.positions;
   const colors = buffers.colors;
+  const lineGeometry = buffers.lineGeometry;
+  const linePositions = buffers.linePositions;
+  const lineColors = buffers.lineColors;
+  const hasLineBuffers = Boolean(lineGeometry && linePositions && lineColors);
   const start =
     samples.length > WALK_TRAIL_CAPACITY
       ? samples.length - WALK_TRAIL_CAPACITY
       : 0;
+  const rssiRange =
+    metric === "rssi" ? rssiRangeOverBuffer(samples.slice(start)) : null;
 
-  let count = 0;
-  for (
-    let i = start;
-    i < samples.length && count < WALK_TRAIL_CAPACITY;
-    i += 1
-  ) {
-    const sample = samples[i];
-    if (!isTrailSample(sample)) continue;
-
-    const x = finiteCoord(sample.rx_x);
-    const y = finiteCoord(sample.rx_y);
-    const zCoord = finiteCoord(sample.rx_z);
-    const z = zCoord === null ? 0 : zCoord;
-
-    const offset = count * 3;
-    positions[offset] = x;
-    positions[offset + 1] = y;
-    positions[offset + 2] = Math.max(0.08, z + 0.08);
-
-    const t = trailQualityT(sample, metric);
+  const colorForT = (t) => {
+    if (t === null) return stops.neutral;
     let fromColor;
     let toColor;
     let local;
@@ -362,18 +507,85 @@ export function updateWalkTrail(host, detail) {
       scratch.g = fromColor.g + (toColor.g - fromColor.g) * alpha;
       scratch.b = fromColor.b + (toColor.b - fromColor.b) * alpha;
     }
-    colors[offset] = scratch.r;
-    colors[offset + 1] = scratch.g;
-    colors[offset + 2] = scratch.b;
+    return scratch;
+  };
 
+  let count = 0;
+  let segmentVertexCount = 0;
+  let prevWrittenIndex = -1;
+  let prevSegment = null;
+  let prevR = 0;
+  let prevG = 0;
+  let prevB = 0;
+  for (
+    let i = start;
+    i < samples.length && count < WALK_TRAIL_CAPACITY;
+    i += 1
+  ) {
+    const sample = samples[i];
+    if (!isTrailSample(sample)) continue;
+
+    const x = finiteCoord(sample.rx_x);
+    const y = finiteCoord(sample.rx_y);
+    const zCoord = finiteCoord(sample.rx_z);
+    const z = zCoord === null ? 0 : zCoord;
+    const zOut = Math.max(0.08, z + 0.08);
+
+    const offset = count * 3;
+    positions[offset] = x;
+    positions[offset + 1] = y;
+    positions[offset + 2] = zOut;
+
+    const t = trailQualityT(sample, metric, rssiRange);
+    const color = colorForT(t);
+    const r = color.r;
+    const g = color.g;
+    const b = color.b;
+    colors[offset] = r;
+    colors[offset + 1] = g;
+    colors[offset + 2] = b;
+
+    if (
+      hasLineBuffers &&
+      prevWrittenIndex >= 0 &&
+      segmentVertexCount + 2 <= (WALK_TRAIL_CAPACITY - 1) * 2 &&
+      sample.segment === prevSegment
+    ) {
+      const prevOffset = prevWrittenIndex * 3;
+      const lineOffset = segmentVertexCount * 3;
+      linePositions[lineOffset] = positions[prevOffset];
+      linePositions[lineOffset + 1] = positions[prevOffset + 1];
+      linePositions[lineOffset + 2] = positions[prevOffset + 2];
+      linePositions[lineOffset + 3] = x;
+      linePositions[lineOffset + 4] = y;
+      linePositions[lineOffset + 5] = zOut;
+      lineColors[lineOffset] = prevR;
+      lineColors[lineOffset + 1] = prevG;
+      lineColors[lineOffset + 2] = prevB;
+      lineColors[lineOffset + 3] = r;
+      lineColors[lineOffset + 4] = g;
+      lineColors[lineOffset + 5] = b;
+      segmentVertexCount += 2;
+    }
+
+    prevWrittenIndex = count;
+    prevSegment = sample.segment;
+    prevR = r;
+    prevG = g;
+    prevB = b;
     count += 1;
   }
 
-  if (typeof geometry.setDrawRange === "function") {
-    geometry.setDrawRange(0, count);
+  if (pointGeometry && typeof pointGeometry.setDrawRange === "function") {
+    pointGeometry.setDrawRange(0, count);
+  }
+  if (lineGeometry && typeof lineGeometry.setDrawRange === "function") {
+    lineGeometry.setDrawRange(0, segmentVertexCount);
   }
   if (buffers.positionAttribute) buffers.positionAttribute.needsUpdate = true;
   if (buffers.colorAttribute) buffers.colorAttribute.needsUpdate = true;
+  if (buffers.linePositionAttribute) buffers.linePositionAttribute.needsUpdate = true;
+  if (buffers.lineColorAttribute) buffers.lineColorAttribute.needsUpdate = true;
   if (host.walkTrailGroup) host.walkTrailGroup.visible = count > 0;
 
   setWalkTrailCount(host, count);
@@ -402,6 +614,8 @@ export function disposeWalkTrail(host) {
   const materials = new Set();
 
   if (host.walkTrailGeometry) geometries.add(host.walkTrailGeometry);
+  if (host.walkTrailPointsGeometry) geometries.add(host.walkTrailPointsGeometry);
+  if (host.walkTrailLineGeometry) geometries.add(host.walkTrailLineGeometry);
   if (host.walkTrailLineMaterial) materials.add(host.walkTrailLineMaterial);
   if (host.walkTrailPointsMaterial) {
     materials.add(host.walkTrailPointsMaterial);
@@ -438,12 +652,18 @@ export function disposeWalkTrail(host) {
   host.walkTrailLine = null;
   host.walkTrailPoints = null;
   host.walkTrailGeometry = null;
+  host.walkTrailPointsGeometry = null;
+  host.walkTrailLineGeometry = null;
   host.walkTrailLineMaterial = null;
   host.walkTrailPointsMaterial = null;
   host._walkTrailPositions = null;
   host._walkTrailColors = null;
   host._walkTrailPositionAttribute = null;
   host._walkTrailColorAttribute = null;
+  host._walkTrailLinePositions = null;
+  host._walkTrailLineColors = null;
+  host._walkTrailLinePositionAttribute = null;
+  host._walkTrailLineColorAttribute = null;
   host._walkTrailScratchColor = null;
   host._walkTrailPendingDetail = null;
   setWalkTrailCount(host, 0);
