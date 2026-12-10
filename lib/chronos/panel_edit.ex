@@ -21,10 +21,12 @@ defmodule Chronos.PanelEdit do
       every vertex shifts by the same delta, keeping the wall's shape and
       vertical extent. Drag never edits z (#34).
     * Material — must be one of the 11 `Chronos.Material` catalogue ids.
+    * Add/remove TX — adds a transmitter (AP) at the opposite-quadrant point
+      from the existing TX centroid, capped at `max_txs/0` (4); removes one
+      only while more than one TX remains. Receivers are never added or removed.
     * Add wall — creates a short default vertical wall near the viewport
       center, bounded by the scene item cap (`Chronos.SceneStore`, 1024
-      walls) so edited worlds stay saveable. Node count is FIXED: no panel
-      operation adds or removes nodes.
+      walls) so edited worlds stay saveable.
   """
 
   alias Chronos.Channel.Physics
@@ -41,6 +43,10 @@ defmodule Chronos.PanelEdit do
   # Repeated adds stagger along x so new walls do not stack exactly.
   @add_stagger 0.25
   @add_stagger_period 8
+  # Access-point (TX) count bounds for the multi-AP panel controls. The cap
+  # keeps the pushed frame and the path search bounded; the minimum keeps a
+  # scene with at least one transmitter to link against.
+  @max_txs 4
 
   @doc "The attenuation-override bounds in dB (`0..40`), per the design lock."
   @spec attenuation_range() :: {float(), float()}
@@ -53,6 +59,10 @@ defmodule Chronos.PanelEdit do
   @doc "Maximum walls in an edited world (the scene item cap)."
   @spec max_walls() :: pos_integer()
   def max_walls, do: SceneStore.max_scene_items()
+
+  @doc "Maximum transmitters (access points, TX) in an edited world."
+  @spec max_txs() :: pos_integer()
+  def max_txs, do: @max_txs
 
   @doc """
   Sets a wall's reflection-loss override, or clears it with `nil` (Auto).
@@ -111,6 +121,104 @@ defmodule Chronos.PanelEdit do
   end
 
   @doc """
+  Adds a transmitter (access point, `:tx`) inside `bounds`, at the
+  opposite-quadrant point from the existing TX centroid (reflected across the
+  bounds center, then clamped inside the padded bounds), so the new AP
+  spreads coverage away from the current APs. A slight stagger keeps repeated
+  adds from stacking on the same spot. The id is the smallest unused
+  `"tx1"`..`"tx4"` — except existing `:tx1` atom ids count as taken, so a
+  fresh scenario world (whose TX is `:tx1`) gets `"tx1"` as a distinct string
+  id would collide by string, never by key; the unused-id scan checks the
+  string form, so the first add to a default world yields `"tx2"`. Bounded
+  by `max_txs/0`. Returns `{:ok, world}` or `{:error, :tx_cap_reached}`.
+  """
+  @spec add_tx(World.t(), Chronos.Scene.bounds()) ::
+          {:ok, World.t()} | {:error, :tx_cap_reached}
+  def add_tx(%World{} = world, %{min: {x0, y0}, max: {x1, y1}}) do
+    txs = World.nodes_by_type(world, :tx)
+
+    if length(txs) >= @max_txs do
+      {:error, :tx_cap_reached}
+    else
+      id = next_tx_id(world)
+      {x, y} = next_tx_position(txs, x0, y0, x1, y1)
+      node = %World.Node{id: id, type: :tx, pos: {x, y, 0.0}, vel: {0.0, 0.0, 0.0}}
+      {:ok, World.add_node(world, node)}
+    end
+  end
+
+  # Smallest unused `"tx1"`..`"tx4"` id. World keys are compared as strings:
+  # a scenario world keys its TX as the `:tx1` atom, which stringifies to
+  # `"tx1"`, so scanning raw keys with `Map.has_key?/2` for the string would
+  # wrongly reuse `"tx1"` and grow a duplicate — check the stringified key
+  # set instead (the same convention `World.next_wall_id/1` and
+  # `World.fetch_node/2` use).
+  defp next_tx_id(world) do
+    existing = MapSet.new(world.nodes, fn {id, _node} -> to_string(id) end)
+
+    Enum.find(~w(tx1 tx2 tx3 tx4), fn id -> not MapSet.member?(existing, id) end)
+  end
+
+  defp next_tx_position(txs, x0, y0, x1, y1) do
+    cx = (x0 + x1) / 2.0
+    cy = (y0 + y1) / 2.0
+    mx_pad = min(0.5, (x1 - x0) * 0.1)
+    my_pad = min(0.5, (y1 - y0) * 0.1)
+
+    case txs do
+      [] ->
+        {cx, cy}
+
+      _ ->
+        n = length(txs)
+        {sum_x, sum_y} =
+          Enum.reduce(txs, {0.0, 0.0}, fn %World.Node{pos: {x, y, _z}}, {sx, sy} ->
+            {sx + x, sy + y}
+          end)
+
+        avg_x = sum_x / n
+        avg_y = sum_y / n
+        # Stagger successive adds so they do not stack on one reflection point.
+        stagger = 0.35 * (n - 1)
+
+        x =
+          (2.0 * cx - avg_x + stagger)
+          |> max(x0 + mx_pad)
+          |> min(x1 - mx_pad)
+
+        y =
+          (2.0 * cy - avg_y + stagger)
+          |> max(y0 + my_pad)
+          |> min(y1 - my_pad)
+
+        {x, y}
+    end
+  end
+
+  @doc """
+  Removes a transmitter (access point, `:tx`) by id. Receivers cannot be
+  removed, and the last remaining TX cannot be removed (a scene must keep at
+  least one transmitter). Returns `{:ok, world}` or
+  `{:error, :invalid_payload | :invalid_value | :min_tx | :unknown_entity}`.
+  """
+  @spec remove_tx(World.t(), term()) ::
+          {:ok, World.t()} | {:error, :invalid_payload | :invalid_value | :min_tx | :unknown_entity}
+  def remove_tx(%World{} = world, id) do
+    with {:ok, node} <- World.fetch_node(world, id) do
+      cond do
+        node.type != :tx ->
+          {:error, :invalid_value}
+
+        length(World.nodes_by_type(world, :tx)) <= 1 ->
+          {:error, :min_tx}
+
+        true ->
+          World.remove_node(world, node.id)
+      end
+    end
+  end
+
+  @doc """
   Adds a short default wall (1 m long, 1 m tall, concrete, Auto attenuation)
   near the center of `bounds` (tuple form, `Chronos.Scene.bounds/1`). Bounded
   by `max_walls/0`; nodes are never touched. Returns `{:ok, world}` or
@@ -145,7 +253,7 @@ defmodule Chronos.PanelEdit do
   end
 
   @doc """
-  Removes a wall by id. Nodes are never touched (fixed node count, v1).
+  Removes a wall by id. Nodes are never touched.
   Returns `{:ok, world}` or `{:error, :invalid_payload | :unknown_entity}`.
   """
   @spec remove_wall(World.t(), term()) ::

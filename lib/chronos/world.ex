@@ -176,13 +176,26 @@ defmodule Chronos.World do
 
   @doc """
   Removes a wall by id. Returns `{:ok, world}` or `{:error, :unknown_wall}`.
-  Nodes are never touched: the TX/RX node count is fixed for v1 (#35).
+  Only walls are touched; nodes are untouched here (see `remove_node/2`).
   """
   @spec remove_wall(t(), term()) :: {:ok, t()} | {:error, :unknown_wall}
   def remove_wall(%__MODULE__{walls: walls} = world, id) do
     case Map.pop(walls, id) do
       {nil, _walls} -> {:error, :unknown_wall}
       {_wall, remaining} -> {:ok, %{world | walls: remaining}}
+    end
+  end
+
+  @doc """
+  Removes a node by id. Returns `{:ok, world}` or `{:error, :unknown_node}`.
+  Walls are never touched. Callers (`Chronos.PanelEdit`) enforce the TX
+  min/max counts before removing.
+  """
+  @spec remove_node(t(), term()) :: {:ok, t()} | {:error, :unknown_node}
+  def remove_node(%__MODULE__{nodes: nodes} = world, id) do
+    case Map.pop(nodes, id) do
+      {nil, _} -> {:error, :unknown_node}
+      {_removed, rest} -> {:ok, %{world | nodes: rest}}
     end
   end
 
