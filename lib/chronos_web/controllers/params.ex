@@ -264,13 +264,14 @@ defmodule ChronosWeb.ApiParams do
     "link_budget must be one of: #{Enum.map_join(@link_budget_modes, ", ", &Atom.to_string/1)}"
   end
 
-  @modulation_schemes [:bpsk, :qpsk, :qam16, :qam64]
+  @modulation_schemes [:auto, :bpsk, :qpsk, :qam16, :qam64]
   @default_modulation :qpsk
 
   @doc """
-  The supported modulation schemes, `[:bpsk, :qpsk, :qam16, :qam64]`,
-  matching `Chronos.Modem.schemes/0`. Shared by the simulation controller
-  and the LiveView control bar.
+  The supported modulation schemes, `[:auto, :bpsk, :qpsk, :qam16, :qam64]`,
+  matching `Chronos.Modem.schemes/0` plus `:auto` for Adaptive Modulation &
+  Coding selection. Shared by the simulation controller and the LiveView
+  control bar.
   """
   @spec modulation_schemes() :: [atom()]
   def modulation_schemes, do: @modulation_schemes
@@ -284,7 +285,7 @@ defmodule ChronosWeb.ApiParams do
 
   @doc """
   Validates a `modulation` value from a JSON body or a LiveView form:
-  `bpsk`, `qpsk`, `qam16`, or `qam64`, as a string or an atom. Anything
+  `auto`, `bpsk`, `qpsk`, `qam16`, or `qam64`, as a string or an atom. Anything
   else is rejected uniformly (never defaulted). Returns `{:ok, atom}` or
   `{:error, message}`.
   """

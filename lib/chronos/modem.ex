@@ -35,11 +35,31 @@ defmodule Chronos.Modem do
   def bits_per_symbol(:qam64), do: 6
 
   @doc "The display label of each scheme (e.g. `\"16-QAM\"`)."
-  @spec label(scheme()) :: String.t()
+  @spec label(scheme() | :auto) :: String.t()
+  def label(:auto), do: "Auto (AMC)"
   def label(:bpsk), do: "BPSK"
   def label(:qpsk), do: "QPSK"
   def label(:qam16), do: "16-QAM"
   def label(:qam64), do: "64-QAM"
+
+  @doc """
+  Selects the concrete scheme for Adaptive Modulation & Coding (AMC)
+  from an estimated SNR in dB: `>= 22.5` dB picks `:qam64`, `>= 16.5`
+  picks `:qam16`, `>= 10.0` picks `:qpsk`, anything else (including
+  `nil`) picks `:bpsk`. The thresholds match `required_snr_db/1`, so the
+  selected scheme always meets its required SNR.
+  """
+  @spec select_amc(number() | nil) :: scheme()
+  def select_amc(snr_db) when is_number(snr_db) do
+    cond do
+      snr_db >= 22.5 -> :qam64
+      snr_db >= 16.5 -> :qam16
+      snr_db >= 10.0 -> :qpsk
+      true -> :bpsk
+    end
+  end
+
+  def select_amc(_), do: :bpsk
 
   @doc """
   The approximate SNR (dB) each scheme needs for a usable BER, for
