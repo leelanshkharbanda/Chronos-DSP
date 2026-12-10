@@ -117,7 +117,7 @@ defmodule Chronos.ModemTest do
   end
 
   test "SimFrame :auto with no receiver falls back to BPSK under the AMC label" do
-    empty_world = %Chronos.World{}
+    empty_world = Chronos.World.new()
 
     for link_budget <- [nil, :absolute, :normalized] do
       link_opts = if(link_budget, do: [link_budget: link_budget], else: [])

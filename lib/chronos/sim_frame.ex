@@ -412,9 +412,10 @@ defmodule Chronos.SimFrame do
     %{
       modulation: Atom.to_string(effective_mod),
       modulation_label:
-        if requested == :auto,
+        if(requested == :auto,
           do: "AMC · #{Modem.label(effective_mod)}",
-          else: Modem.label(effective_mod),
+          else: Modem.label(effective_mod)
+        ),
       required_snr_db: Modem.required_snr_db(effective_mod)
     }
   end
