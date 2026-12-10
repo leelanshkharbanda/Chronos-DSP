@@ -2562,6 +2562,85 @@ async function main() {
       );
     }
 
+    {
+      let wallSelectionSync = null;
+      try {
+        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 }).catch(() => {});
+        await sleep(300);
+        await waitFor(
+          async () =>
+            ((await page.locator('[id^="wall-card-"]').count().catch(() => 0)) > 0 ? true : null),
+          5000,
+          100
+        );
+        const card = page.locator('[id^="wall-card-"]').first();
+        const cardId = await card.getAttribute("id").catch(() => null);
+        const expectedWallId = cardId ? cardId.replace(/^wall-card-/, "") : "";
+        wallSelectionSync = {
+          cardId: cardId || "",
+          expectedWallId,
+          selected: false,
+          cleared: false
+        };
+        if (cardId) {
+          await card.scrollIntoViewIfNeeded().catch(() => {});
+          try {
+            await card.locator("[data-select-wall]").first().click({ timeout: 5000 });
+          } catch {
+            await card.click({ timeout: 5000, position: { x: 20, y: 12 } });
+          }
+          const selected = await waitFor(
+            () =>
+              page.evaluate(
+                ([expectedId, id]) =>
+                  document.documentElement.dataset.chronosSelectedWall === expectedId &&
+                  document.documentElement.dataset.chronos3dSelectedWall === expectedId &&
+                  document.documentElement.dataset.chronos2dSelectedWall === expectedId &&
+                  document
+                    .querySelector(`#${CSS.escape(id)} [data-select-wall]`)
+                    ?.getAttribute("aria-pressed") === "true" &&
+                  document.getElementById(id)?.classList.contains("is-selected") === true,
+                [expectedWallId, cardId]
+              ),
+            2000,
+            100
+          );
+          await page.keyboard.press("Escape");
+          const cleared = await waitFor(
+            () =>
+              page.evaluate(
+                (id) =>
+                  document.documentElement.dataset.chronosSelectedWall === "" &&
+                  document.documentElement.dataset.chronos3dSelectedWall === "" &&
+                  document.documentElement.dataset.chronos2dSelectedWall === "" &&
+                  document
+                    .querySelector(`#${CSS.escape(id)} [data-select-wall]`)
+                    ?.getAttribute("aria-pressed") === "false" &&
+                  !document.getElementById(id)?.classList.contains("is-selected"),
+                cardId
+              ),
+            2000,
+            100
+          );
+          wallSelectionSync.selected = Boolean(selected);
+          wallSelectionSync.cleared = Boolean(cleared);
+        }
+      } catch {}
+      check(
+        "scene.wall-selection-sync",
+        Boolean(
+          wallSelectionSync &&
+            wallSelectionSync.cardId &&
+            wallSelectionSync.expectedWallId &&
+            wallSelectionSync.selected &&
+            wallSelectionSync.cleared
+        ),
+        wallSelectionSync && wallSelectionSync.cardId
+          ? `card="${wallSelectionSync.cardId}" expectedWallId=${wallSelectionSync.expectedWallId} selected=${wallSelectionSync.selected} cleared=${wallSelectionSync.cleared}`
+          : "first wall card click did not set chronosSelectedWall/is-selected, or Escape did not clear it"
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {

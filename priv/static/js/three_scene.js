@@ -327,6 +327,8 @@ export const ThreeScene = {
     this.antennaGroup = null;
     this.antennaMeshes = new Map();
     this.highlightedRayIdx = null;
+    this.selectedWallId = null;
+    this.onChronosSelectWall = null;
     this.onChronosCamera = null;
     this.onChronosLayer = null;
     this.onChronosPdpHover = null;
@@ -349,6 +351,14 @@ export const ThreeScene = {
     this.el.addEventListener("chronos:layer", this.onChronosLayer);
     window.addEventListener("chronos:pdp-hover", this.onChronosPdpHover);
     window.addEventListener("chronos:highlight-ray", this.onChronosHighlightRay);
+    this.onChronosSelectWall = (event) => {
+      this.selectedWallId = event.detail?.id || null;
+      document.documentElement.dataset.chronos3dSelectedWall = this.selectedWallId || "";
+      this.updateWallSelectionEmphasis();
+    };
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("chronos:select-wall", this.onChronosSelectWall);
+    }
     this.onChronosSnapshot = () => {
       if (!this.renderer || !this.scene || !this.camera) return;
       this.renderer.render(this.scene, this.camera);
@@ -600,6 +610,11 @@ export const ThreeScene = {
       color: SCENE3D_COLORS.wallEdge,
       transparent: true,
       opacity: 0.9
+    });
+    this.materials.wallEdgeSelected = new THREE.LineBasicMaterial({
+      color: SCENE3D_COLORS.rx,
+      transparent: true,
+      opacity: 1.0
     });
     this.materials.tx = new THREE.MeshStandardMaterial({
       color: SCENE3D_COLORS.tx,
@@ -1679,7 +1694,7 @@ export const ThreeScene = {
     this.wallDownPendingId = null;
     this.wallDownPointerId = null;
     try {
-      window.dispatchEvent(new CustomEvent("chronos:wall-select", { detail: { id } }));
+      window.dispatchEvent(new CustomEvent("chronos:select-wall", { detail: { id, source: "3d" } }));
     } catch (_error) {}
   },
 
@@ -2223,6 +2238,23 @@ export const ThreeScene = {
     this.world.add(this.grid);
   },
 
+  // v2.8.0 wall-selection emphasis: swap the selected wall's edge line to
+  // the accent material (full opacity, rx palette) and restore every other
+  // wall's edge to the default. Safe before init() (no THREE yet) and on
+  // every syncWalls rebuild so a fresh mesh never loses the highlight.
+  updateWallSelectionEmphasis() {
+    if (!this.walls) return;
+    const selected = this.selectedWallId != null ? String(this.selectedWallId) : null;
+    this.walls.forEach((entry, id) => {
+      if (!entry || !entry.edge) return;
+      const isSelected = selected !== null && String(id) === selected;
+      entry.edge.material = isSelected
+        ? (this.materials.wallEdgeSelected || this.materials.wallEdge)
+        : this.materials.wallEdge;
+    });
+    if (this.reducedMotion) this.requestRender();
+  },
+
   wallMaterialFor(wall) {
     const THREE = this.THREE;
     const kind = String((wall && (wall.material || wall.type || wall.kind)) || "").toLowerCase();
@@ -2474,6 +2506,7 @@ export const ThreeScene = {
         this.wallMeshes.push(entry.mesh);
       }
     });
+    this.updateWallSelectionEmphasis();
   },
 
   disposeWall(entry) {
@@ -2806,6 +2839,8 @@ export const ThreeScene = {
     this.onChronosPdpHover = null;
     if (typeof window !== "undefined" && this.onChronosHighlightRay) window.removeEventListener("chronos:highlight-ray", this.onChronosHighlightRay);
     this.onChronosHighlightRay = null;
+    if (typeof window !== "undefined" && this.onChronosSelectWall) window.removeEventListener("chronos:select-wall", this.onChronosSelectWall);
+    this.onChronosSelectWall = null;
     if (this.el && this.onChronosSnapshot) this.el.removeEventListener("chronos:snapshot", this.onChronosSnapshot);
     this.onChronosSnapshot = null;
     if (typeof window !== "undefined" && this.onChronosHeatMetric) window.removeEventListener("chronos:heat-metric", this.onChronosHeatMetric);

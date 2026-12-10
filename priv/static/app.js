@@ -656,31 +656,99 @@ function initRailTabs() {
 }
 window.initRailTabs = initRailTabs;
 
-// --- 3D wall selection -> inspector sync -------------------------------------
+// --- Bidirectional wall selection sync (v2.8.0, Wave 22 Track A) ----------
+// One persistent selection bus shared by the 3D/2D viewports and the Scene &
+// Walls rail. `chronos:select-wall` carries { id, source } reports from any
+// surface; applyWallSelection is the single writer of the rail highlight, the
+// <html> dataset marker, and (via scrollIntoView) the rail scroll position.
 
-let wallSelectTimer = null;
+let selectedWallId = null;
 
-window.addEventListener("chronos:wall-select", (e) => {
-  const id = e.detail && e.detail.id;
-  if (id === undefined || id === null || id === "") return;
-  selectRailTab("scene");
-  document.querySelectorAll(".wall-card.is-selected").forEach((card) => {
-    card.classList.remove("is-selected");
+function applyWallSelection(id, { scroll = false } = {}) {
+  selectedWallId = id ? String(id) : null;
+  document.documentElement.dataset.chronosSelectedWall = selectedWallId || "";
+  const cards = document.querySelectorAll('[id^="wall-card-"]');
+  let selectedCard = null;
+  cards.forEach((el) => {
+    if (!el.classList) return;
+    const match = selectedWallId !== null && el.id === "wall-card-" + selectedWallId;
+    el.classList.toggle("is-selected", match);
+    if (match) selectedCard = el;
   });
-  if (wallSelectTimer) {
-    clearTimeout(wallSelectTimer);
-    wallSelectTimer = null;
+  document.querySelectorAll("[data-select-wall]").forEach((btn) => {
+    btn.setAttribute(
+      "aria-pressed",
+      selectedWallId !== null && btn.getAttribute("data-select-wall") === selectedWallId
+        ? "true"
+        : "false"
+    );
+  });
+  if (scroll && selectedCard) {
+    // Only scroll when the card is on screen (the Scene rail may be hidden
+    // behind another tab); scrollIntoView on a hidden element is a no-op in
+    // most browsers but can still jitter layout in some.
+    const visible =
+      !selectedCard.hidden &&
+      !(selectedCard.classList && selectedCard.classList.contains("hidden")) &&
+      (typeof window.getComputedStyle !== "function" ||
+        (window.getComputedStyle(selectedCard).display !== "none" &&
+          window.getComputedStyle(selectedCard).visibility !== "hidden"));
+    if (visible && typeof selectedCard.scrollIntoView === "function") {
+      selectedCard.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
   }
-  const card = document.getElementById("wall-card-" + id);
-  if (!card) return;
-  card.classList.add("is-selected");
-  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  toast("Selected " + id);
-  wallSelectTimer = setTimeout(() => {
-    card.classList.remove("is-selected");
-    wallSelectTimer = null;
-  }, 3500);
-});
+}
+
+let wallSelectionWired = false;
+
+function initWallSelectionSync() {
+  if (!window || wallSelectionWired) return;
+  wallSelectionWired = true;
+  window.addEventListener("chronos:select-wall", (event) => {
+    const detail = event.detail || {};
+    if (detail.id && detail.source !== "rail") selectRailTab("scene");
+    applyWallSelection(detail.id || null, { scroll: detail.source !== "rail" });
+  });
+  // Backward compat: pre-v2.8 surfaces dispatched "chronos:wall-select"
+  // { id } on click in 3D/2D. Bridge it onto the new bus (source "3d"; the
+  // rail cards are only a fallback surface for legacy picks).
+  window.addEventListener("chronos:wall-select", (event) => {
+    const detail = event.detail || {};
+    if (detail.id === undefined || detail.id === null || detail.id === "") return;
+    window.dispatchEvent(
+      new CustomEvent("chronos:select-wall", { detail: { id: detail.id, source: detail.source || "3d" } })
+    );
+  });
+  document.addEventListener("click", (event) => {
+    const card = closestFrom(event.target, '[id^="wall-card-"]');
+    if (!card) return;
+    // The Remove button (and lines inside it) must keep its own phx action;
+    // otherwise removing a wall would also select-then-prune it.
+    if (closestFrom(event.target, 'button[phx-click="remove_wall"]')) return;
+    const id = card.id.slice("wall-card-".length);
+    if (!id) return;
+    window.dispatchEvent(new CustomEvent("chronos:select-wall", { detail: { id, source: "rail" } }));
+  });
+  window.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (selectedWallId === null) return;
+    window.dispatchEvent(new CustomEvent("chronos:select-wall", { detail: { id: null, source: "key" } }));
+  });
+  window.addEventListener("chronos:frame", (event) => {
+    if (selectedWallId === null) return;
+    const frame = event.detail || {};
+    const walls = frame.walls || [];
+    const stillExists = walls.some((w) => String(w.id) === selectedWallId);
+    if (!stillExists) {
+      window.dispatchEvent(new CustomEvent("chronos:select-wall", { detail: { id: null, source: "prune" } }));
+      return;
+    }
+    // LiveView may have patched the wall list DOM since the selection was
+    // applied (morph drops client-only classes); re-sync the highlight.
+    applyWallSelection(selectedWallId, { scroll: false });
+  });
+}
+window.initWallSelectionSync = initWallSelectionSync;
 
 // --- Command palette -------------------------------------------------------
 
@@ -2810,6 +2878,7 @@ function initStudioChrome() {
   initRailTabs();
   initLayoutSplitters();
   initWalkTest();
+  initWallSelectionSync();
   initRayHighlight();
   initRayInspector();
   initRfLabs();
@@ -2881,6 +2950,17 @@ if (window.LiveView && window.Phoenix) {
           else to.removeAttribute("open");
         } else if (from.tagName === "DETAILS" && from.open) {
           to.setAttribute("open", "");
+        }
+        if (selectedWallId !== null && to.id === "wall-card-" + selectedWallId) {
+          to.classList.add("is-selected");
+        }
+        if (to.matches && to.matches("[data-select-wall]")) {
+          to.setAttribute(
+            "aria-pressed",
+            selectedWallId !== null && to.getAttribute("data-select-wall") === selectedWallId
+              ? "true"
+              : "false"
+          );
         }
       }
     }
