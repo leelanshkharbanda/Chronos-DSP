@@ -107,7 +107,7 @@ defmodule ChronosWeb.SimComponents do
         <span class="link-hud-dot" data-hud-dot></span>
         <span>SNR <strong data-hud-snr><%= format_db(health.snr_db) %> dB</strong></span>
         <span>Margin <strong data-hud-margin><%= format_db(health.margin_db) %> dB</strong></span>
-        <span>QPSK</span>
+        <span data-hud-mod><%= health.modulation_label %></span>
         <span><strong data-hud-capacity><%= format_capacity(health.capacity_mbps) %></strong></span>
       </div>
 
@@ -286,6 +286,8 @@ defmodule ChronosWeb.SimComponents do
 
   attr(:link_budget, :atom, required: true)
   attr(:link_budget_modes, :list, required: true)
+  attr(:modulation, :atom, default: :qpsk)
+  attr(:modulation_schemes, :list, default: [:bpsk, :qpsk, :qam16, :qam64])
   attr(:tx_gain_dbi, :float, required: true)
   attr(:rx_gain_dbi, :float, required: true)
   attr(:antenna_gain_range, :any, required: true)
@@ -404,6 +406,20 @@ defmodule ChronosWeb.SimComponents do
           </option>
         </select></span>
         <.field_message field="carrier_freq_hz" field_errors={@field_errors} />
+      </form>
+
+      <form class="control-group" phx-change="modulation" onsubmit="return false;">
+        <label class="control-label" for="modulation-select">Modulation</label>
+        <span class="select-wrap"><select id="modulation-select" name="value">
+          <option
+            :for={scheme <- @modulation_schemes}
+            value={Atom.to_string(scheme)}
+            selected={@modulation == scheme}
+          >
+            <%= modulation_label(scheme) %>
+          </option>
+        </select></span>
+        <.field_message field_errors={@field_errors} field="modulation" />
       </form>
 
       <form class="control-group" onsubmit="return false;">
@@ -896,14 +912,12 @@ defmodule ChronosWeb.SimComponents do
     if is_number(rx_dbm) and is_number(noise_dbm), do: rx_dbm - noise_dbm, else: nil
   end
 
-  # QPSK reference SNR threshold (10 dB). Mirrored as REQ_SNR_DB in
-  # priv/static/js/dsp_charts.js; keep the two in sync.
-  @req_snr_db 10.0
-
   # Coherent link-health helper used by the RF breakdown and the HUD pill.
   # Built only from coherent sample-derived values (sample_power_dbm/1,
   # sample_snr_db/1) and the thermal noise floor -- never the incoherent
-  # metrics aggregate -- so SSR and the JS patch agree.
+  # metrics aggregate -- so SSR and the JS patch agree. The modulation
+  # label and required SNR come from the frame metrics (falling back to
+  # the QPSK defaults) so the margin tracks the selected scheme.
   defp link_health(nil) do
     %{
       rx_dbm: nil,
@@ -911,6 +925,8 @@ defmodule ChronosWeb.SimComponents do
       snr_db: nil,
       margin_db: nil,
       capacity_mbps: nil,
+      modulation_label: "QPSK",
+      required_snr_db: 10.0,
       status: "neutral"
     }
   end
@@ -920,8 +936,10 @@ defmodule ChronosWeb.SimComponents do
     noise_dbm = Map.get(metrics, :noise_power_dbm)
     snr_db = sample_snr_db(metrics)
     bandwidth_hz = Map.get(metrics, :bandwidth_hz)
+    modulation_label = Map.get(metrics, :modulation_label, "QPSK")
+    required_snr_db = Map.get(metrics, :required_snr_db, 10.0)
 
-    margin_db = if is_number(snr_db), do: snr_db - @req_snr_db
+    margin_db = if is_number(snr_db), do: snr_db - required_snr_db
 
     capacity_mbps =
       if is_number(noise_dbm) and is_number(bandwidth_hz) and bandwidth_hz > 0 and
@@ -950,6 +968,8 @@ defmodule ChronosWeb.SimComponents do
       snr_db: snr_db,
       margin_db: margin_db,
       capacity_mbps: capacity_mbps,
+      modulation_label: modulation_label,
+      required_snr_db: required_snr_db,
       status: status
     }
   end
@@ -961,6 +981,8 @@ defmodule ChronosWeb.SimComponents do
       snr_db: nil,
       margin_db: nil,
       capacity_mbps: nil,
+      modulation_label: "QPSK",
+      required_snr_db: 10.0,
       status: "neutral"
     }
   end
@@ -1002,4 +1024,6 @@ defmodule ChronosWeb.SimComponents do
   defp carrier_freq_label(28_000_000_000), do: "28 GHz mmWave"
   defp carrier_freq_label(60_000_000_000), do: "60 GHz V-Band"
   defp carrier_freq_label(hz), do: "#{Float.round(hz / 1.0e9, 2)} GHz"
+
+  defp modulation_label(scheme), do: Chronos.Modem.label(scheme)
 end

@@ -26,7 +26,6 @@ defmodule Chronos.SimFrame do
   @constellation_points 128
   @waveform_points 128
   @spectrum_points 64
-  @bit_count @constellation_points * 2
 
   @default_noise_power 0.01
   @default_tx_power 10
@@ -69,6 +68,9 @@ defmodule Chronos.SimFrame do
       tuned defaults (`Chronos.Scenario.absolute_noise_opts/0`)
     * `:channel_model` - `:geometric` (default) or
       `{:statistical, profile}`; selects the ITU-R M.1225 TDL channel
+    * `:modulation` - `:bpsk`, `:qpsk` (default), `:qam16`, or `:qam64`
+      (`Chronos.Modem.schemes/0`); selects the test block's modulation, so
+      the rendered constellation and the BER readout follow the scheme
     * `:delay_scale` - multiplier on the statistical profile's excess tap
       delays (default `1.0`, accepted range `0.1..1000.0`); illustrative time
       scaling, not a calibration
@@ -184,7 +186,8 @@ defmodule Chronos.SimFrame do
           :bandwidth_hz,
           :cable_loss_db,
           :max_bounces,
-          :diffraction_model
+          :diffraction_model,
+          :modulation
         ])
 
     build_metrics(world, render_opts, cache)
@@ -234,11 +237,16 @@ defmodule Chronos.SimFrame do
 
     case nodes_of_type(world, :rx) do
       [] ->
-        {:empty, empty_metrics() |> Map.merge(link) |> Map.merge(absolute_metrics([], opts)),
-         opts, cache}
+        {:empty,
+         empty_metrics()
+         |> Map.merge(link)
+         |> Map.merge(absolute_metrics([], opts))
+         |> Map.merge(modulation_metrics(opts)), opts, cache}
 
       [rx | _] ->
-        {bits, tx_block} = default_tx_block(@bit_count)
+        modulation = Keyword.get(opts, :modulation, :qpsk)
+        bits_count = @constellation_points * Modem.bits_per_symbol(modulation)
+        {bits, tx_block} = default_tx_block(bits_count, modulation)
 
         # Compute this receiver's paths once and reuse them for the rendered
         # block and the path count (previously two separate calls).
@@ -246,7 +254,38 @@ defmodule Chronos.SimFrame do
         rx_map = Sim.render(world, tx_block, opts, %{rx.id => paths})
         rx_block = Map.get(rx_map, rx.id, <<>>)
         samples = Packing.unpack_complex!(rx_block)
-        rx_bits = Modem.qpsk_demodulate(samples)
+
+        # 1-tap complex AGC + carrier phase recovery before QAM slicing:
+        # estimate dominant channel gain h_hat = <rx, tx> / <tx, tx> and
+        # divide rx by h_hat so unit-average-power QAM thresholds align with
+        # the received constellation. Raw samples stay untouched for power
+        # measurements and constellation display.
+        demod_rx =
+          if modulation in [:qam16, :qam64] do
+            tx_samples = Packing.unpack_complex!(tx_block)
+
+            {num_re, num_im, den} =
+              Enum.zip(samples, tx_samples)
+              |> Enum.reduce({0.0, 0.0, 0.0}, fn {{ri, rq}, {ti, tq}}, {nr, ni, d} ->
+                {nr + ri * ti + rq * tq, ni + rq * ti - ri * tq, d + ti * ti + tq * tq}
+              end)
+
+            h_re = if den > 1.0e-12, do: num_re / den, else: 0.0
+            h_im = if den > 1.0e-12, do: num_im / den, else: 0.0
+            h_sq = h_re * h_re + h_im * h_im
+
+            if h_sq > 1.0e-12 do
+              Enum.map(samples, fn {i, q} ->
+                {(i * h_re + q * h_im) / h_sq, (q * h_re - i * h_im) / h_sq}
+              end)
+            else
+              samples
+            end
+          else
+            samples
+          end
+
+        rx_bits = Modem.demodulate(demod_rx, modulation)
 
         metrics =
           link
@@ -257,6 +296,7 @@ defmodule Chronos.SimFrame do
             rx_id: to_string(rx.id)
           })
           |> Map.merge(absolute_metrics(paths, opts))
+          |> Map.merge(modulation_metrics(modulation))
 
         {:ok, metrics, samples, opts, cache}
     end
@@ -327,6 +367,24 @@ defmodule Chronos.SimFrame do
             max(reference - strongest, 0.0)
         end
     end
+  end
+
+  # Modulation readout for the metrics map: the active scheme as a string
+  # (so the frame stays JSON-safe and matches the API values), its display
+  # label, and the approximate SNR it needs.
+  defp modulation_metrics(opts_or_modulation) do
+    modulation =
+      if is_list(opts_or_modulation) do
+        Keyword.get(opts_or_modulation, :modulation, :qpsk)
+      else
+        opts_or_modulation
+      end
+
+    %{
+      modulation: Atom.to_string(modulation),
+      modulation_label: Modem.label(modulation),
+      required_snr_db: Modem.required_snr_db(modulation)
+    }
   end
 
   # Link-budget readout for the metrics map: the active mode, the
@@ -531,14 +589,42 @@ defmodule Chronos.SimFrame do
   @bit_pattern [0, 0, 0, 1, 1, 1, 1, 0]
 
   @doc """
-  Builds the deterministic QPSK test block shared by the frame and CSV export:
-  the fixed bit pattern cycled to `bit_count` bits, modulated and packed.
-  Returns `{bits, packed_block}` so callers can compute BER against `bits`.
+  Builds the deterministic test block shared by the frame and CSV export,
+  modulated and packed. Returns `{bits, packed_block}` so callers can
+  compute BER against `bits`.
+
+  The scheme defaults to `:qpsk`, so `default_tx_block/1` keeps producing
+  the exact historical block (the fixed bit pattern cycled to `bit_count`
+  bits). The other schemes (`:bpsk`, `:qam16`, `:qam64`) use a balanced
+  stream instead: symbol index `rem(idx * 7 + 3, M)` for successive symbols
+  (`M` = constellation size), which is a permutation hitting every symbol
+  equally — over the 128-symbol frame block each symbol appears equally
+  often, so the block has exact unit average power. `bit_count` must be a
+  multiple of the scheme's bits-per-symbol.
   """
   @spec default_tx_block(pos_integer()) :: {[0 | 1], binary()}
-  def default_tx_block(bit_count) do
-    bits = @bit_pattern |> Stream.cycle() |> Enum.take(bit_count)
-    {bits, bits |> Modem.qpsk_modulate() |> Packing.pack_complex()}
+  def default_tx_block(bit_count), do: default_tx_block(bit_count, :qpsk)
+
+  @spec default_tx_block(pos_integer(), Modem.scheme()) :: {[0 | 1], binary()}
+  def default_tx_block(bit_count, modulation) do
+    bits =
+      case modulation do
+        scheme when scheme in [:bpsk, :qam16, :qam64] ->
+          bits_per_symbol = Modem.bits_per_symbol(scheme)
+          modulus = Bitwise.bsl(1, bits_per_symbol)
+          symbol_count = div(bit_count + bits_per_symbol - 1, bits_per_symbol)
+
+          Enum.flat_map(0..(symbol_count - 1), fn idx ->
+            digits = Integer.digits(rem(idx * 7 + 3, modulus), 2)
+            List.duplicate(0, bits_per_symbol - length(digits)) ++ digits
+          end)
+          |> Enum.take(bit_count)
+
+        _other ->
+          @bit_pattern |> Stream.cycle() |> Enum.take(bit_count)
+      end
+
+    {bits, bits |> Modem.modulate(modulation) |> Packing.pack_complex()}
   end
 
   defp empty_metrics do

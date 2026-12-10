@@ -650,6 +650,17 @@ window.addEventListener("chronos:wall-select", (e) => {
 
 // --- Command palette -------------------------------------------------------
 
+function applyModulation(value, label) {
+  const disclosure = document.querySelector(".rf-disclosure");
+  if (disclosure && !disclosure.open) disclosure.open = true;
+  const sel = document.getElementById("modulation-select");
+  if (!sel) return false;
+  sel.value = value;
+  sel.dispatchEvent(new Event("change", { bubbles: true }));
+  toast("Modulation · " + label);
+  return true;
+}
+
 const COMMANDS = [
   // Transport
   { id: "play-pause", title: "Play / Pause", hint: "Space", keywords: "transport play pause toggle run", run: () => togglePlayPause() },
@@ -704,7 +715,12 @@ const COMMANDS = [
   { id: "lab-tdl-fading", title: "RF Lab: Statistical TDL Indoor-A Fading", keywords: "rf lab statistical tdl indoor fading hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("tdl-fading") },
   { id: "lab-mmwave-28", title: "RF Lab: 28 GHz mmWave Attenuation", keywords: "rf lab 28 ghz mmwave attenuation carrier fresnel shadow hf", hint: "RF Labs", run: () => applyRfLab("mmwave-28") },
   { id: "lab-urban-canyon", title: "RF Lab: Urban Canyon · Multipath Reflections", keywords: "rf lab urban canyon multipath reflections street facades pdp cir", hint: "RF Labs", run: () => applyRfLab("urban-canyon") },
-  { id: "lab-warehouse-metal", title: "RF Lab: Metal Warehouse · 40 dB Shadow Cliff", keywords: "rf lab metal warehouse shadow cliff racking snr coverage", hint: "RF Labs", run: () => applyRfLab("warehouse-metal") }
+  { id: "lab-warehouse-metal", title: "RF Lab: Metal Warehouse · 40 dB Shadow Cliff", keywords: "rf lab metal warehouse shadow cliff racking snr coverage", hint: "RF Labs", run: () => applyRfLab("warehouse-metal") },
+  // Modulation
+  { id: "mod-bpsk", title: "Modulation · BPSK", keywords: "modulation bpsk rf", run: () => applyModulation("bpsk", "BPSK") },
+  { id: "mod-qpsk", title: "Modulation · QPSK", keywords: "modulation qpsk rf", run: () => applyModulation("qpsk", "QPSK") },
+  { id: "mod-qam16", title: "Modulation · 16-QAM", keywords: "modulation 16-qam qam16 rf", run: () => applyModulation("qam16", "16-QAM") },
+  { id: "mod-qam64", title: "Modulation · 64-QAM", keywords: "modulation 64-qam qam64 rf", run: () => applyModulation("qam64", "64-QAM") }
 ];
 
 function scoreCommand(query, text) {
@@ -1247,7 +1263,7 @@ function initLayoutSplitters() {
   } catch (_error) {}
   try {
     const savedRail = window.localStorage.getItem("chronos.railW");
-    if (savedRail) document.documentElement.style.setProperty("--chronos-rail-w", savedRail);
+    if (savedRail) applyRailWidth(parseFloat(savedRail), false);
   } catch (_error) {}
   if (splittersWired) return;
   splittersWired = true;
@@ -1913,7 +1929,9 @@ function buildRfReportMarkdown() {
       ? 10.0 + 10.0 * Math.log10(receivedPower)
       : null;
   const coherentSnrDb = rxDbm !== null && noiseDbm !== null ? rxDbm - noiseDbm : null;
-  const linkMarginDb = coherentSnrDb !== null ? coherentSnrDb - 10.0 : null;
+  const requiredSnrDb = metrics.required_snr_db ?? 10;
+  const modulationLabel = metrics.modulation_label || "QPSK";
+  const linkMarginDb = coherentSnrDb !== null ? coherentSnrDb - requiredSnrDb : null;
   let capacityMbps = null;
   const noiseLinear = noiseDbm !== null ? Math.pow(10.0, (noiseDbm - 10.0) / 10.0) : null;
   if (
@@ -1975,6 +1993,8 @@ function buildRfReportMarkdown() {
     `| Carrier Band | ${rfReportCell(carrierBand)} |`,
     `| Sample Rate | ${rfReportCell(sampleRateText)} |`,
     `| Link Budget Mode | ${rfReportCell(linkBudgetMode)} |`,
+    `| Modulation | ${rfReportCell(modulationLabel)} |`,
+    `| Required SNR (dB) | ${rfReportFmt(requiredSnrDb, 2)} |`,
     `| Share URL | ${rfReportCell(shareUrl)} |`,
     "",
     "## Link Budget",
