@@ -1,7 +1,7 @@
 defmodule Chronos.ModemTest do
   use ExUnit.Case, async: true
 
-  alias Chronos.{Modem, RunState, Scenario, SimFrame}
+  alias Chronos.{Modem, RunState, Scenario, SimFrame, SimServer, World}
 
   test "qpsk mod/demod roundtrip" do
     bits = [0, 0, 0, 1, 1, 1, 1, 0]
@@ -43,10 +43,147 @@ defmodule Chronos.ModemTest do
     assert Modem.label(:qpsk) == "QPSK"
     assert Modem.label(:qam16) == "16-QAM"
     assert Modem.label(:qam64) == "64-QAM"
+    assert Modem.label(:auto) == "Auto (AMC)"
     assert Modem.required_snr_db(:bpsk) == 7.0
     assert Modem.required_snr_db(:qpsk) == 10.0
     assert Modem.required_snr_db(:qam16) == 16.5
     assert Modem.required_snr_db(:qam64) == 22.5
+
+    # `:schemes/0` stays the concrete set; `:auto` is a request-time
+    # selector, never a renderable scheme.
+    refute :auto in Modem.schemes()
+  end
+
+  test "select_amc picks by required-SNR thresholds with BPSK fallback" do
+    assert Modem.select_amc(22.5) == :qam64
+    assert Modem.select_amc(40.0) == :qam64
+    assert Modem.select_amc(16.5) == :qam16
+    assert Modem.select_amc(22.4) == :qam16
+    assert Modem.select_amc(10.0) == :qpsk
+    assert Modem.select_amc(16.4) == :qpsk
+    assert Modem.select_amc(9.9) == :bpsk
+    assert Modem.select_amc(0.0) == :bpsk
+    assert Modem.select_amc(-5.0) == :bpsk
+    assert Modem.select_amc(nil) == :bpsk
+
+    # The selected scheme always meets its requirement; each higher
+    # scheme is just missed 0.1 dB below its threshold (BPSK is also the
+    # fallback below its own threshold, so it has no "just missed" case).
+    for scheme <- Modem.schemes() do
+      assert Modem.select_amc(Modem.required_snr_db(scheme)) == scheme
+    end
+
+    for scheme <- [:qpsk, :qam16, :qam64] do
+      assert Modem.select_amc(Modem.required_snr_db(scheme) - 0.1) != scheme
+    end
+
+    assert Modem.select_amc(Modem.required_snr_db(:bpsk) - 0.1) == :bpsk
+  end
+
+  test "SimFrame with :auto selects an effective scheme and labels it AMC" do
+    world = Scenario.world("orbit")
+    frame = SimFrame.from_world(world, tick: 0, modulation: :auto)
+
+    expected_label = "AMC · " <> Modem.label(String.to_atom(frame.metrics.modulation))
+    assert frame.metrics.modulation_label == expected_label
+    assert String.starts_with?(frame.metrics.modulation_label, "AMC · ")
+
+    effective = String.to_atom(frame.metrics.modulation)
+    assert effective in Modem.schemes()
+    assert frame.metrics.required_snr_db == Modem.required_snr_db(effective)
+    assert is_float(frame.metrics.ber)
+    assert length(frame.dsp.constellation) == 128
+  end
+
+  test "SimFrame :auto in normalized mode estimates SNR from coherent gain" do
+    # Noise-free normalized link over a short LOS: the coherent-gain SNR
+    # (~40 dB estimate) selects the top scheme (or at least a concrete
+    # one), and the AMC label/required-SNR invariants hold.
+    world = Scenario.world("open_field")
+
+    frame =
+      SimFrame.from_world(world,
+        tick: 0,
+        modulation: :auto,
+        noise_power: 0.0,
+        sample_rate: 1_000_000.0,
+        link_budget: :normalized
+      )
+
+    effective = String.to_atom(frame.metrics.modulation)
+    assert effective in Modem.schemes()
+    assert frame.metrics.modulation_label == "AMC · " <> Modem.label(effective)
+    assert frame.metrics.required_snr_db == Modem.required_snr_db(effective)
+  end
+
+  test "SimFrame :auto with no receiver falls back to BPSK under the AMC label" do
+    empty_world = Chronos.World.new()
+
+    for link_budget <- [nil, :absolute, :normalized] do
+      link_opts = if(link_budget, do: [link_budget: link_budget], else: [])
+      opts = [tick: 0, modulation: :auto] ++ link_opts
+      frame = SimFrame.from_world(empty_world, opts)
+
+      assert frame.metrics.modulation == "bpsk"
+      assert frame.metrics.modulation_label == "AMC · BPSK"
+      assert frame.metrics.required_snr_db == 7.0
+    end
+
+    # Concrete schemes keep their plain label on the empty-RX path.
+    frame = SimFrame.from_world(empty_world, tick: 0, modulation: :qam16)
+    assert frame.metrics.modulation == "qam16"
+    assert frame.metrics.modulation_label == "16-QAM"
+    assert frame.metrics.required_snr_db == 16.5
+  end
+
+  test ":auto with no paths selects bpsk and tiny noise_power does not overflow" do
+    # (a) A receiver with no transmitter has paths == [] (no TX nodes to
+    # emit from). With :auto the empty-paths guard returns nil SNR before
+    # any noise math, so AMC falls back to :bpsk (never :qam64) even with
+    # a very small linear noise_power.
+    no_tx_world =
+      World.new()
+      |> World.add_node(%World.Node{
+        id: :rx1,
+        type: :rx,
+        pos: {1.0, 0.0, 0.0},
+        vel: {0.0, 0.0, 0.0}
+      })
+
+    frame =
+      SimFrame.from_world(no_tx_world,
+        tick: 0,
+        modulation: :auto,
+        paths: [],
+        noise_power: 1.0e-22
+      )
+
+    assert frame.metrics.path_count == 0
+    assert frame.metrics.modulation == "bpsk"
+    assert frame.metrics.modulation_label == "AMC · BPSK"
+
+    # (b) Normalized mode with noise_power 1.0e-310 must not raise
+    # ArithmeticError: the SNR is computed by subtracting logs
+    # (log10(coh_power) - log10(noise_pow)) instead of dividing, so a
+    # subnormal-scale noise floor stays representable. A plain open_field
+    # LOS link supplies the coherent signal power.
+    world = Scenario.world("open_field")
+
+    frame =
+      SimFrame.from_world(world,
+        tick: 0,
+        modulation: :auto,
+        noise_power: 1.0e-310,
+        link_budget: :normalized
+      )
+
+    assert frame.metrics.path_count > 0
+    assert String.to_atom(frame.metrics.modulation) in Modem.schemes()
+
+    # (c) The server accepts :auto as a modulation request.
+    {:ok, pid} = SimServer.start_link(seed: 7)
+    on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
+    assert :ok = SimServer.set_modulation(pid, :auto)
   end
 
   test "bpsk maps bits onto the real axis and slices at zero" do
@@ -260,7 +397,7 @@ defmodule Chronos.ModemTest do
   end
 
   test "RunState round-trips non-default modulation through query and text" do
-    for scheme <- [:bpsk, :qam16, :qam64] do
+    for scheme <- [:bpsk, :qam16, :qam64, :auto] do
       state = %RunState{modulation: scheme}
 
       assert RunState.to_query(state)["modulation"] == Atom.to_string(scheme)
@@ -274,6 +411,10 @@ defmodule Chronos.ModemTest do
     assert RunState.to_query(%RunState{}) == %{}
     assert RunState.from_query(%{}) == {:ok, %RunState{modulation: :qpsk}}
     assert RunState.from_text("modulation=qam16\n") == {:ok, %RunState{modulation: :qam16}}
+    assert RunState.from_query(%{"modulation" => "auto"}) == {:ok, %RunState{modulation: :auto}}
+    assert RunState.from_query(%{"modulation" => :auto}) == {:ok, %RunState{modulation: :auto}}
+    assert RunState.from_text("modulation=auto\n") == {:ok, %RunState{modulation: :auto}}
+    assert RunState.from_text(~s({"modulation":"auto"})) == {:ok, %RunState{modulation: :auto}}
     assert {:error, _reason} = RunState.from_query(%{"modulation" => "ofdm"})
     assert {:error, _reason} = RunState.from_query(%{"modulation" => 64})
   end

@@ -84,7 +84,7 @@ defmodule Chronos.RunState do
           noise_figure_db: float(),
           bandwidth_hz: float(),
           cable_loss_db: float(),
-          modulation: :bpsk | :qpsk | :qam16 | :qam64,
+          modulation: :auto | :bpsk | :qpsk | :qam16 | :qam64,
           world: World.t() | nil
         }
 

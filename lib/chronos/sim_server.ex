@@ -108,7 +108,7 @@ defmodule Chronos.SimServer do
   `set_scenario/2`. Any other value is rejected with
   `{:error, :invalid_value}`.
   """
-  @spec set_modulation(pid(), Chronos.Modem.scheme()) :: :ok | {:error, :invalid_value}
+  @spec set_modulation(pid(), Chronos.Modem.scheme() | :auto) :: :ok | {:error, :invalid_value}
   def set_modulation(pid, scheme),
     do: GenServer.call(pid, {:set_modulation, scheme}, @call_timeout)
 
@@ -346,7 +346,7 @@ defmodule Chronos.SimServer do
   end
 
   def handle_call({:set_modulation, scheme}, _from, state)
-      when scheme in [:bpsk, :qpsk, :qam16, :qam64] do
+      when scheme in [:auto, :bpsk, :qpsk, :qam16, :qam64] do
     {:reply, :ok, %{state | modulation: scheme}}
   end
 
@@ -613,6 +613,8 @@ defmodule Chronos.SimServer do
     end
   end
 
-  defp normalize_modulation(scheme) when scheme in [:bpsk, :qpsk, :qam16, :qam64], do: scheme
+  defp normalize_modulation(scheme) when scheme in [:auto, :bpsk, :qpsk, :qam16, :qam64],
+    do: scheme
+
   defp normalize_modulation(_scheme), do: :qpsk
 end
