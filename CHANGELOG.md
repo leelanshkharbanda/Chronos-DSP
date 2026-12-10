@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-10
+
+### Added
+
+- **Real-Time Multi-AP RF Handoff / Roaming Boundary Overlay** (`priv/static/js/three_heatmap.js`, `priv/static/js/sim_canvas.js`): tracks the winning best-server transmitter across every cell of the 64×64 floor grid in RSSI, SNR, and Shadow Loss modes whenever 2+ APs are active, rendering crisp wall-aware roaming boundaries directly into both the 3D `DataTexture` and 2D heatmap canvas using generated palette tokens (`THREE_PALETTE.rx` / `COLORS.rx`) with zero extra WebGL draw calls; publishes `document.documentElement.dataset.chronosHandoffCells` from the active visible view (including cached 2D redraws).
+- Expanded `scripts/e2e_studio.mjs` to **67 end-to-end assertions** (`three.handoff-boundary` verifying exact 3D + 2D parity: `0 → 97 (3D) / 97 (2D) → 0`).
+
 ## [2.6.0] - 2026-12-10
 
 ### Added
