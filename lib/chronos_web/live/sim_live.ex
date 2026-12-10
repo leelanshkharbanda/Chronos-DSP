@@ -530,6 +530,30 @@ defmodule ChronosWeb.SimLive do
     apply_panel_edit(socket, fn world, bounds -> PanelEdit.add_wall(world, bounds) end)
   end
 
+  # Interactive 2D wall drawing: a drawn wall commits in ONE undoable step
+  # through the same apply_panel_edit/commit_world path as add_wall, so ⌘Z
+  # removes it. SceneEdit.add_wall_at/4 returns {world, id}; unwrap to the
+  # {world} shape apply_panel_edit expects.
+  def handle_event("add_wall_at", %{"p1" => p1, "p2" => p2} = params, socket) do
+    apply_panel_edit(socket, fn world, _bounds ->
+      opts =
+        case Map.get(params, "material") do
+          material when is_binary(material) -> [material: material]
+          _ -> []
+        end
+
+      case SceneEdit.add_wall_at(world, p1, p2, opts) do
+        {:ok, updated, _wall_id} -> {:ok, updated}
+        {:error, reason} -> {:error, reason}
+      end
+    end)
+  end
+
+  def handle_event("add_wall_at", _params, socket) do
+    Logger.warning("Ignoring malformed add_wall_at event")
+    {:noreply, socket}
+  end
+
   def handle_event("remove_wall", %{"id" => id}, socket) when is_binary(id) do
     apply_panel_edit(socket, fn world, _bounds -> PanelEdit.remove_wall(world, id) end)
   end
@@ -934,6 +958,8 @@ defmodule ChronosWeb.SimLive do
 
   defp panel_edit_message(:invalid_value), do: "value out of range"
   defp panel_edit_message(:invalid_payload), do: "malformed value"
+  defp panel_edit_message(:too_short), do: "wall too short"
+  defp panel_edit_message(:wall_cap_reached), do: "wall limit reached"
   defp panel_edit_message(reason), do: "rejected: #{inspect(reason)}"
 
   # The material's own reflection loss for a wall id (used when the Auto

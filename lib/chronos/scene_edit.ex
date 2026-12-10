@@ -26,11 +26,15 @@ defmodule Chronos.SceneEdit do
   kinematics.
   """
 
+  alias Chronos.Channel.Physics
+  alias Chronos.Material
+  alias Chronos.PanelEdit
   alias Chronos.World
   import Chronos.Geometry, only: [clamp: 3]
 
   @bounds_margin 0.25
   @min_wall_edge 0.1
+  @min_drawn_wall_length 0.25
   @translation_tolerance 1.0e-6
   @max_grid_step 1_000.0
 
@@ -111,6 +115,98 @@ defmodule Chronos.SceneEdit do
   end
 
   def apply(_world, _bounds, _payload, _opts), do: {:error, :invalid_payload}
+
+  @doc "Minimum length (world units) of an interactively drawn wall."
+  @spec min_drawn_wall_length() :: float()
+  def min_drawn_wall_length, do: @min_drawn_wall_length
+
+  @doc """
+  Adds a vertical wall drawn interactively between XY points `p1` and `p2`
+  (2-tuples or 2-element lists). All four coordinates must be finite, the
+  wall must be at least `min_drawn_wall_length/0` long, and the world must be
+  below the wall cap (same cap as `Chronos.PanelEdit.add_wall/2`). The new
+  wall spans z -1..1 with a normalized horizontal normal; material defaults
+  to `:concrete` unless a validated `:material` option is passed.
+
+  Returns `{:ok, updated_world, wall_id}` or `{:error, :invalid_payload |
+  :too_short | :wall_cap_reached | :invalid_value}`.
+  """
+  @spec add_wall_at(
+          World.t(),
+          {number(), number()} | [number()] | term(),
+          {number(), number()} | [number()] | term(),
+          keyword()
+        ) ::
+          {:ok, World.t(), String.t()}
+          | {:error, :invalid_payload | :too_short | :wall_cap_reached | :invalid_value}
+  def add_wall_at(world, p1, p2, opts \\ []) do
+    with {:ok, x1, y1} <- parse_point(p1),
+         {:ok, x2, y2} <- parse_point(p2),
+         :ok <- validate_finite(x1, y1, x2, y2),
+         :ok <- validate_wall_cap(world),
+         {:ok, dx, dy, len} <- drawn_length(x1, y1, x2, y2),
+         {:ok, material} <- validate_drawn_material(opts) do
+      wall_id = World.next_wall_id(world)
+
+      wall = %World.Wall{
+        id: wall_id,
+        vertices: [{x1, y1, -1.0}, {x2, y2, -1.0}, {x2, y2, 1.0}, {x1, y1, 1.0}],
+        normal: {-dy / len, dx / len, 0.0},
+        material: material,
+        attenuation_db: nil
+      }
+
+      {:ok, World.add_wall(world, wall), wall_id}
+    end
+  end
+
+  defp parse_point({x, y}) when is_number(x) and is_number(y), do: {:ok, x * 1.0, y * 1.0}
+  defp parse_point([x, y]) when is_number(x) and is_number(y), do: {:ok, x * 1.0, y * 1.0}
+  defp parse_point(_point), do: {:error, :invalid_payload}
+
+  defp validate_finite(x1, y1, x2, y2) do
+    if Physics.finite?(x1) and Physics.finite?(y1) and Physics.finite?(x2) and Physics.finite?(y2) do
+      :ok
+    else
+      {:error, :invalid_payload}
+    end
+  rescue
+    _ -> {:error, :invalid_payload}
+  end
+
+  defp validate_wall_cap(world) do
+    if map_size(world.walls) >= PanelEdit.max_walls() do
+      {:error, :wall_cap_reached}
+    else
+      :ok
+    end
+  end
+
+  defp drawn_length(x1, y1, x2, y2) do
+    dx = x2 - x1
+    dy = y2 - y1
+    len = :math.sqrt(dx * dx + dy * dy)
+
+    if Physics.finite?(len) and len >= @min_drawn_wall_length do
+      {:ok, dx, dy, len}
+    else
+      {:error, :too_short}
+    end
+  end
+
+  defp validate_drawn_material(opts) do
+    case Keyword.get(opts, :material) do
+      nil -> {:ok, Material.default().id}
+      material -> validate_material_atom(material)
+    end
+  end
+
+  defp validate_material_atom(material) do
+    case Material.fetch(material) do
+      nil -> {:error, :invalid_value}
+      fetched -> {:ok, fetched.id}
+    end
+  end
 
   defp put_wall(world, wall), do: %{world | walls: Map.put(world.walls, wall.id, wall)}
 

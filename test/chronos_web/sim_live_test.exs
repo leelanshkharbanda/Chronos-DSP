@@ -863,6 +863,56 @@ defmodule ChronosWeb.SimLiveTest do
       refute_receive {_, {:push_event, "sim_frame", _}}, 50
     end
 
+    test "add_wall_at draws a wall at the requested coordinates and undo removes it", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      render_click(view, "add_wall_at", %{"p1" => [-1.0, 0.5], "p2" => [1.0, 0.5]})
+      assert_push_event(view, "sim_frame", %{walls: walls})
+      assert length(walls) == 3
+
+      drawn = Enum.find(walls, &(&1.id == "wall_1"))
+      assert drawn != nil
+      assert drawn.material == "concrete"
+
+      assert Enum.map(Enum.take(drawn.vertices, 2), &Enum.take(&1, 2)) == [
+               [-1.0, 0.5],
+               [1.0, 0.5]
+             ]
+
+      assert Enum.map(drawn.vertices, &Enum.at(&1, 2)) == [-1.0, -1.0, 1.0, 1.0]
+
+      render_click(view, "undo")
+      assert_push_event(view, "sim_frame", %{walls: walls})
+      assert length(walls) == 2
+      refute Enum.any?(walls, &(&1.id == "wall_1"))
+    end
+
+    test "degenerate or non-finite add_wall_at is rejected cleanly without crashing", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      # Too short / degenerate.
+      render_click(view, "add_wall_at", %{"p1" => [0, 0], "p2" => [0.1, 0]})
+
+      # Non-finite / non-numeric coordinates.
+      render_click(view, "add_wall_at", %{"p1" => [0, 0], "p2" => ["x", 1]})
+
+      # Malformed payload shape.
+      render_click(view, "add_wall_at", %{"p1" => [0, 0]})
+
+      refute_receive {_, {:push_event, "sim_frame", _}}, 50
+      assert view |> has_element?(".scene-panel .tick", "tick 0")
+      # Session survives: a valid draw still works afterwards.
+      render_click(view, "add_wall_at", %{"p1" => [-1.0, 0.5], "p2" => [1.0, 0.5]})
+      assert_push_event(view, "sim_frame", %{walls: walls})
+      assert length(walls) == 3
+    end
+
     test "reset restores the pre-edit baseline after panel edits", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
