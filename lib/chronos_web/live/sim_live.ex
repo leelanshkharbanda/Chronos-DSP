@@ -585,6 +585,32 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
+  # Multi-AP editing: add/remove transmitters (access points) through the same
+  # undoable panel-commit path as walls. The toast only fires when the TX
+  # count actually moved, so a rejected edit (cap/min) stays quiet.
+  def handle_event("add_tx", _params, socket) do
+    case apply_panel_edit(socket, fn world, bounds -> PanelEdit.add_tx(world, bounds) end) do
+      {:noreply, updated_socket}
+      when updated_socket.assigns.panel.tx_count > socket.assigns.panel.tx_count ->
+        {:noreply, push_event(updated_socket, "chronos_toast", %{message: "Access point added"})}
+
+      other ->
+        other
+    end
+  end
+
+  def handle_event("remove_tx", %{"id" => id}, socket) when is_binary(id) do
+    case apply_panel_edit(socket, fn world, _bounds -> PanelEdit.remove_tx(world, id) end) do
+      {:noreply, updated_socket}
+      when updated_socket.assigns.panel.tx_count < socket.assigns.panel.tx_count ->
+        {:noreply,
+         push_event(updated_socket, "chronos_toast", %{message: "Access point removed"})}
+
+      other ->
+        other
+    end
+  end
+
   # -- URL share + plain-text config (F2/F3) --------------------------------
   # Copying the share URL patches the canonical URL (handle_params then
   # re-validates it; an unchanged state is a no-op there) and pushes the URL
@@ -846,7 +872,9 @@ defmodule ChronosWeb.SimLive do
         end),
       walls: Enum.map(frame.walls, &panel_wall(&1, freq_hz)),
       wall_count: length(frame.walls),
-      max_walls: PanelEdit.max_walls()
+      max_walls: PanelEdit.max_walls(),
+      tx_count: Enum.count(frame.nodes, &(&1.type == "tx" or &1.type == :tx)),
+      max_txs: PanelEdit.max_txs()
     }
   end
 
@@ -1051,6 +1079,14 @@ defmodule ChronosWeb.SimLive do
 
   defp put_panel_edit_error(socket, _field, :wall_cap_reached) do
     put_error(socket, "Wall limit reached — remove a wall to add another.")
+  end
+
+  defp put_panel_edit_error(socket, _field, :tx_cap_reached) do
+    put_error(socket, "Access point limit reached — remove an AP to add another.")
+  end
+
+  defp put_panel_edit_error(socket, _field, :min_tx) do
+    put_error(socket, "At least one access point must remain in the scene.")
   end
 
   defp put_panel_edit_error(socket, field, reason),

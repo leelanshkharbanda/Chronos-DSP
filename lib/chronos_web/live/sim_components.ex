@@ -587,6 +587,18 @@ defmodule ChronosWeb.SimComponents do
       </div>
 
       <div class="control-group">
+        <div class="wall-head">
+          <span class="control-label">Nodes (<%= Map.get(@panel, :tx_count, 1) %>/<%= Map.get(@panel, :max_txs, 4) %> TX)</span>
+          <button
+            class="button ghost"
+            type="button"
+            phx-click="add_tx"
+            disabled={Map.get(@panel, :tx_count, 1) >= Map.get(@panel, :max_txs, 4)}
+            title="Add a wireless access point (TX)"
+          >
+            Add AP (TX)
+          </button>
+        </div>
         <span class="control-label">Node height (z)</span>
         <div class="node-z-grid">
           <div :for={node <- @panel.nodes}>
@@ -605,6 +617,17 @@ defmodule ChronosWeb.SimComponents do
                 phx-debounce="300"
               />
               <span class="muted">m</span>
+              <button
+                :if={node.type in [:tx, "tx"]}
+                class="button ghost small"
+                type="button"
+                phx-click="remove_tx"
+                phx-value-id={node.id}
+                disabled={Map.get(@panel, :tx_count, 1) <= 1}
+                title={"Remove #{node.id}"}
+              >
+                Remove
+              </button>
             </form>
             <.field_message field_errors={@field_errors} field={"node_z-#{node.id}"} />
           </div>
