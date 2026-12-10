@@ -109,7 +109,7 @@ defmodule Chronos.Channel.Transmission do
 
     loss_db =
       Enum.reduce(crossed, Keyword.get(opts, :extra_transmission_loss_db, 0.0), fn wall, acc ->
-        acc + Material.transmission_loss_db(wall)
+        acc + Material.transmission_loss_db(wall, Keyword.get(opts, :carrier_freq_hz))
       end)
 
     points =

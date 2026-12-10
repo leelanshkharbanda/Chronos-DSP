@@ -92,6 +92,7 @@ defmodule Chronos.SimFrame do
     # share every computation whose (receiver, options) pair matches.
     cache = %{}
     {metrics, dsp, render_opts, cache} = do_metrics_and_dsp(world, opts, cache)
+    carrier_freq_hz = Physics.carrier_freq_hz(opts)
     paths = build_paths(world, render_opts, cache)
 
     %{
@@ -101,7 +102,10 @@ defmodule Chronos.SimFrame do
       nodes:
         world.nodes |> Map.values() |> Enum.sort_by(&to_string(&1.id)) |> Enum.map(&encode_node/1),
       walls:
-        world.walls |> Map.values() |> Enum.sort_by(&to_string(&1.id)) |> Enum.map(&encode_wall/1),
+        world.walls
+        |> Map.values()
+        |> Enum.sort_by(&to_string(&1.id))
+        |> Enum.map(&encode_wall(&1, carrier_freq_hz)),
       paths: paths,
       metrics: metrics,
       dsp: dsp
@@ -361,13 +365,16 @@ defmodule Chronos.SimFrame do
     %{id: to_string(id), type: to_string(type), pos: tuple_to_list(pos), vel: tuple_to_list(vel)}
   end
 
-  defp encode_wall(%World.Wall{
-         id: id,
-         vertices: vertices,
-         normal: normal,
-         attenuation_db: att,
-         material: material
-       }) do
+  defp encode_wall(
+         %World.Wall{
+           id: id,
+           vertices: vertices,
+           normal: normal,
+           attenuation_db: att,
+           material: material
+         },
+         carrier_freq_hz
+       ) do
     %{
       id: to_string(id),
       vertices: Enum.map(vertices, &tuple_to_list/1),
@@ -375,7 +382,7 @@ defmodule Chronos.SimFrame do
       attenuation_db: att,
       material: to_string(material),
       loss_db: Material.reflection_loss_db(%{attenuation_db: att, material: material}),
-      transmission_loss_db: Material.transmission_loss_db(%{material: material})
+      transmission_loss_db: Material.transmission_loss_db(%{material: material}, carrier_freq_hz)
     }
   end
 

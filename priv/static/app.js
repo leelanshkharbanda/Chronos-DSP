@@ -656,6 +656,7 @@ const COMMANDS = [
   { id: "pin-baseline", title: "Pin baseline", keywords: "transport baseline pin snapshot", run: () => clickPhx("pin_baseline") || clickByText(["pin baseline", "pin"]) },
   { id: "clear-baseline", title: "Clear baseline", keywords: "transport baseline clear snapshot", run: () => clickPhx("clear_baseline") || clickByText(["clear baseline"]) },
   { id: "copy-share-url", title: "Copy share URL", keywords: "transport share copy url link", run: () => clickPhx("copy_share_url") || clickByText(["copy share url", "copy share", "share url"]) },
+  { id: "export-report", title: "Export RF Engineering Report (.md)", keywords: "export report markdown link budget summary download", run: () => exportRfReport() },
   // Scenarios
   { id: "scenario-orbit", title: "Orbit + corner walls", keywords: "scenario orbit corner walls", run: () => activate(["phx-value-scenario", "phx-value-id", "data-scenario"], "orbit", ["set_scenario", "scenario"], ["orbit + corner walls", "orbit"]) },
   { id: "scenario-open-field", title: "Open field", keywords: "scenario open field empty", run: () => activate(["phx-value-scenario", "phx-value-id", "data-scenario"], "open_field", ["set_scenario", "scenario"], ["open field"]) },
@@ -1006,7 +1007,7 @@ function openShortcuts() {
 document.addEventListener("click", (event) => {
   const actionButton = closestFrom(
     event.target,
-    '[data-action="command-palette"], [data-action="shortcuts"], [data-action="snapshot-png"], [data-action="copy-scene-json"]'
+    '[data-action="command-palette"], [data-action="shortcuts"], [data-action="snapshot-png"], [data-action="copy-scene-json"], [data-action="export-report"]'
   );
   if (actionButton) {
     const action = actionButton.getAttribute("data-action");
@@ -1016,6 +1017,8 @@ document.addEventListener("click", (event) => {
       snapshotStage();
     } else if (action === "copy-scene-json") {
       copySceneJson();
+    } else if (action === "export-report") {
+      exportRfReport();
     } else {
       toggleCommandPalette();
     }
@@ -1758,8 +1761,213 @@ function copySceneJson() {
   copyTextWithFallback(JSON.stringify(payload, null, 2), "Scene JSON copied");
 }
 
+function rfReportFinite(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function rfReportFmt(value, decimals) {
+  const n = rfReportFinite(value);
+  return n === null ? "—" : n.toFixed(decimals);
+}
+
+function rfReportSelectLabel(id) {
+  const el = document.getElementById(id);
+  if (!el) return null;
+  if (el.selectedIndex >= 0 && el.options && el.options[el.selectedIndex]) {
+    const text = el.options[el.selectedIndex].textContent;
+    if (text && text.trim()) return text.trim();
+  }
+  return readTextValue(id) || null;
+}
+
+function rfReportCell(value) {
+  return String(value == null ? "—" : value).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+
+function rfRayBounces(path) {
+  const direct = ["bounces", "bounce_count", "num_bounces", "reflection_count", "bounceCount"]
+    .map((key) => rfReportFinite(path && path[key]))
+    .find((v) => v !== null);
+  if (direct !== undefined && direct !== null) return Math.round(direct);
+  const points = path && Array.isArray(path.points) ? path.points : null;
+  return points ? Math.max(points.length - 2, 0) : null;
+}
+
+function buildRfReportMarkdown() {
+  const frame = window.lastFrame || lastFrame;
+  const metrics = (frame && frame.metrics) || {};
+  const config = parseConfigText(readTextValue("config-export"));
+  const shareUrl = new URL(readTextValue("share-url") || window.location.href, window.location.origin).href;
+  const scenario =
+    frame && frame.scenario != null
+      ? String(frame.scenario)
+      : config.scenario || readTextValue("scenario") || "—";
+  const tick = frameTick();
+  const timeS = rfReportFinite(frame && frame.time_s);
+  const carrierLabel = rfReportSelectLabel("carrier-freq");
+  const carrierHz =
+    rfReportFinite(metrics.carrier_freq_hz) ??
+    rfReportFinite(config.carrier_freq_hz) ??
+    rfReportFinite(readTextValue("carrier-freq"));
+  const carrierBand =
+    carrierHz !== null
+      ? `${carrierLabel || "—"} (${carrierHz >= 1e9 ? `${(carrierHz / 1e9).toFixed(2)} GHz` : `${(carrierHz / 1e6).toFixed(1)} MHz`}, ${Math.round(carrierHz)} Hz)`
+      : carrierLabel || "—";
+  const sampleRateLabel = rfReportSelectLabel("sample-rate");
+  const sampleRate =
+    rfReportFinite(metrics.sample_rate) ??
+    rfReportFinite(config.sample_rate) ??
+    rfReportFinite(readTextValue("sample-rate"));
+  const sampleRateText =
+    sampleRate !== null
+      ? `${sampleRateLabel || "—"} (${Math.round(sampleRate)} Hz)`
+      : sampleRateLabel || "—";
+  const linkBudgetMode =
+    metrics.link_budget_mode != null
+      ? String(metrics.link_budget_mode)
+      : config.link_budget || "—";
+
+  const receivedPower = rfReportFinite(metrics.received_power);
+  const noiseDbm = rfReportFinite(metrics.noise_power_dbm);
+  const bandwidthHz = rfReportFinite(metrics.bandwidth_hz);
+  const rxDbm =
+    receivedPower !== null && receivedPower > 0
+      ? 10.0 + 10.0 * Math.log10(receivedPower)
+      : null;
+  const coherentSnrDb = rxDbm !== null && noiseDbm !== null ? rxDbm - noiseDbm : null;
+  const linkMarginDb = coherentSnrDb !== null ? coherentSnrDb - 10.0 : null;
+  let capacityMbps = null;
+  const noiseLinear = noiseDbm !== null ? Math.pow(10.0, (noiseDbm - 10.0) / 10.0) : null;
+  if (
+    receivedPower !== null &&
+    noiseLinear !== null &&
+    noiseLinear > 0 &&
+    bandwidthHz !== null &&
+    bandwidthHz > 0
+  ) {
+    const signalLinear = Math.max(receivedPower - noiseLinear, 0.0);
+    const snrLinear = signalLinear / noiseLinear;
+    capacityMbps = (bandwidthHz / 1.0e6) * Math.log2(1.0 + snrLinear);
+  }
+  const coherentRx =
+    linkBudgetMode === "absolute"
+      ? rxDbm !== null
+        ? `${rxDbm.toFixed(2)} dBm`
+        : "—"
+      : linkBudgetMode === "physical"
+        ? receivedPower !== null && receivedPower > 0
+          ? `${(10.0 * Math.log10(receivedPower)).toFixed(2)} dB`
+          : "—"
+        : receivedPower !== null
+          ? receivedPower.toFixed(4)
+          : "—";
+  const ber = rfReportFinite(metrics.ber);
+
+  const paths = (frame && frame.paths) || [];
+  const rays = paths
+    .map((path, index) => ({
+      index,
+      kind: (path && path.kind) || "los",
+      bounces: rfRayBounces(path),
+      delayNs: rayPathDelayNs(path),
+      powerDb: rayPathPowerDb(path),
+      dopplerHz: rayPathDopplerHz(path)
+    }))
+    .sort((a, b) => {
+      const pa = a.powerDb === null ? -Infinity : a.powerDb;
+      const pb = b.powerDb === null ? -Infinity : b.powerDb;
+      return pb - pa;
+    })
+    .slice(0, 12);
+
+  const walkCount = walkBuffer.length;
+  const walk = walkCount > 0 ? walkStats() : null;
+  const walkUnit = walk && walk.unit ? walk.unit : "—";
+
+  const lines = [
+    "# Chronos-DSP RF Link Report",
+    "",
+    "## Session Summary",
+    "",
+    "| Field | Value |",
+    "| --- | --- |",
+    `| Scenario | ${rfReportCell(scenario)} |`,
+    `| Tick | ${tick} |`,
+    `| Time | ${rfReportFmt(timeS, 2)} s |`,
+    `| Carrier Band | ${rfReportCell(carrierBand)} |`,
+    `| Sample Rate | ${rfReportCell(sampleRateText)} |`,
+    `| Link Budget Mode | ${rfReportCell(linkBudgetMode)} |`,
+    `| Share URL | ${rfReportCell(shareUrl)} |`,
+    "",
+    "## Link Budget",
+    "",
+    "| Metric | Value |",
+    "| --- | --- |",
+    `| TX Power (dBm) | ${rfReportFmt(rfReportFinite(metrics.tx_power_dbm) ?? rfReportFinite(config.tx_power), 1)} |`,
+    `| Cable Loss (dB) | ${rfReportFmt(rfReportFinite(metrics.cable_loss_db) ?? rfReportFinite(config.cable_loss_db), 2)} |`,
+    `| TX Gain (dBi) | ${rfReportFmt(rfReportFinite(metrics.tx_gain_dbi) ?? rfReportFinite(config.tx_gain_dbi), 1)} |`,
+    `| RX Gain (dBi) | ${rfReportFmt(rfReportFinite(metrics.rx_gain_dbi) ?? rfReportFinite(config.rx_gain_dbi), 1)} |`,
+    `| FSPL (dB) | ${rfReportFmt(metrics.fspl_db, 2)} |`,
+    `| Shadow Loss (dB) | ${rfReportFmt(metrics.shadow_loss_db, 2)} |`,
+    `| Coherent RX | ${rfReportCell(coherentRx)} |`,
+    `| Noise Floor (dBm) | ${rfReportFmt(noiseDbm, 2)} |`,
+    `| Coherent SNR (dB) | ${rfReportFmt(coherentSnrDb, 2)} |`,
+    `| Link Margin (dB) | ${rfReportFmt(linkMarginDb, 2)} |`,
+    `| Shannon Capacity (Mbps) | ${rfReportFmt(capacityMbps, 2)} |`,
+    `| BER | ${ber !== null ? ber.toFixed(4) : "—"} |`,
+    "",
+    "## Multipath Propagation Rays",
+    ""
+  ];
+
+  if (rays.length) {
+    lines.push(
+      "| # | Kind | Bounces | Delay (ns) | Power (dB) | Doppler (Hz) |",
+      "| --- | --- | ---: | ---: | ---: | ---: |"
+    );
+    rays.forEach((ray) => {
+      lines.push(
+        `| ${ray.index} | ${rfReportCell(ray.kind)} | ${ray.bounces === null ? "—" : ray.bounces} | ${rfReportFmt(ray.delayNs, 1)} | ${rfReportFmt(ray.powerDb, 1)} | ${rfReportFmt(ray.dopplerHz, 1)} |`
+      );
+    });
+  } else {
+    lines.push("_No propagation paths in the current frame._");
+  }
+
+  if (walk) {
+    lines.push(
+      "",
+      "## Walk-Test Summary",
+      "",
+      "| Metric | Value |",
+      "| --- | --- |",
+      `| Samples | ${walk.count} |`,
+      `| Distance Walked (m) | ${rfReportFmt(walk.distance, 1)} |`,
+      `| Min RSSI (${walkUnit}) | ${walkUnit === "lin" ? (walk.rssiMin === null ? "—" : String(parseFloat(Number(walk.rssiMin).toFixed(4)))) : rfReportFmt(walk.rssiMin, 1)} |`,
+      `| Avg RSSI (${walkUnit}) | ${walkUnit === "lin" ? (walk.rssiAvg === null ? "—" : String(parseFloat(Number(walk.rssiAvg).toFixed(4)))) : rfReportFmt(walk.rssiAvg, 1)} |`,
+      `| Max RSSI (${walkUnit}) | ${walkUnit === "lin" ? (walk.rssiMax === null ? "—" : String(parseFloat(Number(walk.rssiMax).toFixed(4)))) : rfReportFmt(walk.rssiMax, 1)} |`,
+      `| Avg SNR (dB) | ${rfReportFmt(walk.snrAvg, 1)} |`,
+      `| Outage (%) | ${rfReportFmt(walk.outagePct, 1)} |`
+    );
+  }
+
+  return lines.join("\n") + "\n";
+}
+
+function exportRfReport() {
+  const markdown = buildRfReportMarkdown();
+  downloadBlob(
+    new Blob([markdown], { type: "text/markdown;charset=utf-8" }),
+    `chronos-rf-report-tick${frameTick()}.md`
+  );
+  toast("RF report saved");
+}
+
 window.snapshotStage = snapshotStage;
 window.copySceneJson = copySceneJson;
+window.exportRfReport = exportRfReport;
 
 // --- Interactive multipath ray inspector -----------------------------------
 // Renders the top paths (by power) into the Scene & Walls rail table and

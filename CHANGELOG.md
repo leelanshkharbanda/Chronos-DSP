@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 3D Fresnel Zone clearance visualization and 3D Antenna Radiation Patterns (directional lobes for off-axis path gain).
+- Shift+Drag TX/RX antenna Z-elevation editing in the 3D stage with live Fresnel preview.
+- Multi-Band Carrier: 915 MHz / 2.4 GHz / 5.8 GHz / 28 GHz / 60 GHz band selector, threaded through FSPL, Doppler, wavelength, and wall penetration.
+- ITU-R P.2040-inspired frequency-scaled wall penetration loss: `Material.transmission_loss_db/2` adds a per-material slope (dB per decade above the 2.4 GHz reference catalogue values), and the 2D heatmap, 3D heatmap, and 3D floor probe use the same frequency-scaled loss as the transmission ray model.
+- `|H(f)|` frequency-response chart with coherence bandwidth $B_c$ and deep-fade notch markers on the transfer function.
+- Real-Time RF Spectrogram Waterfall: spectrogram heatmap showing time/frequency energy from the rendered samples.
+- Multipath Ray Inspector: click a rendered ray to inspect its kind, bounces, length, delay, Doppler, gain, and per-path power/SNR.
+- Walk-Test Recorder: records receiver position and received power along a drag path and reports outage % (fraction of samples below an SNR/power threshold).
+- 6 Guided RF Labs: step-by-step interactive experiments covering free-space loss, wall penetration, multipath fading, Fresnel clearance, antenna patterns, and frequency scaling.
+- Resizable Splitters: drag-to-resize panels for the 3D stage, telemetry dock, and inspector rail.
+- Report Export: PNG (canvas), JSON (frame/metrics), and Markdown report export for a shareable session summary.
+
 ## [0.6.1] - 2026-12-10
 
 ### Changed
