@@ -4,7 +4,7 @@ defmodule Chronos.MixProject do
   def project do
     [
       app: :chronos,
-      version: "1.6.0",
+      version: "1.7.0",
       elixir: "~> 1.15",
       start_permanent: Mix.env() == :prod,
       elixirc_paths: elixirc_paths(Mix.env()),

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-10
+
+### Added
+
+- Multi-AP Site-Survey Mode (`World.remove_node/2`, `PanelEdit.add_tx/2`, `PanelEdit.remove_tx/2`, cap 4 TXs / min 1 TX): add wireless access points (`Add AP (TX)` in `Scene & Walls` or `⌘K`) with opposite-quadrant / non-overlapping placement, unbounded unused ID allocation, server-authoritative toasts, 1-step `⌘Z` undo, and best-server 3D/2D heatmap & spatial coverage % boost.
+- Expanded `scripts/e2e_studio.mjs` to **57 end-to-end assertions** (`scene.add-remove-tx` proving Metal Warehouse coverage jumps from `41.5% → 76.5%` on the fixed survey floor area when adding `tx2`).
+
+### Fixed
+
+- Preserved fixed survey floor bounds across AP additions/removals (`SimServer.update_world/3` `keep_bounds: true`) so spatial coverage % always compares the exact same floor area.
+- Switched `.node-z-grid` to a clean full-width single-column layout and added `white-space: nowrap` to `.wall-meta` so TX height inputs, `Remove` buttons, and wall geometry/loss readouts stay crisp down to 260 px rail width.
+
 ## [1.6.0] - 2026-12-10
 
 ### Added
