@@ -2538,7 +2538,8 @@ export const ThreeScene = {
 
       const gain = gains[index];
       const relGain = gain != null && maxGain != null ? gain - maxGain : 0;
-      const gatePass = gain == null || maxGain == null || relGain >= (this.dynamicRangeDb != null ? this.dynamicRangeDb : -40);
+      const isHighlightedRay = this.highlightedRayIdx === index;
+      const gatePass = isHighlightedRay || gain == null || maxGain == null || relGain >= (this.dynamicRangeDb != null ? this.dynamicRangeDb : -40);
       if (gatePass) visibleCount += 1;
       const radius = maxRadius * clamp(Math.pow(10, relGain / 40), 0.18, 1);
 

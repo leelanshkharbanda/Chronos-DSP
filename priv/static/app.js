@@ -306,7 +306,7 @@ const RF_LABS = [
   { id: "urban-canyon", title: "Urban Canyon · Multipath Reflections", scenario: "urban_canyon", carrierFreq: "5800000000", fresnel: true, fresnelOn: true, heatmap: "rssi", heatMetric: "rssi", metric: "rssi", telemetryTab: "pdp", telemetry: "pdp", insight: "Parallel concrete & brick facades trap reflections down the canyon — inspect CIR/PDP taps." },
   { id: "warehouse-metal", title: "Metal Warehouse · 40 dB Shadow Cliff", scenario: "warehouse", carrierFreq: "2400000000", fresnel: true, fresnelOn: true, heatmap: "snr", heatMetric: "snr", metric: "snr", telemetryTab: "overview", telemetry: "overview", insight: "Metallic racking adds 40 dB per-wall transmission loss — watch coverage % & Fresnel blockage." },
   { id: "amc-orbit", title: "Adaptive Modulation (AMC) · Live MCS Stepping", scenario: "warehouse", carrierFreq: "2400000000", modulation: "auto", fresnel: true, fresnelOn: true, heatmap: "snr", heatMetric: "snr", metric: "snr", telemetryTab: "overview", telemetry: "overview", insight: "Auto (AMC) steps live between BPSK, QPSK, 16-QAM & 64-QAM as the receiver crosses the metallic warehouse racking shadows." },
-  { id: "multi-ap-survey", title: "Multi-AP Site-Survey · Coverage Boost", scenario: "warehouse", heatmap: "snr", heatMetric: "snr", metric: "snr", fresnel: true, fresnelOn: true, insight: "Open Scene & Walls and click Add AP (TX) to place tx2 — watch SNR coverage jump from ~41% to ~76% with independent 3D Fresnel zones." }
+  { id: "multi-ap-survey", title: "Multi-AP Site-Survey · Coverage Boost", scenario: "warehouse", carrierFreq: "2400000000", heatmap: "snr", heatMetric: "snr", metric: "snr", fresnel: true, fresnelOn: true, insight: "At 2.4 GHz, open Scene & Walls and click Add AP (TX) to place tx2 — watch SNR coverage jump sharply with independent 3D Fresnel zones." }
 ];
 window.RF_LABS = RF_LABS;
 
@@ -2240,6 +2240,8 @@ window.exportRfReport = exportRfReport;
 let rayInspectorWired = false;
 let rayInspectorSignature = null;
 let lockedRayIdx = null;
+let lockedRayKey = null;
+let lastRayPaths = [];
 let hoveredRayIdx = null;
 let rayHighlightWired = false;
 
@@ -2253,6 +2255,35 @@ function emitRayHighlight() {
     tr.setAttribute("aria-selected", selected ? "true" : "false");
   });
   window.dispatchEvent(new CustomEvent("chronos:highlight-ray", { detail: { index: active } }));
+}
+
+function rayIdentityBase(path) {
+  return `${(path && path.tx_id) || ""}|${(path && path.kind) || ""}|${path && path.bounces != null ? path.bounces : 0}`;
+}
+
+function rayIdentityKey(path, sameSigRank) {
+  return `${rayIdentityBase(path)}|${sameSigRank}`;
+}
+
+function rayIdentityKeysFor(paths) {
+  const counts = new Map();
+  const ordered = (paths || []).map((path, idx) => ({ path, idx }));
+  ordered.sort((a, b) => {
+    const da = rayPathDelayNs(a.path);
+    const db = rayPathDelayNs(b.path);
+    const av = da === null ? Infinity : da;
+    const bv = db === null ? Infinity : db;
+    if (av !== bv) return av - bv;
+    return a.idx - b.idx;
+  });
+  const keys = new Array((paths || []).length).fill(null);
+  for (const { path, idx } of ordered) {
+    const base = rayIdentityBase(path);
+    const rank = counts.get(base) || 0;
+    counts.set(base, rank + 1);
+    keys[idx] = rayIdentityKey(path, rank);
+  }
+  return keys;
 }
 
 function initRayHighlight() {
@@ -2288,7 +2319,15 @@ function initRayHighlight() {
   const toggleLocked = (event) => {
     const idx = rowIdx(event);
     if (idx === null || !Number.isFinite(idx)) return;
-    lockedRayIdx = lockedRayIdx === idx ? null : idx;
+    if (lockedRayIdx === idx) {
+      lockedRayIdx = null;
+      lockedRayKey = null;
+      hoveredRayIdx = null;
+    } else {
+      lockedRayIdx = idx;
+      const keys = rayIdentityKeysFor(lastRayPaths);
+      lockedRayKey = idx >= 0 && idx < keys.length ? keys[idx] : null;
+    }
     emitRayHighlight();
   };
   rowsEl.addEventListener("click", toggleLocked);
@@ -2301,6 +2340,7 @@ function initRayHighlight() {
   window.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || lockedRayIdx === null) return;
     lockedRayIdx = null;
+    lockedRayKey = null;
     hoveredRayIdx = null;
     emitRayHighlight();
   });
@@ -2442,7 +2482,21 @@ function initRayInspector() {
 
   const syncFromFrame = (frame) => {
     const paths = (frame && frame.paths) || [];
-    if (lockedRayIdx !== null && lockedRayIdx >= paths.length) {
+    lastRayPaths = paths;
+    if (lockedRayKey !== null) {
+      const keys = rayIdentityKeysFor(paths);
+      const matchIdx = keys.indexOf(lockedRayKey);
+      if (matchIdx === -1) {
+        lockedRayIdx = null;
+        lockedRayKey = null;
+        // hovered index is positional too; drop it if it is now out of range
+        if (hoveredRayIdx !== null && hoveredRayIdx >= paths.length) hoveredRayIdx = null;
+        emitRayHighlight();
+      } else if (lockedRayIdx !== matchIdx) {
+        lockedRayIdx = matchIdx;
+        emitRayHighlight();
+      }
+    } else if (lockedRayIdx !== null && lockedRayIdx >= paths.length) {
       lockedRayIdx = null;
       emitRayHighlight();
     }
