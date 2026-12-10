@@ -1250,10 +1250,10 @@ async function main() {
         );
         let canvas = page.locator('#sim-3d canvas[data-engine]').first();
         if ((await canvas.count()) === 0) canvas = page.locator("#sim-3d canvas").first();
-        const box = await canvas.boundingBox().catch(() => null);
-        if (on && box) {
-          await page.mouse.click(box.x + box.width * 0.35, box.y + box.height * 0.5);
-          await page.mouse.click(box.x + box.width * 0.65, box.y + box.height * 0.5);
+        const canvasBox = await canvas.boundingBox().catch(() => null);
+        if (on && canvasBox) {
+          await page.mouse.click(canvasBox.x + canvasBox.width * 0.35, canvasBox.y + canvasBox.height * 0.5);
+          await page.mouse.click(canvasBox.x + canvasBox.width * 0.65, canvasBox.y + canvasBox.height * 0.5);
         }
         const label = await waitFor(
           () =>
@@ -1264,6 +1264,20 @@ async function main() {
             }),
           10000
         );
+        const lockedText = label ? String(label).trim() : "";
+        let afterMoveText = "";
+        if (canvasBox && lockedText) {
+          await page.mouse.move(canvasBox.x + canvasBox.width * 0.8, canvasBox.y + canvasBox.height * 0.25);
+          await sleep(150);
+          afterMoveText =
+            (await page
+              .evaluate(() => {
+                const el = document.querySelector(".scene-3d-label.is-measure");
+                return el ? (el.textContent || "").trim() : "";
+              })
+              .catch(() => "")) || "";
+        }
+        const locked = Boolean(lockedText) && afterMoveText === lockedText;
         await canvas.focus().catch(() => {});
         await page.keyboard.press("Escape");
         await sleep(300);
@@ -1274,13 +1288,13 @@ async function main() {
             ),
           5000
         );
-        measure = { on: Boolean(on), label, cleared: Boolean(cleared) };
+        measure = { on: Boolean(on), label: lockedText || label, locked, afterMoveText, cleared: Boolean(cleared) };
       } catch {}
       check(
         "three.measure",
-        Boolean(measure && measure.on && measure.label && measure.cleared),
+        Boolean(measure && measure.on && measure.label && measure.locked && measure.cleared),
         measure
-          ? `measureOn=${measure.on} label="${measure.label || ""}" cleared=${measure.cleared}`
+          ? `measureOn=${measure.on} label="${measure.label || ""}" locked=${measure.locked} afterMove="${measure.afterMoveText || ""}" cleared=${measure.cleared}`
           : "3D RF tape measure interaction failed"
       );
     }
@@ -1308,6 +1322,9 @@ async function main() {
         const wallCount = () =>
           page.evaluate(() => document.querySelectorAll(".wall-card").length);
         const before = await wallCount();
+        const beforeWallCardIds = await page.evaluate(() =>
+          [...document.querySelectorAll('[id^="wall-card-"]')].map((el) => el.id)
+        );
         const drawBtn = page.locator(".draw-wall-btn").first();
         await drawBtn.scrollIntoViewIfNeeded().catch(() => {});
         await drawBtn.click({ timeout: 5000 });
@@ -1331,27 +1348,57 @@ async function main() {
           await page.mouse.up();
         }
         await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 });
+        const newWallCardId = await waitFor(
+          async () => {
+            const ids = await page.evaluate(() =>
+              [...document.querySelectorAll('[id^="wall-card-"]')].map((el) => el.id)
+            );
+            const found = ids.find((id) => !beforeWallCardIds.includes(id));
+            return found || null;
+          },
+          10000
+        );
         const added = await waitFor(
           async () => ((await wallCount()) === before + 1 ? true : null),
           10000
         );
-        const meta = await page.evaluate(() => {
-          const metas = [...document.querySelectorAll(".wall-meta")].map(
-            (el) => el.textContent || ""
-          );
-          return metas.find((t) => t.includes("m ·") && t.includes("dB")) || "";
-        });
+        const newWall = newWallCardId
+          ? await page.evaluate((cardId) => {
+              const card = document.getElementById(cardId);
+              if (!card) return { found: false, material: "", metaText: "" };
+              const select = card.querySelector("select");
+              const metaEl = card.querySelector(".wall-meta");
+              return {
+                found: true,
+                material: select ? select.value || "" : "",
+                metaText: metaEl ? metaEl.textContent || "" : ""
+              };
+            }, newWallCardId)
+          : { found: false, material: "", metaText: "" };
+        const meta = newWall.metaText || "";
         await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 });
         await page.locator('button[phx-click="undo"]').first().click({ timeout: 5000 });
         const reverted = await waitFor(
           async () => ((await wallCount()) === before ? true : null),
           10000
         );
+        const newWallRemoved = newWallCardId
+          ? await waitFor(
+              () =>
+                page.evaluate((cardId) => !document.getElementById(cardId), newWallCardId),
+              5000
+            )
+          : null;
         drawWall = {
           materialVisible: Boolean(materialVisible),
           added: Boolean(added),
+          newWallCardId: newWallCardId || "",
+          isGlass: newWall.material === "glass",
+          material: newWall.material || "",
+          foundNewWall: Boolean(newWall.found),
           metaText: meta,
           metaOk: meta.includes("m ·") && meta.includes("dB"),
+          removedAfterUndo: Boolean(newWallRemoved),
           reverted: Boolean(reverted)
         };
         const btn3d = page
@@ -1366,11 +1413,14 @@ async function main() {
           drawWall &&
             drawWall.materialVisible &&
             drawWall.added &&
+            drawWall.foundNewWall &&
+            drawWall.isGlass &&
             drawWall.metaOk &&
+            drawWall.removedAfterUndo &&
             drawWall.reverted
         ),
         drawWall
-          ? `materialVisible=${drawWall.materialVisible} added=${drawWall.added} wall-meta="${drawWall.metaText}" reverted=${drawWall.reverted}`
+          ? `materialVisible=${drawWall.materialVisible} added=${drawWall.added} newWall="${drawWall.newWallCardId}" material="${drawWall.material}" wall-meta="${drawWall.metaText}" removedAfterUndo=${drawWall.removedAfterUndo} reverted=${drawWall.reverted}`
           : "draw-wall brush interaction failed"
       );
     }

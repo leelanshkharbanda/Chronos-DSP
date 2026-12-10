@@ -3,6 +3,37 @@
 
 import { heatMetricValue, normalizeHeatMetric } from "./shared.js";
 
+function segmentsCross(ax, ay, bx, by, cx, cy, dx, dy) {
+  const rx = bx - ax;
+  const ry = by - ay;
+  const sx = dx - cx;
+  const sy = dy - cy;
+  const denom = rx * sy - ry * sx;
+  if (Math.abs(denom) < 1e-12) return false;
+  const qx = cx - ax;
+  const qy = cy - ay;
+  const t = (qx * sy - qy * sx) / denom;
+  const u = (qx * ry - qy * rx) / denom;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+}
+
+function wallLossForRay(txX, txY, px, py, wallGroups) {
+  let loss = 0;
+  let count = 0;
+  if (!wallGroups) return { loss, count };
+  for (const wall of wallGroups) {
+    const segs = wall.segs || [];
+    for (const s of segs) {
+      if (segmentsCross(txX, txY, px, py, s.ax, s.ay, s.bx, s.by)) {
+        loss += wall.loss;
+        count += 1;
+        break;
+      }
+    }
+  }
+  return { loss, count };
+}
+
 export function buildHeatmap(host, SCENE3D_COLORS) {
   const THREE = host.THREE;
   if (!THREE || !host.world) return;
@@ -164,17 +195,19 @@ export function updateHeatmapIfDirty(host) {
   const txGain = metrics.tx_gain_dbi ?? 0;
   const rxGain = metrics.rx_gain_dbi ?? 0;
   const cableLoss = metrics.cable_loss_db ?? 2.0;
-  const wallSegs = [];
+  const wallGroups = [];
   walls.forEach((wall) => {
     const vs = wall.vertices || [];
     const loss = wall.transmission_loss_db != null ? Number(wall.transmission_loss_db) : wall.loss_db != null ? Number(wall.loss_db) : 10;
+    const segs = [];
     for (let i = 0; i < vs.length; i += 1) {
       const a = vs[i];
       const b = vs[(i + 1) % vs.length];
-      wallSegs.push({ ax: Number(a[0]) || 0, ay: Number(a[1]) || 0, bx: Number(b[0]) || 0, by: Number(b[1]) || 0, loss });
+      segs.push({ ax: Number(a[0]) || 0, ay: Number(a[1]) || 0, bx: Number(b[0]) || 0, by: Number(b[1]) || 0 });
     }
+    wallGroups.push({ loss, segs });
   });
-  host.heatWallSegs = wallSegs;
+  host.heatWallSegs = wallGroups;
   host.heatLam = lam;
   host.heatTxPower = Number(txPower);
   host.heatTxGain = Number(txGain);
@@ -203,18 +236,7 @@ export function updateHeatmapIfDirty(host) {
         const tzZ = Number(tx.pos[2]) || 0;
         const d3d = Math.max(Math.hypot(x - txX, y - tyY, -tzZ), 0.05);
         const fspl = 20 * Math.log10(4 * Math.PI * d3d / lam);
-        let wallLoss = 0;
-        wallSegs.forEach((seg) => {
-          const wallDx = seg.bx - seg.ax;
-          const wallDy = seg.by - seg.ay;
-          const rayDx = x - txX;
-          const rayDy = y - tyY;
-          const denom = wallDx * rayDy - wallDy * rayDx;
-          if (Math.abs(denom) < 1e-12) return;
-          const t = ((seg.ax - txX) * rayDy - (seg.ay - tyY) * rayDx) / denom;
-          const u = ((seg.ax - txX) * wallDy - (seg.ay - tyY) * wallDx) / denom;
-          if (t > 0.02 && t < 0.98 && u > 0 && u < 1) wallLoss += seg.loss;
-        });
+        const { loss: wallLoss } = wallLossForRay(txX, tyY, x, y, wallGroups);
         const rssiDbm = Number(txPower) + Number(txGain) + Number(rxGain) - Number(cableLoss) - fspl - wallLoss;
         const value = heatMetricValue({ rssiDbm, noiseDbm, fsplDb: fspl, wallLossDb: wallLoss }, metric);
         if (metric === "shadow") {
@@ -311,23 +333,7 @@ export function updateFloorProbe(host, raycaster) {
     const dy = y - tyY;
     const d3d = Math.max(Math.hypot(dx, dy, -tzZ), 0.05);
     const fspl = 20 * Math.log10(4 * Math.PI * d3d / lam);
-    let wallLoss = 0;
-    let wallCount = 0;
-    for (let s = 0; s < segs.length; s += 1) {
-      const seg = segs[s];
-      const wallDx = seg.bx - seg.ax;
-      const wallDy = seg.by - seg.ay;
-      const rayDx = x - txX;
-      const rayDy = y - tyY;
-      const denom = rayDx * wallDy - rayDy * wallDx;
-      if (Math.abs(denom) < 1e-12) continue;
-      const u = ((seg.ax - txX) * wallDy - (seg.ay - tyY) * wallDx) / denom;
-      const t = ((seg.ax - txX) * rayDy - (seg.ay - tyY) * rayDx) / denom;
-      if (t > 0.02 && t < 0.98 && u > 0 && u < 1) {
-        wallLoss += seg.loss;
-        wallCount += 1;
-      }
-    }
+    const { loss: wallLoss, count: wallCount } = wallLossForRay(txX, tyY, x, y, segs);
     const rssiDbm = host.heatTxPower + host.heatTxGain + host.heatRxGain - host.heatCableLoss - fspl - wallLoss;
     const value = heatMetricValue({ rssiDbm, noiseDbm, fsplDb: fspl, wallLossDb: wallLoss }, metric);
     const better = metric === "shadow" ? value < best : value > best;

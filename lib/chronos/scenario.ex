@@ -98,7 +98,7 @@ defmodule Chronos.Scenario do
       description:
         "Metallic racking aisles (40 dB blocking) causing sharp LOS-to-NLOS shadow cliffs.",
       cue:
-        "Receiver rounds a metal racking aisle; watch RSSI plunge 40 dB across the metallic shadow edge."
+        "Receiver rounds a metal racking aisle (40 dB transmission loss per rack); watch direct transmission vanish while reflections and diffraction carry the link."
     }
   ]
 
