@@ -3104,3 +3104,22 @@ textarea {
   outline: none;
   cursor: pointer;
 }
+
+.ray-row {
+  cursor: pointer;
+}
+
+.ray-row:hover,
+.ray-row:focus {
+  background: var(--surface-hover, var(--surface-raised));
+  outline: none;
+}
+
+.ray-table tbody tr.ray-row.is-selected {
+  background: var(--accent-soft, var(--cyan-soft));
+  box-shadow: inset 2px 0 0 var(--accent-primary);
+}
+
+.ray-row.is-selected td:first-child {
+  border-left: 2px solid var(--accent-primary);
+}
