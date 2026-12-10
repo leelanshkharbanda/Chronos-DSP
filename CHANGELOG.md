@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-10
+
+### Added
+
+- **Interactive Ray-Inspector Click/Hover-to-Highlight** (`priv/static/app.js`, `priv/static/app.css`, `priv/static/js/three_scene.js`, `priv/static/js/sim_canvas.js`): hovering or clicking any path row in `Scene & Walls` → `Ray Inspector` isolates and highlights that exact propagation ray in both 3D and 2D (dimming other rays to 18% opacity, bypassing the 3D gain gate for the explicitly selected ray, tracking path identity by `(tx_id, kind, bounces)` across live gain-sorted frames, clearing immediately on second click or `Esc`, and displaying a distinct `:focus-visible` ring for keyboard navigation).
+- **10th Guided RF Lab (`multi-ap-survey`)**: pins 2.4 GHz Metal Warehouse with SNR heatmap and 3D Fresnel zones to guide users through Multi-AP site-survey coverage expansion.
+- Expanded `scripts/e2e_studio.mjs` to **64 end-to-end assertions** (`rail.ray-highlight` verifying lock/unlock toggle and `multi-ap-survey` lab entry).
+
 ## [2.3.0] - 2026-12-10
 
 ### Added
