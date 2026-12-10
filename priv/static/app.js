@@ -732,6 +732,7 @@ const COMMANDS = [
   { id: "inspector-config", title: "Inspector: Config", keywords: "inspector config share tab rail settings", run: () => selectRailTab("share") },
   { id: "add-wall", title: "Add Wall", keywords: "wall add create scene", run: () => clickPhx("add_wall") || clickByText(["add wall"]) },
   { id: "clear-walls", title: "Clear All Walls", keywords: "clear remove delete all walls floorplan reset", run: () => clickPhx("clear_walls") },
+  { id: "add-tx", title: "Add Access Point (TX)", keywords: "add tx ap access point transmitter multi-tx coverage", run: () => clickPhx("add_tx") },
   { id: "lab-fspl", title: "RF Lab: Free-Space Path Loss · 2.4 GHz", keywords: "rf lab free-space path loss fspl 2.4 ghz", hint: "RF Labs", run: () => applyRfLab("fspl") },
   { id: "lab-fresnel-block", title: "RF Lab: Concrete Fresnel Blockage", keywords: "rf lab fresnel blockage concrete wall hf shadow", hint: "RF Labs", run: () => applyRfLab("fresnel-block") },
   { id: "lab-l-corridor", title: "RF Lab: L-Corridor Waveguide Multipath", keywords: "rf lab l corridor waveguide multipath hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("l-corridor") },

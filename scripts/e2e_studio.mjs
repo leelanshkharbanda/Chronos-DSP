@@ -1769,6 +1769,80 @@ async function main() {
       );
     }
 
+    {
+      let addTx = null;
+      try {
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
+        const whBtn = page.locator('button[phx-click="scenario"][phx-value-id="warehouse"]').first();
+        await whBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await whBtn.click({ timeout: 5000 }).catch(() => {});
+        await waitForScenario(page, "warehouse", "Metal warehouse");
+        await sleep(500);
+        const readCov = () =>
+          page.evaluate(() => {
+            const el = document.querySelector("[data-heat-coverage-pct]");
+            const raw = el ? el.getAttribute("data-heat-coverage-pct") : null;
+            return raw == null ? NaN : Number(raw);
+          });
+        const covBeforeResult = await waitFor(
+          async () => {
+            const pct = await readCov();
+            return Number.isFinite(pct) ? { pct } : null;
+          },
+          10000
+        );
+        const covBefore = covBeforeResult ? covBeforeResult.pct : null;
+        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 });
+        await sleep(300);
+        const addBtn = page.locator('button[phx-click="add_tx"]').first();
+        await addBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await addBtn.click({ timeout: 5000 });
+        const boosted = await waitFor(
+          async () => {
+            const removeCount = await page
+              .locator('button[phx-click="remove_tx"][phx-value-id="tx2"]')
+              .count()
+              .catch(() => 0);
+            if (removeCount === 0) return null;
+            const pct = await readCov();
+            return covBefore != null && Number.isFinite(pct) && pct > covBefore ? { pct } : null;
+          },
+          15000
+        );
+        const covAfter = boosted ? boosted.pct : NaN;
+        const removeBtn = page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').first();
+        if ((await page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').count()) > 0) {
+          await removeBtn.click({ timeout: 5000 }).catch(() => {});
+        }
+        const removed = await waitFor(
+          async () =>
+            ((await page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').count().catch(() => -1)) === 0 ? true : null),
+          10000
+        );
+        addTx = {
+          covBefore,
+          covAfter,
+          added: Boolean(boosted),
+          removed: Boolean(removed)
+        };
+      } catch {}
+      check(
+        "scene.add-remove-tx",
+        Boolean(
+          addTx &&
+            addTx.covBefore != null &&
+            Number.isFinite(addTx.covBefore) &&
+            Number.isFinite(addTx.covAfter) &&
+            addTx.covAfter > addTx.covBefore &&
+            addTx.added &&
+            addTx.removed
+        ),
+        addTx
+          ? `covBefore=${addTx.covBefore} covAfter=${addTx.covAfter} added=${addTx.added} removed=${addTx.removed}`
+          : "add_tx / remove_tx tx2 interaction failed"
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {
