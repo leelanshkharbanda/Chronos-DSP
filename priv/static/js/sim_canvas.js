@@ -20,6 +20,15 @@ const DRAG_BOUNDS_MARGIN = 0.25;
 const MIN_WALL_EDGE = 0.1;
 const Z_VISUAL_RANGE = 5;
 
+// Live walk-test breadcrumb trail tiers on the 2D floorplan. Colors reuse the
+// shared canvas palette (cyan good / amber warn / rose bad) so no raw color
+// literals appear outside the generated tokens block.
+const WALK_TRAIL_COLORS = {
+  good: COLORS.statistical,
+  warn: COLORS.rx,
+  bad: COLORS.transmission
+};
+
 export const DRAW_WALL_MATERIALS = [["concrete", "Concrete"], ["brick", "Brick"], ["drywall", "Drywall"], ["glass", "Glass"], ["metal", "Metal"], ["plaster", "Plaster"], ["plywood", "Plywood"], ["reinforced_concrete", "Reinforced Concrete"], ["soil", "Soil"], ["water", "Water"], ["wood", "Wood"]];
 
 const finiteOr = (v, fallback) => {
@@ -347,6 +356,7 @@ export const SimCanvas = {
     this.canvas = this.el.querySelector("canvas");
     this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
     this.frame = null;
+    this.lastFrame = null;
     this.raf = null;
     this.width = 1;
     this.height = 1;
@@ -381,6 +391,9 @@ export const SimCanvas = {
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     this.motionQuery = null;
     this.onMotionChange = null;
+    this.walkSamples = [];
+    this.walkMetric = "rssi";
+    this._onWalkTest = null;
 
     this.scheduleDraw = this.scheduleDraw.bind(this);
     this.onResize = this.onResize.bind(this);
@@ -430,8 +443,20 @@ export const SimCanvas = {
       window.addEventListener("chronos:cov-tier", this.onCovTierEvent);
     }
 
+    this.walkSamples = [];
+    this.walkMetric = "rssi";
+    if (typeof window !== "undefined" && window.__chronosWalkState) {
+      this.walkSamples = window.__chronosWalkState.samples || [];
+      this.walkMetric = window.__chronosWalkState.metric || "rssi";
+    }
+    this._onWalkTest = (e) => { const d = e.detail || {}; this.walkSamples = Array.isArray(d.samples) ? d.samples : []; this.walkMetric = d.metric === "snr" ? "snr" : "rssi"; if (this.lastFrame) this.draw(this.lastFrame); };
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("chronos:walktest", this._onWalkTest);
+    }
+
     this.handleEvent("sim_frame", (frame) => {
       this.frame = frame;
+      this.lastFrame = frame;
       this.scheduleDraw();
     });
 
@@ -723,6 +748,7 @@ export const SimCanvas = {
     } else {
       this.drawWalls(ctx, walls, view.project);
       this.drawPaths(ctx, rawPaths, view.project);
+      this.drawWalkTrail(ctx, view);
       this.drawNodes(ctx, nodes, view.project);
     }
 
@@ -1176,6 +1202,90 @@ export const SimCanvas = {
     }
 
     ctx.stroke();
+    ctx.restore();
+  },
+
+  drawWalkTrail(ctx, transform) {
+    if (!this.walkSamples || this.walkSamples.length === 0) return;
+
+    const view = transform || this.view;
+    const project = (view && view.project) || (transform && typeof transform === "function" ? transform : null);
+    if (!project) return;
+
+    const tierFor = (sample) => {
+      if (!sample) return "bad";
+      const rssi = Number(sample.rssi_dbm);
+      const useRssi =
+        this.walkMetric === "rssi" &&
+        sample.rssi_unit === "dBm" &&
+        sample.rssi_dbm != null &&
+        Number.isFinite(rssi);
+      if (useRssi) {
+        if (rssi >= -65) return "good";
+        if (rssi >= -78) return "warn";
+        return "bad";
+      }
+      const snr = Number(sample.snr_db);
+      if (sample.snr_db != null && Number.isFinite(snr)) {
+        if (snr >= 20) return "good";
+        if (snr >= 10) return "warn";
+        return "bad";
+      }
+      return "bad";
+    };
+
+    const pointFor = (sample) => {
+      if (!sample) return null;
+      if (Array.isArray(sample.pos) && sample.pos.length >= 2) return sample.pos;
+      if (sample.rx_x != null || sample.rx_y != null) return [sample.rx_x, sample.rx_y];
+      if (sample.x != null || sample.y != null) return [sample.x, sample.y];
+      return null;
+    };
+
+    const samples = this.walkSamples;
+    const n = samples.length;
+    const step = n > 300 ? Math.ceil(n / 300) : 1;
+    const picked = [];
+    for (let i = 0; i < n; i += step) picked.push(samples[i]);
+    if (picked.length === 0 || picked[picked.length - 1] !== samples[n - 1]) picked.push(samples[n - 1]);
+
+    const points = [];
+    picked.forEach((sample) => {
+      const world = pointFor(sample);
+      if (!world) return;
+      const x = Number(world[0]);
+      const y = Number(world[1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      const [px, py] = project([x, y]);
+      points.push({ x: px, y: py, tier: tierFor(sample) });
+    });
+    if (points.length === 0) return;
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 2;
+
+    for (let i = 1; i < points.length; i += 1) {
+      const a = points[i - 1];
+      const b = points[i];
+      ctx.strokeStyle = WALK_TRAIL_COLORS[b.tier] || COLORS.muted;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+
+    points.forEach((point) => {
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = WALK_TRAIL_COLORS[point.tier] || COLORS.muted;
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = COLORS.background;
+      ctx.stroke();
+    });
+
     ctx.restore();
   },
 
@@ -1982,6 +2092,10 @@ export const SimCanvas = {
   },
 
   destroyed() {
+    if (this._onWalkTest && typeof window !== "undefined" && window.removeEventListener) {
+      window.removeEventListener("chronos:walktest", this._onWalkTest);
+    }
+    this._onWalkTest = null;
     if (this.onHeatMetricEvent && typeof window !== "undefined" && window.removeEventListener) {
       window.removeEventListener("chronos:heat-metric", this.onHeatMetricEvent);
     }
