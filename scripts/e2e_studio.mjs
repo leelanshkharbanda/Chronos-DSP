@@ -21,7 +21,7 @@
 // captured; otherwise exits 1 and prints the failure list. A crisp JSON
 // summary (passed assertions + captured errors) is printed either way.
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -911,7 +911,20 @@ async function main() {
 
     {
       let carrier = null;
+      let originalValue = null;
+      const freq = page.locator("#carrier-freq").first();
+      const restoreCarrier = async (original) => {
+        if (original != null && String(original).length > 0) {
+          await freq.selectOption(String(original), { timeout: 5000 }).catch(() => {});
+        }
+      };
       try {
+        const summary = page.locator("details.rf-disclosure summary").first();
+        await summary.scrollIntoViewIfNeeded().catch(() => {});
+        await summary.click({ timeout: 5000 });
+        await sleep(350);
+        const freqVisible = await freq.isVisible().catch(() => false);
+        originalValue = await freq.evaluate((el) => el.value || null).catch(() => null);
         const readFspl = async () =>
           page.evaluate(() => {
             const el = document.querySelector(".stats");
@@ -919,23 +932,111 @@ async function main() {
             const m = text.match(/FSPL\s+([0-9.]+)\s*dB/);
             return m ? parseFloat(m[1]) : null;
           });
-        const beforeFspl = await readFspl();
-        const summary = page.locator("details.rf-disclosure summary").first();
-        await summary.scrollIntoViewIfNeeded().catch(() => {});
-        await summary.click({ timeout: 5000 });
-        await sleep(350);
-        const freq = page.locator("#carrier-freq").first();
-        const freqVisible = await freq.isVisible().catch(() => false);
+        const tickOf = async () =>
+          page.evaluate(() => {
+            const f = window.lastFrame;
+            return f && Number.isFinite(Number(f.tick)) ? Number(f.tick) : null;
+          });
+        const waitForFrame = async (pred, arg, timeoutMs = 10000) =>
+          waitFor(async () => {
+            const ok = await page.evaluate(pred, arg);
+            return ok ? true : null;
+          }, timeoutMs);
+        let beforeTick = await tickOf();
+        let beforeFspl = await readFspl();
+        if (beforeTick == null || beforeFspl == null) {
+          beforeTick = await waitFor(async () => {
+            const t = await tickOf();
+            const fspl = await readFspl();
+            return t != null && fspl != null ? t : null;
+          }, 10000);
+          if (beforeTick != null) beforeFspl = await readFspl();
+        }
+        await freq.selectOption("2400000000", { timeout: 5000 });
+        let baseline = null;
+        if (beforeTick != null) {
+          baseline = await waitForFrame(
+            (baselineTick) => {
+              const f = window.lastFrame;
+              const el = document.querySelector(".stats");
+              const text = el ? el.textContent || "" : "";
+              const m = text.match(/FSPL\s+([0-9.]+)\s*dB/);
+              return (
+                !!f &&
+                Number.isFinite(Number(f.tick)) &&
+                Number(f.tick) > baselineTick &&
+                ((f.metrics && Number(f.metrics.carrier_freq_hz) === 2400000000) ||
+                  (document.querySelector("#carrier-freq")?.value === "2400000000" && !!m))
+              );
+            },
+            beforeTick,
+            10000
+          );
+        }
+        if (beforeTick == null && !baseline) {
+          baseline = await waitFor(
+            async () => {
+              const t = await tickOf();
+              const fspl = await readFspl();
+              return t != null && fspl != null ? { tick: t, fspl } : null;
+            },
+            10000
+          );
+          if (baseline && typeof baseline === "object") {
+            beforeTick = baseline.tick;
+            beforeFspl = baseline.fspl;
+          }
+        } else {
+          // Baseline FSPL must be read from a 2.4 GHz frame, not a stale
+          // pre-selection frame from another carrier.
+          const freshFspl = await waitFor(async () => {
+            const t = await tickOf();
+            const fspl = await readFspl();
+            return t != null && fspl != null && t > (beforeTick ?? -1) ? fspl : null;
+          }, 10000);
+          if (freshFspl != null) {
+            beforeFspl = freshFspl;
+            beforeTick = await tickOf();
+          }
+        }
         await freq.selectOption("28000000000", { timeout: 5000 });
-        await sleep(450);
-        const afterFspl = await readFspl();
+        let afterFspl = null;
+        if (beforeTick != null) {
+          const gotHigh = await waitForFrame(
+            (baselineTick) => {
+              const f = window.lastFrame;
+              return (
+                !!f &&
+                Number.isFinite(Number(f.tick)) &&
+                Number(f.tick) > baselineTick &&
+                f.metrics &&
+                Number(f.metrics.carrier_freq_hz) === 28000000000
+              );
+            },
+            beforeTick,
+            10000
+          );
+          if (gotHigh) {
+            afterFspl = await waitFor(async () => {
+              const t = await tickOf();
+              const fspl = await readFspl();
+              return t != null && fspl != null && t > (beforeTick ?? -1) ? fspl : null;
+            }, 5000);
+          }
+        }
+        if (afterFspl == null) {
+          await sleep(600);
+          afterFspl = await readFspl();
+        }
         const delta =
           beforeFspl != null && afterFspl != null ? afterFspl - beforeFspl : null;
         const deltaOk = delta != null && delta >= 20.5 && delta <= 22.0;
         carrier = { beforeFspl, afterFspl, delta, freqVisible, deltaOk };
-        await freq.selectOption("2400000000", { timeout: 5000 }).catch(() => {});
+        await restoreCarrier(originalValue);
         await summary.click({ timeout: 5000 }).catch(() => {});
-      } catch {}
+      } catch {
+        await restoreCarrier(originalValue).catch(() => {});
+      }
       check(
         "rf.carrier-28ghz",
         Boolean(carrier && carrier.freqVisible && carrier.deltaOk),
@@ -1001,18 +1102,52 @@ async function main() {
     }
 
     {
-      let reportVisible = false;
+      let report = null;
       try {
         const btn = page.locator('[data-action="export-report"]').first();
+        await btn.scrollIntoViewIfNeeded().catch(() => {});
         await btn.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
-        reportVisible = await btn.isVisible().catch(() => false);
+        const visible = await btn.isVisible().catch(() => false);
+        if (visible) {
+          const downloadPromise = page.waitForEvent("download", { timeout: 10000 });
+          await btn.click({ timeout: 5000 });
+          const download = await downloadPromise;
+          let content = null;
+          try {
+            const stream = await download.createReadStream();
+            if (stream) {
+              const chunks = [];
+              for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+              content = Buffer.concat(chunks).toString("utf8");
+            }
+          } catch {}
+          if (!content) {
+            const filePath = await download.path().catch(() => null);
+            if (filePath) {
+              try {
+                content = readFileSync(filePath, "utf8");
+              } catch {}
+            }
+          }
+          const suggested = typeof download.suggestedFilename === "function"
+            ? download.suggestedFilename()
+            : "";
+          report = {
+            visible,
+            fileName: suggested,
+            hasTitle: !!content && content.includes("# Chronos-DSP RF Link Report"),
+            hasBudget: !!content && content.includes("## Link Budget")
+          };
+        } else {
+          report = { visible };
+        }
       } catch {}
       check(
         "topbar.report",
-        reportVisible,
-        reportVisible
-          ? '[data-action="export-report"] visible'
-          : '[data-action="export-report"] not visible'
+        Boolean(report && report.visible && report.hasTitle && report.hasBudget),
+        report
+          ? `visible=${report.visible} file="${report.fileName || ""}" hasTitle=${report.hasTitle} hasBudget=${report.hasBudget}`
+          : '[data-action="export-report"] download check failed'
       );
     }
 

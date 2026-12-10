@@ -1799,7 +1799,7 @@ function buildRfReportMarkdown() {
   const frame = window.lastFrame || lastFrame;
   const metrics = (frame && frame.metrics) || {};
   const config = parseConfigText(readTextValue("config-export"));
-  const shareUrl = readTextValue("share-url") || window.location.href;
+  const shareUrl = new URL(readTextValue("share-url") || window.location.href, window.location.origin).href;
   const scenario =
     frame && frame.scenario != null
       ? String(frame.scenario)

@@ -23,7 +23,7 @@ defmodule Chronos.Material do
   @default_id :concrete
 
   # Frequency-dependent wall penetration (Wave 4A). The catalogue losses
-  # above are calibrated at the 2.4 GHz reference frequency. Above the
+  # are anchored to the 2.4 GHz reference catalogue values. Above the
   # reference, an ITU-inspired per-material slope (dB per decade above
   # 2.4 GHz) is added, capped so a single wall never exceeds 80 dB.
   # Metal is modelled as frequency-flat (slope 0.0, fully reflecting at
@@ -140,7 +140,7 @@ defmodule Chronos.Material do
   @doc """
   Returns the transmission loss for a wall's material at `freq_hz`.
 
-  The catalogue loss is calibrated at the 2.4 GHz reference frequency.
+  The catalogue loss is anchored to the 2.4 GHz reference catalogue values.
   For frequencies above the reference, a per-material slope in dB per
   decade above 2.4 GHz is added (ITU-inspired, see
   `@transmission_freq_slope_db_per_decade`), capped at 80 dB. Metal is

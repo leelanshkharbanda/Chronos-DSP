@@ -215,7 +215,7 @@ shows its banner.
 | `1` / `2` / `3` | Perspective / Top / Isometric camera |
 | `F` | 3D First Fresnel Zone toggle (camera Fit is now only via the view button) |
 | `A` | 3D Antenna Radiation Lobes toggle |
-| `Shift`+Drag | Z-elevation (change TX/RX/wall Z height in 3D) |
+| `Shift`+Drag | Z-elevation (change TX/RX Z height in 3D) |
 | `⌘Z` | Undo |
 
 End-to-end prove-it-works check (all scenarios, chrome, and viewports):
