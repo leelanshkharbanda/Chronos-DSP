@@ -1414,7 +1414,7 @@ export const SimCanvas = {
     const deg = length === 0 ? 0 : Math.round((((Math.atan2(dy, dx) * 180) / Math.PI) % 180 + 180) % 180);
     const matEntry = DRAW_WALL_MATERIALS.find(([v]) => v === this.drawWallMaterial);
     const matLabel = matEntry ? matEntry[1] : this.drawWallMaterial;
-    const label = `${length.toFixed(2)} m · ${deg}° · ${matLabel}`;
+    const label = `${length.toFixed(2)} m · ${deg}° · ${matLabel}${preview.snapped45 ? " · 45° snap" : ""}`;
     ctx.save();
     ctx.strokeStyle = COLORS.los;
     ctx.lineWidth = 2.5;
@@ -1532,6 +1532,17 @@ export const SimCanvas = {
     ];
   },
 
+  snapWall45(p1, raw, active) {
+    if (!active) return this.clampDrawPoint(raw);
+    const dx = raw[0] - p1[0];
+    const dy = raw[1] - p1[1];
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) return this.clampDrawPoint(p1);
+    const step = Math.PI / 4;
+    const a = Math.round(Math.atan2(dy, dx) / step) * step;
+    return this.clampDrawPoint([p1[0] + len * Math.cos(a), p1[1] + len * Math.sin(a)]);
+  },
+
   hitTest(px, py) {
     const view = this.view;
     const frame = this.frame;
@@ -1611,7 +1622,7 @@ export const SimCanvas = {
       const [px, py] = this.pointerPos(event);
       const [wx, wy] = this.view.unproject(px, py);
       const p1 = this.clampDrawPoint([wx, wy]);
-      this.drawWallPreview = { p1, p2: [...p1] };
+      this.drawWallPreview = { p1, p2: [...p1], snapped45: false };
       this.drawWallPointerId = event.pointerId;
       try {
         this.canvas.setPointerCapture(event.pointerId);
@@ -1667,7 +1678,12 @@ export const SimCanvas = {
       if (event.pointerId !== this.drawWallPointerId) return;
       if (!this.view) return;
       const [wx, wy] = this.view.unproject(px, py);
-      this.drawWallPreview.p2 = this.clampDrawPoint([wx, wy]);
+      const raw = [wx, wy];
+      const snapActive = Boolean(event.shiftKey);
+      this.drawWallPreview.p2 = this.snapWall45(this.drawWallPreview.p1, raw, snapActive);
+      this.drawWallPreview.snapped45 =
+        snapActive &&
+        Math.hypot(wx - this.drawWallPreview.p1[0], wy - this.drawWallPreview.p1[1]) >= 1e-6;
       this.scheduleDraw();
       return;
     }
@@ -1790,7 +1806,7 @@ export const SimCanvas = {
       if (this.view) {
         const [px, py] = this.pointerPos(event);
         const [wx, wy] = this.view.unproject(px, py);
-        p2 = this.clampDrawPoint([wx, wy]);
+        p2 = this.snapWall45(p1, [wx, wy], Boolean(event.shiftKey || this.drawWallPreview.snapped45));
       }
       const distance = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
       if (distance >= 0.25) {
