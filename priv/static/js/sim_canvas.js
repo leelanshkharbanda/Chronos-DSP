@@ -913,13 +913,23 @@ export const SimCanvas = {
   },
 
   buildHeatmap(frame, nodes, walls, view) {
+    const setContourCells = (count) => {
+      try {
+        if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+          document.documentElement.dataset.chronosHeatContourCells = String(count);
+          document.documentElement.dataset.chronosHeatContourCells2d = String(count);
+        }
+      } catch (_error) {}
+    };
     const txNodes = (nodes || []).filter((node) => node.type === "tx" && node.pos);
     if (txNodes.length === 0) {
       this.heatCoveragePct = null;
+      setContourCells(0);
       return null;
     }
     if (typeof document === "undefined" || typeof document.createElement !== "function") {
       this.heatCoveragePct = null;
+      setContourCells(0);
       return null;
     }
 
@@ -942,12 +952,17 @@ export const SimCanvas = {
     const hctx = canvas.getContext("2d");
     if (!hctx) {
       this.heatCoveragePct = null;
+      setContourCells(0);
       return null;
     }
     const image = hctx.createImageData(HEATMAP_GRID, HEATMAP_GRID);
     const data = image.data;
     const c = 299792458;
     let covered = 0;
+    const thresholdsCov = covThresholds(this.covTier);
+    const contourThreshold2d = metric === "snr" ? thresholdsCov.snrDb : thresholdsCov.rssiDbm;
+    const contourActive2d = metric !== "shadow" && txNodes.length > 0 && Number.isFinite(contourThreshold2d);
+    const aboveMask = contourActive2d ? new Uint8Array(HEATMAP_GRID * HEATMAP_GRID) : null;
 
     for (let row = 0; row < HEATMAP_GRID; row += 1) {
       const y = view.maxY - ((row + 0.5) / HEATMAP_GRID) * (view.maxY - view.minY);
@@ -977,6 +992,11 @@ export const SimCanvas = {
         const value = best;
         const thresholds = covThresholds(this.covTier);
         if (metric === "shadow" ? bestWall > 0 : metric === "snr" ? value >= thresholds.snrDb : bestRssi >= thresholds.rssiDbm) covered += 1;
+        if (aboveMask) {
+          const thr = metric === "snr" ? thresholds.snrDb : thresholds.rssiDbm;
+          const val = metric === "snr" ? value : bestRssi;
+          aboveMask[row * HEATMAP_GRID + col] = val >= thr ? 1 : 0;
+        }
         const normalized =
           metric === "snr"
             ? clamp((value + 10) / 90, 0, 1)
@@ -991,6 +1011,31 @@ export const SimCanvas = {
       }
     }
     this.heatCoveragePct = (covered / (HEATMAP_GRID * HEATMAP_GRID)) * 100;
+    let contourCells = 0;
+    if (contourActive2d && aboveMask) {
+      const W2 = HEATMAP_GRID;
+      const H2 = HEATMAP_GRID;
+      for (let gy = 0; gy < H2; gy += 1) {
+        for (let gx = 0; gx < W2; gx += 1) {
+          const idx = gy * W2 + gx;
+          if (aboveMask[idx] !== 1) continue;
+          const isBoundary =
+            (gx > 0 && aboveMask[idx - 1] === 0) ||
+            (gx + 1 < W2 && aboveMask[idx + 1] === 0) ||
+            (gy > 0 && aboveMask[idx - W2] === 0) ||
+            (gy + 1 < H2 && aboveMask[idx + W2] === 0);
+          if (!isBoundary) continue;
+          const o = idx * 4;
+          data[o] = Math.min(255, Math.round(data[o] * 0.22 + 240 * 0.78));
+          data[o + 1] = Math.min(255, Math.round(data[o + 1] * 0.22 + 248 * 0.78));
+          data[o + 2] = Math.min(255, Math.round(data[o + 2] * 0.22 + 255 * 0.78));
+          data[o + 3] = Math.max(data[o + 3], 235);
+          contourCells += 1;
+        }
+      }
+    }
+    this.heatContourCells = contourCells;
+    setContourCells(contourCells);
     hctx.putImageData(image, 0, 0);
     return canvas;
   },
@@ -1000,6 +1045,12 @@ export const SimCanvas = {
     const txNodes = (nodes || []).filter((node) => node.type === "tx" && node.pos);
     if (!frame || txNodes.length === 0) {
       this.heatCoveragePct = null;
+      try {
+        if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+          document.documentElement.dataset.chronosHeatContourCells = "0";
+          document.documentElement.dataset.chronosHeatContourCells2d = "0";
+        }
+      } catch (_error) {}
       return;
     }
     const key = this.heatmapCacheKey(frame, nodes, walls, view);
