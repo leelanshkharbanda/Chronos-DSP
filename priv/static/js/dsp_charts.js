@@ -642,6 +642,22 @@ export const DspCharts = {
         observer.observe(el);
         this.observers.push(observer);
       });
+      const wfCanvasEl = document.getElementById("chart-spectrum-waterfall");
+      if (wfCanvasEl) {
+        const wfObserver = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const width = entry.contentRect ? entry.contentRect.width : entry.target.clientWidth;
+            const height = entry.contentRect ? entry.contentRect.height : entry.target.clientHeight;
+            if (width < 8 || height < 8) continue;
+            if (this.waterfallOn) {
+              if (!this.waterfall) this.ensureWaterfall();
+              if (this.waterfall) this.waterfall.resize();
+            }
+          }
+        });
+        wfObserver.observe(wfCanvasEl);
+        this.observers.push(wfObserver);
+      }
     } else {
       window.addEventListener("resize", this.resize);
     }
@@ -671,10 +687,15 @@ export const DspCharts = {
       chart.resize();
       if (this._lastFrame) this.renderFrame(this._lastFrame);
     });
+    if (this.waterfallOn) {
+      if (!this.waterfall) this.ensureWaterfall();
+      if (this.waterfall) this.waterfall.resize();
+    }
   },
 
   onFrame(frame) {
     if (!this.charts || !window.echarts) return;
+    this._pendingWaterfallPush = true;
 
     if (typeof frame.tick === "number" && frame.tick <= this.lastTick) {
       this.history = [];
@@ -823,10 +844,11 @@ export const DspCharts = {
       peakDb = spectrum[bestIdx][1];
       peak = [peakHz, peakDb];
     }
-    if (this.waterfallOn && !this._frozen) {
+    if (this.waterfallOn && this._pendingWaterfallPush) {
       // Waterfall mode: stream the half-spectrum dB row straight into the
-      // spectrogram and skip the ECharts spectrum update below (the peak
-      // badge further down still updates from peakHz/peakDb).
+      // spectrogram only on newly arrived frames (never on resize/tab redraws)
+      // and keep live updates running even when a comparison trace is pinned.
+      this._pendingWaterfallPush = false;
       if (!this.waterfall) this.ensureWaterfall();
       if (this.waterfall) this.waterfall.push(spectrum.map((pt) => pt[1]));
     }
@@ -1531,6 +1553,10 @@ export const DspCharts = {
       this._boundPdpHover = null;
     }
     if (this.raf) cancelAnimationFrame(this.raf);
+    if (this.waterfall) {
+      this.waterfall.destroy();
+      this.waterfall = null;
+    }
     Object.values(this.charts || {}).forEach((chart) => {
       if (chart) chart.dispose();
     });

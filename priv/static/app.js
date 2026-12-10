@@ -1824,7 +1824,14 @@ function initRayInspector() {
     const paths = (frame && frame.paths) || [];
     const rowsEl = document.querySelector("[data-ray-rows]");
     const countEl = document.querySelector("[data-ray-count]");
-    if (!rowsEl || !countEl) return;
+    if (!countEl) return;
+
+    // Always keep the count accurate: LiveView morphs must never reset it,
+    // and a full tick behind the current one must still update the count
+    // even when the top-24 signature below is unchanged.
+    const countText = `${paths.length} paths`;
+    if (countEl.textContent !== countText) countEl.textContent = countText;
+    if (!rowsEl) return;
 
     const decorated = paths.map((path, index) => ({
       path,
@@ -1849,31 +1856,99 @@ function initRayInspector() {
     if (signature === rayInspectorSignature) return;
     rayInspectorSignature = signature;
 
-    countEl.textContent = `${paths.length} paths`;
+    // Reuse existing <tr> elements in place so keyboard focus is never
+    // destroyed by a live 100ms tick: rebuild rows via key match, move
+    // (never recreate) surviving rows, remove only stale rows and create
+    // only genuinely new ones. Cell textContent is updated only when it
+    // actually changes, so an unchanged focused row is a DOM no-op.
+    const rowKey = (row) => `${row.index}:${row.kind}`;
+    const cellsFor = (row) => [
+      String(row.index),
+      row.kind,
+      row.delayNs === null ? "—" : `${rayFmt(row.delayNs, 1)} ns`,
+      row.powerDb === null ? "—" : `${rayFmt(row.powerDb, 1)} dB`,
+      row.dopplerHz === null ? "—" : `${rayFmt(row.dopplerHz, 1)} Hz`
+    ];
 
-    const frag = document.createDocumentFragment();
+    const existingByKey = new Map();
+    for (const tr of rowsEl.querySelectorAll("tr[data-ray-index]")) {
+      const key = `${tr.getAttribute("data-ray-index")}:${tr.getAttribute("data-ray-kind") || "los"}`;
+      if (!existingByKey.has(key)) existingByKey.set(key, tr);
+    }
+
+    const nextByKey = new Map();
     top.forEach((row) => {
-      const tr = document.createElement("tr");
-      tr.tabIndex = 0;
-      tr.setAttribute("data-ray-index", String(row.index));
-      tr.setAttribute("data-ray-kind", row.kind);
-      const cells = [
-        String(row.index),
-        row.kind,
-        row.delayNs === null ? "—" : `${rayFmt(row.delayNs, 1)} ns`,
-        row.powerDb === null ? "—" : `${rayFmt(row.powerDb, 1)} dB`,
-        row.dopplerHz === null ? "—" : `${rayFmt(row.dopplerHz, 1)} Hz`
-      ];
-      cells.forEach((text) => {
-        const td = document.createElement("td");
-        td.textContent = text;
-        tr.appendChild(td);
-      });
-      frag.appendChild(tr);
+      const key = rowKey(row);
+      let tr = existingByKey.get(key);
+      if (!tr) {
+        tr = document.createElement("tr");
+        tr.tabIndex = 0;
+        tr.setAttribute("data-ray-index", String(row.index));
+        tr.setAttribute("data-ray-kind", row.kind);
+        tr.setAttribute("data-ray-key", key);
+        cellsFor(row).forEach((text) => {
+          const td = document.createElement("td");
+          td.textContent = text;
+          tr.appendChild(td);
+        });
+      } else {
+        tr.setAttribute("data-ray-index", String(row.index));
+        tr.setAttribute("data-ray-kind", row.kind);
+        if (!tr.getAttribute("data-ray-key")) tr.setAttribute("data-ray-key", key);
+        const cells = cellsFor(row);
+        const tds = tr.querySelectorAll("td");
+        cells.forEach((text, i) => {
+          if (tds[i]) {
+            if (tds[i].textContent !== text) tds[i].textContent = text;
+          } else {
+            const td = document.createElement("td");
+            td.textContent = text;
+            tr.appendChild(td);
+          }
+        });
+        // Drop any surplus cells beyond the five columns.
+        for (let i = cells.length; i < tds.length; i++) tds[i].remove();
+      }
+      if (!nextByKey.has(key)) nextByKey.set(key, tr);
     });
-    // tbody[data-ray-rows] always exists in the server markup; clear it
-    // before appending (phx-update="ignore" keeps the JS-owned rows).
-    rowsEl.replaceChildren(frag);
+
+    // Remove stale rows (keys no longer in the top-24) without touching
+    // surviving rows; if the removed row held focus, hand focus to the
+    // closest surviving row so the keyboard user is not dropped to body.
+    const hasFocus = rowsEl.contains(document.activeElement);
+    const focusedKey = hasFocus && document.activeElement
+      ? `${document.activeElement.getAttribute("data-ray-index") || document.activeElement.getAttribute("data-ray-key") || ""}`
+      : null;
+    let focusedRemoved = false;
+    for (const tr of Array.from(rowsEl.querySelectorAll("tr[data-ray-index]"))) {
+      const key = `${tr.getAttribute("data-ray-index")}:${tr.getAttribute("data-ray-kind") || "los"}`;
+      const finalKey = tr.getAttribute("data-ray-key") || key;
+      if (!nextByKey.has(finalKey) && !nextByKey.has(key)) {
+        if (document.activeElement === tr) focusedRemoved = true;
+        tr.remove();
+      }
+    }
+
+    // Order rows by insertBefore moves only — a focused <tr> that stays in
+    // place (same relative order) is never detached; a moved row keeps
+    // focus because insertBefore re-inserts the same DOM node.
+    top.forEach((row, i) => {
+      const tr = nextByKey.get(rowKey(row));
+      if (!tr) return;
+      const current = rowsEl.children[i] || null;
+      if (current !== tr) rowsEl.insertBefore(tr, current);
+    });
+
+    // Remove any trailing overflow (defensive; rows are matched 1:1 above).
+    while (rowsEl.children.length > top.length) {
+      rowsEl.lastElementChild.remove();
+    }
+
+    if (focusedRemoved && nextByKey.size > 0) {
+      const first = rowsEl.querySelector("tr[data-ray-index]");
+      if (first) first.focus();
+    }
+    void focusedKey;
   };
 
   window.addEventListener("chronos:frame", (event) => syncFromFrame(event.detail));
