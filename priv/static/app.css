@@ -571,7 +571,7 @@ body.is-rail-dragging * {
 .scene-3d-label.is-measure {
   background: var(--bg-a88, var(--bg));
   color: var(--text);
-  border-color: var(--accent);
+  border-color: var(--cyan);
   font-size: 11px;
   padding: 3px 8px;
   border-radius: 6px;
@@ -1120,6 +1120,9 @@ html[data-rail-tab="share"] .rail-page[data-rail-page="share"] {
 .delta-badge {
   display: inline-flex;
   width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-top: 4px;
   padding: 2px 8px;
   border: 1px solid var(--border-divider);
@@ -1166,6 +1169,9 @@ html[data-rail-tab="share"] .rail-page[data-rail-page="share"] {
 /* The link-budget mode is a label, not a headline metric. */
 .stat-chip {
   display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-top: 7px;
   padding: 2px 8px;
   border: 1px solid var(--border-divider);
@@ -2214,6 +2220,7 @@ dialog.cmdk .cmdk-input {
     display: flex;
     flex-direction: column;
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
 
   .footer {
@@ -2300,6 +2307,7 @@ dialog.cmdk .cmdk-input {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-auto-rows: minmax(136px, auto);
     overflow-y: auto;
+    scrollbar-gutter: stable;
     align-content: start;
   }
 
