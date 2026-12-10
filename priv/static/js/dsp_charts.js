@@ -1079,7 +1079,7 @@ export const DspCharts = {
     if (id === "constellation") {
       return {
         ...base,
-        grid: { left: 48, right: 16, top: 14, bottom: 24, containLabel: true },
+        grid: { left: 48, right: 18, top: 14, bottom: 24, containLabel: true },
         tooltip: {
           ...tooltipBase(),
           formatter: (params) => {
@@ -1093,7 +1093,7 @@ export const DspCharts = {
           min: -1.6,
           max: 1.6,
           interval: 0.8,
-          splitNumber: 3,
+          splitNumber: 2,
           name: "I",
           nameLocation: "middle",
           nameGap: 18,
@@ -1113,7 +1113,7 @@ export const DspCharts = {
           min: -1.6,
           max: 1.6,
           interval: 0.8,
-          splitNumber: 3,
+          splitNumber: 2,
           name: "Q",
           nameLocation: "middle",
           nameGap: 28,
@@ -1213,7 +1213,7 @@ export const DspCharts = {
           type: "value",
           scale: true,
           name: "",
-          splitNumber: 4,
+          splitNumber: 2,
           axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
         },
@@ -1517,7 +1517,7 @@ export const DspCharts = {
         type: "value",
         scale: true,
         name: isSpectrum ? "dB" : "",
-        splitNumber: 4,
+        splitNumber: isSpectrum ? 3 : 2,
         axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
         splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
       },
