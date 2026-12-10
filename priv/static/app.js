@@ -1151,19 +1151,29 @@ function lbSet(el, text, statusClass) {
 }
 
 // Coherent link-budget components for one frame. `excessDb` is the residual
-// vs pure free space (rx − (tx − fspl)); positive means wall/multipath
-// attenuation, negative means constructive multipath gain.
+// vs the full free-space budget (tx + txGain + rxGain − cableLoss − fspl):
+// positive means wall/multipath attenuation (loss), negative means
+// constructive multipath gain.
 function linkBudgetBreakdownValues(metrics) {
   const m = metrics || {};
   const mode = m.link_budget_mode != null ? String(m.link_budget_mode) : "";
   const isAbsolute = mode === "absolute";
   const txDbm = isAbsolute ? lbFinite(m.tx_power_dbm) : null;
+  const txGainDbi = lbFinite(m.tx_gain_dbi);
+  const rxGainDbi = lbFinite(m.rx_gain_dbi);
+  const cableLossDb = lbFinite(m.cable_loss_db);
   const fsplDb = lbFinite(m.fspl_db);
   const received = lbFinite(m.received_power);
   const rxDbm =
     isAbsolute && received !== null && received > 0 ? 10 + 10 * Math.log10(received) : null;
-  const excessDb =
-    rxDbm !== null && txDbm !== null && fsplDb !== null ? rxDbm - (txDbm - fsplDb) : null;
+  let excessDb = null;
+  if (
+    rxDbm !== null && txDbm !== null && fsplDb !== null &&
+    txGainDbi !== null && rxGainDbi !== null && cableLossDb !== null
+  ) {
+    const fsRefDbm = txDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb;
+    excessDb = fsRefDbm - rxDbm;
+  }
   const noiseDbm = isAbsolute ? lbFinite(m.noise_power_dbm) : null;
   let snrDb = null;
   if (rxDbm !== null && noiseDbm !== null) snrDb = rxDbm - noiseDbm;
@@ -1192,7 +1202,7 @@ function updateLinkBudgetBreakdown(frame) {
       : "—"
   );
   const marginClass =
-    v.marginDb === null ? "" : v.marginDb >= 6 ? "is-good" : v.marginDb >= 0 ? "is-warn" : "is-bad";
+    v.marginDb === null ? "" : v.marginDb >= 10 ? "is-good" : v.marginDb >= 0 ? "is-warn" : "is-bad";
   set("[data-lb-margin]", v.marginDb !== null ? `${lbSigned(v.marginDb, 1)} dB` : "—", marginClass);
 }
 window.updateLinkBudgetBreakdown = updateLinkBudgetBreakdown;
@@ -2096,11 +2106,18 @@ function buildRfReportMarkdown() {
           ? receivedPower.toFixed(4)
           : "—";
   const txPowerDbm = rfReportFinite(metrics.tx_power_dbm);
+  const txGainDbi = rfReportFinite(metrics.tx_gain_dbi) ?? rfReportFinite(config.tx_gain_dbi);
+  const rxGainDbi = rfReportFinite(metrics.rx_gain_dbi) ?? rfReportFinite(config.rx_gain_dbi);
+  const cableLossDb = rfReportFinite(metrics.cable_loss_db) ?? rfReportFinite(config.cable_loss_db);
   const fsplDb = rfReportFinite(metrics.fspl_db);
-  const excessDb =
-    linkBudgetMode === "absolute" && rxDbm !== null && txPowerDbm !== null && fsplDb !== null
-      ? rxDbm - (txPowerDbm - fsplDb)
-      : null;
+  let excessDb = null;
+  if (
+    linkBudgetMode === "absolute" && rxDbm !== null && txPowerDbm !== null && fsplDb !== null &&
+    txGainDbi !== null && rxGainDbi !== null && cableLossDb !== null
+  ) {
+    const fsRefDbm = txPowerDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb;
+    excessDb = fsRefDbm - rxDbm;
+  }
   const ber = rfReportFinite(metrics.ber);
 
   const paths = (frame && frame.paths) || [];
@@ -2538,7 +2555,10 @@ if (window.LiveView && window.Phoenix) {
     hooks: Hooks,
     dom: {
       onBeforeElUpdated(from, to) {
-        if (from.tagName === "DETAILS" && from.open) {
+        if (from.tagName === "DETAILS" && from.hasAttribute("data-link-budget-panel")) {
+          if (from.open) to.setAttribute("open", "");
+          else to.removeAttribute("open");
+        } else if (from.tagName === "DETAILS" && from.open) {
           to.setAttribute("open", "");
         }
       }

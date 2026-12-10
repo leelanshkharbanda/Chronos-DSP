@@ -245,7 +245,7 @@ config parser.
 | `S` | Step |
 | `R` | Reset |
 | `H` | Toggle RF Heatmap |
-| `W` | Toggle Wavefront Pulses |
+| `W` | Toggle Walk-Test Recording |
 | `T` | Freeze / Unfreeze telemetry trace |
 | `1` / `2` / `3` | Perspective / Top / Isometric camera |
 | `F` | 3D First Fresnel Zone toggle (camera Fit is now only via the view button) |

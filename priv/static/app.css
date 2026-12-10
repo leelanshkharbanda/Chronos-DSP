@@ -2652,9 +2652,9 @@ dialog.cmdk .cmdk-input {
 }
 
 .link-budget-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 3px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   margin: 0;
   padding: 6px 4px 2px;
   font-family: var(--font-mono);
@@ -2664,17 +2664,30 @@ dialog.cmdk .cmdk-input {
   min-width: 0;
 }
 
+.link-budget-grid > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
 .link-budget-grid dt {
+  text-align: left;
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .link-budget-grid dd {
   margin: 0;
+  margin-left: auto;
+  flex: none;
   color: var(--text-primary);
   text-align: right;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 

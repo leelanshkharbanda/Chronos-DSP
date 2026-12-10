@@ -1863,7 +1863,8 @@ defmodule ChronosWeb.SimLiveTest do
     assert view |> has_element?("[data-link-budget-panel]")
     assert view |> has_element?("#link-budget-grid[phx-update='ignore']")
 
-    for attr <- ~w(data-lb-tx data-lb-fspl data-lb-excess data-lb-rx data-lb-noise data-lb-snr data-lb-req data-lb-margin) do
+    for attr <-
+          ~w(data-lb-tx data-lb-fspl data-lb-excess data-lb-rx data-lb-noise data-lb-snr data-lb-req data-lb-margin) do
       assert view |> has_element?("#link-budget-grid [#{attr}]")
     end
   end
