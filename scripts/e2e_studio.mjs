@@ -820,6 +820,50 @@ async function main() {
     }
 
     {
+      let trail = null;
+      try {
+        await waitFor(
+          () =>
+            page.evaluate(() => {
+              const count = Number(document.documentElement.dataset.chronosWalkTrailCount || "0");
+              return Number.isFinite(count) && count > 0 ? true : null;
+            }),
+          1500,
+          100
+        );
+        const trailAfterRecord = Number(
+          await page.evaluate(() => document.documentElement.dataset.chronosWalkTrailCount || "0")
+        );
+        const clearBtn = page.locator('#walk-test [data-walk-action="clear"]').first();
+        await clearBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await clearBtn.click({ timeout: 5000 });
+        const cleared = await waitFor(
+          () =>
+            page.evaluate(() => {
+              return document.documentElement.dataset.chronosWalkTrailCount === "0" ? true : null;
+            }),
+          1500,
+          100
+        );
+        const trailAfterClear = Number(
+          await page.evaluate(() => document.documentElement.dataset.chronosWalkTrailCount || "0")
+        );
+        trail = {
+          trailAfterRecord,
+          trailAfterClear,
+          cleared: Boolean(cleared)
+        };
+      } catch {}
+      check(
+        "walktest.trail",
+        Boolean(trail && trail.trailAfterRecord > 0 && trail.trailAfterClear === 0),
+        trail
+          ? `chronosWalkTrailCount after record=${trail.trailAfterRecord} after clear=${trail.trailAfterClear}`
+          : "chronosWalkTrailCount trail check failed"
+      );
+    }
+
+    {
       let lab = null;
       try {
         const menu = page.locator("[data-lab-menu]").first();

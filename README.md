@@ -216,7 +216,7 @@ and dock panes by dragging.
 with a `[data-ray-count]` total (`N paths`).
 
 **Walk-Test Recorder** (`#walk-test`): record a walk test, view **Outage %**
-(frame SNR outage), switch SNR/BER metric, and export **CSV**.
+(frame SNR outage), switch SNR/BER metric, and export **CSV**. While recording, a **Live 3D & 2D Walk-Test Breadcrumb Trail** color-codes each walked point by live SNR/RSSI quality on both the 3D scene and the 2D floorplan, and clears immediately on Clear.
 
 **9 Guided RF Labs** (`[data-lab-menu]` → `[data-lab-popover]` and `⌘K`): guided
 experiments including `mmwave-28` (28 GHz multi-band carrier), `urban-canyon`,
