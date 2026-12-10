@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-10
+
+### Added
+
+- Interactive 3D RF Tape Measure (`priv/static/js/three_measure.js`, `M` hotkey, `Measure` 3D toolbar button, `⌘K` palette): click two floor points to measure 3D distance `d (m)`, Free-Space Path Loss `FSPL (dB)` at the active carrier frequency, and 1st Fresnel zone radius `r₁ (m)` with live updates on carrier changes and `Escape` clear.
+- 2D Draw Wall Material Brush & Live Angle Readout: select any of the 11 canonical RF materials while drawing walls on the floorplan, with live `length · angle° · Material` preview badges.
+- Wall card geometry & frequency-scaled attenuation readout (`length m · loss dB`, vertex-order-independent) in the `Scene & Walls` inspector.
+- 1-click `.txt` RunState Config Download & Load File round-trip in the `Config` / `Share` panel (with stale-read guard and deferred blob revocation).
+
+### Fixed
+
+- Preserved `Measure` mode visibility & disabled OrbitControls across deferred 3D initialization and camera preset tweens.
+- Tightened 3D craft toolbar spacing so top-left path summaries keep clean breathing room.
+
 ## [1.1.0] - 2026-12-10
 
 ### Added
