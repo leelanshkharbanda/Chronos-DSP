@@ -156,6 +156,11 @@ defmodule Chronos.PanelEdit do
     end
   end
 
+  @doc "Removes every wall from the world in one undoable step. Returns `{:error, :empty}` when no walls exist."
+  @spec clear_walls(World.t()) :: {:ok, World.t()} | {:error, :empty}
+  def clear_walls(%World{walls: walls}) when map_size(walls) == 0, do: {:error, :empty}
+  def clear_walls(%World{} = world), do: {:ok, %{world | walls: %{}}}
+
   # -- validation (pure; mirrors the ChronosWeb.ApiParams form validators) --
 
   defp validate_attenuation(nil), do: :ok

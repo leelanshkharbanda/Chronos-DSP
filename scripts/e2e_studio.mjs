@@ -1532,6 +1532,161 @@ async function main() {
       );
     }
 
+    {
+      let covTier = null;
+      try {
+        const covEl = page.locator(".scene-3d-heat-coverage").first();
+        await covEl.scrollIntoViewIfNeeded().catch(() => {});
+        const readPct = () =>
+          page.evaluate(() => {
+            const el = document.querySelector("[data-heat-coverage-pct]");
+            return el ? Number(el.getAttribute("data-heat-coverage-pct")) : NaN;
+          });
+        const nomPct = await readPct();
+        await covEl.click({ timeout: 5000 });
+        const high = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const cov = document.querySelector(".scene-3d-heat-coverage");
+              const text = cov ? cov.textContent || "" : "";
+              const pctEl = document.querySelector("[data-heat-coverage-pct]");
+              const pct = pctEl ? Number(pctEl.getAttribute("data-heat-coverage-pct")) : NaN;
+              return document.querySelector('[data-cov-tier="high"]') &&
+                (text.includes("20 dB") || text.includes("-65 dBm")) &&
+                Number.isFinite(pct)
+                ? { tier: "high", text: text.trim(), pct }
+                : null;
+            }),
+          10000
+        );
+        await covEl.click({ timeout: 5000 });
+        const edge = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const cov = document.querySelector(".scene-3d-heat-coverage");
+              const text = cov ? cov.textContent || "" : "";
+              const pctEl = document.querySelector("[data-heat-coverage-pct]");
+              const pct = pctEl ? Number(pctEl.getAttribute("data-heat-coverage-pct")) : NaN;
+              return document.querySelector('[data-cov-tier="edge"]') &&
+                (text.includes("3 dB") || text.includes("-85 dBm")) &&
+                Number.isFinite(pct)
+                ? { tier: "edge", text: text.trim(), pct }
+                : null;
+            }),
+          10000
+        );
+        await covEl.click({ timeout: 5000 });
+        const nominal = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const el = document.querySelector('[data-cov-tier="nominal"]');
+              return el ? { text: (el.textContent || "").trim() } : null;
+            }),
+          10000
+        );
+        const monotonic =
+          Number.isFinite(nomPct) &&
+          high != null &&
+          edge != null &&
+          high.pct <= nomPct &&
+          nomPct <= edge.pct &&
+          high.pct < edge.pct;
+        covTier = {
+          nomPct,
+          high: Boolean(high),
+          highPct: high ? high.pct : NaN,
+          highText: high ? high.text : "",
+          edge: Boolean(edge),
+          edgePct: edge ? edge.pct : NaN,
+          edgeText: edge ? edge.text : "",
+          nominal: nominal != null,
+          monotonic
+        };
+      } catch {}
+      check(
+        "three.cov-tier-cycle",
+        Boolean(covTier && covTier.high && covTier.edge && covTier.nominal && covTier.monotonic),
+        covTier
+          ? `high=${covTier.highPct}% (${covTier.highText}) nom=${covTier.nomPct}% edge=${covTier.edgePct}% (${covTier.edgeText}) monotonic=${covTier.monotonic} returnedToNominal=${covTier.nominal}`
+          : ".scene-3d-heat-coverage cov-tier cycle interaction failed"
+      );
+    }
+
+    {
+      let clearWalls = null;
+      try {
+        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 });
+        await sleep(300);
+        const wallCount = () =>
+          page.evaluate(() => document.querySelectorAll(".wall-card").length);
+        const before = await wallCount();
+        const clearBtn = page.locator('button[phx-click="clear_walls"]').first();
+        await clearBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await clearBtn.click({ timeout: 5000 });
+        const cleared = await waitFor(
+          async () => ((await wallCount()) === 0 ? true : null),
+          10000
+        );
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 });
+        await page.locator('button[phx-click="undo"]').first().click({ timeout: 5000 });
+        const restored = await waitFor(
+          async () => ((await wallCount()) === before ? true : null),
+          10000
+        );
+        clearWalls = { before, cleared: Boolean(cleared), restored: Boolean(restored) };
+      } catch {}
+      check(
+        "scene.clear-walls-undo",
+        Boolean(clearWalls && clearWalls.before > 0 && clearWalls.cleared && clearWalls.restored),
+        clearWalls
+          ? `wallsBefore=${clearWalls.before} cleared=${clearWalls.cleared} restoredAfterUndo=${clearWalls.restored}`
+          : "clear_walls / undo interaction failed"
+      );
+    }
+
+    {
+      let warehouseLab = null;
+      try {
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 });
+        const orbitBtn = page.locator('button[phx-click="scenario"][phx-value-id="orbit"]').first();
+        await orbitBtn.click({ timeout: 5000 });
+        await waitForScenario(page, "orbit", "Orbit + corner walls");
+        const menu = page.locator("[data-lab-menu]").first();
+        await menu.scrollIntoViewIfNeeded().catch(() => {});
+        await menu.click({ timeout: 5000 });
+        const popoverVisible = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const pop = document.querySelector("[data-lab-popover]");
+              return !!pop && !pop.hidden && !!pop.querySelector('[data-lab-item="warehouse-metal"]');
+            }),
+          5000
+        );
+        await page.locator('[data-lab-item="warehouse-metal"]').first().click({ timeout: 5000 });
+        const activated = Boolean(await waitForScenario(page, "warehouse", "Metal warehouse"));
+        const snrApplied = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const legend = document.querySelector(".scene-3d-heat-legend");
+              return legend && legend.dataset.heatMetric === "snr";
+            }),
+          5000
+        );
+        warehouseLab = {
+          popoverVisible: Boolean(popoverVisible),
+          activated,
+          snrApplied: Boolean(snrApplied)
+        };
+      } catch {}
+      check(
+        "lab.warehouse-metal",
+        Boolean(warehouseLab && warehouseLab.popoverVisible && warehouseLab.activated && warehouseLab.snrApplied),
+        warehouseLab
+          ? `popoverVisible=${warehouseLab.popoverVisible} warehouseActive=${warehouseLab.activated} snrHeatmap=${warehouseLab.snrApplied}`
+          : "[data-lab-menu]/[data-lab-popover] warehouse-metal lab interaction failed"
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {

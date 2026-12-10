@@ -293,7 +293,9 @@ const RF_LABS = [
     telemetryTab: "hf",
     telemetry: "hf",
     insight: "28 GHz adds +21.3 dB FSPL over 2.4 GHz and shrinks the 1st Fresnel ellipsoid 3.4×."
-  }
+  },
+  { id: "urban-canyon", title: "Urban Canyon · Multipath Reflections", scenario: "urban_canyon", carrierFreq: "5800000000", fresnel: true, fresnelOn: true, heatmap: "rssi", heatMetric: "rssi", metric: "rssi", telemetryTab: "pdp", telemetry: "pdp", insight: "Parallel concrete & brick facades trap reflections down the canyon — inspect CIR/PDP taps." },
+  { id: "warehouse-metal", title: "Metal Warehouse · 40 dB Shadow Cliff", scenario: "warehouse", carrierFreq: "2400000000", fresnel: true, fresnelOn: true, heatmap: "snr", heatMetric: "snr", metric: "snr", telemetryTab: "overview", telemetry: "overview", insight: "Metallic racking adds 40 dB per-wall transmission loss — watch coverage % & Fresnel blockage." }
 ];
 window.RF_LABS = RF_LABS;
 
@@ -694,12 +696,15 @@ const COMMANDS = [
   { id: "inspector-scene", title: "Inspector: Scene & Walls", keywords: "inspector scene walls tab rail", run: () => selectRailTab("scene") },
   { id: "inspector-config", title: "Inspector: Config", keywords: "inspector config share tab rail settings", run: () => selectRailTab("share") },
   { id: "add-wall", title: "Add Wall", keywords: "wall add create scene", run: () => clickPhx("add_wall") || clickByText(["add wall"]) },
+  { id: "clear-walls", title: "Clear All Walls", keywords: "clear remove delete all walls floorplan reset", run: () => clickPhx("clear_walls") },
   { id: "lab-fspl", title: "RF Lab: Free-Space Path Loss · 2.4 GHz", keywords: "rf lab free-space path loss fspl 2.4 ghz", hint: "RF Labs", run: () => applyRfLab("fspl") },
   { id: "lab-fresnel-block", title: "RF Lab: Concrete Fresnel Blockage", keywords: "rf lab fresnel blockage concrete wall hf shadow", hint: "RF Labs", run: () => applyRfLab("fresnel-block") },
   { id: "lab-l-corridor", title: "RF Lab: L-Corridor Waveguide Multipath", keywords: "rf lab l corridor waveguide multipath hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("l-corridor") },
   { id: "lab-glass-snr", title: "RF Lab: Glass Partition SNR Budget", keywords: "rf lab glass partition snr budget office", hint: "RF Labs", run: () => applyRfLab("glass-snr") },
   { id: "lab-tdl-fading", title: "RF Lab: Statistical TDL Indoor-A Fading", keywords: "rf lab statistical tdl indoor fading hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("tdl-fading") },
-  { id: "lab-mmwave-28", title: "RF Lab: 28 GHz mmWave Attenuation", keywords: "rf lab 28 ghz mmwave attenuation carrier fresnel shadow hf", hint: "RF Labs", run: () => applyRfLab("mmwave-28") }
+  { id: "lab-mmwave-28", title: "RF Lab: 28 GHz mmWave Attenuation", keywords: "rf lab 28 ghz mmwave attenuation carrier fresnel shadow hf", hint: "RF Labs", run: () => applyRfLab("mmwave-28") },
+  { id: "lab-urban-canyon", title: "RF Lab: Urban Canyon · Multipath Reflections", keywords: "rf lab urban canyon multipath reflections street facades pdp cir", hint: "RF Labs", run: () => applyRfLab("urban-canyon") },
+  { id: "lab-warehouse-metal", title: "RF Lab: Metal Warehouse · 40 dB Shadow Cliff", keywords: "rf lab metal warehouse shadow cliff racking snr coverage", hint: "RF Labs", run: () => applyRfLab("warehouse-metal") }
 ];
 
 function scoreCommand(query, text) {
@@ -2352,6 +2357,8 @@ window.addEventListener("chronos:toast", (e) => {
   const msg = e && e.detail && e.detail.message;
   if (msg) toast(msg);
 });
+
+window.addEventListener("phx:chronos_toast", (e) => { const msg = e && e.detail && e.detail.message; if (msg) toast(msg); });
 
 const csrfToken = document.querySelector("meta[name='csrf-token']")?.getAttribute("content");
 

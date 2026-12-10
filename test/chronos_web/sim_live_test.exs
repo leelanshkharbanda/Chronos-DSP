@@ -863,6 +863,33 @@ defmodule ChronosWeb.SimLiveTest do
       refute_receive {_, {:push_event, "sim_frame", _}}, 50
     end
 
+    test "clear_walls empties all walls in one step and undo restores them", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      assert view |> has_element?(".edit-panel .panel-head .muted", "2/1024 walls")
+      assert view |> has_element?("button[phx-click='clear_walls']", "Clear all")
+      refute view |> has_element?("button[phx-click='clear_walls'][disabled]")
+
+      html = render_click(view, "clear_walls")
+      assert html =~ "0/1024 walls"
+      assert_push_event(view, "sim_frame", %{walls: walls, nodes: nodes})
+      assert walls == []
+      assert length(nodes) == 2
+      assert view |> has_element?("button[phx-click='clear_walls'][disabled]", "Clear all")
+      refute view |> has_element?("#wall-card-wall_x")
+      refute view |> has_element?("#wall-card-wall_y")
+
+      render_click(view, "undo")
+      assert_push_event(view, "sim_frame", %{walls: walls})
+      assert length(walls) == 2
+      assert Enum.map(walls, & &1.id) |> Enum.sort() == ["wall_x", "wall_y"]
+      assert view |> has_element?(".edit-panel .panel-head .muted", "2/1024 walls")
+      refute view |> has_element?("button[phx-click='clear_walls'][disabled]")
+      assert view |> has_element?("#wall-card-wall_x")
+      assert view |> has_element?("#wall-card-wall_y")
+    end
+
     test "add_wall_at draws a wall at the requested coordinates and undo removes it", %{
       conn: conn
     } do

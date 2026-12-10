@@ -606,6 +606,15 @@ defmodule ChronosWeb.SimComponents do
           >
             Add wall
           </button>
+          <button
+            class="button ghost"
+            type="button"
+            phx-click="clear_walls"
+            disabled={@panel.wall_count == 0}
+            title="Remove all walls"
+          >
+            Clear all
+          </button>
         </div>
 
         <p :if={@panel.walls == []} class="muted empty-note">
