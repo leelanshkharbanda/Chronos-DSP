@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-10
+
+### Added
+
+- Multi-Modulation Engine (`BPSK`, `QPSK`, `16-QAM`, `64-QAM`): Gray-coded, unit-average-power constellations in `Chronos.Modem`, balanced full-alphabet 128-symbol QAM TX blocks, 1-tap complex ZF equalizer (AGC + carrier phase recovery) for QAM slicing in `SimFrame`, per-scheme required SNR (`7.0 / 10.0 / 16.5 / 22.5 dB`), `POST /api/simulate` validation, `RunState` URL/config round-trip (omitting default `:qpsk`), `#modulation-select` in `Advanced RF`, `⌘K` Modulation commands, dynamic Constellation crosshair targets & EVM calculation, and Markdown RF Report inclusion.
+- Expanded `scripts/e2e_studio.mjs` to **55 end-to-end assertions** (`dsp.modulation-qam16` live HUD margin + constellation badge check).
+
+### Fixed
+
+- Fixed `.scene-3d-label.is-measure` undefined `--accent` token (`var(--cyan)`), added `scrollbar-gutter: stable` on `.side` and `All 6` chart grid, clamped restored `--chronos-rail-w` on load, and added ellipsis overflow protection on `.delta-badge` and `.stat-chip`.
+
 ## [1.4.0] - 2026-12-10
 
 ### Added
