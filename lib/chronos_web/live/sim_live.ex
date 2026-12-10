@@ -508,7 +508,8 @@ defmodule ChronosWeb.SimLive do
           |> put_field_error("cable_loss_db", note)
           |> apply_render_option([cable_loss_db: loss], &SimServer.set_cable_loss_db(&1, loss))
 
-        {:noreply, push_patch(updated_socket, to: updated_socket.assigns.share_url)}
+        {:noreply,
+         push_patch(updated_socket, to: updated_socket.assigns.share_url, replace: true)}
 
       {:error, message} ->
         {:noreply, put_field_error(socket, "cable_loss_db", message)}

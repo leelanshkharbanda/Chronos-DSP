@@ -2747,15 +2747,57 @@ async function main() {
         );
         const copyBtn = page.locator('[data-action="copy-link-budget"]').first();
         await copyBtn.scrollIntoViewIfNeeded().catch(() => {});
+        // Spy on the actual clipboard write so the test verifies the exact
+        // string handed to navigator.clipboard.writeText (headless Chromium
+        // may reject or silently drop the real write), while still calling
+        // through to the original implementation when present.
+        await page
+          .evaluate(() => {
+            window.__chronosClipboardWrites = [];
+            const clipboard = navigator.clipboard;
+            const original =
+              clipboard && typeof clipboard.writeText === "function"
+                ? clipboard.writeText.bind(clipboard)
+                : null;
+            const spy = async (text) => {
+              window.__chronosClipboardWrites.push(String(text));
+              if (original) {
+                try {
+                  return await original(text);
+                } catch {
+                  return undefined;
+                }
+              }
+              return undefined;
+            };
+            window.__chronosClipboardSpy = spy;
+            try {
+              if (clipboard) clipboard.writeText = spy;
+            } catch {}
+            if (!clipboard || clipboard.writeText !== spy) {
+              try {
+                Object.defineProperty(navigator, "clipboard", {
+                  value: { writeText: spy },
+                  configurable: true,
+                  writable: true
+                });
+              } catch {}
+            }
+          })
+          .catch(() => {});
         await copyBtn.click({ timeout: 5000 }).catch(() => {});
         const copied = await waitFor(
           () =>
-            page.evaluate(
-              () =>
-                typeof window.__chronosLastCopiedBudget === "string" &&
-                window.__chronosLastCopiedBudget.includes("TX power") &&
-                window.__chronosLastCopiedBudget.includes("Fade margin")
-            ),
+            page.evaluate(() => {
+              const writes = window.__chronosClipboardWrites || [];
+              const text = writes.length ? String(writes[writes.length - 1]) : "";
+              return (
+                text.includes("TX Power") &&
+                text.includes("Cable Loss") &&
+                text.includes("8.0 dB") &&
+                text.includes("Fade Margin")
+              );
+            }),
           2000,
           100
         );

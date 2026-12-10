@@ -1329,8 +1329,16 @@ function buildLinkBudgetMarkdown() {
     const text = el ? String(el.textContent || "").trim() : "";
     return text ? text.replace(/\|/g, "\\|") : "—";
   };
+  const metrics = (window.lastFrame && window.lastFrame.metrics) || {};
+  const gainCell = (value, unit) => {
+    const n = lbFinite(value);
+    return n === null ? "—" : `${lbPlain(n, 1)} ${unit}`;
+  };
   const rows = [
     ["TX Power", read("[data-lb-tx]")],
+    ["TX Gain", gainCell(metrics.tx_gain_dbi, "dBi")],
+    ["RX Gain", gainCell(metrics.rx_gain_dbi, "dBi")],
+    ["Cable Loss", gainCell(metrics.cable_loss_db, "dB")],
     ["FSPL", read("[data-lb-fspl]")],
     ["Excess / wall loss", read("[data-lb-excess]")],
     ["RX Power", read("[data-lb-rx]")],

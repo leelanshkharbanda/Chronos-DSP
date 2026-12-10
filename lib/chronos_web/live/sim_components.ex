@@ -531,7 +531,7 @@ defmodule ChronosWeb.SimComponents do
             id="cable-loss-slider"
             name="value"
             min="0"
-            max="15"
+            max={max(15.0, @cable_loss_db)}
             step="0.5"
             value={@cable_loss_db}
             phx-change="cable_loss_db"
