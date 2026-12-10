@@ -1,7 +1,7 @@
 // RF heatmap + live floor probe for the 3D propagation stage.
 // Extracted from three_scene.js; operates on the host ThreeScene object.
 
-import { heatMetricValue, normalizeHeatMetric } from "./shared.js";
+import { covThresholds, heatMetricValue, normalizeCovTier, normalizeHeatMetric, readChronosUiState, writeChronosUiState } from "./shared.js";
 
 function segmentsCross(ax, ay, bx, by, cx, cy, dx, dy) {
   const rx = bx - ax;
@@ -37,6 +37,7 @@ function wallLossForRay(txX, txY, px, py, wallGroups) {
 export function buildHeatmap(host, SCENE3D_COLORS) {
   const THREE = host.THREE;
   if (!THREE || !host.world) return;
+  host.covTier = readChronosUiState().covTier;
   const stops = [SCENE3D_COLORS.background, SCENE3D_COLORS.gridStrong, SCENE3D_COLORS.statistical, SCENE3D_COLORS.los, SCENE3D_COLORS.reflection];
   const lut = new Uint8Array(256 * 3);
   for (let i = 0; i < 256; i += 1) {
@@ -71,6 +72,20 @@ export function buildHeatmap(host, SCENE3D_COLORS) {
   host.heatmapMesh.visible = host.heatmapOn;
   host.world.add(host.heatmapMesh);
 
+  if (typeof window !== "undefined" && window.addEventListener) {
+    if (host.onCovTierEvent && window.removeEventListener) {
+      window.removeEventListener("chronos:cov-tier", host.onCovTierEvent);
+    }
+    host.onCovTierEvent = (event) => {
+      const detail = (event && event.detail) || {};
+      const next = normalizeCovTier(detail.covTier ?? detail.chronosCovTier ?? detail);
+      host.covTier = next;
+      host.heatmapDirty = true;
+      updateHeatmapIfDirty(host);
+    };
+    window.addEventListener("chronos:cov-tier", host.onCovTierEvent);
+  }
+
   if (!host.heatmapLegendEl) {
     const legend = document.createElement("div");
     legend.className = "scene-3d-heat-legend";
@@ -91,10 +106,21 @@ export function buildHeatmap(host, SCENE3D_COLORS) {
     probeEl.style.cssText = "display:block;font-size:11px;line-height:1.4;margin-top:2px;";
     probeEl.textContent = "";
     probeEl.hidden = true;
-    const covEl = document.createElement("span");
+    const covEl = document.createElement("button");
+    covEl.type = "button";
     covEl.className = "scene-3d-heat-coverage";
-    covEl.style.cssText = "display:block;font-size:11px;line-height:1.4;margin-top:2px;opacity:0.9;";
+    covEl.title = "Click to cycle coverage threshold (-65 / -75 / -85 dBm or 20 / 10 / 3 dB)";
+    covEl.style.cssText = "display:block;font-size:11px;line-height:1.4;margin-top:2px;opacity:0.9;background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:0;text-align:left;pointer-events:auto;";
     covEl.textContent = "";
+    covEl.addEventListener("click", () => {
+      const current = normalizeCovTier(host.covTier);
+      const next = current === "nominal" ? "high" : current === "high" ? "edge" : "nominal";
+      writeChronosUiState({ covTier: next });
+      host.covTier = next;
+      window.dispatchEvent(new CustomEvent("chronos:cov-tier", { detail: { covTier: next, chronosCovTier: next } }));
+      host.heatmapDirty = true;
+      updateHeatmapIfDirty(host);
+    });
     legend.appendChild(canvas);
     legend.appendChild(labels);
     legend.appendChild(probeEl);
@@ -141,11 +167,14 @@ export function paintHeatLegend(host, peak, floor, metric) {
     host.heatmapLegendEl.dataset.heatMetric = activeMetric;
     host.heatmapLegendEl.dataset.heatLabel = label;
     host.heatmapLegendEl.dataset.heatUnit = unit;
+    host.heatmapLegendEl.dataset.covTier = normalizeCovTier(host.covTier);
   }
   if (host.heatCoverageEl) {
+    const thresholds = covThresholds(host.covTier);
+    host.heatCoverageEl.dataset.covTier = normalizeCovTier(host.covTier);
     if (host.heatCoveragePct != null && Number.isFinite(host.heatCoveragePct)) {
       const p = host.heatCoveragePct.toFixed(1);
-      const covLabel = activeMetric === "shadow" ? `Shadowed ${p}%` : activeMetric === "snr" ? `Cov ${p}% ≥ 10 dB` : `Cov ${p}% ≥ -75 dBm`;
+      const covLabel = activeMetric === "shadow" ? `Shadowed ${p}%` : activeMetric === "snr" ? `Cov ${p}% ≥ ${thresholds.snrDb} dB` : `Cov ${p}% ≥ ${thresholds.rssiDbm} dBm`;
       host.heatCoverageEl.textContent = covLabel;
       if (host.heatmapLegendEl) host.heatmapLegendEl.dataset.heatCoveragePct = p;
     } else {
@@ -176,8 +205,10 @@ export function updateHeatmapIfDirty(host) {
     walls.map((w) => (w.vertices || []).map((v) => v.join(",")).join(";")),
     host.dynamicRangeDb,
     metric,
-    noiseDbm
+    noiseDbm,
+    host.covTier
   ]);
+  if (host.heatCoverageEl) host.heatCoverageEl.dataset.covTier = normalizeCovTier(host.covTier);
   if (host.heatmapMesh) {
     const w = Math.max(bounds.maxX - bounds.minX, 0.001);
     const h = Math.max(bounds.maxY - bounds.minY, 0.001);
@@ -252,7 +283,10 @@ export function updateHeatmapIfDirty(host) {
         }
       });
       if (txNodes.length > 0) {
-        if (metric === "shadow" ? bestWall > 0 : metric === "snr" ? (bestRssi - noiseDbm) >= 10 : bestRssi >= -75) covered += 1;
+        const thresholds = covThresholds(host.covTier);
+        const rssiThreshold = thresholds.rssiDbm;
+        const snrThreshold = thresholds.snrDb;
+        if (metric === "shadow" ? bestWall > 0 : metric === "snr" ? (bestRssi - noiseDbm) >= snrThreshold : bestRssi >= rssiThreshold) covered += 1;
       }
       const v = txNodes.length ? best : metric === "shadow" ? 0 : -120;
       vals[row * N + col] = v;
@@ -360,6 +394,10 @@ export function hideFloorProbe(host) {
   el.hidden = true;
 }
 export function disposeHeatmap(host) {
+  if (host.onCovTierEvent && typeof window !== "undefined" && window.removeEventListener) {
+    window.removeEventListener("chronos:cov-tier", host.onCovTierEvent);
+  }
+  host.onCovTierEvent = null;
   host.heatWallSegs = null;
   host.heatTxFlat = null;
   host.heatPlane = null;

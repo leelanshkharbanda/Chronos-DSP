@@ -47,6 +47,20 @@ export function normalizeCameraPreset(value) {
   return "iso";
 }
 
+export function normalizeCovTier(value) {
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : value;
+  if (normalized === "high") return "high";
+  if (normalized === "edge") return "edge";
+  return "nominal";
+}
+
+export function covThresholds(tier) {
+  const normalized = normalizeCovTier(tier);
+  if (normalized === "high") return { rssiDbm: -65, snrDb: 20 };
+  if (normalized === "edge") return { rssiDbm: -85, snrDb: 3 };
+  return { rssiDbm: -75, snrDb: 10 };
+}
+
 export function heatMetricUnit(metric) {
   return normalizeHeatMetric(metric) === "rssi" ? "dBm" : "dB";
 }
@@ -73,6 +87,7 @@ export function readChronosUiState() {
   const fresnelOn = fresnelRaw === "on" || fresnelRaw === "true" || fresnelRaw === "1";
   const heatMetric = normalizeHeatMetric(dataset.chronosHeatMetric);
   const cameraPreset = normalizeCameraPreset(dataset.chronosCameraPreset);
+  const covTier = normalizeCovTier(dataset.chronosCovTier);
   return {
     fresnel: fresnelOn,
     fresnelOn,
@@ -80,7 +95,9 @@ export function readChronosUiState() {
     heatMetric,
     chronosHeatMetric: heatMetric,
     cameraPreset,
-    chronosCameraPreset: cameraPreset
+    chronosCameraPreset: cameraPreset,
+    covTier,
+    chronosCovTier: covTier
   };
 }
 
@@ -110,6 +127,10 @@ export function writeChronosUiState(patch) {
     if (rawCamera !== "fit" && rawCamera !== "f") {
       dataset.chronosCameraPreset = normalizeCameraPreset(cameraValue);
     }
+  }
+  const covTierValue = patch.chronosCovTier ?? patch.covTier;
+  if (covTierValue !== undefined) {
+    dataset.chronosCovTier = normalizeCovTier(covTierValue);
   }
   return readChronosUiState();
 }

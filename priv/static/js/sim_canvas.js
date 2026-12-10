@@ -3,9 +3,11 @@
 import {
   COLORS,
   clamp,
+  covThresholds,
   formatNumber,
   heatMetricValue,
   niceStep,
+  normalizeCovTier,
   normalizeHeatMetric,
   pathHexColor,
   readChronosUiState,
@@ -359,6 +361,8 @@ export const SimCanvas = {
     this.heatmapKey = "";
     this.heatCoveragePct = null;
     this.heatMetric = normalizeHeatMetric(readChronosUiState().heatMetric);
+    this.covTier = normalizeCovTier(readChronosUiState().covTier);
+    this.onCovTierEvent = null;
     this.heatMetricSelect = null;
     this.onHeatMetricChange = null;
     this.onHeatMetricEvent = null;
@@ -412,6 +416,17 @@ export const SimCanvas = {
     };
     if (typeof window !== "undefined" && window.addEventListener) {
       window.addEventListener("chronos:heat-metric", this.onHeatMetricEvent);
+    }
+    this.onCovTierEvent = (event) => {
+      const detail = (event && event.detail) || {};
+      const next = normalizeCovTier(detail.covTier ?? detail.chronosCovTier ?? detail);
+      this.covTier = next;
+      this.heatmapCanvas = null;
+      this.heatmapKey = "";
+      this.scheduleDraw();
+    };
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("chronos:cov-tier", this.onCovTierEvent);
     }
 
     this.handleEvent("sim_frame", (frame) => {
@@ -860,7 +875,8 @@ export const SimCanvas = {
       metrics.rx_gain_dbi ?? 0,
       metrics.cable_loss_db ?? 2.0,
       metric,
-      noiseDbm
+      noiseDbm,
+      this.covTier
     ].join(":");
     return [txKey, metricKey, wallKey, view.minX, view.minY, view.maxX, view.maxY].join("|");
   },
@@ -928,7 +944,8 @@ export const SimCanvas = {
           }
         }
         const value = best;
-        if (metric === "shadow" ? bestWall > 0 : metric === "snr" ? value >= 10 : bestRssi >= -75) covered += 1;
+        const thresholds = covThresholds(this.covTier);
+        if (metric === "shadow" ? bestWall > 0 : metric === "snr" ? value >= thresholds.snrDb : bestRssi >= thresholds.rssiDbm) covered += 1;
         const normalized =
           metric === "snr"
             ? clamp((value + 10) / 90, 0, 1)
@@ -979,13 +996,14 @@ export const SimCanvas = {
         : metric === "shadow"
           ? "0 to 100 dB"
           : "-110 to -30 dBm";
+    const thresholds = covThresholds(this.covTier);
     const covText =
       this.heatCoveragePct != null && Number.isFinite(this.heatCoveragePct)
         ? metric === "shadow"
           ? `Shadowed ${this.heatCoveragePct.toFixed(1)}%`
           : metric === "snr"
-            ? `Cov ${this.heatCoveragePct.toFixed(1)}% ≥ 10 dB`
-            : `Cov ${this.heatCoveragePct.toFixed(1)}% ≥ -75 dBm`
+            ? `Cov ${this.heatCoveragePct.toFixed(1)}% ≥ ${thresholds.snrDb} dB`
+            : `Cov ${this.heatCoveragePct.toFixed(1)}% ≥ ${thresholds.rssiDbm} dBm`
         : "";
     const barW = 96;
     const barH = 8;
@@ -1913,6 +1931,10 @@ export const SimCanvas = {
       window.removeEventListener("chronos:heat-metric", this.onHeatMetricEvent);
     }
     this.onHeatMetricEvent = null;
+    if (this.onCovTierEvent && typeof window !== "undefined" && window.removeEventListener) {
+      window.removeEventListener("chronos:cov-tier", this.onCovTierEvent);
+    }
+    this.onCovTierEvent = null;
     if (this.heatMetricSelect) {
       if (this.onHeatMetricChange) {
         this.heatMetricSelect.removeEventListener("change", this.onHeatMetricChange);
