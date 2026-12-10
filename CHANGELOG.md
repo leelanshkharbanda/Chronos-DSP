@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-10
+
+### Added
+
+- **Interactive Receiver Noise Figure (`NF`, `0–100 dB`) Slider** (`SimFrame`, `SimServer.set_noise_figure_db/2`, `SimLive` `"noise_figure_db"`, `Advanced RF` `#noise-figure-slider`, Markdown Link Budget & RF Report): live receiver noise-figure tuning in `Absolute` mode (disabled with an inline `Absolute mode only` hint in `Physical`/`Normalized` modes) that updates the $kTB + \mathrm{NF}$ thermal noise floor and SNR in real time and round-trips through URL share & `.txt` config.
+- **3D Node Quick-Focus** (`Scene & Walls` `[data-focus-node]` buttons, `⌘K` `Focus TX1 in 3D` / `Focus RX1 in 3D`, `ThreeScene.focusNodeById/1`): switches to 3D view if needed, defers safely until the 3D camera/frame are ready, frames the target TX/RX node cleanly, and exposes `window.__chronosFocusedNode` (cleared on camera presets).
+- Expanded ExUnit suite to **934 tests/properties** (zero warnings) and `scripts/e2e_studio.mjs` to **72 end-to-end assertions** (`rf.noise-figure-and-focus` verifying live `+30 dB` SNR shift on `NF 40 → 10 dB` and 3D node focus on `rx1`).
+
 ## [3.1.0] - 2026-12-10
 
 ### Added
