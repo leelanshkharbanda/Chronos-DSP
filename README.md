@@ -215,16 +215,20 @@ it. **Expand** toggles the dock layout; **Resizable Splitters** resize the rail
 and dock panes by dragging.
 
 **Multipath Ray Inspector** (Scene rail): per-path rows (gain/delay/Doppler)
-with a `[data-ray-count]` total (`N paths`).
+with a `[data-ray-count]` total (`N paths`). **Interactive Ray-Inspector
+Click/Hover-to-Highlight** in 3D & 2D: click (or hover) a `[data-ray-rows]`
+row to lock-highlight that path in the 3D and 2D views; clicking the same row
+again clears the highlight.
 
 **Walk-Test Recorder** (`#walk-test`): record a walk test, view **Outage %**
 (frame SNR outage), switch SNR/BER metric, and export **CSV**. While recording, a **Live 3D & 2D Walk-Test Breadcrumb Trail** color-codes each walked point by live SNR/RSSI quality on both the 3D scene and the 2D floorplan, and clears immediately on Clear.
 
 **Live RF Link-Budget Breakdown** (Controls rail, `#link-budget-grid`): TX power → FSPL → Excess/wall loss → RSSI → Noise floor → SNR → Fade margin, and the `W` Walk-Test shortcut starts/stops recording.
 
-**9 Guided RF Labs** (`[data-lab-menu]` → `[data-lab-popover]` and `⌘K`): guided
+**10 Guided RF Labs** (`[data-lab-menu]` → `[data-lab-popover]` and `⌘K`): guided
 experiments including `mmwave-28` (28 GHz multi-band carrier), `urban-canyon`,
-`warehouse-metal`, and `amc-orbit` (Auto (AMC) live MCS stepping). Picking a lab
+`warehouse-metal`, `amc-orbit` (Auto (AMC) live MCS stepping), and
+`multi-ap-survey` (multi-AP site-survey best-server coverage). Picking a lab
 shows its banner.
 
 **Exports**: PNG snapshot, JSON scene copy, and Markdown Report Export
@@ -262,7 +266,7 @@ NODE_PATH=tools/ui_oracle/node_modules node scripts/e2e_studio.mjs [url] [outDir
 
 Defaults to `http://127.0.0.1:4000/`; pass an `outDir` to save
 `e2e_desktop.png`, `e2e_tablet.png`, and `e2e_mobile.png` screenshots. Exits
-non-zero on any console error, page exception, or failed assertion. (63 assertions in v2.3.0, including `desktop.no-stage-clip`, `controls.link-budget-breakdown`, and `rail.multi-ap-summary`.)
+non-zero on any console error, page exception, or failed assertion. (64 assertions in v2.4.0, including `desktop.no-stage-clip`, `controls.link-budget-breakdown`, `rail.multi-ap-summary`, and `rail.ray-highlight`.)
 
 ## JSON API
 
