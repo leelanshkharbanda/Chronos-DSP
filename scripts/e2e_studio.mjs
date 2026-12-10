@@ -1532,6 +1532,113 @@ async function main() {
       );
     }
 
+    {
+      let covTier = null;
+      try {
+        const covEl = page.locator(".scene-3d-heat-coverage").first();
+        await covEl.scrollIntoViewIfNeeded().catch(() => {});
+        await covEl.click({ timeout: 5000 });
+        const high = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const cov = document.querySelector(".scene-3d-heat-coverage");
+              const text = cov ? cov.textContent || "" : "";
+              return document.querySelector('[data-cov-tier="high"]') &&
+                (text.includes("20 dB") || text.includes("-65 dBm"))
+                ? { tier: "high", text: text.trim() }
+                : null;
+            }),
+          10000
+        );
+        await covEl.click({ timeout: 5000 }).catch(() => {});
+        await sleep(300);
+        await covEl.click({ timeout: 5000 }).catch(() => {});
+        const nominal = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const el = document.querySelector('[data-cov-tier="nominal"]');
+              return el ? { text: (el.textContent || "").trim() } : null;
+            }),
+          10000
+        );
+        covTier = {
+          high: Boolean(high),
+          text: high ? high.text : "",
+          nominal: nominal != null
+        };
+      } catch {}
+      check(
+        "three.cov-tier-cycle",
+        Boolean(covTier && covTier.high && covTier.nominal),
+        covTier
+          ? `highTier=${covTier.high} text="${covTier.text}" returnedToNominal=${covTier.nominal}`
+          : ".scene-3d-heat-coverage cov-tier cycle interaction failed"
+      );
+    }
+
+    {
+      let clearWalls = null;
+      try {
+        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 });
+        await sleep(300);
+        const wallCount = () =>
+          page.evaluate(() => document.querySelectorAll(".wall-card").length);
+        const before = await wallCount();
+        const clearBtn = page.locator('button[phx-click="clear_walls"]').first();
+        await clearBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await clearBtn.click({ timeout: 5000 });
+        const cleared = await waitFor(
+          async () => ((await wallCount()) === 0 ? true : null),
+          10000
+        );
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 });
+        await page.locator('button[phx-click="undo"]').first().click({ timeout: 5000 });
+        const restored = await waitFor(
+          async () => ((await wallCount()) === before ? true : null),
+          10000
+        );
+        clearWalls = { before, cleared: Boolean(cleared), restored: Boolean(restored) };
+      } catch {}
+      check(
+        "scene.clear-walls-undo",
+        Boolean(clearWalls && clearWalls.before > 0 && clearWalls.cleared && clearWalls.restored),
+        clearWalls
+          ? `wallsBefore=${clearWalls.before} cleared=${clearWalls.cleared} restoredAfterUndo=${clearWalls.restored}`
+          : "clear_walls / undo interaction failed"
+      );
+    }
+
+    {
+      let warehouseLab = null;
+      try {
+        const menu = page.locator("[data-lab-menu]").first();
+        await menu.scrollIntoViewIfNeeded().catch(() => {});
+        await menu.click({ timeout: 5000 });
+        const exists = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const pop = document.querySelector("[data-lab-popover]");
+              return !!pop && !!pop.querySelector('[data-lab-item="warehouse-metal"]');
+            }),
+          5000
+        );
+        await page.keyboard.press("Escape");
+        await sleep(300);
+        const closed = await page.evaluate(() => {
+          const pop = document.querySelector("[data-lab-popover]");
+          return !pop || pop.hidden;
+        });
+        warehouseLab = { exists: Boolean(exists), closed: Boolean(closed) };
+      } catch {}
+      check(
+        "lab.warehouse-metal",
+        Boolean(warehouseLab && warehouseLab.exists && warehouseLab.closed),
+        warehouseLab
+          ? `[data-lab-item="warehouse-metal"] exists inside [data-lab-popover]=${warehouseLab.exists} closedCleanly=${warehouseLab.closed}`
+          : "[data-lab-menu]/[data-lab-popover] warehouse-metal lab interaction failed"
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {
