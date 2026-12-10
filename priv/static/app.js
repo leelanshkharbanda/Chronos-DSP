@@ -296,7 +296,7 @@ const RF_LABS = [
   },
   { id: "urban-canyon", title: "Urban Canyon · Multipath Reflections", scenario: "urban_canyon", carrierFreq: "5800000000", fresnel: true, fresnelOn: true, heatmap: "rssi", heatMetric: "rssi", metric: "rssi", telemetryTab: "pdp", telemetry: "pdp", insight: "Parallel concrete & brick facades trap reflections down the canyon — inspect CIR/PDP taps." },
   { id: "warehouse-metal", title: "Metal Warehouse · 40 dB Shadow Cliff", scenario: "warehouse", carrierFreq: "2400000000", fresnel: true, fresnelOn: true, heatmap: "snr", heatMetric: "snr", metric: "snr", telemetryTab: "overview", telemetry: "overview", insight: "Metallic racking adds 40 dB per-wall transmission loss — watch coverage % & Fresnel blockage." },
-  { id: "amc-orbit", title: "Adaptive Modulation (AMC) · Live MCS Stepping", scenario: "orbit", carrierFreq: "2400000000", modulation: "auto", fresnel: true, fresnelOn: true, heatmap: "snr", heatMetric: "snr", metric: "snr", telemetryTab: "overview", telemetry: "overview", insight: "Auto (AMC) steps live between BPSK, QPSK, 16-QAM & 64-QAM as the orbiting receiver enters and exits wall shadows." }
+  { id: "amc-orbit", title: "Adaptive Modulation (AMC) · Live MCS Stepping", scenario: "warehouse", carrierFreq: "2400000000", modulation: "auto", fresnel: true, fresnelOn: true, heatmap: "snr", heatMetric: "snr", metric: "snr", telemetryTab: "overview", telemetry: "overview", insight: "Auto (AMC) steps live between BPSK, QPSK, 16-QAM & 64-QAM as the receiver crosses the metallic warehouse racking shadows." }
 ];
 window.RF_LABS = RF_LABS;
 

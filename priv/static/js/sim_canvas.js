@@ -392,6 +392,7 @@ export const SimCanvas = {
     this.onLostPointerCapture = this.onLostPointerCapture.bind(this);
     this.onWindowBlur = this.onWindowBlur.bind(this);
     this.onKeyDown = this.onKeyDown.bind(this);
+    this.onKeyUp = this.onKeyUp.bind(this);
     this.observer = new ResizeObserver(this.onResize);
     this.observer.observe(this.el);
 
@@ -458,6 +459,7 @@ export const SimCanvas = {
     }
     window.addEventListener("blur", this.onWindowBlur);
     window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("keyup", this.onKeyUp);
     if (typeof window.matchMedia === "function") {
       this.motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
       this.reducedMotion = this.motionQuery.matches;
@@ -1540,7 +1542,22 @@ export const SimCanvas = {
     if (len < 1e-6) return this.clampDrawPoint(p1);
     const step = Math.PI / 4;
     const a = Math.round(Math.atan2(dy, dx) / step) * step;
-    return this.clampDrawPoint([p1[0] + len * Math.cos(a), p1[1] + len * Math.sin(a)]);
+    const ux = Math.cos(a);
+    const uy = Math.sin(a);
+    let maxLen = len;
+    if (this.view && this.view.bounds) {
+      const b = this.view.bounds;
+      const minX = b.min[0] - DRAG_BOUNDS_MARGIN;
+      const maxX = b.max[0] + DRAG_BOUNDS_MARGIN;
+      const minY = b.min[1] - DRAG_BOUNDS_MARGIN;
+      const maxY = b.max[1] + DRAG_BOUNDS_MARGIN;
+      if (ux > 1e-9) maxLen = Math.min(maxLen, (maxX - p1[0]) / ux);
+      else if (ux < -1e-9) maxLen = Math.min(maxLen, (minX - p1[0]) / ux);
+      if (uy > 1e-9) maxLen = Math.min(maxLen, (maxY - p1[1]) / uy);
+      else if (uy < -1e-9) maxLen = Math.min(maxLen, (minY - p1[1]) / uy);
+      maxLen = Math.max(0, maxLen);
+    }
+    return [p1[0] + maxLen * ux, p1[1] + maxLen * uy];
   },
 
   hitTest(px, py) {
@@ -1622,7 +1639,7 @@ export const SimCanvas = {
       const [px, py] = this.pointerPos(event);
       const [wx, wy] = this.view.unproject(px, py);
       const p1 = this.clampDrawPoint([wx, wy]);
-      this.drawWallPreview = { p1, p2: [...p1], snapped45: false };
+      this.drawWallPreview = { p1, p2: [...p1], snapped45: false, lastRaw: [wx, wy] };
       this.drawWallPointerId = event.pointerId;
       try {
         this.canvas.setPointerCapture(event.pointerId);
@@ -1679,6 +1696,7 @@ export const SimCanvas = {
       if (!this.view) return;
       const [wx, wy] = this.view.unproject(px, py);
       const raw = [wx, wy];
+      this.drawWallPreview.lastRaw = raw;
       const snapActive = Boolean(event.shiftKey);
       this.drawWallPreview.p2 = this.snapWall45(this.drawWallPreview.p1, raw, snapActive);
       this.drawWallPreview.snapped45 =
@@ -1806,7 +1824,7 @@ export const SimCanvas = {
       if (this.view) {
         const [px, py] = this.pointerPos(event);
         const [wx, wy] = this.view.unproject(px, py);
-        p2 = this.snapWall45(p1, [wx, wy], Boolean(event.shiftKey || this.drawWallPreview.snapped45));
+        p2 = this.snapWall45(p1, [wx, wy], Boolean(event.shiftKey));
       }
       const distance = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
       if (distance >= 0.25) {
@@ -1903,7 +1921,22 @@ export const SimCanvas = {
     this.scheduleDraw();
   },
 
+  refreshDrawWallPreviewFromShift(shiftKey) {
+    if (!this.drawWallPreview || !this.drawWallPreview.lastRaw) return;
+    const raw = this.drawWallPreview.lastRaw;
+    const snapActive = Boolean(shiftKey);
+    this.drawWallPreview.p2 = this.snapWall45(this.drawWallPreview.p1, raw, snapActive);
+    this.drawWallPreview.snapped45 =
+      snapActive &&
+      Math.hypot(raw[0] - this.drawWallPreview.p1[0], raw[1] - this.drawWallPreview.p1[1]) >= 1e-6;
+    this.scheduleDraw();
+  },
+
   onKeyDown(event) {
+    if (event.key === "Shift") {
+      this.refreshDrawWallPreviewFromShift(true);
+      return;
+    }
     if (event.key !== "Escape") return;
     if (this.drawWallMode) {
       event.preventDefault();
@@ -1913,6 +1946,12 @@ export const SimCanvas = {
     if (!this.drag) return;
     event.preventDefault();
     this.cancelDrag();
+  },
+
+  onKeyUp(event) {
+    if (event.key === "Shift") {
+      this.refreshDrawWallPreviewFromShift(false);
+    }
   },
 
   cancelDrag() {
@@ -1994,6 +2033,7 @@ export const SimCanvas = {
     }
     window.removeEventListener("blur", this.onWindowBlur);
     window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("keyup", this.onKeyUp);
     if (this.motionQuery && this.onMotionChange) {
       if (this.motionQuery.removeEventListener) {
         this.motionQuery.removeEventListener("change", this.onMotionChange);

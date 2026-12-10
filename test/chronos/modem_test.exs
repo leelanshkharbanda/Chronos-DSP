@@ -1,7 +1,7 @@
 defmodule Chronos.ModemTest do
   use ExUnit.Case, async: true
 
-  alias Chronos.{Modem, RunState, Scenario, SimFrame}
+  alias Chronos.{Modem, RunState, Scenario, SimFrame, SimServer, World}
 
   test "qpsk mod/demod roundtrip" do
     bits = [0, 0, 0, 1, 1, 1, 1, 0]
@@ -134,6 +134,56 @@ defmodule Chronos.ModemTest do
     assert frame.metrics.modulation == "qam16"
     assert frame.metrics.modulation_label == "16-QAM"
     assert frame.metrics.required_snr_db == 16.5
+  end
+
+  test ":auto with no paths selects bpsk and tiny noise_power does not overflow" do
+    # (a) A receiver with no transmitter has paths == [] (no TX nodes to
+    # emit from). With :auto the empty-paths guard returns nil SNR before
+    # any noise math, so AMC falls back to :bpsk (never :qam64) even with
+    # a very small linear noise_power.
+    no_tx_world =
+      World.new()
+      |> World.add_node(%World.Node{
+        id: :rx1,
+        type: :rx,
+        pos: {1.0, 0.0, 0.0},
+        vel: {0.0, 0.0, 0.0}
+      })
+
+    frame =
+      SimFrame.from_world(no_tx_world,
+        tick: 0,
+        modulation: :auto,
+        paths: [],
+        noise_power: 1.0e-22
+      )
+
+    assert frame.metrics.path_count == 0
+    assert frame.metrics.modulation == "bpsk"
+    assert frame.metrics.modulation_label == "AMC · BPSK"
+
+    # (b) Normalized mode with noise_power 1.0e-310 must not raise
+    # ArithmeticError: the SNR is computed by subtracting logs
+    # (log10(coh_power) - log10(noise_pow)) instead of dividing, so a
+    # subnormal-scale noise floor stays representable. A plain open_field
+    # LOS link supplies the coherent signal power.
+    world = Scenario.world("open_field")
+
+    frame =
+      SimFrame.from_world(world,
+        tick: 0,
+        modulation: :auto,
+        noise_power: 1.0e-310,
+        link_budget: :normalized
+      )
+
+    assert frame.metrics.path_count > 0
+    assert String.to_atom(frame.metrics.modulation) in Modem.schemes()
+
+    # (c) The server accepts :auto as a modulation request.
+    {:ok, pid} = SimServer.start_link(seed: 7)
+    on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
+    assert :ok = SimServer.set_modulation(pid, :auto)
   end
 
   test "bpsk maps bits onto the real axis and slices at zero" do

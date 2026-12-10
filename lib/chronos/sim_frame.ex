@@ -387,19 +387,37 @@ defmodule Chronos.SimFrame do
   # the linear `:noise_power` scalar (`@default_noise_power` when absent):
   # a zero/negative noise power means a noise-free link (40.0 dB when
   # there is signal, `nil` when there is none).
-  defp estimate_amc_snr_db(paths, opts) do
-    if Physics.link_budget_mode(opts) == :absolute do
-      absolute_metrics(paths, opts)[:snr_db]
-    else
-      sum_gain = Enum.reduce(paths, 0.0, fn p, acc -> acc + abs(p.gain) end)
-      sig_pow = sum_gain * sum_gain
-      noise_pow = Keyword.get(opts, :noise_power, @default_noise_power)
+  defp estimate_amc_snr_db([], _opts), do: nil
 
-      cond do
-        noise_pow <= 0.0 and sig_pow > 0.0 -> 40.0
-        noise_pow <= 0.0 -> nil
-        true -> 10.0 * :math.log10(max(sig_pow, 1.0e-18) / noise_pow)
-      end
+  defp estimate_amc_snr_db(paths, opts) do
+    carrier_freq_hz = Keyword.get(opts, :carrier_freq_hz, Physics.default_carrier_freq_hz())
+
+    two_pi_fc = 2.0 * :math.pi() * carrier_freq_hz
+
+    {h_re, h_im} =
+      Enum.reduce(paths, {0.0, 0.0}, fn p, {re, im} ->
+        phase = -two_pi_fc * p.delay_s
+        {re + p.gain * :math.cos(phase), im + p.gain * :math.sin(phase)}
+      end)
+
+    coh_power = h_re * h_re + h_im * h_im
+
+    cond do
+      coh_power <= 0.0 ->
+        nil
+
+      Physics.link_budget_mode(opts) == :absolute ->
+        rx_dbm = 10.0 + 10.0 * :math.log10(coh_power)
+        noise_dbm = absolute_metrics(paths, opts)[:noise_power_dbm]
+        if is_number(noise_dbm), do: rx_dbm - noise_dbm, else: nil
+
+      true ->
+        noise_pow = Keyword.get(opts, :noise_power, @default_noise_power)
+
+        cond do
+          noise_pow <= 0.0 -> 40.0
+          true -> 10.0 * (:math.log10(coh_power) - :math.log10(noise_pow))
+        end
     end
   end
 
