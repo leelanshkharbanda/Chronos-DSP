@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-10
+
+### Fixed
+
+- **Desktop Stage Clipping Guard** (`priv/static/app.css`): enforced `min-width: 0; max-width: 100%;` across the stage column, scene/telemetry panels, and walk-test strip so active `Walk-Test` HUD text in `Scene & Walls` can never push the left column behind the right inspector rail.
+- **3D Stage Overlay Hierarchy** (`priv/static/app.css`): tucked `.scene-3d-hud` cleanly below `.scene-3d-craft-hud` on both desktop and mobile (with `.scene-3d-heat-legend` pinned bottom-left on mobile), and widened `.scene-3d-heat-legend` with `white-space: nowrap` tabular numerals so RSSI/SNR ranges never wrap awkwardly across 3 lines.
+- **Compact Overview Chart Legibility** (`priv/static/js/dsp_charts.js`): reduced Spectrum Y-axis tick density (`splitNumber: 3`), Waveform Y-axis (`splitNumber: 2`), and Constellation X/Y `tickInterval` (`-bound / 0 / +bound`) with breathing room (`grid.right: 18`) so labels never crowd or clip at 112 px height.
+- **Wall Reflection Loss Clarity** (`lib/chronos_web/live/sim_components.ex`): prefixed the wall-card reflection loss readout (`auto · refl 0.5 dB`) to clearly distinguish reflection loss from the wall header's transmission loss (`40.00 dB`).
+- Expanded `scripts/e2e_studio.mjs` to **61 end-to-end assertions** (`desktop.no-stage-clip` strictly verifying visible `.panel.scene-panel`, `.panel.telemetry`, `.scene-3d-craft-hud`, and non-overlapping `.scene-3d-hud` bounds).
+
 ## [2.0.0] - 2026-12-10
 
 ### Added
