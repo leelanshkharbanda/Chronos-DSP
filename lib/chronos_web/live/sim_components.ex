@@ -548,14 +548,16 @@ defmodule ChronosWeb.SimComponents do
             id="noise-figure-slider"
             name="value"
             min="0"
-            max={max(60.0, @noise_figure_db)}
+            max="100"
             step="0.5"
             value={@noise_figure_db}
+            disabled={@link_budget != :absolute}
             phx-change="noise_figure_db"
             aria-label="Receiver noise figure in dB"
           />
           <span class="slider-value"><%= format_db(@noise_figure_db) %> dB</span>
         </form>
+        <span :if={@link_budget != :absolute} class="muted">Absolute mode only</span>
         <.field_message field_errors={@field_errors} field="noise_figure_db" />
         <p class="muted antenna-gain-note">
           Gains apply in physical and absolute modes (Friis Gt/Gr) and are

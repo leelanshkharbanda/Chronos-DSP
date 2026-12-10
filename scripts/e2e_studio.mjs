@@ -2903,10 +2903,10 @@ async function main() {
         const focusedNode = await waitFor(
           () =>
             page.evaluate(() => {
-              const el =
-                document.getElementById("scene-3d") || document.getElementById("sim-3d");
-              return el?.dataset?.chronosFocusedNode === "rx1"
-                ? el.dataset.chronosFocusedNode
+              // Poll the window marker: a LiveView tick patching #sim-3d can
+              // wipe the dataset marker before we read it.
+              return window.__chronosFocusedNode === "rx1"
+                ? window.__chronosFocusedNode
                 : null;
             }),
           5000,

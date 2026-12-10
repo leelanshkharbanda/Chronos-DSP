@@ -385,27 +385,7 @@ export const ThreeScene = {
     this._onFocusNode = (ev) => {
       const detail = ev?.detail;
       if (!detail || detail.nodeId == null) return;
-      const nodeId = detail.nodeId;
-      const frameNodes =
-        this.lastFrame?.nodes ||
-        this.frame?.nodes ||
-        (typeof window !== "undefined" ? window.lastFrame?.nodes : null) ||
-        [];
-      const node = frameNodes.find((n) => n && String(n.id) === String(nodeId));
-      if (!node || !this.camera || !this.controls) return;
-      const pos = Array.isArray(node.pos) ? node.pos : [];
-      const nx = Number(pos[0] ?? node.x) || 0;
-      const ny = Number(pos[1] ?? node.y) || 0;
-      const nzValue = Number(pos[2] ?? node.z ?? 1.5);
-      const nz = Number.isFinite(nzValue) ? nzValue : 1.5;
-      if (this.cancelCameraTween) this.cancelCameraTween();
-      this.controls.target.set(nx, ny, nz);
-      this.camera.position.set(nx + 3.9, ny - 3.9, Math.max(nz + 3.5, 1.5));
-      this.controls.update();
-      if (this.el) this.el.dataset.chronosFocusedNode = String(nodeId);
-      if (typeof this.renderNow === "function") this.renderNow();
-      else if (this.reducedMotion) this.requestRender();
-      else if (this.renderScene) this.renderScene();
+      this.focusNodeById(detail.nodeId);
     };
     window.addEventListener("chronos:focus-node", this._onFocusNode);
 
@@ -413,6 +393,9 @@ export const ThreeScene = {
     this.handleEvent("sim_frame", (frame) => {
       this.frame = frame;
       if (this.active) this.syncFrame(frame);
+      if (typeof window !== "undefined" && window.__chronosPendingFocusNode) {
+        this.focusNodeById(window.__chronosPendingFocusNode);
+      }
     });
     this.handleEvent("view_mode", ({ mode }) => this.setMode(mode));
     if (typeof window.matchMedia === "function") {
@@ -733,6 +716,10 @@ export const ThreeScene = {
 
     this.observer = new ResizeObserver(this.onResize);
     this.observer.observe(this.el);
+
+    if (typeof window !== "undefined" && window.__chronosPendingFocusNode) {
+      this.focusNodeById(window.__chronosPendingFocusNode);
+    }
   },
 
   trackGeometry(geometry) {
@@ -1068,7 +1055,47 @@ export const ThreeScene = {
     if (this.reducedMotion) this.requestRender();
   },
 
+  focusNodeById(nodeId) {
+    if (nodeId == null) return false;
+    const frameNodes =
+      this.lastFrame?.nodes ||
+      this.frame?.nodes ||
+      (typeof window !== "undefined" ? window.lastFrame?.nodes : null) ||
+      [];
+    const node = frameNodes.find((n) => n && String(n.id) === String(nodeId));
+    if (!node || !this.camera || !this.controls) {
+      // Camera/controls or frame not ready yet (e.g. 2D -> 3D switch): keep
+      // the request pending so it retries after init and on the next frame.
+      if (typeof window !== "undefined") window.__chronosPendingFocusNode = String(nodeId);
+      return false;
+    }
+    const pos = Array.isArray(node.pos) ? node.pos : [];
+    const nx = Number(pos[0] ?? node.x) || 0;
+    const ny = Number(pos[1] ?? node.y) || 0;
+    const nzValue = Number(pos[2] ?? node.z ?? 1.5);
+    const nz = Number.isFinite(nzValue) ? nzValue : 1.5;
+    if (this.cancelCameraTween) this.cancelCameraTween();
+    this.controls.target.set(nx, ny, nz);
+    this.camera.position.set(nx + 3.9, ny - 3.9, Math.max(nz + 3.5, 1.5));
+    this.controls.update();
+    if (typeof window !== "undefined") {
+      window.__chronosFocusedNode = String(nodeId);
+      if (window.__chronosPendingFocusNode === String(nodeId)) {
+        window.__chronosPendingFocusNode = null;
+      }
+    }
+    if (this.el) this.el.dataset.chronosFocusedNode = String(nodeId);
+    this.hasFramed = true;
+    if (this.reducedMotion) this.requestRender();
+    else if (this.renderScene) this.renderScene();
+    return true;
+  },
+
   setViewPreset(preset) {
+    if (typeof window !== "undefined") {
+      window.__chronosFocusedNode = null;
+      window.__chronosPendingFocusNode = null;
+    }
     if (this.el) delete this.el.dataset.chronosFocusedNode;
     if (!this.controls || !this.camera) return;
     if (preset === "fit" || preset === "f" || preset === "F" || preset === "0") {

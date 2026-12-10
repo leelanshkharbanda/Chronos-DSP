@@ -217,8 +217,11 @@ function dispatchCamera(preset) {
 
 function dispatchFocusNode(nodeId) {
   if (!nodeId) return false;
+  window.__chronosPendingFocusNode = String(nodeId);
   ensureThreeDView();
-  window.dispatchEvent(new CustomEvent("chronos:focus-node", { detail: { nodeId } }));
+  window.dispatchEvent(
+    new CustomEvent("chronos:focus-node", { detail: { nodeId: String(nodeId) } })
+  );
   return true;
 }
 
@@ -1186,7 +1189,7 @@ document.addEventListener("click", (event) => {
   if (focusButton) {
     const nodeId = focusButton.getAttribute("data-focus-node");
     if (nodeId) {
-      window.dispatchEvent(new CustomEvent("chronos:focus-node", { detail: { nodeId } }));
+      dispatchFocusNode(nodeId);
     }
   }
 });
