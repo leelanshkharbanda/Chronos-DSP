@@ -221,7 +221,8 @@ row to lock-highlight that path in the 3D and 2D views; clicking the same row
 again clears the highlight.
 
 **Walk-Test Recorder** (`#walk-test`): record a walk test, view **Outage %**
-(frame SNR outage), switch SNR/BER metric, and export **CSV**. While recording, a **Live 3D & 2D Walk-Test Breadcrumb Trail** color-codes each walked point by live SNR/RSSI quality on both the 3D scene and the 2D floorplan, and clears immediately on Clear.
+(frame SNR outage), switch SNR/BER metric, and export **CSV** or **JSON**
+(`chronos-walk-test-tick<N>.json`). While recording, a **Live 3D & 2D Walk-Test Breadcrumb Trail** color-codes each walked point by live SNR/RSSI quality on both the 3D scene and the 2D floorplan (with **2D `ΔCov` parity** on the top-down view), and clears immediately on Clear.
 
 **Live RF Link-Budget Breakdown** (Controls rail, `#link-budget-grid`): TX power → FSPL → Excess/wall loss → RSSI → Noise floor → SNR → Fade margin, and the `W` Walk-Test shortcut starts/stops recording.
 
@@ -266,7 +267,7 @@ NODE_PATH=tools/ui_oracle/node_modules node scripts/e2e_studio.mjs [url] [outDir
 
 Defaults to `http://127.0.0.1:4000/`; pass an `outDir` to save
 `e2e_desktop.png`, `e2e_tablet.png`, and `e2e_mobile.png` screenshots. Exits
-non-zero on any console error, page exception, or failed assertion. (65 assertions in v2.5.0, including `desktop.no-stage-clip`, `controls.link-budget-breakdown`, `rail.multi-ap-summary`, `rail.ray-highlight`, and `three.baseline-cov-delta`.) v2.5.0 adds **Live Spatial Coverage % Delta (`ΔCov`) on Pin Baseline**: pinning a baseline from the Controls rail shows the live coverage change (`+x.x%`) in the 3D heat legend until cleared.
+non-zero on any console error, page exception, or failed assertion. (66 assertions in v2.6.0, including `walktest.export-json`, `desktop.no-stage-clip`, `controls.link-budget-breakdown`, `rail.multi-ap-summary`, `rail.ray-highlight`, and `three.baseline-cov-delta`.) v2.5.0 adds **Live Spatial Coverage % Delta (`ΔCov`) on Pin Baseline**: pinning a baseline from the Controls rail shows the live coverage change (`+x.x%`) in the 3D heat legend until cleared. v2.6.0 adds the Walk-Test **JSON** export (`chronos-walk-test-tick<N>.json`, guarded by `walktest.export-json`) and **2D `ΔCov` parity** between the 3D and top-down heatmaps.
 
 ## JSON API
 
