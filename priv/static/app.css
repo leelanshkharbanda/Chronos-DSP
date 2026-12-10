@@ -915,6 +915,25 @@ body.is-rail-dragging * {
   width: 100% !important;
 }
 
+.heat-cov-delta {
+  margin-left: 5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.heat-cov-delta.is-good {
+  color: var(--delta-good);
+}
+
+.heat-cov-delta.is-bad {
+  color: var(--delta-bad);
+}
+
+.heat-cov-delta.is-flat {
+  color: var(--text-secondary);
+}
+
 .scene-3d-heat-legend .scene-3d-heat-row,
 .scene-3d-heat-legend .scene-3d-heat-range,
 .scene-3d-heat-legend .scene-3d-heat-values,

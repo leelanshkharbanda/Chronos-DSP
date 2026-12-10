@@ -1113,8 +1113,16 @@ document.addEventListener("click", (event) => {
   const phxEl = closestFrom(event.target, "[phx-click]");
   if (phxEl && !isDisabledEl(phxEl)) {
     const value = phxEl.getAttribute("phx-click");
-    if (value === "pin_baseline") toast("Baseline pinned");
-    else if (value === "clear_baseline") toast("Baseline cleared");
+    if (value === "pin_baseline") {
+      const snap = window.__chronosCoverageState ? { ...window.__chronosCoverageState } : null;
+      window.__chronosBaselineCov = snap;
+      window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: snap }));
+      toast("Baseline pinned");
+    } else if (value === "clear_baseline") {
+      window.__chronosBaselineCov = null;
+      window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: null }));
+      toast("Baseline cleared");
+    }
     else if (value === "add_wall") toast("Wall added");
   }
 });
@@ -2180,6 +2188,9 @@ function buildRfReportMarkdown() {
     `| Shannon Capacity (Mbps) | ${rfReportFmt(capacityMbps, 2)} |`,
     `| BER | ${ber !== null ? ber.toFixed(4) : "—"} |`,
     "",
+    ...(window.__chronosBaselineCov && window.__chronosCoverageState && Number.isFinite(window.__chronosBaselineCov.pct) && Number.isFinite(window.__chronosCoverageState.pct) && window.__chronosBaselineCov.metric === window.__chronosCoverageState.metric && window.__chronosBaselineCov.tier === window.__chronosCoverageState.tier && window.__chronosCoverageState.metric !== "shadow"
+      ? [`- **Spatial Coverage vs Baseline:** ${window.__chronosBaselineCov.pct.toFixed(1)}% → ${window.__chronosCoverageState.pct.toFixed(1)}% (Δ ${(window.__chronosCoverageState.pct - window.__chronosBaselineCov.pct).toFixed(1)}%)`, ""]
+      : []),
     "## Multipath Propagation Rays",
     ""
   ];
