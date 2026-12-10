@@ -215,6 +215,13 @@ function dispatchCamera(preset) {
   return true;
 }
 
+function dispatchFocusNode(nodeId) {
+  if (!nodeId) return false;
+  ensureThreeDView();
+  window.dispatchEvent(new CustomEvent("chronos:focus-node", { detail: { nodeId } }));
+  return true;
+}
+
 function dispatchLayerToggle(layer, message) {
   const stage = document.getElementById("sim-3d");
   if (stage) {
@@ -801,6 +808,8 @@ const COMMANDS = [
   { id: "camera-side", title: "Side", hint: "3", keywords: "camera side preset view", run: () => dispatchCamera("side") },
   { id: "camera-los", title: "LOS", hint: "4", keywords: "camera los line of sight preset view", run: () => dispatchCamera("los") },
   { id: "camera-fit", title: "Fit", hint: "0", keywords: "camera fit preset frame view", run: () => dispatchCamera("fit") },
+  { id: "focus-tx1", title: "Focus TX1 in 3D", keywords: "focus tx1 tx 3d camera transmitter node", run: () => dispatchFocusNode("tx1") },
+  { id: "focus-rx1", title: "Focus RX1 in 3D", keywords: "focus rx1 rx 3d camera receiver node", run: () => dispatchFocusNode("rx1") },
   // 3D layers
   { id: "layer-heatmap", title: "Toggle RF Heatmap", hint: "H", keywords: "layer rf heatmap toggle overlay", run: () => dispatchLayerToggle("heatmap", "RF Heatmap toggled") },
   { id: "layer-wavefront", title: "Toggle Wavefront Pulses", keywords: "layer wavefront pulses toggle overlay", run: () => dispatchLayerToggle("wavefront", "Wavefront Pulses toggled") },
@@ -1173,6 +1182,16 @@ function reconcileBaselineCov() {
 window.__chronosReconcileBaselineCov = reconcileBaselineCov;
 
 document.addEventListener("click", (event) => {
+  const focusButton = closestFrom(event.target, "[data-focus-node]");
+  if (focusButton) {
+    const nodeId = focusButton.getAttribute("data-focus-node");
+    if (nodeId) {
+      window.dispatchEvent(new CustomEvent("chronos:focus-node", { detail: { nodeId } }));
+    }
+  }
+});
+
+document.addEventListener("click", (event) => {
   const actionButton = closestFrom(
     event.target,
     '[data-action="command-palette"], [data-action="shortcuts"], [data-action="snapshot-png"], [data-action="copy-scene-json"], [data-action="export-report"], [data-action="download-config"], [data-action="load-config"]'
@@ -1339,6 +1358,7 @@ function buildLinkBudgetMarkdown() {
     ["TX Gain", gainCell(metrics.tx_gain_dbi, "dBi")],
     ["RX Gain", gainCell(metrics.rx_gain_dbi, "dBi")],
     ["Cable Loss", gainCell(metrics.cable_loss_db, "dB")],
+    ["Noise Figure", gainCell(metrics.noise_figure_db, "dB")],
     ["FSPL", read("[data-lb-fspl]")],
     ["Excess / wall loss", read("[data-lb-excess]")],
     ["RX Power", read("[data-lb-rx]")],
@@ -2453,6 +2473,7 @@ function buildRfReportMarkdown() {
     "| --- | --- |",
     `| TX Power (dBm) | ${rfReportFmt(rfReportFinite(metrics.tx_power_dbm) ?? rfReportFinite(config.tx_power), 1)} |`,
     `| Cable Loss (dB) | ${rfReportFmt(rfReportFinite(metrics.cable_loss_db) ?? rfReportFinite(config.cable_loss_db), 2)} |`,
+    `| Noise Figure (dB) | ${rfReportFmt(rfReportFinite(metrics.noise_figure_db) ?? rfReportFinite(config.noise_figure_db), 2)} |`,
     `| TX Gain (dBi) | ${rfReportFmt(rfReportFinite(metrics.tx_gain_dbi) ?? rfReportFinite(config.tx_gain_dbi), 1)} |`,
     `| RX Gain (dBi) | ${rfReportFmt(rfReportFinite(metrics.rx_gain_dbi) ?? rfReportFinite(config.rx_gain_dbi), 1)} |`,
     `| FSPL (dB) | ${rfReportFmt(metrics.fspl_db, 2)} |`,
