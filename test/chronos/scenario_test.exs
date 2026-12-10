@@ -14,7 +14,9 @@ defmodule Chronos.ScenarioTest do
              "open_field",
              "statistical_tdl",
              "corridor",
-             "office_glass"
+             "office_glass",
+             "urban_canyon",
+             "warehouse"
            ]
 
     for scenario <- scenarios do
@@ -31,7 +33,9 @@ defmodule Chronos.ScenarioTest do
              "open_field",
              "statistical_tdl",
              "corridor",
-             "office_glass"
+             "office_glass",
+             "urban_canyon",
+             "warehouse"
            ]
 
     assert Scenario.default_id() == "orbit"
@@ -205,8 +209,61 @@ defmodule Chronos.ScenarioTest do
     assert Scenario.name("office_glass") == "Glass partition"
   end
 
+  test "urban_canyon world is a street canyon with a side corner wall" do
+    world = Scenario.world("urban_canyon")
+
+    assert %World{} = world
+    assert map_size(world.nodes) == 2
+    assert World.node(world, :tx1).pos == {-2.0, -0.2, 0.0}
+    {rx_x, rx_y, rx_z} = World.node(world, :rx1).pos
+    assert_in_delta rx_x, 2.9, 1.0e-9
+    assert_in_delta rx_y, 0.0, 1.0e-12
+    assert_in_delta rx_z, 0.0, 1.0e-12
+    refute World.node(world, :rx1).pos == World.node(world, :tx1).pos
+
+    assert Enum.sort(Map.keys(world.walls)) == [
+             :urban_canyon_corner,
+             :urban_canyon_north,
+             :urban_canyon_south
+           ]
+
+    assert world.walls[:urban_canyon_north].material == :reinforced_concrete
+    assert world.walls[:urban_canyon_south].material == :brick
+    assert world.walls[:urban_canyon_corner].material == :reinforced_concrete
+
+    assert Scenario.urban_canyon_ellipse() == {{1.1, 0.0}, 1.8, 0.85}
+    assert_within_bounds(world, Scenario.bounds("urban_canyon"))
+    assert Scenario.world(:urban_canyon) == world
+    assert Scenario.name("urban_canyon") == "Urban canyon"
+  end
+
+  test "warehouse world is metallic racking aisles with a drywall partition" do
+    world = Scenario.world("warehouse")
+
+    assert %World{} = world
+    assert map_size(world.nodes) == 2
+    assert World.node(world, :tx1).pos == {-2.1, 1.5, 0.0}
+    assert World.node(world, :rx1).pos == {2.8, 0.0, 0.0}
+    refute World.node(world, :rx1).pos == World.node(world, :tx1).pos
+
+    assert Enum.sort(Map.keys(world.walls)) == [
+             :warehouse_aisle_east,
+             :warehouse_aisle_west,
+             :warehouse_partition
+           ]
+
+    assert world.walls[:warehouse_aisle_west].material == :metal
+    assert world.walls[:warehouse_aisle_east].material == :metal
+    assert world.walls[:warehouse_partition].material == :drywall
+
+    assert Scenario.warehouse_ellipse() == {{1.2, 0.0}, 1.6, 1.5}
+    assert_within_bounds(world, Scenario.bounds("warehouse"))
+    assert Scenario.world(:warehouse) == world
+    assert Scenario.name("warehouse") == "Metal warehouse"
+  end
+
   test "showcase scenarios step cleanly, stay in bounds, and render frames" do
-    for id <- ["corridor", "office_glass"] do
+    for id <- ["corridor", "office_glass", "urban_canyon", "warehouse"] do
       world = Scenario.world(id)
       stepped = Scenario.step(world, id, 0.25)
 
