@@ -1687,6 +1687,47 @@ async function main() {
       );
     }
 
+    {
+      let modulation = null;
+      try {
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 });
+        const disclosure = page.locator(".rf-disclosure").first();
+        const isOpen = await disclosure.evaluate((el) => el.open === true).catch(() => false);
+        if (!isOpen) {
+          await disclosure.locator("summary").first().click({ timeout: 5000 }).catch(() => {});
+        }
+        await page.locator("#modulation-select").first().selectOption("qam16", { timeout: 5000 });
+        const health = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const hud = document.querySelector("[data-link-health-hud]");
+              const badge =
+                document.querySelector('[data-chart-badge="constellation"]')?.textContent || "";
+              const hudText = hud ? hud.textContent || "" : "";
+              return hudText.includes("16-QAM") && badge.includes("16-QAM")
+                ? { hud: hudText.trim(), badge: badge.trim() }
+                : null;
+            }),
+          10000
+        );
+        modulation = health
+          ? { hud: health.hud, badge: health.badge }
+          : { hud: "", badge: "" };
+      } catch {}
+      await page
+        .locator("#modulation-select")
+        .first()
+        .selectOption("qpsk", { timeout: 5000 })
+        .catch(() => {});
+      check(
+        "dsp.modulation-qam16",
+        Boolean(modulation && modulation.hud.includes("16-QAM") && modulation.badge.includes("16-QAM")),
+        modulation && modulation.hud
+          ? `hud="${modulation.hud}" badge="${modulation.badge}"`
+          : "[data-link-health-hud] and constellation badge did not include 16-QAM after selecting qam16"
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {
