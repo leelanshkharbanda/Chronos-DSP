@@ -1587,6 +1587,10 @@ function formatWalkValue(value, unit) {
   return unit === "lin" ? String(parseFloat(value.toFixed(4))) : value.toFixed(1);
 }
 
+function activeScenarioId() {
+  return document.querySelector('button[phx-click="scenario"].is-active')?.getAttribute("phx-value-id") || null;
+}
+
 function coherentWalkSample(frame) {
   const metrics = (frame && frame.metrics) || {};
   const received = walkFinite(metrics.received_power);
@@ -1618,6 +1622,8 @@ function coherentWalkSample(frame) {
     snr_db: snrDb,
     ber: walkFinite(metrics.ber),
     path_count: walkFinite(metrics.path_count),
+    carrier_freq_hz: walkFinite(metrics.carrier_freq_hz),
+    scenario: activeScenarioId(),
     dist_m: 0
   };
 }
@@ -1820,14 +1826,32 @@ function exportWalkJson() {
   const frame = window.lastFrame || lastFrame;
   const metrics = (frame && frame.metrics) || {};
   const tickN = frame && Number.isFinite(Number(frame.tick)) ? Math.round(Number(frame.tick)) : 0;
+  const stats = walkStats();
+  const rssiUnits = new Set(
+    walkBuffer
+      .filter((s) => {
+        const v = walkSampleRssi(s);
+        return v !== null && v !== undefined && Number.isFinite(v);
+      })
+      .map((s) => s.rssi_unit)
+      .filter((u) => u !== null && u !== undefined && u !== "")
+  );
+  const mixedUnits = rssiUnits.size > 1;
+  const exportStats = mixedUnits
+    ? { ...stats, unit: "mixed", mixed_units: true, rssiMin: null, rssiAvg: null, rssiMax: null }
+    : stats;
+  const scenarios = new Set(walkBuffer.map((s) => s.scenario).filter((v) => v !== null && v !== undefined));
+  const exportScenario =
+    scenarios.size === 1 ? [...scenarios][0] : scenarios.size > 1 ? "mixed" : activeScenarioId();
   const payload = {
     schema_version: 1,
     exported_at: new Date().toISOString(),
-    scenario: (frame && frame.scenario) || null,
+    scenario: exportScenario,
     tick: tickN,
-    carrier_freq_hz: walkFinite(metrics.carrier_freq_hz),
+    export_frame_tick: tickN,
+    export_carrier_freq_hz: walkFinite(metrics.carrier_freq_hz),
     metric: walkMetric,
-    stats: walkStats(),
+    stats: exportStats,
     samples: walkBuffer
   };
   downloadBlob(

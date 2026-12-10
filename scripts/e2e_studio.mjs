@@ -834,9 +834,10 @@ async function main() {
         if (enabled) {
           const btn = page.locator('#walk-test [data-walk-action="export-json"]').first();
           await btn.scrollIntoViewIfNeeded().catch(() => {});
-          const downloadPromise = page.waitForEvent("download", { timeout: 5000 });
-          await btn.click({ timeout: 5000 });
-          const download = await downloadPromise;
+          const [download] = await Promise.all([
+            page.waitForEvent("download", { timeout: 5000 }),
+            btn.click({ timeout: 5000 })
+          ]);
           filename =
             typeof download.suggestedFilename === "function" ? download.suggestedFilename() : "";
           const filePath = await download.path().catch(() => null);
