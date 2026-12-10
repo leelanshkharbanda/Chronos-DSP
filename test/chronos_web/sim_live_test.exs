@@ -1887,6 +1887,29 @@ defmodule ChronosWeb.SimLiveTest do
     assert view |> has_element?("#bandwidth-select option[value='20000000'][selected]")
   end
 
+  test "cable loss slider renders, updates assign and URL, and rejects bad input (v3.0.0)", %{
+    conn: conn
+  } do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    assert view |> has_element?("#cable-loss-slider")
+    assert view |> has_element?("#cable-loss-slider[value='2.0']")
+    assert view |> has_element?("[data-action='copy-link-budget']")
+
+    render_change(view, "cable_loss_db", %{"value" => "8.0"})
+    assert assigns(view).cable_loss_db == 8.0
+    assert view |> has_element?("#cable-loss-slider[value='8.0']")
+    assert assigns(view).share_url =~ "cable_loss_db=8"
+
+    # Unparseable input keeps the view alive, retains the last accepted
+    # value, and surfaces the field validation error.
+    render_change(view, "cable_loss_db", %{"value" => "bad"})
+    assert assigns(view).cable_loss_db == 8.0
+    assert view |> has_element?("#cable-loss-slider[value='8.0']")
+    assert view |> has_element?("[role='alert']")
+  end
+
   test "renders the per-AP serving summary inside the Ray Inspector container", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
 
