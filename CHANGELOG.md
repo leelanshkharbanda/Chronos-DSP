@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-10
+
+### Added
+
+- **Live Spatial Coverage % Delta (`ΔCov`) on Pin Baseline** (`priv/static/js/three_heatmap.js`, `priv/static/app.js`, `priv/static/app.css`): pinning a baseline in `Controls` snapshots the active RSSI/SNR coverage %, metric, threshold tier, and survey floor bounds, displaying a live color-coded `[data-heat-cov-delta]` badge (e.g. `(+35.0%)` when adding `tx2` in Metal Warehouse) directly inside the 3D heatmap coverage readout and including metric/threshold-qualified coverage comparisons in the exported Markdown RF Report.
+- Expanded `scripts/e2e_studio.mjs` to **65 end-to-end assertions** (`three.baseline-cov-delta` verifying exact `covAfter - covBefore` match `41.5% → 76.5% = +35.0%` and badge removal on `Clear baseline`).
+
+### Fixed
+
+- Enforced fixed-bounds (`boundsKey`) and current-frame (`frameTick`) matching so `ΔCov` never compares different survey rectangles or exports stale 3D coverage after switching to Top-down.
+- Reconciled client-side baseline coverage state automatically on LiveView reconnect/rejoin and informed users via toast when pinning while the heatmap is hidden.
+
 ## [2.4.0] - 2026-12-10
 
 ### Added
