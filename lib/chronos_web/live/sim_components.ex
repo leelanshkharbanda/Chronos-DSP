@@ -853,7 +853,11 @@ defmodule ChronosWeb.SimComponents do
   end
 
   def bandwidth_value(hz) when is_number(hz) do
-    :erlang.float_to_binary(hz * 1.0, [:compact, decimals: 6])
+    f = hz * 1.0
+
+    if f == Float.round(f),
+      do: Integer.to_string(trunc(f)),
+      else: :erlang.float_to_binary(f, [:compact, decimals: 6])
   end
 
   # Wi-Fi / 5G NR channel presets, plus the live bandwidth when it is not
