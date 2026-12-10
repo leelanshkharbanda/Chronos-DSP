@@ -107,7 +107,7 @@ defmodule ChronosWeb.SimLive do
         carrier_freqs: ApiParams.carrier_freq_presets(),
         sample_rates: ApiParams.sample_rate_presets(),
         materials: Material.list(),
-        panel: panel_view(frame, @default_tx_power),
+        panel: panel_view(frame, @default_tx_power, carrier_freq_hz),
         seed: @seed,
         noise_figure_db: noise_figure_db,
         bandwidth_hz: bandwidth_hz,
@@ -798,28 +798,30 @@ defmodule ChronosWeb.SimLive do
   defp put_frame(socket, frame) do
     assign(socket,
       frame: frame,
-      panel: panel_view(frame, socket.assigns.tx_power),
+      panel: panel_view(frame, socket.assigns.tx_power, socket.assigns[:carrier_freq_hz]),
       error: nil
     )
   end
 
-  defp panel_view(frame, tx_power) do
+  defp panel_view(frame, tx_power, carrier_freq_hz \\ Chronos.Channel.Physics.default_carrier_freq_hz()) do
     %{
       tx_power: tx_power,
       nodes:
         Enum.map(frame.nodes, fn node ->
           %{id: node.id, type: node.type, z: Enum.at(node.pos, 2)}
         end),
-      walls: Enum.map(frame.walls, &panel_wall/1),
+      walls: Enum.map(frame.walls, &panel_wall(&1, carrier_freq_hz)),
       wall_count: length(frame.walls),
       max_walls: PanelEdit.max_walls()
     }
   end
 
-  defp panel_wall(wall) do
+  defp panel_wall(wall, carrier_freq_hz) do
     material = Material.get(wall.material)
     zs = Enum.map(wall.vertices, &Enum.at(&1, 2))
     z = if zs == [], do: 0.0, else: Enum.sum(zs) / length(zs)
+    length_m = wall_length_m(wall.vertices)
+    transmission_loss_db = Float.round(Material.transmission_loss_db(wall, carrier_freq_hz) * 1.0, 1)
 
     %{
       id: wall.id,
@@ -828,8 +830,33 @@ defmodule ChronosWeb.SimLive do
       attenuation_db: wall.attenuation_db,
       display_attenuation: wall.attenuation_db || material.reflection_loss_db,
       material_reflection_db: material.reflection_loss_db,
-      z: z
+      z: z,
+      length_m: length_m,
+      transmission_loss_db: transmission_loss_db
     }
+  end
+
+  # XY Euclidean length between the first two vertices; 0.0 when fewer than
+  # two vertices or non-finite coordinates. Frames carry vertices as lists,
+  # world walls as tuples, so both shapes are accepted.
+  defp wall_length_m([{x1, y1, _}, {x2, y2, _} | _]) when is_number(x1) and is_number(y1) and is_number(x2) and is_number(y2) do
+    wall_length_distance(x1, y1, x2, y2)
+  end
+
+  defp wall_length_m([[x1, y1 | _], [x2, y2 | _] | _]) when is_number(x1) and is_number(y1) and is_number(x2) and is_number(y2) do
+    wall_length_distance(x1, y1, x2, y2)
+  end
+
+  defp wall_length_m(_vertices), do: 0.0
+
+  defp wall_length_distance(x1, y1, x2, y2) do
+    if Chronos.Channel.Physics.finite?(x1) and Chronos.Channel.Physics.finite?(y1) and
+         Chronos.Channel.Physics.finite?(x2) and Chronos.Channel.Physics.finite?(y2) do
+      distance = :math.hypot(x2 - x1, y2 - y1)
+      if Chronos.Channel.Physics.finite?(distance), do: Float.round(distance * 1.0, 2), else: 0.0
+    else
+      0.0
+    end
   end
 
   defp apply_float_panel_edit(socket, field, raw_value, range, validator, edit) do
