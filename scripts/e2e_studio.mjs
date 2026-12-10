@@ -1301,7 +1301,10 @@ async function main() {
             visible,
             fileName: suggested,
             hasTitle: !!content && content.includes("# Chronos-DSP RF Link Report"),
-            hasBudget: !!content && content.includes("## Link Budget")
+            hasBudget: !!content && content.includes("## Link Budget"),
+            hasDelaySpread: !!content && content.includes("RMS Delay Spread"),
+            hasCoherenceBw: !!content && content.includes("Coherence Bandwidth"),
+            hasChannelBw: !!content && content.includes("Channel Bandwidth")
           };
         } else {
           report = { visible };
@@ -1312,6 +1315,16 @@ async function main() {
         Boolean(report && report.visible && report.hasTitle && report.hasBudget),
         report
           ? `visible=${report.visible} file="${report.fileName || ""}" hasTitle=${report.hasTitle} hasBudget=${report.hasBudget}`
+          : '[data-action="export-report"] download check failed'
+      );
+      const hasDelaySpread = Boolean(report && report.hasDelaySpread);
+      const hasCoherenceBw = Boolean(report && report.hasCoherenceBw);
+      const hasChannelBw = Boolean(report && report.hasChannelBw);
+      check(
+        "topbar.report-multipath",
+        hasDelaySpread && hasCoherenceBw && hasChannelBw,
+        report
+          ? `hasDelaySpread=${hasDelaySpread} hasCoherenceBw=${hasCoherenceBw} hasChannelBw=${hasChannelBw}`
           : '[data-action="export-report"] download check failed'
       );
     }
