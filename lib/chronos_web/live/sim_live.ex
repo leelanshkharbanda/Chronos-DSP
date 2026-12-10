@@ -618,6 +618,7 @@ defmodule ChronosWeb.SimLive do
           <button type="button" class="button ghost small topbar-cmd-btn" data-lab-menu aria-expanded="false" title="Guided RF lab experiments">RF Labs</button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="snapshot-png" title="Save stage PNG snapshot">PNG</button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="copy-scene-json" title="Copy scene JSON to clipboard">JSON</button>
+          <button type="button" class="button ghost small topbar-cmd-btn" data-action="export-report" title="Download Markdown RF engineering report">Report</button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="command-palette" title="Command palette (Cmd/Ctrl+K)">Commands <kbd>⌘K</kbd></button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="shortcuts" title="Keyboard shortcuts (?)">?</button>
         </div>
