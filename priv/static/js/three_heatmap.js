@@ -17,6 +17,12 @@ function segmentsCross(ax, ay, bx, by, cx, cy, dx, dy) {
   return t >= 0 && t <= 1 && u >= 0 && u <= 1;
 }
 
+function isHostVisible(host) {
+  return Boolean(
+    host && host.el && !host.el.hidden && !host.el.classList.contains("hidden") && host.active !== false && host.el.offsetParent !== null
+  );
+}
+
 function wallLossForRay(txX, txY, px, py, wallGroups) {
   let loss = 0;
   let count = 0;
@@ -88,6 +94,7 @@ export function buildHeatmap(host, SCENE3D_COLORS) {
       window.removeEventListener("chronos:baseline-cov", host.onBaselineCovEvent);
     }
     host.onBaselineCovEvent = () => {
+      if (!isHostVisible(host)) return;
       paintHeatLegend(host, host.heatPeak ?? null, host.heatFloor ?? null, normalizeHeatMetric(host.heatMetric));
       syncCoverageDelta(host, normalizeHeatMetric(host.heatMetric));
     };
@@ -150,6 +157,7 @@ export function buildHeatmap(host, SCENE3D_COLORS) {
 
 function syncCoverageState(host, metric) {
   if (typeof window === "undefined") return;
+  if (!isHostVisible(host)) return;
   const activeMetric = normalizeHeatMetric(metric !== undefined && metric !== null ? metric : host.heatMetric);
   const covPct = host.heatCoveragePct;
   const visible = host.heatmapOn !== false;
@@ -176,6 +184,7 @@ function syncCoverageState(host, metric) {
 
 function syncCoverageDelta(host, metric) {
   if (typeof document === "undefined" || !document.documentElement || !document.documentElement.dataset) return;
+  if (!isHostVisible(host)) return;
   const el = host.heatCoverageEl;
   const activeMetric = normalizeHeatMetric(metric !== undefined && metric !== null ? metric : host.heatMetric);
   const covPct = host.heatCoveragePct;

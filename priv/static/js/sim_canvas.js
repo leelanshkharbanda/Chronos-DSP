@@ -285,7 +285,7 @@ function placeLabelCoords(placed, x, y, width, height) {
 
 // RF coverage tint for the top-down floor. The grid is cached and only
 // rebuilt when the transmitter, walls, bounds, or radio metrics change.
-const HEATMAP_GRID = 48;
+const HEATMAP_GRID = 64;
 const HEATMAP_MAX_ALPHA = 95;
 
 function parseColorBytes(color) {
@@ -444,9 +444,11 @@ export const SimCanvas = {
     this.heatmapCanvas = null;
     this.heatmapKey = "";
     this.heatCoveragePct = null;
+    this.heatBoundsKey = null;
     this.heatMetric = normalizeHeatMetric(readChronosUiState().heatMetric);
     this.covTier = normalizeCovTier(readChronosUiState().covTier);
     this.onCovTierEvent = null;
+    this.onBaselineCovEvent = null;
     this.heatMetricSelect = null;
     this.onHeatMetricChange = null;
     this.floorProbeEl = null;
@@ -520,6 +522,12 @@ export const SimCanvas = {
     };
     if (typeof window !== "undefined" && window.addEventListener) {
       window.addEventListener("chronos:cov-tier", this.onCovTierEvent);
+    }
+    this.onBaselineCovEvent = () => {
+      if (this.lastFrame) this.scheduleDraw();
+    };
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("chronos:baseline-cov", this.onBaselineCovEvent);
     }
 
     this.walkSamples = [];
@@ -1101,11 +1109,13 @@ export const SimCanvas = {
     const txNodes = (nodes || []).filter((node) => node.type === "tx" && node.pos);
     if (txNodes.length === 0) {
       this.heatCoveragePct = null;
+      this.heatBoundsKey = null;
       setContourCells(0);
       return null;
     }
     if (typeof document === "undefined" || typeof document.createElement !== "function") {
       this.heatCoveragePct = null;
+      this.heatBoundsKey = null;
       setContourCells(0);
       return null;
     }
@@ -1129,6 +1139,7 @@ export const SimCanvas = {
     const hctx = canvas.getContext("2d");
     if (!hctx) {
       this.heatCoveragePct = null;
+      this.heatBoundsKey = null;
       setContourCells(0);
       return null;
     }
@@ -1141,10 +1152,11 @@ export const SimCanvas = {
     const contourActive2d = metric !== "shadow" && txNodes.length > 0 && Number.isFinite(contourThreshold2d);
     const aboveMask = contourActive2d ? new Uint8Array(HEATMAP_GRID * HEATMAP_GRID) : null;
 
-    for (let row = 0; row < HEATMAP_GRID; row += 1) {
-      const y = view.maxY - ((row + 0.5) / HEATMAP_GRID) * (view.maxY - view.minY);
-      for (let col = 0; col < HEATMAP_GRID; col += 1) {
-        const x = view.minX + ((col + 0.5) / HEATMAP_GRID) * (view.maxX - view.minX);
+    const N = 64;
+    for (let row = 0; row < N; row += 1) {
+      const y = view.minY + (row / (N - 1)) * (view.maxY - view.minY);
+      for (let col = 0; col < N; col += 1) {
+        const x = view.minX + (col / (N - 1)) * (view.maxX - view.minX);
         let best = metric === "shadow" ? Infinity : -Infinity;
         let bestRssi = -Infinity;
         let bestWall = 0;
@@ -1172,7 +1184,7 @@ export const SimCanvas = {
         if (aboveMask) {
           const thr = metric === "snr" ? thresholds.snrDb : thresholds.rssiDbm;
           const val = metric === "snr" ? value : bestRssi;
-          aboveMask[row * HEATMAP_GRID + col] = val >= thr ? 1 : 0;
+          aboveMask[(N - 1 - row) * N + col] = val >= thr ? 1 : 0;
         }
         const normalized =
           metric === "snr"
@@ -1180,18 +1192,19 @@ export const SimCanvas = {
             : metric === "shadow"
               ? clamp(value / 100, 0, 1)
               : clamp((value + 110) / 80, 0, 1);
-        const offset = (row * HEATMAP_GRID + col) * 4;
+        const offset = ((N - 1 - row) * N + col) * 4;
         data[offset] = Math.round(background[0] + (warm[0] - background[0]) * normalized);
         data[offset + 1] = Math.round(background[1] + (cool[1] - background[1]) * normalized * 0.75 + (warm[1] - background[1]) * normalized * 0.25);
         data[offset + 2] = Math.round(background[2] + (cool[2] - background[2]) * normalized);
         data[offset + 3] = Math.round(normalized * HEATMAP_MAX_ALPHA);
       }
     }
-    this.heatCoveragePct = (covered / (HEATMAP_GRID * HEATMAP_GRID)) * 100;
+    this.heatCoveragePct = (covered / (N * N)) * 100;
+    this.heatBoundsKey = `${view.minX.toFixed(2)},${view.minY.toFixed(2)},${view.maxX.toFixed(2)},${view.maxY.toFixed(2)}`;
     let contourCells = 0;
     if (contourActive2d && aboveMask) {
-      const W2 = HEATMAP_GRID;
-      const H2 = HEATMAP_GRID;
+      const W2 = N;
+      const H2 = N;
       for (let gy = 0; gy < H2; gy += 1) {
         for (let gx = 0; gx < W2; gx += 1) {
           const idx = gy * W2 + gx;
@@ -1222,6 +1235,7 @@ export const SimCanvas = {
     const txNodes = (nodes || []).filter((node) => node.type === "tx" && node.pos);
     if (!frame || txNodes.length === 0) {
       this.heatCoveragePct = null;
+      this.heatBoundsKey = null;
       try {
         if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
           document.documentElement.dataset.chronosHeatContourCells = "0";
@@ -1256,7 +1270,7 @@ export const SimCanvas = {
           ? "0 to 100 dB"
           : "-110 to -30 dBm";
     const thresholds = covThresholds(this.covTier);
-    const covText =
+    let covText =
       this.heatCoveragePct != null && Number.isFinite(this.heatCoveragePct)
         ? metric === "shadow"
           ? `Shadowed ${this.heatCoveragePct.toFixed(1)}%`
@@ -1264,6 +1278,60 @@ export const SimCanvas = {
             ? `Cov ${this.heatCoveragePct.toFixed(1)}% ≥ ${thresholds.snrDb} dB`
             : `Cov ${this.heatCoveragePct.toFixed(1)}% ≥ ${thresholds.rssiDbm} dBm`
         : "";
+    const visible2d =
+      Boolean(
+        this.el &&
+          !this.el.hidden &&
+          !(this.el.classList && this.el.classList.contains("hidden")) &&
+          this.active !== false &&
+          this.el.offsetParent !== null &&
+          this.canvas &&
+          this.canvas.offsetParent !== null
+      );
+    if (visible2d && typeof window !== "undefined") {
+      const frameNodes = (this.frame && this.frame.nodes) || [];
+      const txNodes = frameNodes.filter((node) => node && node.type === "tx" && node.pos);
+      const hasTx = this.frame ? txNodes.length > 0 : Number.isFinite(this.heatCoveragePct);
+      const boundsKey = this.heatBoundsKey || null;
+      const covPct = this.heatCoveragePct;
+      const threshold = metric === "snr" ? thresholds.snrDb : thresholds.rssiDbm;
+      const coverageState =
+        metric !== "shadow" && hasTx && Number.isFinite(covPct)
+          ? {
+              pct: covPct,
+              metric,
+              tier: normalizeCovTier(this.covTier),
+              boundsKey,
+              frameTick:
+                this.frame && Number.isFinite(Number(this.frame.tick))
+                  ? Math.round(Number(this.frame.tick))
+                  : null,
+              thresholdLabel: metric === "snr" ? `SNR ≥ ${threshold} dB` : `RSSI ≥ ${threshold} dBm`
+            }
+          : null;
+      window.__chronosCoverageState = coverageState;
+      let delta = null;
+      const base = window.__chronosBaselineCov;
+      if (
+        coverageState &&
+        base &&
+        Number.isFinite(base.pct) &&
+        base.metric === coverageState.metric &&
+        base.tier === coverageState.tier &&
+        base.boundsKey === coverageState.boundsKey
+      ) {
+        delta = covPct - base.pct;
+      }
+      try {
+        if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+          document.documentElement.dataset.chronosCovDelta = delta === null ? "" : delta.toFixed(1);
+        }
+      } catch (_error) {}
+      if (covText && delta !== null) {
+        covText +=
+          delta > 0.05 ? ` (+${delta.toFixed(1)}%)` : delta < -0.05 ? ` (−${Math.abs(delta).toFixed(1)}%)` : " (0.0%)";
+      }
+    }
     const barW = 96;
     const barH = 8;
     const x = 18;
@@ -2520,6 +2588,10 @@ export const SimCanvas = {
   },
 
   destroyed() {
+    if (this.onBaselineCovEvent && typeof window !== "undefined" && window.removeEventListener) {
+      window.removeEventListener("chronos:baseline-cov", this.onBaselineCovEvent);
+    }
+    this.onBaselineCovEvent = null;
     if (this.onChronosHighlightRay && typeof window !== "undefined" && window.removeEventListener) {
       window.removeEventListener("chronos:highlight-ray", this.onChronosHighlightRay);
     }

@@ -820,6 +820,82 @@ async function main() {
     }
 
     {
+      let exportJson = null;
+      try {
+        const enabled = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const b = document.querySelector('#walk-test [data-walk-action="export-json"]');
+              return !!b && !b.disabled ? true : null;
+            }),
+          5000
+        );
+        let filename = "";
+        if (enabled) {
+          const btn = page.locator('#walk-test [data-walk-action="export-json"]').first();
+          await btn.scrollIntoViewIfNeeded().catch(() => {});
+          const [download] = await Promise.all([
+            page.waitForEvent("download", { timeout: 5000 }),
+            btn.click({ timeout: 5000 })
+          ]);
+          filename =
+            typeof download.suggestedFilename === "function" ? download.suggestedFilename() : "";
+          const filePath = await download.path().catch(() => null);
+          let content = null;
+          if (filePath) {
+            try {
+              content = readFileSync(filePath, "utf8");
+            } catch {}
+          }
+          if (!content) {
+            try {
+              const stream = await download.createReadStream();
+              if (stream) {
+                const chunks = [];
+                for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+                content = Buffer.concat(chunks).toString("utf8");
+              }
+            } catch {}
+          }
+          if (content) {
+            const data = JSON.parse(content);
+            exportJson = {
+              enabled: Boolean(enabled),
+              filename,
+              samplesOk: Array.isArray(data.samples) && data.samples.length > 0,
+              statsOk: !!(data.stats && data.stats.count === data.samples.length),
+              sampleCount: Array.isArray(data.samples) ? data.samples.length : 0,
+              statsCount: data.stats ? data.stats.count : null
+            };
+          }
+        }
+        if (!exportJson) {
+          exportJson = {
+            enabled: Boolean(enabled),
+            filename,
+            samplesOk: false,
+            statsOk: false,
+            sampleCount: 0,
+            statsCount: null
+          };
+        }
+      } catch {}
+      check(
+        "walktest.export-json",
+        Boolean(
+          exportJson &&
+          exportJson.enabled &&
+          exportJson.filename.endsWith(".json") &&
+          exportJson.samplesOk &&
+          exportJson.statsOk
+        ),
+        exportJson
+          ? `enabled=${exportJson.enabled} file="${exportJson.filename}" samples=${exportJson.sampleCount} stats.count=${exportJson.statsCount}`
+          : '#walk-test [data-walk-action="export-json"] download check failed'
+      );
+    }
+
+    {
       let trail = null;
       try {
         await waitFor(

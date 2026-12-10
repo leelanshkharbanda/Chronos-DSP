@@ -1875,6 +1875,12 @@ defmodule ChronosWeb.SimLiveTest do
     assert view |> has_element?("#ray-inspector [data-ap-summary]")
   end
 
+  test "renders the Walk-Test JSON export button on mount", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+
+    assert view |> has_element?("#walk-test [data-walk-action='export-json']")
+  end
+
   # The exact frame SimServer will render next (the last tick already
   # advanced the server past the frame held in assigns), so an option
   # change can be compared without tick/seed noise.

@@ -1587,6 +1587,10 @@ function formatWalkValue(value, unit) {
   return unit === "lin" ? String(parseFloat(value.toFixed(4))) : value.toFixed(1);
 }
 
+function activeScenarioId() {
+  return document.querySelector('button[phx-click="scenario"].is-active')?.getAttribute("phx-value-id") || null;
+}
+
 function coherentWalkSample(frame) {
   const metrics = (frame && frame.metrics) || {};
   const received = walkFinite(metrics.received_power);
@@ -1618,6 +1622,8 @@ function coherentWalkSample(frame) {
     snr_db: snrDb,
     ber: walkFinite(metrics.ber),
     path_count: walkFinite(metrics.path_count),
+    carrier_freq_hz: walkFinite(metrics.carrier_freq_hz),
+    scenario: activeScenarioId(),
     dist_m: 0
   };
 }
@@ -1651,6 +1657,8 @@ function formatWalkDb(value) {
 function syncWalkExportButton() {
   const exportBtn = document.querySelector('#walk-test [data-walk-action="export"]');
   if (exportBtn) exportBtn.disabled = walkBuffer.length === 0;
+  const exportJsonBtn = document.querySelector('#walk-test [data-walk-action="export-json"]');
+  if (exportJsonBtn) exportJsonBtn.disabled = walkBuffer.length === 0;
 }
 
 function syncWalkStripLabel() {
@@ -1810,6 +1818,49 @@ function exportWalkCsv() {
   toast("Walk-test CSV saved");
 }
 
+function exportWalkJson() {
+  if (!walkBuffer.length) {
+    toast("Nothing recorded yet");
+    return;
+  }
+  const frame = window.lastFrame || lastFrame;
+  const metrics = (frame && frame.metrics) || {};
+  const tickN = frame && Number.isFinite(Number(frame.tick)) ? Math.round(Number(frame.tick)) : 0;
+  const stats = walkStats();
+  const rssiUnits = new Set(
+    walkBuffer
+      .filter((s) => {
+        const v = walkSampleRssi(s);
+        return v !== null && v !== undefined && Number.isFinite(v);
+      })
+      .map((s) => s.rssi_unit)
+      .filter((u) => u !== null && u !== undefined && u !== "")
+  );
+  const mixedUnits = rssiUnits.size > 1;
+  const exportStats = mixedUnits
+    ? { ...stats, unit: "mixed", mixed_units: true, rssiMin: null, rssiAvg: null, rssiMax: null }
+    : stats;
+  const scenarios = new Set(walkBuffer.map((s) => s.scenario).filter((v) => v !== null && v !== undefined));
+  const exportScenario =
+    scenarios.size === 1 ? [...scenarios][0] : scenarios.size > 1 ? "mixed" : activeScenarioId();
+  const payload = {
+    schema_version: 1,
+    exported_at: new Date().toISOString(),
+    scenario: exportScenario,
+    tick: tickN,
+    export_frame_tick: tickN,
+    export_carrier_freq_hz: walkFinite(metrics.carrier_freq_hz),
+    metric: walkMetric,
+    stats: exportStats,
+    samples: walkBuffer
+  };
+  downloadBlob(
+    new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" }),
+    `chronos-walk-test-tick${tickN}.json`
+  );
+  toast("Walk-test JSON saved");
+}
+
 function setWalkRecording(next) {
   const wasRecording = walkRecording;
   walkRecording = Boolean(next);
@@ -1887,6 +1938,8 @@ function initWalkTest() {
       toast("Walk-test cleared");
     } else if (action === "export") {
       exportWalkCsv();
+    } else if (action === "export-json") {
+      exportWalkJson();
     }
   });
   syncWalkExportButton();
