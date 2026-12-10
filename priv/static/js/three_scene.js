@@ -17,6 +17,7 @@ import {
 } from "./three_pulses.js";
 import { buildFresnel, updateFresnel, disposeFresnel } from "./three_fresnel.js";
 import { buildAntenna, updateAntenna, disposeAntenna } from "./three_antenna.js";
+import { buildMeasure, setMeasureOn as setMeasureOnModule, addMeasurePoint, updateMeasurePreview, updateMeasureLabel, clearMeasure, disposeMeasure } from "./three_measure.js";
 
 // three.js palette, generated from scripts/tokens.json by `mix tokens`.
 // <generated: tokens>
@@ -317,6 +318,10 @@ export const ThreeScene = {
     this.heatButton = null;
     this.pulsesButton = null;
     this.patternButton = null;
+    this.measureOn = false;
+    this.measureButton = null;
+    this.measurePlane = null;
+    this.measureHitPoint = null;
     this.antennaOn = false;
     this.antennaGroup = null;
     this.antennaMeshes = new Map();
@@ -547,6 +552,8 @@ export const ThreeScene = {
     if (this.resetButton) this.resetButton.addEventListener("click", this.onResetView);
     this.renderer.domElement.tabIndex = 0;
     this.raycaster = new THREE.Raycaster();
+    this.measurePlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+    this.measureHitPoint = new THREE.Vector3();
     this.onCanvasPointerDown = (event) => this.handleCanvasPointerDown(event);
     this.onCanvasPointerMove = (event) => this.handleCanvasPointerMove(event);
     this.onCanvasPointerUp = (event) => this.handleCanvasPointerUp(event);
@@ -658,6 +665,7 @@ export const ThreeScene = {
     this.heatMetric = uiState.heatMetric;
     buildFresnel(this, SCENE3D_COLORS);
     buildAntenna(this, SCENE3D_COLORS);
+    buildMeasure(this, SCENE3D_COLORS);
 
     this.buildCraftControls();
 
@@ -895,7 +903,7 @@ export const ThreeScene = {
   computeWorldSphere() {
     if (!this.world || !this.THREE) return null;
     const THREE = this.THREE;
-    const excluded = new Set([this.grid, this.heatmapMesh, this.pulseGroup, this.fresnelGroup, this.antennaGroup].filter(Boolean));
+    const excluded = new Set([this.grid, this.heatmapMesh, this.pulseGroup, this.fresnelGroup, this.antennaGroup, this.measureGroup].filter(Boolean));
     const isExcluded = (obj) => {
       let node = obj;
       while (node) {
@@ -1376,6 +1384,23 @@ export const ThreeScene = {
     return this.raycaster;
   },
 
+  measureFloorHit(event) {
+    const raycaster = this.castRay(event);
+    if (!raycaster || !this.measurePlane || !this.measureHitPoint) return null;
+    if (!raycaster.ray.intersectPlane(this.measurePlane, this.measureHitPoint)) return null;
+    const hit = this.measureHitPoint;
+    if (this.currentBounds) {
+      const b = this.currentBounds;
+      const minX = b.minX != null ? b.minX : b.min && b.min.x;
+      const minY = b.minY != null ? b.minY : b.min && b.min.y;
+      const maxX = b.maxX != null ? b.maxX : b.max && b.max.x;
+      const maxY = b.maxY != null ? b.maxY : b.max && b.max.y;
+      if (minX != null) hit.x = clamp(hit.x, minX, maxX);
+      if (minY != null) hit.y = clamp(hit.y, minY, maxY);
+    }
+    return hit;
+  },
+
   handleCanvasPointerDown(event) {
     this.wallDownValid = false;
     this.wallDownPointerId = event.pointerId != null ? event.pointerId : null;
@@ -1395,6 +1420,12 @@ export const ThreeScene = {
     this.dismissFirstRunCue();
     if (!this.active || !this.camera || !this.scene) return;
     if (event.button != null && event.button !== 0) return;
+    if (this.measureOn) {
+      const hit = this.measureFloorHit(event);
+      if (hit) addMeasurePoint(this, hit);
+      event.preventDefault();
+      return;
+    }
     const raycaster = this.castRay(event);
     if (!raycaster) return;
     const handleTargets = [];
@@ -1508,6 +1539,14 @@ export const ThreeScene = {
   },
 
   handleCanvasPointerMove(event) {
+    if (this.measureOn) {
+      hideFloorProbeModule(this);
+      if (this.measurePoints && this.measurePoints.length === 1) {
+        const hit = this.measureFloorHit(event);
+        if (hit) updateMeasurePreview(this, hit);
+      }
+      return;
+    }
     if (event.buttons) {
       this.hideHoverCard();
       hideFloorProbeModule(this);
@@ -1681,6 +1720,17 @@ export const ThreeScene = {
       (activeEl && this.el.contains(activeEl));
     if (!focused) return;
     if (event.key === "Tab") return;
+    if (event.key === "Escape" && this.measureOn) {
+      event.preventDefault();
+      this.setMeasureOn(false);
+      clearMeasure(this);
+      return;
+    }
+    if ((event.key === "m" || event.key === "M") && !event.repeat) {
+      event.preventDefault();
+      this.setMeasureOn(!this.measureOn);
+      return;
+    }
     if (event.key === "h" || event.key === "H") {
       this.setHeatmapOn(!this.heatmapOn);
       event.preventDefault();
@@ -1861,6 +1911,13 @@ export const ThreeScene = {
     patternBtn.title = "Toggle antenna pattern (A)";
     patternBtn.setAttribute("aria-pressed", this.antennaOn ? "true" : "false");
     patternBtn.addEventListener("click", () => this.setAntennaPatternOn(!this.antennaOn));
+    const measureBtn = document.createElement("button");
+    measureBtn.type = "button";
+    measureBtn.className = "scene-3d-craft-btn";
+    measureBtn.textContent = "Measure";
+    measureBtn.title = "RF tape measure (M)";
+    measureBtn.setAttribute("aria-pressed", "false");
+    measureBtn.addEventListener("click", () => this.setMeasureOn(!this.measureOn));
     const heatMetricSelect = document.createElement("select");
     heatMetricSelect.className = "scene-3d-craft-select heat-metric-select";
     heatMetricSelect.setAttribute("aria-label", "Heatmap metric");
@@ -1880,12 +1937,14 @@ export const ThreeScene = {
     layerGroup.appendChild(pulsesBtn);
     layerGroup.appendChild(fresnelBtn);
     layerGroup.appendChild(patternBtn);
+    layerGroup.appendChild(measureBtn);
     layerGroup.appendChild(heatMetricSelect);
     wrap.appendChild(layerGroup);
     this.heatButton = heatBtn;
     this.pulsesButton = pulsesBtn;
     this.fresnelButton = fresnelBtn;
     this.patternButton = patternBtn;
+    this.measureButton = measureBtn;
     this.heatMetricSelect = heatMetricSelect;
     this.syncLayerButtons();
     this.colorBySelect = select;
@@ -1919,6 +1978,13 @@ export const ThreeScene = {
     if (this.antennaGroup) this.antennaGroup.visible = this.antennaOn;
     this.syncLayerButtons();
     updateAntenna(this);
+    this.requestRender();
+  },
+
+  setMeasureOn(on) {
+    setMeasureOnModule(this, on);
+    if (this.controls) this.controls.enabled = !this.measureOn;
+    this.syncLayerButtons();
     this.requestRender();
   },
 
@@ -1964,6 +2030,11 @@ export const ThreeScene = {
       this.patternButton.classList.toggle("is-active", this.antennaOn);
       this.patternButton.classList.toggle("is-off", !this.antennaOn);
     }
+    if (this.measureButton) {
+      this.measureButton.setAttribute("aria-pressed", this.measureOn ? "true" : "false");
+      this.measureButton.classList.toggle("is-active", this.measureOn);
+      this.measureButton.classList.toggle("is-off", !this.measureOn);
+    }
   },
 
   handleChronosCamera(event) {
@@ -1985,6 +2056,9 @@ export const ThreeScene = {
       this.setFresnelOn(toggled ? !this.fresnelOn : detail.on !== false && detail.visible !== false);
     } else if (layer === "antenna" || layer === "pattern") {
       this.setAntennaPatternOn(toggled ? !this.antennaOn : detail.on !== false && detail.visible !== false);
+    } else if (layer === "measure") {
+      const next = detail.toggle ? !this.measureOn : Boolean(detail.on ?? detail.visible);
+      this.setMeasureOn(next);
     }
   },
 
@@ -2033,6 +2107,7 @@ export const ThreeScene = {
         : undefined;
     updateFresnel(this, preview);
     updateAntenna(this, preview);
+    updateMeasureLabel(this);
     this.syncWalls(frame.walls || []);
     this.syncPaths(frame.paths || [], bounds);
     this.syncNodes(frame.nodes || [], bounds);
@@ -2790,6 +2865,7 @@ export const ThreeScene = {
     disposePulsesModule(this);
     disposeFresnel(this);
     disposeAntenna(this);
+    disposeMeasure(this);
     if (this.ringGeometry) {
       this.releaseGeometry(this.ringGeometry);
       this.ringGeometry = null;
