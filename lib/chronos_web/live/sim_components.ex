@@ -805,7 +805,7 @@ defmodule ChronosWeb.SimComponents do
           <.field_message field_errors={@field_errors} field={"wall_z-#{wall.id}"} />
         </div>
       </div>
-      <div id="ray-inspector" class="ray-inspector-wrap" phx-update="ignore"><div class="panel-subhead"><span>Multipath Rays</span><span class="muted" data-ray-count>0 paths</span></div><div class="ray-inspector"><table class="ray-table"><thead><tr><th>#</th><th>Kind</th><th>Delay</th><th>Power</th><th>Doppler</th></tr></thead><tbody data-ray-rows></tbody></table></div></div>
+      <div id="ray-inspector" class="ray-inspector-wrap" phx-update="ignore"><div class="panel-subhead"><span>Multipath Rays</span><span class="muted" data-ray-count>0 paths</span></div><div class="ap-serving-summary" data-ap-summary hidden></div><div class="ray-inspector"><table class="ray-table"><thead><tr><th>#</th><th>Kind</th><th>Delay</th><th>Power</th><th>Doppler</th></tr></thead><tbody data-ray-rows></tbody></table></div></div>
     </section>
     """
   end
