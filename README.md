@@ -260,7 +260,7 @@ NODE_PATH=tools/ui_oracle/node_modules node scripts/e2e_studio.mjs [url] [outDir
 
 Defaults to `http://127.0.0.1:4000/`; pass an `outDir` to save
 `e2e_desktop.png`, `e2e_tablet.png`, and `e2e_mobile.png` screenshots. Exits
-non-zero on any console error, page exception, or failed assertion.
+non-zero on any console error, page exception, or failed assertion. (61 assertions in v2.1.0 layout & chart polish, including `desktop.no-stage-clip`.)
 
 ## JSON API
 

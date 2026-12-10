@@ -762,8 +762,8 @@ export const DspCharts = {
     // sits at 1e-5 (not 1.0): a unit floor would collapse QPSK clouds to a
     // dot at the origin. The 1.0 bound is only the fallback when there are
     // no non-zero samples; the 4.0 cap keeps a single outlier from flattening
-    // the constellation. Tick interval scales with the bound (5 ticks) so
-    // labels stay readable at any magnitude.
+    // the constellation. Tick interval equals the bound (3 ticks: -bound, 0,
+    // +bound) so labels stay readable at any magnitude.
     let bound = 1.0;
     {
       let peak = 0;
@@ -780,7 +780,7 @@ export const DspCharts = {
       }
       if (Number.isFinite(peak) && peak > 0) bound = Math.min(Math.max(peak * 1.25, 1e-5), 4.0);
     }
-    const tickInterval = bound / 2.5;
+    const tickInterval = bound;
 
     // Ideal QPSK target crosshairs from mean-square power.
     let meanSq = 0;
@@ -1079,7 +1079,7 @@ export const DspCharts = {
     if (id === "constellation") {
       return {
         ...base,
-        grid: { left: 48, right: 16, top: 14, bottom: 24, containLabel: true },
+        grid: { left: 48, right: 18, top: 14, bottom: 24, containLabel: true },
         tooltip: {
           ...tooltipBase(),
           formatter: (params) => {
@@ -1092,8 +1092,8 @@ export const DspCharts = {
           type: "value",
           min: -1.6,
           max: 1.6,
-          interval: 0.8,
-          splitNumber: 3,
+          interval: 1.6,
+          splitNumber: 2,
           name: "I",
           nameLocation: "middle",
           nameGap: 18,
@@ -1112,8 +1112,8 @@ export const DspCharts = {
           type: "value",
           min: -1.6,
           max: 1.6,
-          interval: 0.8,
-          splitNumber: 3,
+          interval: 1.6,
+          splitNumber: 2,
           name: "Q",
           nameLocation: "middle",
           nameGap: 28,
@@ -1213,7 +1213,7 @@ export const DspCharts = {
           type: "value",
           scale: true,
           name: "",
-          splitNumber: 4,
+          splitNumber: 2,
           axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
         },
@@ -1517,7 +1517,7 @@ export const DspCharts = {
         type: "value",
         scale: true,
         name: isSpectrum ? "dB" : "",
-        splitNumber: 4,
+        splitNumber: isSpectrum ? 3 : 2,
         axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
         splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
       },

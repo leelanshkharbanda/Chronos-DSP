@@ -2034,6 +2034,62 @@ async function main() {
       );
     }
 
+    {
+      let clip = null;
+      try {
+        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 }).catch(() => {});
+        await sleep(300);
+        let view3dBtn = page.locator('[data-view="3d"]').first();
+        if ((await view3dBtn.count()) === 0) {
+          view3dBtn = page
+            .locator('button[phx-click="view_mode"][phx-value-mode="three_d"]')
+            .first();
+        }
+        await view3dBtn.click({ timeout: 5000 }).catch(() => {});
+        await sleep(600);
+        clip = await page.evaluate(() => {
+          const rectOf = (sel) => {
+            const el = document.querySelector(sel);
+            return el ? el.getBoundingClientRect() : null;
+          };
+          const rail = rectOf(".rail, aside.sidebar, .side");
+          const scenePanel = rectOf(".panel.scene-panel");
+          const telemetryPanel = rectOf(".panel.telemetry");
+          const stage3d = rectOf("#sim-3d, .scene-3d");
+          const craftHud = rectOf(".scene-3d-craft-hud");
+          const rayHud = rectOf(".scene-3d-hud");
+          const fmt = (r) =>
+            r
+              ? `left=${Math.round(r.left)} right=${Math.round(r.right)} top=${Math.round(r.top)} bottom=${Math.round(r.bottom)}`
+              : "missing";
+          const visible = (r) => Boolean(r && r.width > 0 && r.height > 0);
+          const ok1 = visible(rail) && visible(scenePanel) && scenePanel.right <= rail.left + 2;
+          const ok2 = visible(rail) && visible(telemetryPanel) && telemetryPanel.right <= rail.left + 2;
+          const ok3 = visible(stage3d) && visible(craftHud) && craftHud.right <= stage3d.right + 2;
+          const ok4 =
+            visible(rayHud) &&
+            visible(craftHud) &&
+            (rayHud.bottom <= craftHud.top + 2 ||
+              rayHud.top >= craftHud.bottom - 2 ||
+              rayHud.right <= craftHud.left + 2);
+          return {
+            pass: ok1 && ok2 && ok3 && ok4,
+            detail:
+              `scene<=rail:${ok1} telemetry<=rail:${ok2} craft<=stage:${ok3} hudNoOverlap:${ok4} ` +
+              `rail[${fmt(rail)}] scene[${fmt(scenePanel)}] telemetry[${fmt(telemetryPanel)}] ` +
+              `stage[${fmt(stage3d)}] craftHud[${fmt(craftHud)}] rayHud[${fmt(rayHud)}]`
+          };
+        });
+      } catch {}
+      check(
+        "desktop.no-stage-clip",
+        Boolean(clip && clip.pass),
+        clip
+          ? clip.detail
+          : "desktop.no-stage-clip layout evaluation failed"
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {

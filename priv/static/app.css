@@ -326,6 +326,9 @@ form.phx-submit-loading button {
 
 .workspace {
   flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -339,6 +342,8 @@ form.phx-submit-loading button {
   gap: 0;
   background: var(--bg-deep);
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   min-height: 0;
 }
 
@@ -396,6 +401,9 @@ body.is-rail-dragging * {
   background: transparent;
   border: 0;
   border-radius: 0;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .scene-panel {
@@ -406,6 +414,9 @@ body.is-rail-dragging * {
   background: var(--bg-deep);
   position: relative;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .panel-head {
@@ -413,6 +424,9 @@ body.is-rail-dragging * {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .panel-head h2 {
@@ -528,6 +542,9 @@ body.is-rail-dragging * {
   border-radius: 8px;
   overflow: hidden;
   background: var(--bg-canvas);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .scene-canvas canvas {
@@ -546,6 +563,9 @@ body.is-rail-dragging * {
   border-radius: 8px;
   overflow: hidden;
   background: var(--bg-canvas);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .scene-3d-labels {
@@ -595,7 +615,7 @@ body.is-rail-dragging * {
 
 .scene-3d-hud {
   position: absolute;
-  top: 10px;
+  top: 46px;
   left: 10px;
   margin: 0;
   padding: 4px 9px;
@@ -607,6 +627,8 @@ body.is-rail-dragging * {
   font-size: var(--text-caption);
   letter-spacing: 0.02em;
   pointer-events: none;
+  max-width: calc(100% - 20px);
+  box-sizing: border-box;
 }
 
 .scene-3d-hud[hidden] {
@@ -744,6 +766,7 @@ body.is-rail-dragging * {
   right: 10px;
   z-index: 6;
   max-width: calc(100% - 20px);
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -829,6 +852,9 @@ body.is-rail-dragging * {
   bottom: 10px;
   right: auto;
   width: fit-content;
+  min-width: 176px;
+  max-width: calc(100% - 20px);
+  box-sizing: border-box;
   z-index: 6;
   display: flex;
   flex-direction: column;
@@ -847,6 +873,35 @@ body.is-rail-dragging * {
 
 .scene-3d-heat-legend[hidden] {
   display: none;
+}
+
+.scene-3d-heat-legend span {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.scene-3d-heat-legend > span {
+  flex: 0 0 auto;
+}
+
+/* three_heatmap.js sets an inline 96px width on the gradient canvas and
+   the min/max label row; stretch both to the legend width so the floor
+   and peak values spread across it instead of wrapping. */
+.scene-3d-heat-legend > canvas,
+.scene-3d-heat-legend > div {
+  width: 100% !important;
+}
+
+.scene-3d-heat-legend .scene-3d-heat-row,
+.scene-3d-heat-legend .scene-3d-heat-range,
+.scene-3d-heat-legend .scene-3d-heat-values,
+.scene-3d-heat-legend .scene-3d-heat-min,
+.scene-3d-heat-legend .scene-3d-heat-max,
+.scene-3d-heat-legend .scene-3d-heat-floor,
+.scene-3d-heat-legend .scene-3d-heat-peak {
+  white-space: nowrap;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .scene-3d-hover-card {
@@ -997,6 +1052,9 @@ body.is-rail-dragging * {
   background: var(--border-divider);
   border-top: 1px solid var(--border-divider);
   border-bottom: 1px solid var(--border-divider);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .stat {
@@ -1192,6 +1250,9 @@ html[data-rail-tab="share"] .rail-page[data-rail-page="share"] {
 .telemetry {
   padding: 16px 20px 24px;
   background: var(--bg-deep);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .telemetry-controls {
@@ -1199,10 +1260,15 @@ html[data-rail-tab="share"] .rail-page[data-rail-page="share"] {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .telemetry-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: 2px;
   padding: 2px;
   background: var(--bg-canvas);
@@ -1826,6 +1892,9 @@ input[type="range"]::-moz-range-thumb {
 .chart-grid {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1px;
@@ -2142,6 +2211,20 @@ dialog.cmdk .cmdk-input {
   .stage-column,
   .main-column {
     min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .panel,
+  .panel.scene-panel,
+  .stats,
+  .telemetry,
+  .chart-grid,
+  .walk-test,
+  .walk-test-hud {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
   }
 
   .scene-canvas,
@@ -2250,6 +2333,9 @@ dialog.cmdk .cmdk-input {
   .telemetry {
     padding: 8px 16px 10px;
     min-height: 0;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     background: var(--bg-deep);
@@ -2260,10 +2346,15 @@ dialog.cmdk .cmdk-input {
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .telemetry-tabs {
     display: inline-flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
     gap: 2px;
     padding: 2px;
     background: var(--bg-canvas);
@@ -2297,6 +2388,9 @@ dialog.cmdk .cmdk-input {
   .chart-grid {
     flex: 1;
     min-height: 0;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
     margin-top: 8px;
   }
 
@@ -2521,6 +2615,8 @@ dialog.cmdk .cmdk-input {
   gap: 8px;
   flex-wrap: nowrap;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   overflow: hidden;
   margin-top: 6px;
   padding: 4px 8px;
@@ -2550,6 +2646,8 @@ dialog.cmdk .cmdk-input {
 .walk-test-hud {
   flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-secondary);
@@ -2724,8 +2822,8 @@ textarea {
   }
 
   .scene-3d-craft-hud {
-    top: auto;
-    bottom: 8px;
+    top: 8px;
+    bottom: auto;
     left: 8px;
     right: 8px;
     max-width: none;
@@ -2739,9 +2837,14 @@ textarea {
   }
 
   .scene-3d-heat-legend {
+    top: auto;
+    bottom: 8px;
     left: 8px;
-    top: 38px;
-    bottom: auto;
+  }
+
+  .scene-3d-hud {
+    left: 8px;
+    top: 52px;
   }
 
   .walk-test {
@@ -2772,6 +2875,30 @@ textarea {
     transition-duration: 0.001ms !important;
     transition-delay: 0s !important;
     scroll-behavior: auto !important;
+  }
+}
+
+@media (min-width: 760px) {
+  .workspace,
+  .workspace-main,
+  .stage-column,
+  .main-column,
+  .panel.scene-panel,
+  .scene-canvas,
+  .scene-3d,
+  .stats,
+  .panel.telemetry,
+  .chart-grid,
+  .walk-test,
+  .walk-test-hud {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .scene-3d-hud {
+    top: 46px;
+    left: 10px;
   }
 }
 
