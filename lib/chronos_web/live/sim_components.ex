@@ -517,6 +517,7 @@ defmodule ChronosWeb.SimComponents do
         <div class="control-group">
           <label class="control-label" for="config-export">Config</label>
           <textarea id="config-export" readonly rows="11" aria-label="Exported config"><%= @config_text %></textarea>
+          <button type="button" id="download-config-btn" class="button ghost" data-action="download-config">Download .txt</button>
         </div>
 
         <form id="config-import-form" phx-submit="import_config" class="control-group">
@@ -529,6 +530,8 @@ defmodule ChronosWeb.SimComponents do
             aria-label="Import config"
           ><%= @config_input %></textarea>
           <.field_message field_errors={@field_errors} field="config" />
+          <button type="button" id="load-config-btn" class="button ghost" data-action="load-config">Load .txt</button>
+          <input type="file" id="config-file-input" accept=".txt,text/plain" hidden />
           <button class="button primary" type="submit">Import config</button>
         </form>
       </details>
@@ -612,6 +615,7 @@ defmodule ChronosWeb.SimComponents do
         <div :for={wall <- @panel.walls} class="wall-card" id={"wall-card-#{wall.id}"}>
           <div class="wall-card-head">
             <strong><%= wall.id %></strong>
+            <span :if={Map.has_key?(wall, :length_m) or Map.has_key?(wall, :transmission_loss_db)} class="wall-meta"><%= format_z(Map.get(wall, :length_m)) %> m · <%= format_db(Map.get(wall, :transmission_loss_db)) %></span>
             <button
               class="button ghost small"
               phx-click="remove_wall"
