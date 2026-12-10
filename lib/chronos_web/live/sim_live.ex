@@ -135,8 +135,9 @@ defmodule ChronosWeb.SimLive do
         scene_baseline: SceneSnapshot.from_world(Scenario.world(scenario)),
         scene_dirty: false,
         baseline: nil,
-        # Undo/reset + export (#37). `undo_stack` holds pre-edit worlds
-        # (newest first, capped at @undo_depth); `saved_world` is the
+        # Undo/reset + export (#37). `undo_stack` holds pre-edit
+        # %{world, bounds, keep_bounds} snapshots (newest first, capped at
+        # @undo_depth); `saved_world` is the
         # restorable world behind the normalized dirty baseline (last
         # save/load/reset).
         undo_stack: [],
@@ -253,9 +254,12 @@ defmodule ChronosWeb.SimLive do
   end
 
   # -- Undo/reset + export (#37) ---------------------------------------------
-  # Undo-only for v1 (redo deferred). The stack holds pre-edit worlds pushed
-  # by commit_world/4; popping one restores it through SimServer.update_world/2
-  # and re-renders through the normal sim_frame flow. The Undo button and the
+  # Undo-only for v1 (redo deferred). The stack holds pre-edit snapshots
+  # pushed by commit_world/4; popping one restores it through
+  # SimServer.update_world/3 — with `keep_bounds: true` when the undone edit
+  # pinned the survey bounds, so the original bounds come back exactly
+  # instead of a fresh bounds-from-geometry recompute — and re-renders through
+  # the normal sim_frame flow. The Undo button and the
   # UndoKeys hook (Ctrl/Cmd+Z) push this same event.
   #
   # Undo re-renders with current_frame/1, NOT next_frame/1: advancing the
@@ -265,8 +269,14 @@ defmodule ChronosWeb.SimLive do
 
   def handle_event("undo", _params, socket) do
     case {socket.assigns.sim, socket.assigns.undo_stack} do
-      {pid, [world | rest]} when is_pid(pid) ->
-        case SimServer.update_world(pid, world) do
+      {pid, [%{world: world, keep_bounds: keep_bounds?} | rest]} when is_pid(pid) ->
+        # A snapshot whose edit kept the survey bounds (template, add/remove
+        # TX) restores with keep_bounds so the ORIGINAL bounds are preserved
+        # exactly; every other snapshot recomputes bounds from geometry as
+        # before.
+        undo_opts = if keep_bounds?, do: [keep_bounds: true], else: []
+
+        case SimServer.update_world(pid, world, undo_opts) do
           :ok ->
             socket = assign(socket, undo_stack: rest) |> sync_run_state(world)
 
@@ -593,7 +603,9 @@ defmodule ChronosWeb.SimLive do
            socket,
            fn world, bounds -> PanelEdit.add_tx(world, bounds) end,
            nil,
-           nil, keep_bounds: true) do
+           nil,
+           keep_bounds: true
+         ) do
       {:noreply, updated_socket}
       when updated_socket.assigns.panel.tx_count > socket.assigns.panel.tx_count ->
         {:noreply, push_event(updated_socket, "chronos_toast", %{message: "Access point added"})}
@@ -608,7 +620,9 @@ defmodule ChronosWeb.SimLive do
            socket,
            fn world, _bounds -> PanelEdit.remove_tx(world, id) end,
            nil,
-           nil, keep_bounds: true) do
+           nil,
+           keep_bounds: true
+         ) do
       {:noreply, updated_socket}
       when updated_socket.assigns.panel.tx_count < socket.assigns.panel.tx_count ->
         {:noreply,
@@ -617,6 +631,49 @@ defmodule ChronosWeb.SimLive do
       other ->
         other
     end
+  end
+
+  # Floorplan templates (v2.0.0): replace all walls with a Room/Corridor/
+  # Office layout fitted inside the current bounds, in one undoable step
+  # (keep_bounds keeps the survey bounds fixed). Like clear_walls/add_tx, the
+  # toast only fires when the edit actually committed — a commit pushes an
+  # undo snapshot, so comparing the stack length against the incoming socket
+  # gates out the nil-sim and rejected-edit no-ops. Unknown names are logged
+  # and ignored.
+  def handle_event("apply_template", %{"template" => template}, socket)
+      when is_binary(template) and template in ["room", "corridor", "office"] do
+    label = %{"room" => "Room", "corridor" => "Corridor", "office" => "Office"}[template]
+
+    case apply_panel_edit(
+           socket,
+           fn world, bounds ->
+             case PanelEdit.apply_template(world, bounds, template) do
+               {:ok, updated, _label} -> {:ok, updated}
+               {:error, reason} -> {:error, reason}
+             end
+           end,
+           nil,
+           nil,
+           keep_bounds: true
+         ) do
+      {:noreply, updated_socket} ->
+        committed? =
+          is_pid(Map.get(socket.assigns, :sim)) and
+            Map.get(updated_socket.assigns, :undo_stack) != Map.get(socket.assigns, :undo_stack)
+
+        if committed? do
+          {:noreply,
+           push_event(updated_socket, "chronos_toast", %{message: "Applied #{label} layout"})}
+        else
+          {:noreply, updated_socket}
+        end
+    end
+  end
+
+  def handle_event("apply_template", %{"template" => template}, socket)
+      when is_binary(template) do
+    Logger.warning("Ignoring unknown floorplan template: #{inspect(template)}")
+    {:noreply, socket}
   end
 
   # -- URL share + plain-text config (F2/F3) --------------------------------
@@ -1068,7 +1125,7 @@ defmodule ChronosWeb.SimLive do
       pid ->
         with {:ok, world, bounds} <- safe_get_world(pid),
              {:ok, updated} <- edit.(world, bounds) do
-          case commit_world(socket, pid, world, updated, opts) do
+          case commit_world(socket, pid, world, updated, opts, bounds) do
             {:noreply, socket} -> {:noreply, put_field_error(socket, field, note)}
           end
         else
@@ -1150,18 +1207,26 @@ defmodule ChronosWeb.SimLive do
   end
 
   # Shared world commit (#37): replace the world through SimServer, push the
-  # PRE-EDIT world onto the undo stack (newest first, capped at @undo_depth —
-  # the oldest entry drops beyond the cap), mark the session custom, then
-  # re-render through the normal sim_frame flow and refresh the dirty dot.
+  # PRE-EDIT snapshot `%{world, bounds, keep_bounds}` onto the undo stack
+  # (newest first, capped at @undo_depth — the oldest entry drops beyond the
+  # cap), mark the session custom, then re-render through the normal sim_frame
+  # flow and refresh the dirty dot. The `keep_bounds` flag records whether the
+  # edit pinned the survey bounds (`keep_bounds: true` opts), so an undo of
+  # such an edit restores the ORIGINAL bounds exactly instead of recomputing
+  # them from geometry (which would shrink to the template interior).
   # Covers drag commits and every panel edit (sliders, z, material,
   # attenuation, add/remove wall). Undo pops the top back through
-  # SimServer.update_world/2; redo is deferred.
-  defp commit_world(socket, pid, pre_edit, updated, opts \\ []) do
+  # SimServer.update_world/3; redo is deferred.
+  defp commit_world(socket, pid, pre_edit, updated, opts \\ [], bounds \\ nil) do
     case SimServer.update_world(pid, updated, opts) do
       :ok ->
         socket =
           socket
-          |> push_undo(pre_edit)
+          |> push_undo(%{
+            world: pre_edit,
+            bounds: bounds,
+            keep_bounds: Keyword.get(opts, :keep_bounds, false)
+          })
           |> assign(show_first_run_cue: false)
           |> sync_run_state(updated)
 
@@ -1183,8 +1248,8 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
-  defp push_undo(socket, world) do
-    assign(socket, undo_stack: Enum.take([world | socket.assigns.undo_stack], @undo_depth))
+  defp push_undo(socket, snapshot) do
+    assign(socket, undo_stack: Enum.take([snapshot | socket.assigns.undo_stack], @undo_depth))
   end
 
   defp safe_get_world(pid) do

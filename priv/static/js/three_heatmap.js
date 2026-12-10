@@ -191,9 +191,19 @@ export function paintHeatLegend(host, peak, floor, metric) {
   }
 }
 export function updateHeatmapIfDirty(host) {
-  if (!host.heatmapDirty || !host.heatmapOn || !host.THREE || !host.world) return;
+  if (!host.heatmapDirty || !host.heatmapOn || !host.THREE || !host.world) {
+    if (!host.heatmapOn && typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+      document.documentElement.dataset.chronosHeatContourCells = "0";
+    }
+    return;
+  }
   host.heatmapDirty = false;
-  if (!host.frame) return;
+  if (!host.frame) {
+    if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+      document.documentElement.dataset.chronosHeatContourCells = "0";
+    }
+    return;
+  }
   const THREE = host.THREE;
   const frame = host.frame;
   const bounds = host.currentBounds || host.frameBounds(frame);
@@ -202,6 +212,9 @@ export function updateHeatmapIfDirty(host) {
   const txNodes = nodes.filter((n) => n.type === "tx" && n.pos);
   const metric = normalizeHeatMetric(host.heatMetric);
   const metricsEarly = frame.metrics || frame.meta || {};
+  const thresholdsEarly = covThresholds(host.covTier);
+  const contourThreshold = metric === "snr" ? thresholdsEarly.snrDb : thresholdsEarly.rssiDbm;
+  const contourActive = metric !== "shadow" && txNodes.length > 0 && Number.isFinite(contourThreshold);
   const bw = Number.isFinite(metricsEarly.bandwidth_hz) ? metricsEarly.bandwidth_hz : 20e6;
   const noiseDbm = Number.isFinite(metricsEarly.noise_power_dbm)
     ? metricsEarly.noise_power_dbm
@@ -225,7 +238,12 @@ export function updateHeatmapIfDirty(host) {
     host.heatmapMesh.visible = host.heatmapOn;
   }
   if (host.heatmapLegendEl) host.heatmapLegendEl.style.display = host.heatmapOn ? "" : "none";
-  if (!host.heatmapTexture || !host.heatmapData || !host.heatmapLut) return;
+  if (!host.heatmapTexture || !host.heatmapData || !host.heatmapLut) {
+    if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+      document.documentElement.dataset.chronosHeatContourCells = "0";
+    }
+    return;
+  }
   const metrics = frame.metrics || frame.meta || {};
   const carrierHz = metrics.carrier_freq_hz ?? 2.4e9;
   const lam = 299792458 / (Number(carrierHz) || 2.4e9);
@@ -262,11 +280,12 @@ export function updateHeatmapIfDirty(host) {
   host.heatTxIds = txIds;
   const N = 64;
   const vals = new Float32Array(N * N);
+  const aboveMask = contourActive ? new Uint8Array(N * N) : null;
   let peak = -Infinity;
   let floorVal = Infinity;
   let covered = 0;
   for (let row = 0; row < N; row += 1) {
-    const y = bounds.minY + ((N - 1 - row) / (N - 1)) * (bounds.maxY - bounds.minY);
+    const y = bounds.minY + (row / (N - 1)) * (bounds.maxY - bounds.minY);
     for (let col = 0; col < N; col += 1) {
       const x = bounds.minX + (col / (N - 1)) * (bounds.maxX - bounds.minX);
       let best = metric === "shadow" ? Infinity : -Infinity;
@@ -296,7 +315,13 @@ export function updateHeatmapIfDirty(host) {
         const thresholds = covThresholds(host.covTier);
         const rssiThreshold = thresholds.rssiDbm;
         const snrThreshold = thresholds.snrDb;
-        if (metric === "shadow" ? bestWall > 0 : metric === "snr" ? (bestRssi - noiseDbm) >= snrThreshold : bestRssi >= rssiThreshold) covered += 1;
+        const isCovered = metric === "shadow" ? bestWall > 0 : metric === "snr" ? (bestRssi - noiseDbm) >= snrThreshold : bestRssi >= rssiThreshold;
+        if (isCovered) covered += 1;
+        if (aboveMask) {
+          const val = metric === "snr" ? bestRssi - noiseDbm : bestRssi;
+          const thr = metric === "snr" ? snrThreshold : rssiThreshold;
+          aboveMask[row * N + col] = val >= thr ? 1 : 0;
+        }
       }
       const v = txNodes.length ? best : metric === "shadow" ? 0 : -120;
       vals[row * N + col] = v;
@@ -320,6 +345,31 @@ export function updateHeatmapIfDirty(host) {
     host.heatmapData[i * 4 + 1] = host.heatmapLut[idx * 3 + 1];
     host.heatmapData[i * 4 + 2] = host.heatmapLut[idx * 3 + 2];
     host.heatmapData[i * 4 + 3] = t <= 0.04 ? 0 : Math.round(((t - 0.04) / 0.96) * 185);
+  }
+  let contourCells = 0;
+  if (contourActive && aboveMask) {
+    for (let gy = 0; gy < N; gy += 1) {
+      for (let gx = 0; gx < N; gx += 1) {
+        const idx = gy * N + gx;
+        if (aboveMask[idx] !== 1) continue;
+        const isBoundary =
+          (gx > 0 && aboveMask[idx - 1] === 0) ||
+          (gx + 1 < N && aboveMask[idx + 1] === 0) ||
+          (gy > 0 && aboveMask[idx - N] === 0) ||
+          (gy + 1 < N && aboveMask[idx + N] === 0);
+        if (!isBoundary) continue;
+        const o = idx * 4;
+        host.heatmapData[o] = Math.min(255, Math.round(host.heatmapData[o] * 0.22 + 240 * 0.78));
+        host.heatmapData[o + 1] = Math.min(255, Math.round(host.heatmapData[o + 1] * 0.22 + 248 * 0.78));
+        host.heatmapData[o + 2] = Math.min(255, Math.round(host.heatmapData[o + 2] * 0.22 + 255 * 0.78));
+        host.heatmapData[o + 3] = Math.max(host.heatmapData[o + 3], 235);
+        contourCells += 1;
+      }
+    }
+  }
+  host.heatContourCells = contourCells;
+  if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+    document.documentElement.dataset.chronosHeatContourCells = String(contourCells);
   }
   if (host.heatmapTexture) host.heatmapTexture.needsUpdate = true;
   host.heatPeak = Number.isFinite(peak) ? peak : null;

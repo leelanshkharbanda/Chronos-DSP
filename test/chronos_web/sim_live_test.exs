@@ -890,6 +890,88 @@ defmodule ChronosWeb.SimLiveTest do
       assert view |> has_element?("#wall-card-wall_y")
     end
 
+    test "apply_template replaces walls, toasts, and undo restores them", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      assert view |> has_element?(".edit-panel .panel-head .muted", "2/1024 walls")
+      assert view |> has_element?(".wall-templates button[data-template='office']", "Office")
+
+      html = render_click(view, "apply_template", %{"template" => "office"})
+      assert html =~ "3/1024 walls"
+      assert_push_event(view, "sim_frame", %{walls: walls})
+      assert length(walls) == 3
+      assert Enum.count(walls, &(&1.material == "glass")) == 2
+      assert Enum.count(walls, &(&1.material == "concrete")) == 1
+
+      assert Enum.map(walls, & &1.id) |> Enum.sort() ==
+               ["template_office_1", "template_office_2", "template_office_3"]
+
+      assert_push_event(view, "chronos_toast", %{message: "Applied Office layout"})
+
+      # Unknown template names are logged and ignored.
+      render_click(view, "apply_template", %{"template" => "castle"})
+      refute_receive {_, {:push_event, "sim_frame", _}}, 50
+
+      # One-step undo restores the previous walls.
+      render_click(view, "undo")
+      assert_push_event(view, "sim_frame", %{walls: walls})
+      assert length(walls) == 2
+      assert Enum.map(walls, & &1.id) |> Enum.sort() == ["wall_x", "wall_y"]
+      assert view |> has_element?(".edit-panel .panel-head .muted", "2/1024 walls")
+    end
+
+    test "template undo restores the exact original survey bounds", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      pid = assigns(view).sim
+
+      {:ok, _world, original_bounds} = SimServer.get_world(pid)
+
+      render_click(view, "apply_template", %{"template" => "office"})
+      assert_push_event(view, "sim_frame", %{bounds: layout_bounds})
+      assert_push_event(view, "chronos_toast", %{message: "Applied Office layout"})
+
+      # keep_bounds pins the survey bounds at apply time...
+      assert layout_bounds == %{
+               min: [elem(original_bounds.min, 0), elem(original_bounds.min, 1)],
+               max: [elem(original_bounds.max, 0), elem(original_bounds.max, 1)]
+             }
+
+      assert {:ok, _world, ^original_bounds} = SimServer.get_world(pid)
+
+      # ...and undoing restores the EXACT pre-edit bounds (a plain
+      # update_world/2 would recompute them from geometry and shrink to the
+      # template interior).
+      render_click(view, "undo")
+      assert_push_event(view, "sim_frame", %{bounds: restored_bounds})
+
+      assert restored_bounds == %{
+               min: [elem(original_bounds.min, 0), elem(original_bounds.min, 1)],
+               max: [elem(original_bounds.max, 0), elem(original_bounds.max, 1)]
+             }
+
+      assert {:ok, _world, ^original_bounds} = SimServer.get_world(pid)
+    end
+
+    test "apply_template without a simulation is a no-op and pushes no toast",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+      pid = assigns(view).sim
+      ref = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+
+      # render/1 round-trips through the LiveView, so its DOWN is handled first.
+      render(view)
+      assert assigns(view).sim == nil
+
+      render_click(view, "apply_template", %{"template" => "room"})
+      refute_receive {_, {:push_event, "chronos_toast", _}}, 50
+      refute_receive {_, {:push_event, "sim_frame", _}}, 50
+    end
+
     test "add_tx adds an AP, undo removes it, remove_tx deletes it again", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)

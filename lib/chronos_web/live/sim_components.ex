@@ -656,6 +656,40 @@ defmodule ChronosWeb.SimComponents do
           </button>
         </div>
 
+        <div class="wall-templates" role="group" aria-label="Floorplan templates">
+          <span class="control-label">Templates</span>
+          <button
+            class="button ghost small"
+            type="button"
+            phx-click="apply_template"
+            phx-value-template="room"
+            data-template="room"
+            title="Apply Room layout (drywall enclosure with doorway)"
+          >
+            Room
+          </button>
+          <button
+            class="button ghost small"
+            type="button"
+            phx-click="apply_template"
+            phx-value-template="corridor"
+            data-template="corridor"
+            title="Apply Corridor layout (concrete hallway, glass partition)"
+          >
+            Corridor
+          </button>
+          <button
+            class="button ghost small"
+            type="button"
+            phx-click="apply_template"
+            phx-value-template="office"
+            data-template="office"
+            title="Apply Office layout (concrete core, glass partitions)"
+          >
+            Office
+          </button>
+        </div>
+
         <p :if={@panel.walls == []} class="muted empty-note">
           No walls in this scene. Add one to edit its material and height.
         </p>
