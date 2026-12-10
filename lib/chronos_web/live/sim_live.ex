@@ -589,7 +589,11 @@ defmodule ChronosWeb.SimLive do
   # undoable panel-commit path as walls. The toast only fires when the TX
   # count actually moved, so a rejected edit (cap/min) stays quiet.
   def handle_event("add_tx", _params, socket) do
-    case apply_panel_edit(socket, fn world, bounds -> PanelEdit.add_tx(world, bounds) end) do
+    case apply_panel_edit(
+           socket,
+           fn world, bounds -> PanelEdit.add_tx(world, bounds) end,
+           nil,
+           nil, keep_bounds: true) do
       {:noreply, updated_socket}
       when updated_socket.assigns.panel.tx_count > socket.assigns.panel.tx_count ->
         {:noreply, push_event(updated_socket, "chronos_toast", %{message: "Access point added"})}
@@ -600,7 +604,11 @@ defmodule ChronosWeb.SimLive do
   end
 
   def handle_event("remove_tx", %{"id" => id}, socket) when is_binary(id) do
-    case apply_panel_edit(socket, fn world, _bounds -> PanelEdit.remove_tx(world, id) end) do
+    case apply_panel_edit(
+           socket,
+           fn world, _bounds -> PanelEdit.remove_tx(world, id) end,
+           nil,
+           nil, keep_bounds: true) do
       {:noreply, updated_socket}
       when updated_socket.assigns.panel.tx_count < socket.assigns.panel.tx_count ->
         {:noreply,
@@ -1052,7 +1060,7 @@ defmodule ChronosWeb.SimLive do
   # rejected edit (unknown id, invalid value) is reported on the originating
   # field when one is given, so the field row explains itself; on success the
   # field's message is replaced by `note` (the clamp note, or nil to clear it).
-  defp apply_panel_edit(socket, edit, field \\ nil, note \\ nil) do
+  defp apply_panel_edit(socket, edit, field \\ nil, note \\ nil, opts \\ []) do
     case socket.assigns.sim do
       nil ->
         {:noreply, socket}
@@ -1060,7 +1068,7 @@ defmodule ChronosWeb.SimLive do
       pid ->
         with {:ok, world, bounds} <- safe_get_world(pid),
              {:ok, updated} <- edit.(world, bounds) do
-          case commit_world(socket, pid, world, updated) do
+          case commit_world(socket, pid, world, updated, opts) do
             {:noreply, socket} -> {:noreply, put_field_error(socket, field, note)}
           end
         else
@@ -1148,8 +1156,8 @@ defmodule ChronosWeb.SimLive do
   # Covers drag commits and every panel edit (sliders, z, material,
   # attenuation, add/remove wall). Undo pops the top back through
   # SimServer.update_world/2; redo is deferred.
-  defp commit_world(socket, pid, pre_edit, updated) do
-    case SimServer.update_world(pid, updated) do
+  defp commit_world(socket, pid, pre_edit, updated, opts \\ []) do
+    case SimServer.update_world(pid, updated, opts) do
       :ok ->
         socket =
           socket

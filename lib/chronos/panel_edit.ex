@@ -126,7 +126,7 @@ defmodule Chronos.PanelEdit do
   bounds center, then clamped inside the padded bounds), so the new AP
   spreads coverage away from the current APs. A slight stagger keeps repeated
   adds from stacking on the same spot. The id is the smallest unused
-  `"tx1"`..`"tx4"` — except existing `:tx1` atom ids count as taken, so a
+  `"txN"` — except existing `:tx1` atom ids count as taken, so a
   fresh scenario world (whose TX is `:tx1`) gets `"tx1"` as a distinct string
   id would collide by string, never by key; the unused-id scan checks the
   string form, so the first add to a default world yields `"tx2"`. Bounded
@@ -147,16 +147,20 @@ defmodule Chronos.PanelEdit do
     end
   end
 
-  # Smallest unused `"tx1"`..`"tx4"` id. World keys are compared as strings:
+  # Smallest unused `"txN"` id. World keys are compared as strings:
   # a scenario world keys its TX as the `:tx1` atom, which stringifies to
   # `"tx1"`, so scanning raw keys with `Map.has_key?/2` for the string would
   # wrongly reuse `"tx1"` and grow a duplicate — check the stringified key
   # set instead (the same convention `World.next_wall_id/1` and
-  # `World.fetch_node/2` use).
+  # `World.fetch_node/2` use). The scan is unbounded (`tx1`, `tx2`, ...), so
+  # it always finds a free id even when `tx1`..`tx4` are all taken by
+  # receivers.
   defp next_tx_id(world) do
     existing = MapSet.new(world.nodes, fn {id, _node} -> to_string(id) end)
 
-    Enum.find(~w(tx1 tx2 tx3 tx4), fn id -> not MapSet.member?(existing, id) end)
+    Stream.iterate(1, &(&1 + 1))
+    |> Stream.map(&"tx#{&1}")
+    |> Enum.find(fn id -> not MapSet.member?(existing, id) end)
   end
 
   defp next_tx_position(txs, x0, y0, x1, y1) do
@@ -171,6 +175,7 @@ defmodule Chronos.PanelEdit do
 
       _ ->
         n = length(txs)
+
         {sum_x, sum_y} =
           Enum.reduce(txs, {0.0, 0.0}, fn %World.Node{pos: {x, y, _z}}, {sx, sy} ->
             {sx + x, sy + y}
@@ -191,7 +196,33 @@ defmodule Chronos.PanelEdit do
           |> max(y0 + my_pad)
           |> min(y1 - my_pad)
 
-        {x, y}
+        # Single centered TX (or any clustered centroid) reflects onto the
+        # existing AP itself; if the candidate sits within 0.35 m of an
+        # existing TX, relocate to the padded corner farthest (by minimum
+        # distance) from every existing TX instead.
+        occupied? =
+          Enum.any?(txs, fn %World.Node{pos: {tx, ty, _}} ->
+            :math.sqrt((x - tx) * (x - tx) + (y - ty) * (y - ty)) < 0.35
+          end)
+
+        if occupied? do
+          corners = [
+            {x0 + mx_pad, y0 + my_pad},
+            {x1 - mx_pad, y1 - my_pad},
+            {x1 - mx_pad, y0 + my_pad},
+            {x0 + mx_pad, y1 - my_pad}
+          ]
+
+          Enum.max_by(corners, fn {cx2, cy2} ->
+            Enum.min(
+              Enum.map(txs, fn %World.Node{pos: {tx, ty, _}} ->
+                :math.sqrt((cx2 - tx) * (cx2 - tx) + (cy2 - ty) * (cy2 - ty))
+              end)
+            )
+          end)
+        else
+          {x, y}
+        end
     end
   end
 
@@ -202,7 +233,8 @@ defmodule Chronos.PanelEdit do
   `{:error, :invalid_payload | :invalid_value | :min_tx | :unknown_entity}`.
   """
   @spec remove_tx(World.t(), term()) ::
-          {:ok, World.t()} | {:error, :invalid_payload | :invalid_value | :min_tx | :unknown_entity}
+          {:ok, World.t()}
+          | {:error, :invalid_payload | :invalid_value | :min_tx | :unknown_entity}
   def remove_tx(%World{} = world, id) do
     with {:ok, node} <- World.fetch_node(world, id) do
       cond do

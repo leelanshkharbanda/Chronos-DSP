@@ -302,6 +302,40 @@ defmodule Chronos.PanelEditTest do
       assert_in_delta elem(tx.pos, 1), 0.0, 1.0e-9
       assert elem(tx.pos, 2) == 0.0
     end
+
+    test "falls through to tx5 when tx1..tx4 are all taken by receivers" do
+      rx_world =
+        Enum.reduce(1..4, World.new(), fn i, acc ->
+          World.add_node(acc, %World.Node{
+            id: "tx#{i}",
+            type: :rx,
+            pos: {0.0, 0.0, 0.0},
+            vel: {0.0, 0.0, 0.0}
+          })
+        end)
+
+      {:ok, updated} = PanelEdit.add_tx(rx_world, %{min: {-3.0, -3.0}, max: {4.4, 3.0}})
+
+      assert [tx] = World.nodes_by_type(updated, :tx)
+      assert tx.id == "tx5"
+    end
+
+    test "places the new AP at least 0.35 m from a single centered TX" do
+      centered =
+        World.add_node(World.new(), %World.Node{
+          id: :tx1,
+          type: :tx,
+          pos: {0.7, 0.0, 0.0},
+          vel: {0.0, 0.0, 0.0}
+        })
+
+      {:ok, updated} = PanelEdit.add_tx(centered, %{min: {-3.0, -3.0}, max: {4.4, 3.0}})
+
+      assert [new_tx] = World.nodes_by_type(updated, :tx) |> Enum.reject(&(&1.id == :tx1))
+      {x, y, _z} = new_tx.pos
+      distance = :math.sqrt((x - 0.7) * (x - 0.7) + (y - 0.0) * (y - 0.0))
+      assert distance >= 0.35
+    end
   end
 
   describe "remove_tx/2" do
