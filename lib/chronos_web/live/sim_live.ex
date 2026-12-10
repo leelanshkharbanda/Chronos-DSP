@@ -558,6 +558,10 @@ defmodule ChronosWeb.SimLive do
     apply_panel_edit(socket, fn world, _bounds -> PanelEdit.remove_wall(world, id) end)
   end
 
+  def handle_event("clear_walls", _params, socket) do
+    apply_panel_edit(socket, fn world, _bounds -> PanelEdit.clear_walls(world) end)
+  end
+
   # -- URL share + plain-text config (F2/F3) --------------------------------
   # Copying the share URL patches the canonical URL (handle_params then
   # re-validates it; an unchanged state is a no-op there) and pushes the URL
