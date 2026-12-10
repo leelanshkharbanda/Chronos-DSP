@@ -107,7 +107,9 @@ defmodule Chronos.Channel do
                 diffraction = Diffraction.paths(tx, rx, walls, path_opts)
                 transmission = Transmission.paths(tx, rx, walls, path_opts)
 
-                Enum.reject([los | reflections ++ diffraction ++ transmission], &is_nil/1)
+                [los | reflections ++ diffraction ++ transmission]
+                |> Enum.reject(&is_nil/1)
+                |> Enum.map(&%{&1 | tx_id: tx.id})
               end)
 
             {:statistical, _profile} ->

@@ -341,6 +341,77 @@ function wallLossBetween(txX, txY, px, py, walls) {
   return total;
 }
 
+function wallLossAndCountBetween(txX, txY, px, py, walls) {
+  let loss = 0;
+  let count = 0;
+  (walls || []).forEach((wall) => {
+    const vertices = wall.vertices || [];
+    if (vertices.length < 2) return;
+    const lossDb = wall.transmission_loss_db ?? wall.loss_db ?? 10;
+    for (let i = 0; i < vertices.length; i += 1) {
+      const a = vertices[i];
+      const b = vertices[(i + 1) % vertices.length];
+      if (
+        segmentsCross(
+          txX,
+          txY,
+          px,
+          py,
+          Number(a[0]),
+          Number(a[1]),
+          Number(b[0]),
+          Number(b[1])
+        )
+      ) {
+        loss += Number(lossDb) || 0;
+        count += 1;
+        break;
+      }
+    }
+  });
+  return { loss, count };
+}
+
+// Best-server floor evaluation (Wave 17): mirrors the 3D floor probe in
+// three_heatmap.js — the strongest transmitter serving a floor point under
+// the active heatmap metric, with its distance and wall-crossing count.
+export function bestServerAt(x, y, txNodes, walls, opts) {
+  const list = txNodes || [];
+  if (list.length === 0) return null;
+  const o = opts || {};
+  const metric = normalizeHeatMetric(o.metric);
+  const noiseDbm = finiteOr(o.noiseDbm, -101);
+  const txPowerDbm = finiteOr(o.txPowerDbm, 10);
+  const carrierHz = finiteOr(o.carrierHz, 2.4e9);
+  const txGainDbi = finiteOr(o.txGainDbi, 0);
+  const rxGainDbi = finiteOr(o.rxGainDbi, 0);
+  const cableLossDb = finiteOr(o.cableLossDb, 2.0);
+  const c = 299792458;
+  let best = metric === "shadow" ? Infinity : -Infinity;
+  let bestTxId = null;
+  let bestDistance = 0;
+  let bestWalls = 0;
+  for (const tx of list) {
+    if (!tx || !tx.pos) continue;
+    const txX = Number(tx.pos[0]);
+    const txY = Number(tx.pos[1]);
+    const txZ = finiteOr(tx.pos[2], 0);
+    const distance = Math.max(Math.hypot(x - txX, y - txY, -txZ), 0.05);
+    const fsplDb = 20 * Math.log10(4 * Math.PI * distance * carrierHz / c);
+    const { loss: wallLossDb, count: wallCount } = wallLossAndCountBetween(txX, txY, x, y, walls);
+    const rssiDbm = txPowerDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb - wallLossDb;
+    const value = heatMetricValue({ rssiDbm, noiseDbm, fsplDb, wallLossDb }, metric);
+    const better = metric === "shadow" ? value < best : value > best;
+    if (better) {
+      best = value;
+      bestTxId = tx.id != null ? String(tx.id) : null;
+      bestDistance = distance;
+      bestWalls = wallCount;
+    }
+  }
+  return { value: best, txId: bestTxId, distance: bestDistance, walls: bestWalls };
+}
+
 function annotateStatisticalPaths(paths) {
   const statistical = paths.filter((p) => p.kind === "statistical");
   const total = statistical.length;
@@ -378,6 +449,8 @@ export const SimCanvas = {
     this.onCovTierEvent = null;
     this.heatMetricSelect = null;
     this.onHeatMetricChange = null;
+    this.floorProbeEl = null;
+    this.floorProbePointer = null;
     this.onHeatMetricEvent = null;
     this.drawWallMode = false;
     this.drawWallPreview = null;
@@ -414,6 +487,7 @@ export const SimCanvas = {
 
     this.mountHeatMetricSelect();
     this.mountDrawWallButton();
+    this.mountFloorProbe();
     this.onHeatMetricEvent = (event) => {
       const detail = (event && event.detail) || {};
       const raw =
@@ -471,6 +545,8 @@ export const SimCanvas = {
       this.isometric = mode === "isometric";
       this.drag = null;
       this.hover = null;
+      this.floorProbePointer = null;
+      this.clearFloorProbe();
       this.drawWallPreview = null;
       this.drawWallPointerId = null;
       this.updateCanvasLabel();
@@ -503,6 +579,87 @@ export const SimCanvas = {
     }
 
     this.onResize();
+  },
+
+  mountFloorProbe() {
+    if (!this.el || typeof document === "undefined" || typeof document.createElement !== "function") return;
+    if (this.floorProbeEl) return;
+    const probe = document.createElement("span");
+    probe.className = "scene-canvas-probe";
+    probe.setAttribute("role", "status");
+    probe.setAttribute("aria-label", "Best serving access point at pointer");
+    probe.textContent = "";
+    probe.hidden = true;
+    this.el.appendChild(probe);
+    this.floorProbeEl = probe;
+  },
+
+  clearFloorProbe() {
+    const el = this.floorProbeEl;
+    if (!el) return;
+    el.textContent = "";
+    el.hidden = true;
+  },
+
+  updateFloorProbe(px, py) {
+    const el = this.floorProbeEl;
+    if (!el) return;
+    if (this.isometric || !this.frame || !this.view) {
+      this.clearFloorProbe();
+      return;
+    }
+    const txNodes = (this.frame.nodes || []).filter((node) => node.type === "tx" && node.pos);
+    if (txNodes.length <= 1) {
+      this.clearFloorProbe();
+      return;
+    }
+    const [x, y] = this.view.unproject(px, py);
+    const b = this.view.bounds;
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !b ||
+      x < b.min[0] ||
+      x > b.max[0] ||
+      y < b.min[1] ||
+      y > b.max[1]
+    ) {
+      this.clearFloorProbe();
+      return;
+    }
+    const metrics = this.frame.metrics || {};
+    const result = bestServerAt(x, y, txNodes, this.frame.walls || [], {
+      metric: this.heatmapMetric(),
+      noiseDbm: this.heatmapNoiseDbm(metrics),
+      txPowerDbm: metrics.tx_power_dbm,
+      carrierHz: metrics.carrier_freq_hz,
+      txGainDbi: metrics.tx_gain_dbi,
+      rxGainDbi: metrics.rx_gain_dbi,
+      cableLossDb: metrics.cable_loss_db
+    });
+    if (!result || !Number.isFinite(result.value) || !result.txId) {
+      this.clearFloorProbe();
+      return;
+    }
+    const metric = this.heatmapMetric();
+    const label = metric === "snr" ? "SNR" : metric === "shadow" ? "Loss" : "RSSI";
+    const unit = metric === "rssi" ? "dBm" : "dB";
+    const text =
+      "Probe " +
+      label +
+      " " +
+      result.value.toFixed(1) +
+      " " +
+      unit +
+      " \u00b7 " +
+      result.txId +
+      " \u00b7 " +
+      result.distance.toFixed(1) +
+      " m \u00b7 " +
+      result.walls +
+      "w";
+    if (el.textContent !== text) el.textContent = text;
+    el.hidden = false;
   },
 
   mountHeatMetricSelect() {
@@ -761,6 +918,17 @@ export const SimCanvas = {
     if (this.hover) this.drawHover(ctx, view);
     if (this.drawWallPreview) this.drawDrawWallPreview(ctx, view);
     if (this.drag && this.drag.preview) this.drawDragCue(ctx);
+    // The scene may have changed under a stationary pointer (undo, TX add/
+    // remove, drag commit): refresh the 2D probe against the latest frame,
+    // and hide it outright when a single TX can no longer be "serving".
+    if (!view.isometric) {
+      if (this.floorProbePointer) {
+        this.updateFloorProbe(this.floorProbePointer[0], this.floorProbePointer[1]);
+      } else {
+        const probeTxCount = (frame.nodes || []).filter((node) => node.type === "tx").length;
+        if (probeTxCount <= 1) this.clearFloorProbe();
+      }
+    }
     if (!view.isometric) this.drawHeatLegend(ctx, w, h);
     this.drawScaleBar(ctx, { w, h, ...view });
   },
@@ -2053,6 +2221,8 @@ export const SimCanvas = {
 
     if (!this.drag) {
       if (this.canvas && event.pointerType === "mouse") {
+        this.floorProbePointer = [px, py];
+        this.updateFloorProbe(px, py);
         if (this.drawWallMode) {
           this.canvas.style.cursor = "crosshair";
           return;
@@ -2243,6 +2413,7 @@ export const SimCanvas = {
   },
 
   onWindowBlur() {
+    this.floorProbePointer = null;
     if (this.drawWallPreview) {
       this.drawWallPreview = null;
       this.drawWallPointerId = null;
@@ -2252,6 +2423,8 @@ export const SimCanvas = {
   },
 
   onPointerLeave() {
+    this.floorProbePointer = null;
+    this.clearFloorProbe();
     if (!this.hover && this.hoverKey === "") return;
     const hadPathHover = this.hover && this.hover.kind === "path";
     this.hover = null;
@@ -2358,6 +2531,12 @@ export const SimCanvas = {
         this.drawWallMaterialSelect.parentNode.removeChild(this.drawWallMaterialSelect);
       }
       this.drawWallMaterialSelect = null;
+    }
+    if (this.floorProbeEl) {
+      if (this.floorProbeEl.parentNode) {
+        this.floorProbeEl.parentNode.removeChild(this.floorProbeEl);
+      }
+      this.floorProbeEl = null;
     }
     if (this.drawWallBtn) {
       if (this.onDrawWallToggle) {

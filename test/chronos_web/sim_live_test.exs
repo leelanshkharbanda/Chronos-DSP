@@ -1869,6 +1869,12 @@ defmodule ChronosWeb.SimLiveTest do
     end
   end
 
+  test "renders the per-AP serving summary inside the Ray Inspector container", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+
+    assert view |> has_element?("#ray-inspector [data-ap-summary]")
+  end
+
   # The exact frame SimServer will render next (the last tick already
   # advanced the server past the frame held in assigns), so an option
   # change can be compared without tick/seed noise.

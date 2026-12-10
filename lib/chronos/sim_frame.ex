@@ -495,23 +495,22 @@ defmodule Chronos.SimFrame do
     }
   end
 
-  defp encode_path(%{
-         points: points,
-         kind: kind,
-         bounces: bounces,
-         gain: gain,
-         delay_s: delay_s,
-         doppler_hz: doppler_hz
-       }) do
+  defp encode_path(path) do
     %{
-      points: Enum.map(points, &tuple_to_list/1),
-      kind: to_string(kind),
-      bounces: bounces,
-      gain: gain,
-      delay_s: delay_s,
-      doppler_hz: doppler_hz
+      points: Enum.map(path.points, &tuple_to_list/1),
+      kind: to_string(path.kind),
+      bounces: path.bounces,
+      gain: path.gain,
+      delay_s: path.delay_s,
+      doppler_hz: path.doppler_hz,
+      tx_id: encode_tx_id(Map.get(path, :tx_id))
     }
   end
+
+  # tx_id travels as a string so it matches the encoded node ids exactly;
+  # paths built without one keep `nil` so older consumers fall back cleanly.
+  defp encode_tx_id(nil), do: nil
+  defp encode_tx_id(id), do: to_string(id)
 
   defp tuple_to_list(tuple) when is_tuple(tuple), do: Tuple.to_list(tuple)
 

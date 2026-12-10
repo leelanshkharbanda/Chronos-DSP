@@ -553,6 +553,29 @@ body.is-rail-dragging * {
   height: 100%;
 }
 
+/* 2D best-server floor probe pill (Wave 17): mirrors the 3D heat probe
+   readout in the canvas corner while hovering the floorplan. */
+.scene-canvas-probe {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 6;
+  pointer-events: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  padding: 4px 8px;
+  border: 1px solid var(--border-divider);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.scene-canvas-probe[hidden] {
+  display: none;
+}
+
 /* 3D scene (#72): same footprint as the 2D canvas, shown only while the
    ThreeScene hook is active. The fallback collapses to a one-line note so
    the Canvas 2D view keeps the stage. */
@@ -3030,6 +3053,34 @@ textarea {
   overflow-y: auto;
   border: 1px solid var(--border-divider);
   border-radius: 6px;
+}
+
+.ap-serving-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.ap-serving-summary[hidden] {
+  display: none;
+}
+
+.ap-chip {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  padding: 2px 8px;
+  border: 1px solid var(--border-divider);
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+}
+
+.ap-chip.is-serving {
+  border-color: var(--cyan);
+  color: var(--text-primary);
 }
 
 .ray-table {

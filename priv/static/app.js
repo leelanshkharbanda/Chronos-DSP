@@ -2288,6 +2288,89 @@ function initRayInspector() {
   if (rayInspectorWired) return;
   rayInspectorWired = true;
 
+  // Multi-AP serving summary (Wave 17): one chip per transmitter showing its
+  // path count, with the strongest AP starred. `frame.paths` carries tx_id
+  // (see `Chronos.SimFrame.encode_path/1`), which is preferred when it names
+  // an active TX; only otherwise is a path attributed to the transmitter
+  // nearest its first polyline point — i.e. the TX it originates from. Only
+  // shown with >1 transmitters.
+  let apSummarySignature = null;
+
+  const syncApServingSummary = (frame) => {
+    const summaryEl = document.querySelector("[data-ap-summary]");
+    if (!summaryEl) return;
+    const txNodes = ((frame && frame.nodes) || []).filter((n) => n && n.type === "tx");
+    if (txNodes.length <= 1) {
+      summaryEl.hidden = true;
+      summaryEl.innerHTML = "";
+      apSummarySignature = null;
+      return;
+    }
+
+    const paths = (frame && frame.paths) || [];
+    const stats = new Map();
+    txNodes.forEach((tx) => {
+      stats.set(String(tx.id), { id: String(tx.id), tx, pathCount: 0, power: -Infinity });
+    });
+
+    const txIdOf = (path) => {
+      if (!path) return null;
+      const direct = path.tx_id ?? path.txId ?? path.source ?? path.source_id ?? path.src ?? null;
+      if (direct !== null && direct !== undefined && direct !== "" && stats.has(String(direct))) {
+        return String(direct);
+      }
+      const first = Array.isArray(path.points) ? path.points[0] : null;
+      if (!Array.isArray(first)) return null;
+      let bestId = null;
+      let bestD2 = Infinity;
+      txNodes.forEach((tx) => {
+        if (!Array.isArray(tx.pos)) return;
+        const dx = (Number(first[0]) || 0) - (Number(tx.pos[0]) || 0);
+        const dy = (Number(first[1]) || 0) - (Number(tx.pos[1]) || 0);
+        const dz = (Number(first[2]) || 0) - (Number(tx.pos[2]) || 0);
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestId = String(tx.id);
+        }
+      });
+      return bestId;
+    };
+
+    paths.forEach((path) => {
+      const txId = txIdOf(path);
+      if (!txId || !stats.has(txId)) return;
+      const entry = stats.get(txId);
+      entry.pathCount += 1;
+      const powerDb = rayPathPowerDb(path);
+      if (powerDb !== null) entry.power = Math.max(entry.power, powerDb);
+    });
+
+    let servingTxId = null;
+    let servingPower = -Infinity;
+    stats.forEach((entry, id) => {
+      if (entry.power > servingPower) {
+        servingPower = entry.power;
+        servingTxId = id;
+      }
+    });
+
+    const rows = Array.from(stats.values()).map((entry) => ({ id: entry.id, count: entry.pathCount }));
+    const signature = `${servingTxId ?? ""}|${rows.map((r) => `${r.id}:${r.count}`).join(",")}`;
+    if (signature === apSummarySignature) return;
+    apSummarySignature = signature;
+
+    summaryEl.innerHTML = "";
+    stats.forEach((entry, id) => {
+      const chip = document.createElement("span");
+      const isServing = servingTxId !== null && id === servingTxId;
+      chip.className = isServing ? "ap-chip is-serving" : "ap-chip";
+      chip.textContent = `${isServing ? "★ " : ""}${id} · ${entry.pathCount}p`;
+      summaryEl.appendChild(chip);
+    });
+    summaryEl.hidden = false;
+  };
+
   const syncFromFrame = (frame) => {
     const paths = (frame && frame.paths) || [];
     const rowsEl = document.querySelector("[data-ray-rows]");
@@ -2299,6 +2382,7 @@ function initRayInspector() {
     // even when the top-24 signature below is unchanged.
     const countText = `${paths.length} paths`;
     if (countEl.textContent !== countText) countEl.textContent = countText;
+    syncApServingSummary(frame);
     if (!rowsEl) return;
 
     const decorated = paths.map((path, index) => ({
