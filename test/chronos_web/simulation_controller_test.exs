@@ -44,6 +44,7 @@ defmodule ChronosWeb.SimulationControllerTest do
                "link_budget_mode",
                "modulation",
                "modulation_label",
+               "noise_figure_db",
                "noise_power_dbm",
                "path_count",
                "path_received_power_dbm",

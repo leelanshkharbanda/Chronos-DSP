@@ -1924,9 +1924,9 @@ defmodule ChronosWeb.SimLiveTest do
 
     assert_push_event(view, "sim_frame", frame)
     assert frame.metrics.noise_figure_db == 12.0
-    # Higher NF -> higher thermal noise floor (+7 dB from the 5.0 default).
-    assert frame.metrics.noise_power_dbm > base_noise
-    assert_in_delta frame.metrics.noise_power_dbm - base_noise, 7.0, 0.1
+    # Lower NF -> lower thermal noise floor (-28 dB from the 40.0 dB studio default).
+    assert frame.metrics.noise_power_dbm < base_noise
+    assert_in_delta frame.metrics.noise_power_dbm - base_noise, -28.0, 0.1
 
     # Unparseable input keeps the last accepted value and surfaces a field error.
     render_change(view, "noise_figure_db", %{"value" => "bad"})
