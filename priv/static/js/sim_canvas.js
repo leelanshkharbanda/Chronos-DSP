@@ -1530,14 +1530,39 @@ export const SimCanvas = {
     ctx.font = "500 11px ui-monospace, SFMono-Regular, monospace";
     const textWidth = ctx.measureText(labelText).width;
     const [anchorX, anchorY] = vertices[0];
-    const [lx, ly] = placeLabelCoords(this.placedLabels || [], anchorX + 4, anchorY - 6, textWidth, 12);
+    // Keep the badge inside the canvas: clamp its left edge so
+    // [x, x + textW] stays within [pad, canvasW - pad]. If the single-line
+    // label is wider than the canvas, split it into two lines (material +
+    // tx/refl losses, then height) so neither part is cut off — e.g. on a
+    // 360px-wide canvas a long "concrete 45.2 dB tx / …" badge would
+    // otherwise overflow past the right edge.
+    const pad = 6;
+    const canvasW = this.cssWidth || this.width || (this.canvas && (this.canvas.clientWidth || this.canvas.width / (window.devicePixelRatio || 1))) || 0;
+    const line1 = `${material}${lossText}`.trimEnd();
+    const line2 = zText;
+    const twoLine = canvasW > 0 && textWidth > Math.max(0, canvasW - pad * 2);
+    let badgeWidth = textWidth;
+    let badgeHeight = 12;
+    if (twoLine) {
+      badgeWidth = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width);
+      badgeHeight = 24;
+    }
+    const rawX = anchorX + 4;
+    const clampedX = canvasW > 0 ? Math.max(pad, Math.min(rawX, Math.max(pad, canvasW - badgeWidth - pad))) : rawX;
+    const [lx, ly] = placeLabelCoords(this.placedLabels || [], clampedX, anchorY - 6, badgeWidth, badgeHeight);
 
     ctx.shadowBlur = 0;
     ctx.fillStyle = COLORS.backdrop;
-    ctx.fillRect(lx - 3, ly - 10, textWidth + 6, 13);
+    ctx.fillRect(lx - 3, ly - 10, badgeWidth + 6, twoLine ? 25 : 13);
     ctx.fillStyle = COLORS.text;
     ctx.textAlign = "left";
-    ctx.fillText(labelText, lx, ly);
+    if (twoLine) {
+      ctx.fillText(line1, lx, ly);
+      ctx.fillStyle = COLORS.muted;
+      ctx.fillText(line2, lx, ly + 12);
+    } else {
+      ctx.fillText(labelText, lx, ly);
+    }
     ctx.restore();
   },
 

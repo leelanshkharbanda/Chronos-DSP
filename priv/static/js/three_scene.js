@@ -778,9 +778,16 @@ export const ThreeScene = {
   // Screen-space label repulsion: CSS2DRenderer stamps each label at its
   // projected position, so labels at a wall corner (brick/concrete/tx1/rx1)
   // can stack. Project every label with the camera, sort by screen Y, and
-  // push any label within 110px horizontally and 26px vertically of an
-  // already-placed one down via a CSS translateY offset (applied after the
-  // label render, and stripped/recomputed idempotently on each pass).
+  // push any label whose bounding box overlaps an already-placed one down
+  // via a CSS translateY offset (applied after the label render, and
+  // stripped/recomputed idempotently on each pass). Each label is anchored
+  // centered on its projected point: CSS2DRenderer applies
+  // translate(-50%, -50%) (CSS2DObject.center = (0.5, 0.5)) and
+  // .scene-3d-label also sets `transform: translate(-50%, -100%)` in
+  // app.css, so the rendered box is [x - w/2, x + w/2] x [y - h, y] in
+  // renderer coordinates before the translateY offset. Overlaps are tested
+  // against those exact measured boxes (element offsetWidth/offsetHeight),
+  // not a fixed pixel threshold.
   resolveLabelOverlaps() {
     if (!this.camera || !this.THREE) return;
     const labels = [];
@@ -804,14 +811,31 @@ export const ThreeScene = {
       vector.project(this.camera);
       if (!Number.isFinite(vector.x) || !Number.isFinite(vector.y) || !Number.isFinite(vector.z)) return;
       if (vector.z > 1 || vector.z < -1) return;
+      const el = label.element;
+      // Actual rendered badge size (falls back to the old fixed threshold
+      // only when the element is not laid out yet). Read once, before the
+      // collision loop, so layout thrash stays out of the inner loop.
+      const w = (el && el.offsetWidth) || 110;
+      const h = (el && el.offsetHeight) || 20;
       projected.push({
-        element: label.element,
+        element: el,
         x: (vector.x * 0.5 + 0.5) * width,
         y: (-vector.y * 0.5 + 0.5) * height,
+        w,
+        h,
         offset: 0
       });
     });
     projected.sort((a, b) => a.y - b.y);
+    // Exact bounding boxes for the centered anchor: [x - w/2, x + w/2] in X
+    // and [y - h, y] in Y (translate(-50%, -100%) puts the box above the
+    // anchor point), shifted down by the accumulated translateY offset.
+    const boxOf = (item) => ({
+      left: item.x - item.w * 0.5,
+      right: item.x + item.w * 0.5,
+      top: item.y + item.offset - item.h,
+      bottom: item.y + item.offset
+    });
     const placed = [];
     projected.forEach((item) => {
       let conflict = true;
@@ -820,9 +844,12 @@ export const ThreeScene = {
         conflict = false;
         guard += 1;
         for (const other of placed) {
-          const otherY = other.y + other.offset;
-          if (Math.abs(item.x - other.x) < 110 && Math.abs(item.y + item.offset - otherY) < 26) {
-            item.offset = otherY + 26 - item.y;
+          const a = boxOf(item);
+          const b = boxOf(other);
+          const overlaps = !(a.right + 6 <= b.left || b.right + 6 <= a.left || a.bottom + 2 <= b.top || b.bottom + 2 <= a.top);
+          if (overlaps) {
+            // Push down just past the other label's bottom edge (+2 gap).
+            item.offset += b.bottom + 2 - a.top;
             conflict = true;
           }
         }

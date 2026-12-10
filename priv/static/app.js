@@ -2358,14 +2358,46 @@ function buildRfReportMarkdown() {
     firstMoment += power * tau;
     secondMoment += power * tau * tau;
   }
+  // Multipath statistics are only defined when there is at least one path
+  // with positive power. With no paths (totalPower <= 0) they are
+  // unavailable — never report them as a zero/flat channel.
+  const multipath = { available: false, rmsDelayNs: null, coherenceBwHz: null };
   let sigmaTauS = 0;
   if (totalPower > 0) {
     const meanTau = firstMoment / totalPower;
     const meanTau2 = secondMoment / totalPower;
-    sigmaTauS = Math.sqrt(Math.max(0, meanTau2 - meanTau * meanTau));
+    const variance = meanTau2 - meanTau * meanTau;
+    // Preserve nonzero spreads below 1 ps: only a (numerically) zero
+    // variance at/below 1e-18 s counts as floating-point zero.
+    sigmaTauS = variance > 0 ? Math.sqrt(Math.max(0, variance)) : 0;
+    if (sigmaTauS <= 1e-18) sigmaTauS = 0;
+    const sigmaTauNs = sigmaTauS * 1e9;
+    // Bc = 0.2 / στ (see docs/design/physics-depth.md, "|H(f)|" note).
+    const coherenceBwHz = sigmaTauS > 1e-18 ? 0.2 / sigmaTauS : null;
+    multipath.available = true;
+    multipath.rmsDelayNs = sigmaTauNs;
+    multipath.coherenceBwHz = coherenceBwHz;
   }
-  const sigmaTauNs = sigmaTauS * 1e9;
-  const bcLabel = sigmaTauS > 1e-12 ? `${(1 / (5 * sigmaTauS * 1e6)).toFixed(2)} MHz` : "Flat (zero delay spread)";
+  const sigmaTauNs = multipath.rmsDelayNs;
+  const sigmaTauLabel =
+    sigmaTauNs === null
+      ? "N/A (no paths)"
+      : sigmaTauNs > 0 && sigmaTauNs < 0.01
+        ? `${(sigmaTauNs * 1000).toFixed(2)} ps (${sigmaTauNs.toFixed(5)} ns)`
+        : `${sigmaTauNs.toFixed(2)} ns`;
+  const coherenceBwHz = multipath.coherenceBwHz;
+  const bcLabel =
+    coherenceBwHz === null
+      ? sigmaTauNs === null
+        ? "N/A (no paths)"
+        : "Flat (zero delay spread)"
+      : coherenceBwHz >= 1e9
+        ? `${(coherenceBwHz / 1e9).toFixed(2)} GHz`
+        : coherenceBwHz >= 1e6
+          ? `${(coherenceBwHz / 1e6).toFixed(2)} MHz`
+          : coherenceBwHz >= 1e3
+            ? `${(coherenceBwHz / 1e3).toFixed(2)} kHz`
+            : `${coherenceBwHz.toFixed(2)} Hz`;
   const rays = paths
     .map((path, index) => ({
       index,
@@ -2434,7 +2466,7 @@ function buildRfReportMarkdown() {
     `| Link Margin (dB) | ${rfReportFmt(linkMarginDb, 2)} |`,
     `| Shannon Capacity (Mbps) | ${rfReportFmt(capacityMbps, 2)} |`,
     `| BER | ${ber !== null ? ber.toFixed(4) : "—"} |`,
-    `| RMS Delay Spread (στ) | ${sigmaTauNs.toFixed(2)} ns |`,
+    `| RMS Delay Spread (στ) | ${sigmaTauLabel} |`,
     `| Coherence Bandwidth (Bc) | ${bcLabel} |`,
     "",
     ...(() => {
