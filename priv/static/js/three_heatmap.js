@@ -84,6 +84,14 @@ export function buildHeatmap(host, SCENE3D_COLORS) {
       updateHeatmapIfDirty(host);
     };
     window.addEventListener("chronos:cov-tier", host.onCovTierEvent);
+    if (host.onBaselineCovEvent && window.removeEventListener) {
+      window.removeEventListener("chronos:baseline-cov", host.onBaselineCovEvent);
+    }
+    host.onBaselineCovEvent = () => {
+      paintHeatLegend(host, host.heatPeak ?? null, host.heatFloor ?? null, normalizeHeatMetric(host.heatMetric));
+      syncCoverageDelta(host, normalizeHeatMetric(host.heatMetric));
+    };
+    window.addEventListener("chronos:baseline-cov", host.onBaselineCovEvent);
   }
 
   if (!host.heatmapLegendEl) {
@@ -139,6 +147,70 @@ export function buildHeatmap(host, SCENE3D_COLORS) {
     paintHeatLegend(host, null, null, normalizeHeatMetric(host.heatMetric));
   }
 }
+
+function syncCoverageState(host, metric) {
+  if (typeof window === "undefined") return;
+  const activeMetric = normalizeHeatMetric(metric !== undefined && metric !== null ? metric : host.heatMetric);
+  const covPct = host.heatCoveragePct;
+  const visible = host.heatmapOn !== false;
+  if (visible && activeMetric !== "shadow" && Number.isFinite(covPct)) {
+    const frame = host.frame;
+    const bounds = host.currentBounds || (frame && typeof host.frameBounds === "function" ? host.frameBounds(frame) : null);
+    const thresholds = covThresholds(host.covTier);
+    const threshold = activeMetric === "snr" ? thresholds.snrDb : thresholds.rssiDbm;
+    window.__chronosCoverageState = {
+      pct: covPct,
+      metric: activeMetric,
+      tier: normalizeCovTier(host.covTier),
+      boundsKey:
+        bounds && [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY].every((v) => Number.isFinite(v))
+          ? `${bounds.minX.toFixed(2)},${bounds.minY.toFixed(2)},${bounds.maxX.toFixed(2)},${bounds.maxY.toFixed(2)}`
+          : null,
+      frameTick: frame && Number.isFinite(Number(frame.tick)) ? Math.round(Number(frame.tick)) : null,
+      thresholdLabel: activeMetric === "snr" ? `SNR ≥ ${threshold} dB` : `RSSI ≥ ${threshold} dBm`
+    };
+  } else {
+    window.__chronosCoverageState = null;
+  }
+}
+
+function syncCoverageDelta(host, metric) {
+  if (typeof document === "undefined" || !document.documentElement || !document.documentElement.dataset) return;
+  const el = host.heatCoverageEl;
+  const activeMetric = normalizeHeatMetric(metric !== undefined && metric !== null ? metric : host.heatMetric);
+  const covPct = host.heatCoveragePct;
+  const base = typeof window !== "undefined" ? window.__chronosBaselineCov : null;
+  const cur = typeof window !== "undefined" ? window.__chronosCoverageState : null;
+  let delta = null;
+  if (
+    base &&
+    cur &&
+    Number.isFinite(base.pct) &&
+    Number.isFinite(cur.pct) &&
+    base.metric === cur.metric &&
+    base.tier === cur.tier &&
+    base.boundsKey === cur.boundsKey &&
+    activeMetric !== "shadow" &&
+    Number.isFinite(covPct)
+  ) {
+    delta = covPct - base.pct;
+  }
+  document.documentElement.dataset.chronosCovDelta = delta === null ? "" : delta.toFixed(1);
+  if (!el) return;
+  const existing = el.querySelector ? el.querySelector("[data-heat-cov-delta]") : null;
+  if (delta === null) {
+    if (existing) existing.remove();
+    return;
+  }
+  const kind = delta > 0.05 ? "is-good" : delta < -0.05 ? "is-bad" : "is-flat";
+  const text = delta > 0.05 ? `(+${delta.toFixed(1)}%)` : delta < -0.05 ? `(−${Math.abs(delta).toFixed(1)}%)` : "(0.0%)";
+  const span = existing || document.createElement("span");
+  span.className = "heat-cov-delta " + kind;
+  span.setAttribute("data-heat-cov-delta", "");
+  span.textContent = text;
+  if (!existing) el.appendChild(span);
+}
+
 export function paintHeatLegend(host, peak, floor, metric) {
   const canvas = host.heatmapLegendCanvas;
   if (!canvas || !host.heatmapLut) return;
@@ -189,9 +261,15 @@ export function paintHeatLegend(host, peak, floor, metric) {
       if (host.heatmapLegendEl) delete host.heatmapLegendEl.dataset.heatCoveragePct;
     }
   }
+  syncCoverageState(host, activeMetric);
+  syncCoverageDelta(host, activeMetric);
 }
 export function updateHeatmapIfDirty(host) {
   if (!host.heatmapDirty || !host.heatmapOn || !host.THREE || !host.world) {
+    if (!host.heatmapOn) {
+      syncCoverageState(host, normalizeHeatMetric(host.heatMetric));
+      syncCoverageDelta(host, normalizeHeatMetric(host.heatMetric));
+    }
     if (!host.heatmapOn && typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
       document.documentElement.dataset.chronosHeatContourCells = "0";
     }
@@ -199,6 +277,9 @@ export function updateHeatmapIfDirty(host) {
   }
   host.heatmapDirty = false;
   if (!host.frame) {
+    host.heatCoveragePct = null;
+    syncCoverageState(host, normalizeHeatMetric(host.heatMetric));
+    syncCoverageDelta(host, normalizeHeatMetric(host.heatMetric));
     if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
       document.documentElement.dataset.chronosHeatContourCells = "0";
     }
@@ -464,6 +545,14 @@ export function disposeHeatmap(host) {
     window.removeEventListener("chronos:cov-tier", host.onCovTierEvent);
   }
   host.onCovTierEvent = null;
+  if (host.onBaselineCovEvent && typeof window !== "undefined" && window.removeEventListener) {
+    window.removeEventListener("chronos:baseline-cov", host.onBaselineCovEvent);
+  }
+  host.onBaselineCovEvent = null;
+  if (typeof window !== "undefined") window.__chronosCoverageState = null;
+  if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+    document.documentElement.dataset.chronosCovDelta = "";
+  }
   host.heatWallSegs = null;
   host.heatTxFlat = null;
   host.heatTxIds = null;

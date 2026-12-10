@@ -1075,6 +1075,18 @@ function openShortcuts() {
 
 // --- Global wiring ---------------------------------------------------------
 
+let baselinePinnedAt = 0;
+
+function reconcileBaselineCov() {
+  if (!window.__chronosBaselineCov) return;
+  if (Date.now() - baselinePinnedAt <= 1500) return;
+  if (!document.querySelector('button[phx-click="pin_baseline"]')) return;
+  window.__chronosBaselineCov = null;
+  window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: null }));
+}
+
+window.__chronosReconcileBaselineCov = reconcileBaselineCov;
+
 document.addEventListener("click", (event) => {
   const actionButton = closestFrom(
     event.target,
@@ -1113,8 +1125,17 @@ document.addEventListener("click", (event) => {
   const phxEl = closestFrom(event.target, "[phx-click]");
   if (phxEl && !isDisabledEl(phxEl)) {
     const value = phxEl.getAttribute("phx-click");
-    if (value === "pin_baseline") toast("Baseline pinned");
-    else if (value === "clear_baseline") toast("Baseline cleared");
+    if (value === "pin_baseline") {
+      const snap = window.__chronosCoverageState ? { ...window.__chronosCoverageState } : null;
+      window.__chronosBaselineCov = snap;
+      baselinePinnedAt = Date.now();
+      window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: snap }));
+      toast(snap ? "Baseline pinned" : "Baseline pinned (link metrics only)");
+    } else if (value === "clear_baseline") {
+      window.__chronosBaselineCov = null;
+      window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: null }));
+      toast("Baseline cleared");
+    }
     else if (value === "add_wall") toast("Wall added");
   }
 });
@@ -1810,6 +1831,7 @@ function initWalkTest() {
     const frame = event.detail;
     lastFrame = frame;
     window.lastFrame = frame;
+    reconcileBaselineCov();
     updateLinkBudgetBreakdown(frame);
     if (!walkRecording || !frame) return;
     const sample = coherentWalkSample(frame);
@@ -2180,6 +2202,30 @@ function buildRfReportMarkdown() {
     `| Shannon Capacity (Mbps) | ${rfReportFmt(capacityMbps, 2)} |`,
     `| BER | ${ber !== null ? ber.toFixed(4) : "—"} |`,
     "",
+    ...(() => {
+      const base = window.__chronosBaselineCov;
+      const cur = window.__chronosCoverageState;
+      if (
+        !base ||
+        !cur ||
+        !Number.isFinite(base.pct) ||
+        !Number.isFinite(cur.pct) ||
+        base.metric !== cur.metric ||
+        base.tier !== cur.tier ||
+        base.boundsKey !== cur.boundsKey ||
+        cur.metric === "shadow" ||
+        cur.frameTick !== tick
+      ) {
+        return [];
+      }
+      const delta = cur.pct - base.pct;
+      const deltaStr = delta > 0 ? `+${delta.toFixed(1)}%` : `${delta.toFixed(1)}%`;
+      const thresholdLabel = cur.thresholdLabel || "";
+      return [
+        `- **Spatial Coverage vs Baseline (${thresholdLabel}):** ${cur.pct.toFixed(1)}% (${deltaStr} vs ${base.pct.toFixed(1)}%)`,
+        ""
+      ];
+    })(),
     "## Multipath Propagation Rays",
     ""
   ];

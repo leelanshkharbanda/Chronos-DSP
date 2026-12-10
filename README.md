@@ -266,7 +266,7 @@ NODE_PATH=tools/ui_oracle/node_modules node scripts/e2e_studio.mjs [url] [outDir
 
 Defaults to `http://127.0.0.1:4000/`; pass an `outDir` to save
 `e2e_desktop.png`, `e2e_tablet.png`, and `e2e_mobile.png` screenshots. Exits
-non-zero on any console error, page exception, or failed assertion. (64 assertions in v2.4.0, including `desktop.no-stage-clip`, `controls.link-budget-breakdown`, `rail.multi-ap-summary`, and `rail.ray-highlight`.)
+non-zero on any console error, page exception, or failed assertion. (65 assertions in v2.5.0, including `desktop.no-stage-clip`, `controls.link-budget-breakdown`, `rail.multi-ap-summary`, `rail.ray-highlight`, and `three.baseline-cov-delta`.) v2.5.0 adds **Live Spatial Coverage % Delta (`ΔCov`) on Pin Baseline**: pinning a baseline from the Controls rail shows the live coverage change (`+x.x%`) in the 3D heat legend until cleared.
 
 ## JSON API
 
