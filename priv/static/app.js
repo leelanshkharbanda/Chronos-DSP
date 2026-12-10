@@ -675,6 +675,7 @@ const COMMANDS = [
   { id: "layer-heatmap", title: "Toggle RF Heatmap", hint: "H", keywords: "layer rf heatmap toggle overlay", run: () => dispatchLayerToggle("heatmap", "RF Heatmap toggled") },
   { id: "layer-wavefront", title: "Toggle Wavefront Pulses", hint: "W", keywords: "layer wavefront pulses toggle overlay", run: () => dispatchLayerToggle("wavefront", "Wavefront Pulses toggled") },
   { id: "layer-fresnel", title: "Toggle Fresnel Zones", hint: "F", keywords: "layer fresnel zones toggle overlay", run: () => dispatchLayerToggle("fresnel", "Fresnel zones toggled") },
+  { id: "toggle-antenna", title: "Toggle Antenna Radiation Patterns", hint: "A", keywords: "3d layer antenna pattern dipole lobe toggle", run: () => dispatchLayerToggle("antenna", "Antenna patterns toggled") },
   { id: "color-kind", title: "Color by Kind", keywords: "layer color by kind category", run: () => activate(["phx-value-color_by", "phx-value-color-by", "data-color-by", "phx-value-color"], "kind", ["set_color_by", "color_by", "set_color_mode", "color_mode"], ["color by kind", "kind"]) },
   { id: "color-gain", title: "Color by Gain", keywords: "layer color by gain power", run: () => activate(["phx-value-color_by", "phx-value-color-by", "data-color-by", "phx-value-color"], "gain", ["set_color_by", "color_by", "set_color_mode", "color_mode"], ["color by gain", "gain"]) },
   { id: "color-delay", title: "Color by Delay", keywords: "layer color by delay time", run: () => activate(["phx-value-color_by", "phx-value-color-by", "data-color-by", "phx-value-color"], "delay", ["set_color_by", "color_by", "set_color_mode", "color_mode"], ["color by delay", "delay"]) },
@@ -949,6 +950,7 @@ const SHORTCUT_ROWS = [
   ["4", "LOS camera"],
   ["0", "Fit camera"],
   ["F", "Toggle Fresnel zones"],
+  ["A", "Toggle antenna patterns"],
   ["T", "Freeze / Unfreeze telemetry trace"],
   ["?", "Show keyboard shortcuts"],
   ["Esc", "Close dialog"]
@@ -1070,7 +1072,16 @@ window.addEventListener("keydown", (event) => {
   } else if (lower === "t") {
     event.preventDefault();
     toggleTelemetryFreeze();
+  } else if (lower === "a") {
+    if (event.repeat) return;
+    const stage = document.getElementById("sim-3d");
+    if (stage && (target === stage || (typeof stage.contains === "function" && stage.contains(target)))) {
+      return;
+    }
+    event.preventDefault();
+    dispatchLayerToggle("antenna", "Antenna patterns toggled");
   } else if (key === "1" || key === "2" || key === "3" || key === "4" || key === "0" || lower === "f") {
+    if (lower === "f" && event.repeat) return;
     const stage = document.getElementById("sim-3d");
     if (stage && (target === stage || (typeof stage.contains === "function" && stage.contains(target)))) {
       return;
@@ -2275,6 +2286,11 @@ window.addEventListener("phx:copy_share_url", (e) => {
   } else {
     toast("Copy failed — URL selected");
   }
+});
+
+window.addEventListener("chronos:toast", (e) => {
+  const msg = e && e.detail && e.detail.message;
+  if (msg) toast(msg);
 });
 
 const csrfToken = document.querySelector("meta[name='csrf-token']")?.getAttribute("content");

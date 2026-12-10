@@ -307,4 +307,23 @@ defmodule Chronos.SceneEditTest do
       end
     end
   end
+
+  describe "add_wall_at bounds and coordinate guards" do
+    test "rejects huge integer coordinates cleanly", %{world: world} do
+      assert {:error, :invalid_payload} = SceneEdit.add_wall_at(world, {10 ** 400, 0}, {1.0, 0.0})
+    end
+
+    test "clamps to bounds and rejects walls collapsed below minimum", %{world: world} do
+      assert {:error, :too_short} =
+               SceneEdit.add_wall_at(world, {100.0, 100.0}, {100.1, 100.0}, bounds: @bounds)
+
+      assert {:ok, updated, wall_id} =
+               SceneEdit.add_wall_at(world, {-100.0, 0.0}, {100.0, 0.0}, bounds: @bounds)
+
+      wall = World.wall(updated, wall_id)
+      assert [{x1, y1, _}, {x2, y2, _} | _] = wall.vertices
+      assert x1 == -3.0 - @margin and x2 == 3.0 + @margin
+      assert y1 == 0.0 and y2 == 0.0
+    end
+  end
 end
