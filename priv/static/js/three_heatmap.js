@@ -60,14 +60,20 @@ export function buildHeatmap(host, SCENE3D_COLORS) {
     probeEl.style.cssText = "display:block;font-size:11px;line-height:1.4;margin-top:2px;";
     probeEl.textContent = "";
     probeEl.hidden = true;
+    const covEl = document.createElement("span");
+    covEl.className = "scene-3d-heat-coverage";
+    covEl.style.cssText = "display:block;font-size:11px;line-height:1.4;margin-top:2px;opacity:0.9;";
+    covEl.textContent = "";
     legend.appendChild(canvas);
     legend.appendChild(labels);
     legend.appendChild(probeEl);
+    legend.appendChild(covEl);
     host.heatmapLegendEl = legend;
     host.heatmapLegendCanvas = canvas;
     host.heatmapPeakEl = peakEl;
     host.heatmapFloorEl = floorEl;
     host.heatProbeEl = probeEl;
+    host.heatCoverageEl = covEl;
     host.el.appendChild(legend);
     paintHeatLegend(host, null, null, normalizeHeatMetric(host.heatMetric));
   }
@@ -104,6 +110,17 @@ export function paintHeatLegend(host, peak, floor, metric) {
     host.heatmapLegendEl.dataset.heatMetric = activeMetric;
     host.heatmapLegendEl.dataset.heatLabel = label;
     host.heatmapLegendEl.dataset.heatUnit = unit;
+  }
+  if (host.heatCoverageEl) {
+    if (host.heatCoveragePct != null && Number.isFinite(host.heatCoveragePct)) {
+      const p = host.heatCoveragePct.toFixed(1);
+      const covLabel = activeMetric === "shadow" ? `Shadowed ${p}%` : activeMetric === "snr" ? `Cov ${p}% ≥ 10 dB` : `Cov ${p}% ≥ -75 dBm`;
+      host.heatCoverageEl.textContent = covLabel;
+      if (host.heatmapLegendEl) host.heatmapLegendEl.dataset.heatCoveragePct = p;
+    } else {
+      host.heatCoverageEl.textContent = "";
+      if (host.heatmapLegendEl) delete host.heatmapLegendEl.dataset.heatCoveragePct;
+    }
   }
 }
 export function updateHeatmapIfDirty(host) {
@@ -173,11 +190,13 @@ export function updateHeatmapIfDirty(host) {
   const vals = new Float32Array(N * N);
   let peak = -Infinity;
   let floorVal = Infinity;
+  let covered = 0;
   for (let row = 0; row < N; row += 1) {
     const y = bounds.minY + ((N - 1 - row) / (N - 1)) * (bounds.maxY - bounds.minY);
     for (let col = 0; col < N; col += 1) {
       const x = bounds.minX + (col / (N - 1)) * (bounds.maxX - bounds.minX);
       let best = metric === "shadow" ? Infinity : -Infinity;
+      let bestRssi = -Infinity, bestWall = 0;
       txNodes.forEach((tx) => {
         const txX = Number(tx.pos[0]) || 0;
         const tyY = Number(tx.pos[1]) || 0;
@@ -199,17 +218,27 @@ export function updateHeatmapIfDirty(host) {
         const rssiDbm = Number(txPower) + Number(txGain) + Number(rxGain) - Number(cableLoss) - fspl - wallLoss;
         const value = heatMetricValue({ rssiDbm, noiseDbm, fsplDb: fspl, wallLossDb: wallLoss }, metric);
         if (metric === "shadow") {
-          if (value < best) best = value;
+          if (value < best) {
+            best = value;
+            bestRssi = rssiDbm;
+            bestWall = wallLoss;
+          }
         } else if (value > best) {
           best = value;
+          bestRssi = rssiDbm;
+          bestWall = wallLoss;
         }
       });
+      if (txNodes.length > 0) {
+        if (metric === "shadow" ? bestWall > 0 : metric === "snr" ? (bestRssi - noiseDbm) >= 10 : bestRssi >= -75) covered += 1;
+      }
       const v = txNodes.length ? best : metric === "shadow" ? 0 : -120;
       vals[row * N + col] = v;
       if (v > peak) peak = v;
       if (v < floorVal) floorVal = v;
     }
   }
+  host.heatCoveragePct = txNodes.length > 0 ? (covered / (N * N)) * 100 : null;
   const dyn = host.dynamicRangeDb != null && Number.isFinite(Number(host.dynamicRangeDb)) ? Number(host.dynamicRangeDb) : -40;
   let floor;
   if (metric === "shadow") {
@@ -337,6 +366,8 @@ export function disposeHeatmap(host) {
   host.heatmapLegendCanvas = null;
   host.heatmapPeakEl = null;
   host.heatmapFloorEl = null;
+  host.heatCoverageEl = null;
+  host.heatCoveragePct = null;
   if (host.heatmapTexture) {
     host.heatmapTexture.dispose();
     host.heatmapTexture = null;

@@ -357,6 +357,7 @@ export const SimCanvas = {
     this.placedLabels = [];
     this.heatmapCanvas = null;
     this.heatmapKey = "";
+    this.heatCoveragePct = null;
     this.heatMetric = normalizeHeatMetric(readChronosUiState().heatMetric);
     this.heatMetricSelect = null;
     this.onHeatMetricChange = null;
@@ -866,8 +867,14 @@ export const SimCanvas = {
 
   buildHeatmap(frame, nodes, walls, view) {
     const tx = (nodes || []).find((node) => node.type === "tx" && node.pos);
-    if (!tx || !tx.pos) return null;
-    if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
+    if (!tx || !tx.pos) {
+      this.heatCoveragePct = null;
+      return null;
+    }
+    if (typeof document === "undefined" || typeof document.createElement !== "function") {
+      this.heatCoveragePct = null;
+      return null;
+    }
 
     const metrics = (frame && frame.metrics) || {};
     const txPowerDbm = finiteOr(metrics.tx_power_dbm, 10);
@@ -889,10 +896,14 @@ export const SimCanvas = {
     canvas.width = HEATMAP_GRID;
     canvas.height = HEATMAP_GRID;
     const hctx = canvas.getContext("2d");
-    if (!hctx) return null;
+    if (!hctx) {
+      this.heatCoveragePct = null;
+      return null;
+    }
     const image = hctx.createImageData(HEATMAP_GRID, HEATMAP_GRID);
     const data = image.data;
     const c = 299792458;
+    let covered = 0;
 
     for (let row = 0; row < HEATMAP_GRID; row += 1) {
       const y = view.maxY - ((row + 0.5) / HEATMAP_GRID) * (view.maxY - view.minY);
@@ -905,6 +916,7 @@ export const SimCanvas = {
         const rssiDbm =
           txPowerDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb - wallLossDb;
         const value = heatMetricValue({ rssiDbm, noiseDbm, fsplDb, wallLossDb }, metric);
+        if (metric === "shadow" ? wallLossDb > 0 : metric === "snr" ? value >= 10 : rssiDbm >= -75) covered += 1;
         const normalized =
           metric === "snr"
             ? clamp((value + 10) / 90, 0, 1)
@@ -918,6 +930,7 @@ export const SimCanvas = {
         data[offset + 3] = Math.round(normalized * HEATMAP_MAX_ALPHA);
       }
     }
+    this.heatCoveragePct = (covered / (HEATMAP_GRID * HEATMAP_GRID)) * 100;
     hctx.putImageData(image, 0, 0);
     return canvas;
   },
@@ -951,17 +964,31 @@ export const SimCanvas = {
         : metric === "shadow"
           ? "0 to 100 dB"
           : "-110 to -30 dBm";
+    const covText =
+      this.heatCoveragePct != null && Number.isFinite(this.heatCoveragePct)
+        ? metric === "shadow"
+          ? `Shadowed ${this.heatCoveragePct.toFixed(1)}%`
+          : metric === "snr"
+            ? `Cov ${this.heatCoveragePct.toFixed(1)}% ≥ 10 dB`
+            : `Cov ${this.heatCoveragePct.toFixed(1)}% ≥ -75 dBm`
+        : "";
     const barW = 96;
     const barH = 8;
     const x = 18;
-    const barY = h - 72;
+    const hasCov = covText.length > 0;
+    const barY = hasCov ? h - 86 : h - 72;
+    const boxH = hasCov ? 56 : 36;
     const labelW = (() => {
       ctx.save();
       ctx.font = "600 11px ui-monospace, SFMono-Regular, monospace";
       const measured = ctx.measureText(label).width;
       const rangeMeasured = ctx.measureText(range).width;
       ctx.restore();
-      return Math.max(measured, rangeMeasured);
+      ctx.save();
+      ctx.font = "500 11px ui-monospace, SFMono-Regular, monospace";
+      const covMeasured = covText ? ctx.measureText(covText).width : 0;
+      ctx.restore();
+      return Math.max(measured, rangeMeasured, covMeasured);
     })();
     const legendW = Math.max(barW, labelW) + 16;
 
@@ -969,8 +996,8 @@ export const SimCanvas = {
     ctx.fillStyle = COLORS.overlayBackdrop;
     ctx.strokeStyle = COLORS.badgeStroke;
     ctx.lineWidth = 1;
-    ctx.fillRect(x - 4, barY - 30, legendW, 36);
-    ctx.strokeRect(x - 4, barY - 30, legendW, 36);
+    ctx.fillRect(x - 4, barY - 30, legendW, boxH);
+    ctx.strokeRect(x - 4, barY - 30, legendW, boxH);
 
     for (let i = 0; i < barW; i += 1) {
       const t = barW > 1 ? i / (barW - 1) : 0;
@@ -990,6 +1017,11 @@ export const SimCanvas = {
     ctx.fillStyle = COLORS.muted;
     ctx.font = "500 11px ui-monospace, SFMono-Regular, monospace";
     ctx.fillText(range, x, barY + barH + 8);
+    if (covText) {
+      ctx.fillStyle = COLORS.muted;
+      ctx.font = "500 11px ui-monospace, SFMono-Regular, monospace";
+      ctx.fillText(covText, x, barY + barH + 22);
+    }
     ctx.restore();
   },
 
