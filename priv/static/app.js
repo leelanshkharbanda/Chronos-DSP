@@ -313,6 +313,8 @@ function labScenarioTexts(scenario) {
   if (scenario === "corridor") return ["l-corridor", "l corridor", "corridor"];
   if (scenario === "office_glass") return ["glass partition", "office glass", "glass"];
   if (scenario === "statistical_tdl") return ["statistical tdl", "statistical"];
+  if (scenario === "urban_canyon") return ["urban canyon", "urban"];
+  if (scenario === "warehouse") return ["metal warehouse", "warehouse", "metal"];
   return [String(scenario || "")];
 }
 
@@ -663,6 +665,8 @@ const COMMANDS = [
   { id: "scenario-statistical-tdl", title: "Statistical TDL", keywords: "scenario statistical tdl fading", run: () => activate(["phx-value-scenario", "phx-value-id", "data-scenario"], "statistical_tdl", ["set_scenario", "scenario"], ["statistical tdl", "statistical"]) },
   { id: "scenario-corridor", title: "L-corridor", keywords: "scenario corridor l corridor", run: () => activate(["phx-value-scenario", "phx-value-id", "data-scenario"], "corridor", ["set_scenario", "scenario"], ["l-corridor", "l corridor", "corridor"]) },
   { id: "scenario-office-glass", title: "Glass partition", keywords: "scenario glass partition office glass", run: () => activate(["phx-value-scenario", "phx-value-id", "data-scenario"], "office_glass", ["set_scenario", "scenario"], ["glass partition", "office glass", "glass"]) },
+  { id: "scenario-urban-canyon", title: "Urban canyon", keywords: "scenario urban canyon street facades", run: () => activate(["phx-value-scenario", "phx-value-id", "data-scenario"], "urban_canyon", ["set_scenario", "scenario"], ["urban canyon", "urban"]) },
+  { id: "scenario-warehouse", title: "Metal warehouse", keywords: "scenario metal warehouse racking aisles", run: () => activate(["phx-value-scenario", "phx-value-id", "data-scenario"], "warehouse", ["set_scenario", "scenario"], ["metal warehouse", "warehouse", "metal"]) },
   // View and camera
   { id: "view-3d", title: "3D View", keywords: "view camera 3d three_d scene", run: () => ensureThreeDView() },
   { id: "view-2d", title: "Top-down 2D View", keywords: "view camera 2d top down two_d plan", run: () => activate(["phx-value-view", "data-view", "phx-value-mode"], ["top_down", "two_d", "2d"], ["set_view", "view", "view_mode"], ["top-down 2d view", "top-down", "2d view"]) },

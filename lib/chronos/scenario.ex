@@ -33,6 +33,12 @@ defmodule Chronos.Scenario do
   @office_glass_center {2.0, 0.6}
   @office_glass_rx 1.5
   @office_glass_ry 1.7
+  @urban_canyon_center {1.1, 0.0}
+  @urban_canyon_rx 1.8
+  @urban_canyon_ry 0.85
+  @warehouse_center {1.2, 0.0}
+  @warehouse_rx 1.6
+  @warehouse_ry 1.5
   # Absolute-mode receiver noise terms for the first-paint operating point:
   # a 100 MHz noise bandwidth at a 40 dB noise figure puts the thermal floor
   # at -54 dBm, roughly 10 dB below the orbit receiver's ~-43 dBm, so BER
@@ -77,6 +83,22 @@ defmodule Chronos.Scenario do
       description:
         "Glass partition vs concrete pillar contrasting transmission loss and RF shadow zones.",
       cue: "Receiver crosses the glass shadow; compare the concrete pillar's deeper fade."
+    },
+    %{
+      id: "urban_canyon",
+      name: "Urban canyon",
+      description:
+        "Parallel reinforced-concrete and brick street facades creating strong canyon reflections.",
+      cue:
+        "Receiver travels down the street canyon; watch multipath reflections and delay spread spike behind building corners."
+    },
+    %{
+      id: "warehouse",
+      name: "Metal warehouse",
+      description:
+        "Metallic racking aisles (40 dB blocking) causing sharp LOS-to-NLOS shadow cliffs.",
+      cue:
+        "Receiver rounds a metal racking aisle; watch RSSI plunge 40 dB across the metallic shadow edge."
     }
   ]
 
@@ -158,6 +180,14 @@ defmodule Chronos.Scenario do
   def world("office_glass"),
     do: showcase_world({-2.2, 0.0, 0.0}, office_glass_ellipse()) |> add_office_glass_walls()
 
+  def world("urban_canyon"),
+    do:
+      showcase_world({-2.0, -0.2, 0.0}, urban_canyon_ellipse())
+      |> add_urban_canyon_walls()
+
+  def world("warehouse"),
+    do: showcase_world({-2.1, 1.5, 0.0}, warehouse_ellipse()) |> add_warehouse_walls()
+
   def world(other) when is_atom(other), do: world(Atom.to_string(other))
   def world(_other), do: world(default_id())
 
@@ -179,6 +209,8 @@ defmodule Chronos.Scenario do
       "statistical_tdl" -> step_orbit(world, dt)
       "corridor" -> step_ellipse(world, dt, corridor_ellipse())
       "office_glass" -> step_ellipse(world, dt, office_glass_ellipse())
+      "urban_canyon" -> step_ellipse(world, dt, urban_canyon_ellipse())
+      "warehouse" -> step_ellipse(world, dt, warehouse_ellipse())
       _other -> World.step(world, dt)
     end
   end
@@ -219,6 +251,14 @@ defmodule Chronos.Scenario do
 
   defp corridor_ellipse, do: {@corridor_center, @corridor_rx, @corridor_ry}
   defp office_glass_ellipse, do: {@office_glass_center, @office_glass_rx, @office_glass_ry}
+
+  @doc "Returns the receiver ellipse (`{center, rx, ry}`) for the `urban_canyon` scenario."
+  @spec urban_canyon_ellipse() :: {{float(), float()}, float(), float()}
+  def urban_canyon_ellipse, do: {@urban_canyon_center, @urban_canyon_rx, @urban_canyon_ry}
+
+  @doc "Returns the receiver ellipse (`{center, rx, ry}`) for the `warehouse` scenario."
+  @spec warehouse_ellipse() :: {{float(), float()}, float(), float()}
+  def warehouse_ellipse, do: {@warehouse_center, @warehouse_rx, @warehouse_ry}
 
   # Same ellipse kinematics as the orbit receiver, parameterised per scenario;
   # step_orbit/2 above is the orbit special case and stays untouched.
@@ -293,6 +333,50 @@ defmodule Chronos.Scenario do
       vertices: [{1.2, 1.2, 0.0}, {1.2, 2.7, 0.0}, {1.2, 2.7, 2.4}, {1.2, 1.2, 2.4}],
       normal: {1.0, 0.0, 0.0},
       material: :concrete
+    })
+  end
+
+  defp add_urban_canyon_walls(world) do
+    world
+    |> World.add_wall(%World.Wall{
+      id: :urban_canyon_north,
+      vertices: [{-2.2, 1.4, -1.0}, {3.4, 1.4, -1.0}, {3.4, 1.4, 2.2}, {-2.2, 1.4, 2.2}],
+      normal: {0.0, 1.0, 0.0},
+      material: :reinforced_concrete
+    })
+    |> World.add_wall(%World.Wall{
+      id: :urban_canyon_south,
+      vertices: [{-2.2, -1.4, -1.0}, {3.4, -1.4, -1.0}, {3.4, -1.4, 2.2}, {-2.2, -1.4, 2.2}],
+      normal: {0.0, 1.0, 0.0},
+      material: :brick
+    })
+    |> World.add_wall(%World.Wall{
+      id: :urban_canyon_corner,
+      vertices: [{0.2, -1.4, -1.0}, {0.2, -0.3, -1.0}, {0.2, -0.3, 2.2}, {0.2, -1.4, 2.2}],
+      normal: {1.0, 0.0, 0.0},
+      material: :reinforced_concrete
+    })
+  end
+
+  defp add_warehouse_walls(world) do
+    world
+    |> World.add_wall(%World.Wall{
+      id: :warehouse_aisle_west,
+      vertices: [{-0.6, -1.8, -1.0}, {-0.6, 0.6, -1.0}, {-0.6, 0.6, 1.8}, {-0.6, -1.8, 1.8}],
+      normal: {1.0, 0.0, 0.0},
+      material: :metal
+    })
+    |> World.add_wall(%World.Wall{
+      id: :warehouse_aisle_east,
+      vertices: [{1.1, -0.4, -1.0}, {1.1, 1.9, -1.0}, {1.1, 1.9, 1.8}, {1.1, -0.4, 1.8}],
+      normal: {1.0, 0.0, 0.0},
+      material: :metal
+    })
+    |> World.add_wall(%World.Wall{
+      id: :warehouse_partition,
+      vertices: [{2.8, -1.8, -1.0}, {2.8, 0.2, -1.0}, {2.8, 0.2, 1.8}, {2.8, -1.8, 1.8}],
+      normal: {1.0, 0.0, 0.0},
+      material: :drywall
     })
   end
 
