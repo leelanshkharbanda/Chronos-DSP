@@ -2346,6 +2346,26 @@ function buildRfReportMarkdown() {
   const ber = rfReportFinite(metrics.ber);
 
   const paths = (frame && frame.paths) || [];
+  let totalPower = 0;
+  let firstMoment = 0;
+  let secondMoment = 0;
+  for (const path of paths) {
+    const gainAbs = Math.abs(Number(path && path.gain) || 0);
+    const power = gainAbs * gainAbs;
+    if (power <= 0) continue;
+    const tau = Number(path && path.delay_s) || 0;
+    totalPower += power;
+    firstMoment += power * tau;
+    secondMoment += power * tau * tau;
+  }
+  let sigmaTauS = 0;
+  if (totalPower > 0) {
+    const meanTau = firstMoment / totalPower;
+    const meanTau2 = secondMoment / totalPower;
+    sigmaTauS = Math.sqrt(Math.max(0, meanTau2 - meanTau * meanTau));
+  }
+  const sigmaTauNs = sigmaTauS * 1e9;
+  const bcLabel = sigmaTauS > 1e-12 ? `${(1 / (5 * sigmaTauS * 1e6)).toFixed(2)} MHz` : "Flat (zero delay spread)";
   const rays = paths
     .map((path, index) => ({
       index,
@@ -2414,6 +2434,8 @@ function buildRfReportMarkdown() {
     `| Link Margin (dB) | ${rfReportFmt(linkMarginDb, 2)} |`,
     `| Shannon Capacity (Mbps) | ${rfReportFmt(capacityMbps, 2)} |`,
     `| BER | ${ber !== null ? ber.toFixed(4) : "—"} |`,
+    `| RMS Delay Spread (στ) | ${sigmaTauNs.toFixed(2)} ns |`,
+    `| Coherence Bandwidth (Bc) | ${bcLabel} |`,
     "",
     ...(() => {
       const base = window.__chronosBaselineCov;

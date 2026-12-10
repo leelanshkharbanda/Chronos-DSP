@@ -91,6 +91,10 @@ function pathDopplerHz(path) {
   return firstFiniteField(path, ["doppler_hz", "dopplerHz", "doppler_shift_hz", "doppler", "fd_hz", "frequency_shift_hz"]);
 }
 
+function fmtDb(v) {
+  return Number(Number(v).toFixed(1));
+}
+
 function rampColorHex(THREE, stops, t) {
   const clamped = clamp(t, 0, 1);
   const color = new THREE.Color(stops[0][1]);
@@ -2485,8 +2489,16 @@ export const ThreeScene = {
         labelX += normalX * 0.35;
         labelY += normalY * 0.35;
         entry.label.position.set(labelX, labelY, wallTopZ + 0.35);
-        const loss = wall.loss_db ?? wall.attenuation_db;
-        const lossStr = loss != null ? ` · ${loss} dB` : "";
+        const txLoss = Number(wall.transmission_loss_db);
+        const reflLoss = Number(wall.reflection_loss_db ?? wall.loss_db ?? wall.attenuation_db);
+        let lossStr = "";
+        if (Number.isFinite(txLoss) && txLoss > 0) {
+          lossStr = Number.isFinite(reflLoss)
+            ? ` · ${fmtDb(txLoss)} dB tx / ${fmtDb(reflLoss)} dB refl`
+            : ` · ${fmtDb(txLoss)} dB tx`;
+        } else if (Number.isFinite(reflLoss)) {
+          lossStr = ` · ${fmtDb(reflLoss)} dB refl`;
+        }
         entry.label.element.textContent = `${wall.material || wall.id}${lossStr}`;
       }
     });

@@ -39,6 +39,10 @@ const finiteOr = (v, fallback) => {
   return v != null && Number.isFinite(n) ? n : fallback;
 };
 
+function fmtDb(v) {
+  return Number(Number(v).toFixed(1));
+}
+
 export function dist2(ax, ay, bx, by) {
   const dx = ax - bx;
   const dy = ay - by;
@@ -1509,9 +1513,17 @@ export const SimCanvas = {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const loss = wall.loss_db ?? wall.attenuation_db;
+    const txLoss = Number(wall.transmission_loss_db);
+    const reflLoss = Number(wall.reflection_loss_db ?? wall.loss_db ?? wall.attenuation_db);
     const material = wall.material ? `${wall.material} ` : "";
-    const lossText = loss != null ? `${loss} dB · ` : "";
+    let lossText = "";
+    if (Number.isFinite(txLoss) && txLoss > 0) {
+      lossText = Number.isFinite(reflLoss)
+        ? `${fmtDb(txLoss)} dB tx / ${fmtDb(reflLoss)} dB refl · `
+        : `${fmtDb(txLoss)} dB tx · `;
+    } else if (Number.isFinite(reflLoss)) {
+      lossText = `${fmtDb(reflLoss)} dB refl · `;
+    }
     const zText = `z ${formatNumber(meanZ(wall.vertices))} m`;
     const labelText = `${material}${lossText}${zText}`;
 
