@@ -2492,6 +2492,59 @@ async function main() {
       );
     }
 
+    {
+      let handoff = null;
+      try {
+        const readHandoffCells = () =>
+          page.evaluate(
+            () => Number(document.documentElement.dataset.chronosHandoffCells || "0")
+          );
+        const beforeCells = await readHandoffCells().catch(() => NaN);
+        const sceneTab = page.locator('[data-rail-tab="scene"]').first();
+        await sceneTab.scrollIntoViewIfNeeded().catch(() => {});
+        await sceneTab.click({ timeout: 5000 }).catch(() => {});
+        await sleep(300);
+        const addBtn = page.locator('button[phx-click="add_tx"]').first();
+        await addBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await addBtn.click({ timeout: 5000 });
+        await waitFor(
+          () =>
+            page.evaluate(
+              () => Number(document.documentElement.dataset.chronosHandoffCells || "0") > 20
+            ),
+          4000,
+          100
+        );
+        const afterAddCells = await readHandoffCells().catch(() => NaN);
+        const removeBtn = page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').first();
+        if ((await page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').count().catch(() => 0)) > 0) {
+          await removeBtn.click({ timeout: 5000 }).catch(() => {});
+        }
+        await waitFor(
+          () =>
+            page.evaluate(
+              () => document.documentElement.dataset.chronosHandoffCells === "0"
+            ),
+          4000,
+          100
+        );
+        const afterRemoveCells = await readHandoffCells().catch(() => NaN);
+        handoff = { beforeCells, afterAddCells, afterRemoveCells };
+      } catch {}
+      check(
+        "three.handoff-boundary",
+        Boolean(
+          handoff &&
+            handoff.beforeCells === 0 &&
+            handoff.afterAddCells > 20 &&
+            handoff.afterRemoveCells === 0
+        ),
+        handoff
+          ? `chronosHandoffCells before=${handoff.beforeCells} afterAdd=${handoff.afterAddCells} afterRemove=${handoff.afterRemoveCells}`
+          : "chronosHandoffCells dataset did not go 0 -> >20 (add tx2) -> 0 (remove tx2) in Metal warehouse"
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {
