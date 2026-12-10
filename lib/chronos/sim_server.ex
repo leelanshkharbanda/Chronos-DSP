@@ -151,6 +151,18 @@ defmodule Chronos.SimServer do
   def set_sample_rate(pid, sample_rate),
     do: GenServer.call(pid, {:set_sample_rate, sample_rate}, @call_timeout)
 
+  @doc """
+  Changes the channel bandwidth (receiver noise bandwidth in Hz).
+
+  A render option like `sample_rate`: it survives `reset/1` and
+  `set_scenario/2` without touching the world. Finite numbers are clamped
+  to `Chronos.Channel.Physics.bandwidth_range/0` (1 Hz to 1 THz); anything
+  else is rejected with `{:error, :invalid_value}`.
+  """
+  @spec set_bandwidth_hz(pid(), number()) :: :ok | {:error, :invalid_value}
+  def set_bandwidth_hz(pid, bandwidth_hz),
+    do: GenServer.call(pid, {:set_bandwidth_hz, bandwidth_hz}, @call_timeout)
+
   @doc "Switches to a built-in scenario and resets the tick counter."
   @spec set_scenario(pid(), Scenario.id()) :: :ok
   def set_scenario(pid, scenario),
@@ -411,6 +423,21 @@ defmodule Chronos.SimServer do
     else
       {:reply, {:error, :invalid_value}, state}
     end
+  end
+
+  def handle_call({:set_bandwidth_hz, bandwidth_hz}, _from, state)
+      when is_number(bandwidth_hz) do
+    if Physics.finite?(bandwidth_hz) do
+      {minimum, maximum} = Physics.bandwidth_range()
+      bw = clamp(bandwidth_hz * 1.0, minimum, maximum)
+      {:reply, :ok, %{state | bandwidth_hz: bw}}
+    else
+      {:reply, {:error, :invalid_value}, state}
+    end
+  end
+
+  def handle_call({:set_bandwidth_hz, _value}, _from, state) do
+    {:reply, {:error, :invalid_value}, state}
   end
 
   def handle_call({:set_scenario, scenario}, _from, state) do
