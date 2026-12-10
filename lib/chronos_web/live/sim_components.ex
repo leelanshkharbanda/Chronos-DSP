@@ -710,7 +710,7 @@ defmodule ChronosWeb.SimComponents do
 
         <div :for={wall <- @panel.walls} class="wall-card" id={"wall-card-#{wall.id}"}>
           <div class="wall-card-head">
-            <strong><%= wall.id %></strong>
+            <button type="button" class="wall-select-btn" data-select-wall={wall.id} aria-pressed="false" title="Highlight wall in 3D/2D"><%= wall.id %></button>
             <span
               :if={Map.has_key?(wall, :length_m) or Map.has_key?(wall, :transmission_loss_db)}
               class="wall-meta"

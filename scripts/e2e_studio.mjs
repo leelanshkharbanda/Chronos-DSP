@@ -2585,7 +2585,7 @@ async function main() {
         if (cardId) {
           await card.scrollIntoViewIfNeeded().catch(() => {});
           try {
-            await card.locator(".wall-head, strong, .wall-meta").first().click({ timeout: 5000 });
+            await card.locator("[data-select-wall]").first().click({ timeout: 5000 });
           } catch {
             await card.click({ timeout: 5000, position: { x: 20, y: 12 } });
           }
@@ -2594,6 +2594,11 @@ async function main() {
               page.evaluate(
                 ([expectedId, id]) =>
                   document.documentElement.dataset.chronosSelectedWall === expectedId &&
+                  document.documentElement.dataset.chronos3dSelectedWall === expectedId &&
+                  document.documentElement.dataset.chronos2dSelectedWall === expectedId &&
+                  document
+                    .querySelector(`#${CSS.escape(id)} [data-select-wall]`)
+                    ?.getAttribute("aria-pressed") === "true" &&
                   document.getElementById(id)?.classList.contains("is-selected") === true,
                 [expectedWallId, cardId]
               ),
@@ -2606,6 +2611,11 @@ async function main() {
               page.evaluate(
                 (id) =>
                   document.documentElement.dataset.chronosSelectedWall === "" &&
+                  document.documentElement.dataset.chronos3dSelectedWall === "" &&
+                  document.documentElement.dataset.chronos2dSelectedWall === "" &&
+                  document
+                    .querySelector(`#${CSS.escape(id)} [data-select-wall]`)
+                    ?.getAttribute("aria-pressed") === "false" &&
                   !document.getElementById(id)?.classList.contains("is-selected"),
                 cardId
               ),

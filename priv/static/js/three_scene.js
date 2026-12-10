@@ -353,6 +353,7 @@ export const ThreeScene = {
     window.addEventListener("chronos:highlight-ray", this.onChronosHighlightRay);
     this.onChronosSelectWall = (event) => {
       this.selectedWallId = event.detail?.id || null;
+      document.documentElement.dataset.chronos3dSelectedWall = this.selectedWallId || "";
       this.updateWallSelectionEmphasis();
     };
     if (typeof window !== "undefined" && window.addEventListener) {

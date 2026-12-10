@@ -551,6 +551,7 @@ export const SimCanvas = {
     }
     this.onChronosSelectWall = (e) => {
       this.selectedWallId = e.detail?.id || null;
+      if (typeof document !== "undefined" && document.documentElement) document.documentElement.dataset.chronos2dSelectedWall = this.selectedWallId || "";
       if (this.lastFrame) this.scheduleDraw();
     };
     if (typeof window !== "undefined" && window.addEventListener) {
@@ -2368,22 +2369,6 @@ export const SimCanvas = {
       }
     }
 
-    // v2.8.0: picking a wall (segment or vertex) selects it on the shared
-    // bus so the rail + 3D view highlight the same wall. Guarded so Node
-    // mock-DOM tests without a window never throw.
-    if (
-      (target.kind === "wall" || target.kind === "wall_vertex") &&
-      target.id != null &&
-      typeof window !== "undefined" &&
-      window.dispatchEvent
-    ) {
-      try {
-        window.dispatchEvent(
-          new CustomEvent("chronos:select-wall", { detail: { id: target.id, source: "2d" } })
-        );
-      } catch (_error) {}
-    }
-
     this.drag = drag;
     this.drag.startPointer = [px, py];
     this.dragPointer = [px, py];
@@ -2553,7 +2538,11 @@ export const SimCanvas = {
     if (!this.drag || event.pointerId !== this.drag.pointerId || event.button !== 0) return;
     const [upX, upY] = this.pointerPos(event);
     const { preview } = this.drag;
-    if (this.drag.target && this.drag.target.kind === "wall" && this.drag.startPointer) {
+    if (
+      this.drag.target &&
+      (this.drag.target.kind === "wall" || this.drag.target.kind === "wall_vertex") &&
+      this.drag.startPointer
+    ) {
       const movePx = Math.hypot(upX - this.drag.startPointer[0], upY - this.drag.startPointer[1]);
       if (movePx < 5 && typeof window !== "undefined" && window.dispatchEvent) {
         window.dispatchEvent(

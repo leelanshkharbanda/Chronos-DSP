@@ -671,9 +671,17 @@ function applyWallSelection(id, { scroll = false } = {}) {
   let selectedCard = null;
   cards.forEach((el) => {
     if (!el.classList) return;
-    const active = el.id === "wall-card-" + selectedWallId;
-    el.classList.toggle("is-selected", active);
-    if (active) selectedCard = el;
+    const match = selectedWallId !== null && el.id === "wall-card-" + selectedWallId;
+    el.classList.toggle("is-selected", match);
+    if (match) selectedCard = el;
+  });
+  document.querySelectorAll("[data-select-wall]").forEach((btn) => {
+    btn.setAttribute(
+      "aria-pressed",
+      selectedWallId !== null && btn.getAttribute("data-select-wall") === selectedWallId
+        ? "true"
+        : "false"
+    );
   });
   if (scroll && selectedCard) {
     // Only scroll when the card is on screen (the Scene rail may be hidden
@@ -698,6 +706,7 @@ function initWallSelectionSync() {
   wallSelectionWired = true;
   window.addEventListener("chronos:select-wall", (event) => {
     const detail = event.detail || {};
+    if (detail.id && detail.source !== "rail") selectRailTab("scene");
     applyWallSelection(detail.id || null, { scroll: detail.source !== "rail" });
   });
   // Backward compat: pre-v2.8 surfaces dispatched "chronos:wall-select"
@@ -2941,6 +2950,17 @@ if (window.LiveView && window.Phoenix) {
           else to.removeAttribute("open");
         } else if (from.tagName === "DETAILS" && from.open) {
           to.setAttribute("open", "");
+        }
+        if (selectedWallId !== null && to.id === "wall-card-" + selectedWallId) {
+          to.classList.add("is-selected");
+        }
+        if (to.matches && to.matches("[data-select-wall]")) {
+          to.setAttribute(
+            "aria-pressed",
+            selectedWallId !== null && to.getAttribute("data-select-wall") === selectedWallId
+              ? "true"
+              : "false"
+          );
         }
       }
     }
