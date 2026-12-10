@@ -170,8 +170,9 @@ defmodule Chronos.SimServer do
   session started from an explicit world has no scenario kinematics to keep
   and steps by velocity as before. `reset/1` clears the pinned node.
   """
-  @spec update_world(pid(), World.t()) :: :ok | {:error, :invalid_world}
-  def update_world(pid, world), do: GenServer.call(pid, {:update_world, world}, @call_timeout)
+  @spec update_world(pid(), World.t(), keyword()) :: :ok | {:error, :invalid_world}
+  def update_world(pid, world, opts \\ []),
+    do: GenServer.call(pid, {:update_world, world, opts}, @call_timeout)
 
   @doc "Returns the current world and its viewport bounds (for drag validation)."
   @spec get_world(pid()) :: {:ok, World.t(), Scene.bounds()}
@@ -298,22 +299,32 @@ defmodule Chronos.SimServer do
      }}
   end
 
-  def handle_call({:update_world, %World{} = world}, _from, state) do
+  def handle_call({:update_world, %World{} = world, opts}, _from, state) do
     # Only a node the edit dropped is pinned to velocity stepping; every other
     # node keeps the scenario kinematics (a wall or panel edit pins nothing).
     held_node = if state.baseline_custom_world, do: nil, else: dropped_node(state.world, world)
+
+    # `keep_bounds: true` (add/remove AP) preserves the surveyed floor area
+    # exactly: `add_tx` always places inside `state.bounds` and `remove_tx`
+    # only removes a node, so recomputing bounds from geometry would only
+    # shrink/expand the coverage grid between edits and make the coverage %
+    # incomparable across adds/removes.
+    bounds =
+      if Keyword.get(opts, :keep_bounds, false),
+        do: state.bounds,
+        else: Scene.bounds(world)
 
     {:reply, :ok,
      %{
        state
        | world: world,
-         bounds: Scene.bounds(world),
+         bounds: bounds,
          custom_world: true,
          held_node: held_node
      }}
   end
 
-  def handle_call({:update_world, _world}, _from, state) do
+  def handle_call({:update_world, _world, _opts}, _from, state) do
     {:reply, {:error, :invalid_world}, state}
   end
 

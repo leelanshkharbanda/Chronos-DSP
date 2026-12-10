@@ -890,6 +890,55 @@ defmodule ChronosWeb.SimLiveTest do
       assert view |> has_element?("#wall-card-wall_y")
     end
 
+    test "add_tx adds an AP, undo removes it, remove_tx deletes it again", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+      pause_and_drain(view)
+
+      # One TX on a fresh page; the button offers another AP.
+      assert assigns(view).panel.tx_count == 1
+      assert assigns(view).panel.max_txs == 4
+      assert view |> has_element?("button[phx-click='add_tx']", "Add AP (TX)")
+      refute view |> has_element?("button[phx-click='add_tx'][disabled]")
+      assert view |> has_element?(".control-label", "Nodes (1/4 TX)")
+      assert view |> has_element?("button[phx-click='remove_tx'][phx-value-id='tx1'][disabled]")
+
+      html = render_click(view, "add_tx")
+      assert html =~ "Nodes (2/4 TX)"
+      assert_push_event(view, "sim_frame", %{nodes: nodes})
+      assert length(nodes) == 3
+      assert Enum.count(nodes, &(&1.type == "tx")) == 2
+
+      assert_push_event(view, "chronos_toast", %{message: "Access point added"})
+
+      # The added AP is removable now that two TX exist.
+      refute view |> has_element?("button[phx-click='remove_tx'][phx-value-id='tx2'][disabled]")
+
+      # Undo (Ctrl/Cmd+Z path) drops the added AP in one step.
+      render_click(view, "undo")
+      assert_push_event(view, "sim_frame", %{nodes: nodes})
+      assert length(nodes) == 2
+      assert Enum.count(nodes, &(&1.type == "tx")) == 1
+      assert assigns(view).panel.tx_count == 1
+
+      # Add again, then remove the new AP through remove_tx.
+      render_click(view, "add_tx")
+      assert_push_event(view, "sim_frame", %{nodes: nodes})
+      assert Enum.count(nodes, &(&1.type == "tx")) == 2
+
+      html = render_click(view, "remove_tx", %{"id" => "tx2"})
+      assert html =~ "Nodes (1/4 TX)"
+      assert_push_event(view, "sim_frame", %{nodes: nodes})
+      assert length(nodes) == 2
+      assert Enum.count(nodes, &(&1.type == "tx")) == 1
+      refute Enum.any?(nodes, &(&1.id == "tx2"))
+      assert_push_event(view, "chronos_toast", %{message: "Access point removed"})
+
+      # The last TX cannot be removed (min 1).
+      render_click(view, "remove_tx", %{"id" => "tx1"})
+      refute_receive {_, {:push_event, "sim_frame", _}}, 50
+      assert assigns(view).panel.tx_count == 1
+    end
+
     test "add_wall_at draws a wall at the requested coordinates and undo removes it", %{
       conn: conn
     } do

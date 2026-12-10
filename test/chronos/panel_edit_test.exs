@@ -19,6 +19,7 @@ defmodule Chronos.PanelEditTest do
       assert PanelEdit.attenuation_range() == {0.0, 40.0}
       assert PanelEdit.z_range() == {-5.0, 5.0}
       assert PanelEdit.max_walls() == 1024
+      assert PanelEdit.max_txs() == 4
     end
   end
 
@@ -231,6 +232,134 @@ defmodule Chronos.PanelEditTest do
     test "rejects unknown and non-string ids" do
       assert {:error, :unknown_entity} = PanelEdit.remove_wall(world(), "nope")
       assert {:error, :invalid_payload} = PanelEdit.remove_wall(world(), :wall_x)
+    end
+  end
+
+  describe "add_tx/2" do
+    test "adds a TX inside bounds with the smallest unused tx id" do
+      original = world()
+      {:ok, updated} = PanelEdit.add_tx(original, bounds())
+
+      # The scenario TX is keyed :tx1, which stringifies to "tx1", so the
+      # smallest unused id is "tx2".
+      assert txs = World.nodes_by_type(updated, :tx)
+      assert length(txs) == 2
+      added = Enum.find(txs, &(&1.id == "tx2"))
+      assert added != nil
+      assert added.type == :tx
+      assert added.vel == {0.0, 0.0, 0.0}
+
+      %{min: {x0, y0}, max: {x1, y1}} = bounds()
+      {x, y, z} = added.pos
+      assert x >= x0 and x <= x1
+      assert y >= y0 and y <= y1
+      assert z == 0.0
+
+      # Nodes other than the new AP are untouched.
+      assert World.node(updated, :rx1) == World.node(original, :rx1)
+      assert World.node(updated, :tx1) == World.node(original, :tx1)
+    end
+
+    test "repeated adds pick the next ids and stay inside bounds" do
+      {:ok, w1} = PanelEdit.add_tx(world(), bounds())
+      {:ok, w2} = PanelEdit.add_tx(w1, bounds())
+
+      assert World.node(w2, "tx2")
+      assert World.node(w2, "tx3")
+      assert length(World.nodes_by_type(w2, :tx)) == 3
+
+      %{min: {x0, y0}, max: {x1, y1}} = bounds()
+
+      for node <- World.nodes_by_type(w2, :tx) do
+        {x, y, _z} = node.pos
+        assert x >= x0 and x <= x1
+        assert y >= y0 and y <= y1
+      end
+    end
+
+    test "rejects adds at the TX cap without touching the world" do
+      {:ok, w1} = PanelEdit.add_tx(world(), bounds())
+      {:ok, w2} = PanelEdit.add_tx(w1, bounds())
+      {:ok, w3} = PanelEdit.add_tx(w2, bounds())
+      assert length(World.nodes_by_type(w3, :tx)) == PanelEdit.max_txs()
+      assert {:error, :tx_cap_reached} = PanelEdit.add_tx(w3, bounds())
+    end
+
+    test "places at the bounds center when no TX exists yet" do
+      rx_only =
+        World.add_node(World.new(), %World.Node{
+          id: :rx1,
+          type: :rx,
+          pos: {0.0, 0.0, 0.0},
+          vel: {0.0, 0.0, 0.0}
+        })
+
+      {:ok, updated} = PanelEdit.add_tx(rx_only, %{min: {-3.0, -3.0}, max: {4.4, 3.0}})
+      assert [tx] = World.nodes_by_type(updated, :tx)
+      assert tx.id == "tx1"
+      # Center is ((−3 + 4.4) / 2, 0) = (0.7, 0.0).
+      assert_in_delta elem(tx.pos, 0), 0.7, 1.0e-9
+      assert_in_delta elem(tx.pos, 1), 0.0, 1.0e-9
+      assert elem(tx.pos, 2) == 0.0
+    end
+
+    test "falls through to tx5 when tx1..tx4 are all taken by receivers" do
+      rx_world =
+        Enum.reduce(1..4, World.new(), fn i, acc ->
+          World.add_node(acc, %World.Node{
+            id: "tx#{i}",
+            type: :rx,
+            pos: {0.0, 0.0, 0.0},
+            vel: {0.0, 0.0, 0.0}
+          })
+        end)
+
+      {:ok, updated} = PanelEdit.add_tx(rx_world, %{min: {-3.0, -3.0}, max: {4.4, 3.0}})
+
+      assert [tx] = World.nodes_by_type(updated, :tx)
+      assert tx.id == "tx5"
+    end
+
+    test "places the new AP at least 0.35 m from a single centered TX" do
+      centered =
+        World.add_node(World.new(), %World.Node{
+          id: :tx1,
+          type: :tx,
+          pos: {0.7, 0.0, 0.0},
+          vel: {0.0, 0.0, 0.0}
+        })
+
+      {:ok, updated} = PanelEdit.add_tx(centered, %{min: {-3.0, -3.0}, max: {4.4, 3.0}})
+
+      assert [new_tx] = World.nodes_by_type(updated, :tx) |> Enum.reject(&(&1.id == :tx1))
+      {x, y, _z} = new_tx.pos
+      distance = :math.sqrt((x - 0.7) * (x - 0.7) + (y - 0.0) * (y - 0.0))
+      assert distance >= 0.35
+    end
+  end
+
+  describe "remove_tx/2" do
+    test "removes a TX when more than one remains" do
+      {:ok, with_tx2} = PanelEdit.add_tx(world(), bounds())
+      {:ok, updated} = PanelEdit.remove_tx(with_tx2, "tx2")
+
+      assert World.node(updated, "tx2") == nil
+      assert World.node(updated, :tx1)
+      assert length(World.nodes_by_type(updated, :tx)) == 1
+    end
+
+    test "rejects removing the last TX with :min_tx" do
+      assert {:error, :min_tx} = PanelEdit.remove_tx(world(), "tx1")
+    end
+
+    test "rejects removing a receiver with :invalid_value" do
+      {:ok, with_tx2} = PanelEdit.add_tx(world(), bounds())
+      assert {:error, :invalid_value} = PanelEdit.remove_tx(with_tx2, "rx1")
+    end
+
+    test "rejects unknown and non-string ids" do
+      assert {:error, :unknown_entity} = PanelEdit.remove_tx(world(), "nope")
+      assert {:error, :invalid_payload} = PanelEdit.remove_tx(world(), :tx1)
     end
   end
 end
