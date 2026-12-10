@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-10
+
+### Added
+
+- **Live 3D & 2D Color-Coded Walk-Test Breadcrumb Trail** (`priv/static/js/three_walktrail.js`, `priv/static/js/sim_canvas.js`, `priv/static/app.js`): recording a Walk-Test now paints a real-time quality-colored RF survey trail on both the 3D scene (pre-allocated zero-allocation `LineSegments` + `Points` GPU buffers) and the 2D top-down floorplan, with unit-aware RSSI scaling (`dBm`, relative `dB`, and normalized linear power), neutral coloring when the active metric is unavailable, recording-segment breaks on Stop/Resume so unrecorded movement is never joined, RX-less scene guards, and outage-preserving bucket thinning on long walks (>300 samples).
+- Expanded `scripts/e2e_studio.mjs` to **59 end-to-end assertions** (`walktest.trail` verifying live trail painting and immediate clearing in both 3D `chronosWalkTrailCount` and 2D `chronosWalkTrail2dCount`).
+
+### Fixed
+
+- Coalesced 2D Walk-Test trail updates with `SimCanvas.scheduleDraw()` to eliminate double synchronous paints per frame during Top-down recording.
+- Sourced 3D Walk-Test fallback colors directly from generated `THREE_PALETTE` tokens instead of hand-authored constants.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added
