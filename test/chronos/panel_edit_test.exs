@@ -383,10 +383,33 @@ defmodule Chronos.PanelEditTest do
       assert Enum.all?(walls, &(&1.attenuation_db == nil))
 
       assert Enum.map(walls, & &1.id) |> Enum.sort() ==
-               ["template_wall_1", "template_wall_2", "template_wall_3", "template_wall_4"]
+               ["template_room_1", "template_room_2", "template_room_3", "template_room_4"]
 
       assert updated.nodes == original.nodes
       assert_walls_inside_bounds(walls, bounds())
+    end
+
+    test "template wall ids are template-scoped and disjoint across templates" do
+      ids =
+        for template <- ["room", "corridor", "office"], into: %{} do
+          {:ok, updated, _label} = PanelEdit.apply_template(world(), bounds(), template)
+          {template, MapSet.new(Map.keys(updated.walls))}
+        end
+
+      assert ids["room"] ==
+               MapSet.new(~w(template_room_1 template_room_2 template_room_3 template_room_4))
+
+      assert ids["corridor"] ==
+               MapSet.new(~w(template_corridor_1 template_corridor_2 template_corridor_3))
+
+      assert ids["office"] ==
+               MapSet.new(~w(template_office_1 template_office_2 template_office_3))
+
+      for template <- ["room", "corridor", "office"],
+          other <- ["room", "corridor", "office"],
+          template < other do
+        assert MapSet.disjoint?(ids[template], ids[other])
+      end
     end
 
     test "room has a ~25% doorway gap on the right wall" do

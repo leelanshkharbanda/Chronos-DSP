@@ -285,7 +285,7 @@ export function updateHeatmapIfDirty(host) {
   let floorVal = Infinity;
   let covered = 0;
   for (let row = 0; row < N; row += 1) {
-    const y = bounds.minY + ((N - 1 - row) / (N - 1)) * (bounds.maxY - bounds.minY);
+    const y = bounds.minY + (row / (N - 1)) * (bounds.maxY - bounds.minY);
     for (let col = 0; col < N; col += 1) {
       const x = bounds.minX + (col / (N - 1)) * (bounds.maxX - bounds.minX);
       let best = metric === "shadow" ? Infinity : -Infinity;

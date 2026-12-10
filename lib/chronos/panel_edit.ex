@@ -309,7 +309,9 @@ defmodule Chronos.PanelEdit do
   # inside the supplied bounds with a 15% inset margin, so templates never
   # push the viewport out and always sit strictly inside the scene bounds.
   # Walls are vertical quads spanning z -1..1 (the same shape drawn walls
-  # use), with `template_wall_N` ids and Auto (nil) attenuation.
+  # use), with template-scoped `template_<name>_N` ids — distinct per
+  # template so Three.js `syncWalls()` never reuses a stale bounding sphere
+  # when switching templates — and Auto (nil) attenuation.
 
   @template_inset_frac 0.15
 
@@ -338,7 +340,7 @@ defmodule Chronos.PanelEdit do
           segments
           |> Enum.with_index(1)
           |> Enum.reduce(%{world | walls: %{}}, fn {{p1, p2, material}, n}, acc ->
-            World.add_wall(acc, template_wall(p1, p2, material, "template_wall_#{n}"))
+            World.add_wall(acc, template_wall(p1, p2, material, "template_#{template}_#{n}"))
           end)
 
         {:ok, updated, label}
