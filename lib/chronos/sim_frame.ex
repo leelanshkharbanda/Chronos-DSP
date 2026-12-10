@@ -451,6 +451,7 @@ defmodule Chronos.SimFrame do
       tx_power_dbm: Physics.tx_power_dbm(opts),
       carrier_freq_hz: Physics.carrier_freq_hz(opts),
       cable_loss_db: Physics.cable_loss_db(opts) * 1.0,
+      noise_figure_db: Physics.noise_figure_db(opts) * 1.0,
       bandwidth_hz: Physics.bandwidth_hz(opts) * 1.0
     }
   end

@@ -516,6 +516,29 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
+  # Receiver noise figure: a render option, validated server-side against the
+  # shared noise-figure range. Out-of-range values clamp to the nearest bound
+  # and the validator's message is shown next to the slider.
+  def handle_event("noise_figure_db", %{"value" => value}, socket) when is_binary(value) do
+    case parse_clamped(
+           value,
+           ApiParams.noise_figure_range(),
+           &ApiParams.validate_noise_figure/1
+         ) do
+      {:ok, nf, note} ->
+        {:noreply, updated_socket} =
+          socket
+          |> put_field_error("noise_figure_db", note)
+          |> apply_render_option([noise_figure_db: nf], &SimServer.set_noise_figure_db(&1, nf))
+
+        {:noreply,
+         push_patch(updated_socket, to: updated_socket.assigns.share_url, replace: true)}
+
+      {:error, message} ->
+        {:noreply, put_field_error(socket, "noise_figure_db", message)}
+    end
+  end
+
   def handle_event("set_wall_attenuation", %{"id" => id, "value" => value}, socket)
       when is_binary(id) and is_binary(value) do
     apply_float_panel_edit(
@@ -843,6 +866,7 @@ defmodule ChronosWeb.SimLive do
             tx_gain_dbi={@tx_gain_dbi}
             rx_gain_dbi={@rx_gain_dbi}
             cable_loss_db={@cable_loss_db}
+            noise_figure_db={@noise_figure_db}
             antenna_gain_range={@antenna_gain_range}
             frame={@frame}
             baseline={@baseline}

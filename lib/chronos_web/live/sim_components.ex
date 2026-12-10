@@ -292,6 +292,7 @@ defmodule ChronosWeb.SimComponents do
   attr(:tx_gain_dbi, :float, required: true)
   attr(:rx_gain_dbi, :float, required: true)
   attr(:cable_loss_db, :float, required: true)
+  attr(:noise_figure_db, :float, required: true)
   attr(:antenna_gain_range, :any, required: true)
   attr(:frame, :map, required: true)
   attr(:baseline, :any, default: nil)

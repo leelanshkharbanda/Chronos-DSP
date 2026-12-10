@@ -175,6 +175,18 @@ defmodule Chronos.SimServer do
   def set_cable_loss_db(pid, loss),
     do: GenServer.call(pid, {:set_cable_loss_db, loss}, @call_timeout)
 
+  @doc """
+  Changes the receiver noise figure in dB.
+
+  A render option like `bandwidth_hz`: it survives `reset/1` and
+  `set_scenario/2` without touching the world. Finite numbers are clamped
+  to `Chronos.Channel.Physics.noise_figure_range/0`; anything else is
+  rejected with `{:error, :invalid_value}`.
+  """
+  @spec set_noise_figure_db(pid(), number()) :: :ok | {:error, :invalid_value}
+  def set_noise_figure_db(pid, nf),
+    do: GenServer.call(pid, {:set_noise_figure_db, nf}, @call_timeout)
+
   @doc "Switches to a built-in scenario and resets the tick counter."
   @spec set_scenario(pid(), Scenario.id()) :: :ok
   def set_scenario(pid, scenario),
@@ -464,6 +476,21 @@ defmodule Chronos.SimServer do
   end
 
   def handle_call({:set_cable_loss_db, _value}, _from, state) do
+    {:reply, {:error, :invalid_value}, state}
+  end
+
+  def handle_call({:set_noise_figure_db, nf}, _from, state) when is_number(nf) do
+    if Physics.finite?(nf) do
+      {minimum, maximum} = Physics.noise_figure_range()
+      clamped = clamp(nf * 1.0, minimum, maximum)
+      canonical = if clamped == 0.0, do: 0.0, else: clamped
+      {:reply, :ok, %{state | noise_figure_db: canonical}}
+    else
+      {:reply, {:error, :invalid_value}, state}
+    end
+  end
+
+  def handle_call({:set_noise_figure_db, _value}, _from, state) do
     {:reply, {:error, :invalid_value}, state}
   end
 

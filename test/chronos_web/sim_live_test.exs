@@ -1910,6 +1910,30 @@ defmodule ChronosWeb.SimLiveTest do
     assert view |> has_element?("[role='alert']")
   end
 
+  test "noise_figure_db updates thermal noise floor and round-trips through share URL",
+       %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    base_noise = current_frame(view).metrics.noise_power_dbm
+    assert is_number(base_noise)
+
+    render_change(view, "noise_figure_db", %{"value" => "12.0"})
+    assert assigns(view).noise_figure_db == 12.0
+    assert assigns(view).share_url =~ "noise_figure_db=12"
+
+    assert_push_event(view, "sim_frame", frame)
+    assert frame.metrics.noise_figure_db == 12.0
+    # Higher NF -> higher thermal noise floor (+7 dB from the 5.0 default).
+    assert frame.metrics.noise_power_dbm > base_noise
+    assert_in_delta frame.metrics.noise_power_dbm - base_noise, 7.0, 0.1
+
+    # Unparseable input keeps the last accepted value and surfaces a field error.
+    render_change(view, "noise_figure_db", %{"value" => "bad"})
+    assert assigns(view).noise_figure_db == 12.0
+    assert view |> has_element?("[role='alert']")
+  end
+
   test "renders the per-AP serving summary inside the Ray Inspector container", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
 
