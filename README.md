@@ -178,6 +178,10 @@ peak/floor readout) and a **floor probe** — hover the floor to read local powe
 frequency-dependent wall penetration loss (RF disclosure, `#carrier-freq`). The
 Top-down 2D view is the Canvas 2D fallback and the wall-drag surface.
 
+**Multi-Modulation & Auto (AMC)**: switch carrier modulation between **BPSK**,
+**QPSK**, **16-QAM**, **64-QAM**, and **Auto (AMC)** live rate adaptation — AMC
+steps between schemes as SNR changes entering and exiting wall shadows.
+
 **3D RF Tape Measure** (`M`, v1.2.0): toggle the 3D tape measure (`M` or the
 command palette `Measure RF Distance`), click two floor points, and read the
 distance with live **FSPL** (at the current carrier) and first-Fresnel radius
@@ -188,7 +192,8 @@ clear it.
 (`.draw-wall-btn`), pick a material from the 11-material RF brush
 (`.draw-wall-material`: concrete, brick, drywall, glass, metal, plaster,
 plywood, reinforced concrete, soil, water, wood), then drag across the
-floorplan to add the wall. The Scene inspector lists each wall's length and
+floorplan to add the wall — hold Shift while dragging for a **Shift-drag 45°
+snap** to axis/diagonal walls. The Scene inspector lists each wall's length and
 transmission loss (`m · … dB`); **Undo** removes it cleanly.
 
 **Spatial RF coverage %** (v1.3.0): both the 3D and 2D heatmaps show a live
@@ -211,9 +216,10 @@ with a `[data-ray-count]` total (`N paths`).
 **Walk-Test Recorder** (`#walk-test`): record a walk test, view **Outage %**
 (frame SNR outage), switch SNR/BER metric, and export **CSV**.
 
-**8 Guided RF Labs** (`[data-lab-menu]` → `[data-lab-popover]` and `⌘K`): guided
+**9 Guided RF Labs** (`[data-lab-menu]` → `[data-lab-popover]` and `⌘K`): guided
 experiments including `mmwave-28` (28 GHz multi-band carrier), `urban-canyon`,
-and `warehouse-metal`. Picking a lab shows its banner.
+`warehouse-metal`, and `amc-orbit` (Auto (AMC) live MCS stepping). Picking a lab
+shows its banner.
 
 **Exports**: PNG snapshot, JSON scene copy, and Markdown Report Export
 (`[data-action="export-report"]`).

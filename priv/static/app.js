@@ -295,7 +295,8 @@ const RF_LABS = [
     insight: "28 GHz adds +21.3 dB FSPL over 2.4 GHz and shrinks the 1st Fresnel ellipsoid 3.4×."
   },
   { id: "urban-canyon", title: "Urban Canyon · Multipath Reflections", scenario: "urban_canyon", carrierFreq: "5800000000", fresnel: true, fresnelOn: true, heatmap: "rssi", heatMetric: "rssi", metric: "rssi", telemetryTab: "pdp", telemetry: "pdp", insight: "Parallel concrete & brick facades trap reflections down the canyon — inspect CIR/PDP taps." },
-  { id: "warehouse-metal", title: "Metal Warehouse · 40 dB Shadow Cliff", scenario: "warehouse", carrierFreq: "2400000000", fresnel: true, fresnelOn: true, heatmap: "snr", heatMetric: "snr", metric: "snr", telemetryTab: "overview", telemetry: "overview", insight: "Metallic racking adds 40 dB per-wall transmission loss — watch coverage % & Fresnel blockage." }
+  { id: "warehouse-metal", title: "Metal Warehouse · 40 dB Shadow Cliff", scenario: "warehouse", carrierFreq: "2400000000", fresnel: true, fresnelOn: true, heatmap: "snr", heatMetric: "snr", metric: "snr", telemetryTab: "overview", telemetry: "overview", insight: "Metallic racking adds 40 dB per-wall transmission loss — watch coverage % & Fresnel blockage." },
+  { id: "amc-orbit", title: "Adaptive Modulation (AMC) · Live MCS Stepping", scenario: "orbit", carrierFreq: "2400000000", modulation: "auto", fresnel: true, fresnelOn: true, heatmap: "snr", heatMetric: "snr", metric: "snr", telemetryTab: "overview", telemetry: "overview", insight: "Auto (AMC) steps live between BPSK, QPSK, 16-QAM & 64-QAM as the orbiting receiver enters and exits wall shadows." }
 ];
 window.RF_LABS = RF_LABS;
 
@@ -346,6 +347,28 @@ function applyLabCarrierFreq(lab) {
   const target = String(lab.carrierFreq || lab.carrier_freq || lab.carrier_freq_hz || "");
   if (!target) return false;
   const sel = document.getElementById("carrier-freq");
+  if (!sel) return false;
+  const options = sel.options ? Array.from(sel.options) : [];
+  const match =
+    options.find((opt) => opt.value === target) ||
+    options.find((opt) => Number(opt.value) === Number(target));
+  if (match) {
+    sel.value = match.value;
+  } else if (options.length === 0) {
+    sel.value = target;
+  } else {
+    return false;
+  }
+  if (typeof sel.dispatchEvent === "function") {
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  return true;
+}
+
+function applyLabModulation(lab) {
+  const target = String(lab.modulation || "");
+  if (!target) return false;
+  const sel = document.getElementById("modulation-select");
   if (!sel) return false;
   const options = sel.options ? Array.from(sel.options) : [];
   const match =
@@ -416,6 +439,7 @@ function applyRfLab(id) {
   }
   applyLabSampleRate(lab);
   applyLabCarrierFreq(lab);
+  applyLabModulation(lab);
   if (lab.fresnel || lab.fresnelOn) setLayerOn("fresnel");
   if (lab.antenna || lab.antennaOn) setLayerOn("antenna");
   const metric = lab.heatmap || lab.heatMetric || lab.metric;
@@ -716,11 +740,13 @@ const COMMANDS = [
   { id: "lab-mmwave-28", title: "RF Lab: 28 GHz mmWave Attenuation", keywords: "rf lab 28 ghz mmwave attenuation carrier fresnel shadow hf", hint: "RF Labs", run: () => applyRfLab("mmwave-28") },
   { id: "lab-urban-canyon", title: "RF Lab: Urban Canyon · Multipath Reflections", keywords: "rf lab urban canyon multipath reflections street facades pdp cir", hint: "RF Labs", run: () => applyRfLab("urban-canyon") },
   { id: "lab-warehouse-metal", title: "RF Lab: Metal Warehouse · 40 dB Shadow Cliff", keywords: "rf lab metal warehouse shadow cliff racking snr coverage", hint: "RF Labs", run: () => applyRfLab("warehouse-metal") },
+  { id: "lab-amc-orbit", title: "RF Lab: Adaptive Modulation (AMC)", keywords: "rf lab guided amc auto adaptive modulation mcs orbit", hint: "RF Labs", run: () => applyRfLab("amc-orbit") },
   // Modulation
   { id: "mod-bpsk", title: "Modulation · BPSK", keywords: "modulation bpsk rf", run: () => applyModulation("bpsk", "BPSK") },
   { id: "mod-qpsk", title: "Modulation · QPSK", keywords: "modulation qpsk rf", run: () => applyModulation("qpsk", "QPSK") },
   { id: "mod-qam16", title: "Modulation · 16-QAM", keywords: "modulation 16-qam qam16 rf", run: () => applyModulation("qam16", "16-QAM") },
-  { id: "mod-qam64", title: "Modulation · 64-QAM", keywords: "modulation 64-qam qam64 rf", run: () => applyModulation("qam64", "64-QAM") }
+  { id: "mod-qam64", title: "Modulation · 64-QAM", keywords: "modulation 64-qam qam64 rf", run: () => applyModulation("qam64", "64-QAM") },
+  { id: "mod-auto", title: "Modulation · Auto (AMC)", keywords: "modulation amc auto adaptive mcs rate bpsk qpsk qam rf", run: () => applyModulation("auto", "Auto (AMC)") }
 ];
 
 function scoreCommand(query, text) {
