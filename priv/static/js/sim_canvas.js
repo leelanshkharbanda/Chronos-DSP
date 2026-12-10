@@ -18,6 +18,8 @@ const DRAG_BOUNDS_MARGIN = 0.25;
 const MIN_WALL_EDGE = 0.1;
 const Z_VISUAL_RANGE = 5;
 
+export const DRAW_WALL_MATERIALS = [["concrete", "Concrete"], ["brick", "Brick"], ["drywall", "Drywall"], ["glass", "Glass"], ["metal", "Metal"], ["plaster", "Plaster"], ["plywood", "Plywood"], ["reinforced_concrete", "Reinforced Concrete"], ["soil", "Soil"], ["water", "Water"], ["wood", "Wood"]];
+
 const finiteOr = (v, fallback) => {
   const n = Number(v);
   return v != null && Number.isFinite(n) ? n : fallback;
@@ -364,6 +366,9 @@ export const SimCanvas = {
     this.drawWallBtn = null;
     this.onDrawWallToggle = null;
     this.drawWallPointerId = null;
+    this.drawWallMaterial = "concrete";
+    this.drawWallMaterialSelect = null;
+    this.onDrawWallMaterialChange = null;
     this.snap = this.el.dataset.snap === "true";
     this.isometric = this.el.dataset.view === "isometric";
     this.reducedMotion =
@@ -500,17 +505,58 @@ export const SimCanvas = {
     btn.addEventListener("click", this.onDrawWallToggle);
     this.el.appendChild(btn);
     this.drawWallBtn = btn;
+
+    if (!this.drawWallMaterialSelect) {
+      const matSelect = document.createElement("select");
+      matSelect.className = "scene-3d-craft-select draw-wall-material";
+      matSelect.setAttribute("aria-label", "Wall material brush");
+      matSelect.title = "Material for drawn walls";
+      matSelect.hidden = true;
+      matSelect.style.cssText = "position:absolute;top:12px;right:calc(12px + 226px);z-index:6;max-width:120px;";
+      DRAW_WALL_MATERIALS.forEach(([value, label]) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        matSelect.appendChild(option);
+      });
+      matSelect.value = "concrete";
+      this.onDrawWallMaterialChange = () => {
+        this.drawWallMaterial = matSelect.value;
+        try {
+          matSelect.blur();
+        } catch (_error) {}
+        this.scheduleDraw();
+      };
+      matSelect.addEventListener("change", this.onDrawWallMaterialChange);
+      this.el.appendChild(matSelect);
+      this.drawWallMaterialSelect = matSelect;
+    }
+
     this.positionDrawWallButton();
   },
 
   positionDrawWallButton() {
-    if (!this.drawWallBtn || !this.el) return;
-    if (this.el.clientWidth > 0 && this.el.clientWidth < 560) {
-      this.drawWallBtn.style.top = "44px";
-      this.drawWallBtn.style.right = "12px";
+    if (!this.el) return;
+    if (!this.drawWallBtn && !this.drawWallMaterialSelect) return;
+    const width = this.el.clientWidth;
+    if (width > 0 && width < 560) {
+      if (this.drawWallBtn) {
+        this.drawWallBtn.style.top = "44px";
+        this.drawWallBtn.style.right = "12px";
+      }
+      if (this.drawWallMaterialSelect) {
+        this.drawWallMaterialSelect.style.top = "76px";
+        this.drawWallMaterialSelect.style.right = "12px";
+      }
     } else {
-      this.drawWallBtn.style.top = "12px";
-      this.drawWallBtn.style.right = "calc(12px + 128px)";
+      if (this.drawWallBtn) {
+        this.drawWallBtn.style.top = "12px";
+        this.drawWallBtn.style.right = "calc(12px + 128px)";
+      }
+      if (this.drawWallMaterialSelect) {
+        this.drawWallMaterialSelect.style.top = "12px";
+        this.drawWallMaterialSelect.style.right = "calc(12px + 226px)";
+      }
     }
   },
 
@@ -524,6 +570,7 @@ export const SimCanvas = {
       this.drawWallBtn.setAttribute("aria-pressed", this.drawWallMode ? "true" : "false");
       this.drawWallBtn.classList.toggle("is-active", this.drawWallMode);
     }
+    if (this.drawWallMaterialSelect) this.drawWallMaterialSelect.hidden = !this.drawWallMode;
     if (this.canvas) {
       this.canvas.style.cursor = this.drawWallMode ? "crosshair" : "";
       this.canvas.style.touchAction = this.drawWallMode ? "none" : "";
@@ -539,6 +586,7 @@ export const SimCanvas = {
       this.drawWallBtn.setAttribute("aria-pressed", "false");
       this.drawWallBtn.classList.remove("is-active");
     }
+    if (this.drawWallMaterialSelect) this.drawWallMaterialSelect.hidden = !this.drawWallMode;
     if (this.canvas) {
       this.canvas.style.cursor = "";
       this.canvas.style.touchAction = "";
@@ -1295,8 +1343,13 @@ export const SimCanvas = {
     if (!preview || !preview.p1 || !preview.p2) return;
     const [x1, y1] = view.project([preview.p1[0], preview.p1[1]]);
     const [x2, y2] = view.project([preview.p2[0], preview.p2[1]]);
-    const length = Math.hypot(preview.p2[0] - preview.p1[0], preview.p2[1] - preview.p1[1]);
-    const label = `${formatNumber(length)}m`;
+    const dx = preview.p2[0] - preview.p1[0];
+    const dy = preview.p2[1] - preview.p1[1];
+    const length = Math.hypot(dx, dy);
+    const deg = length === 0 ? 0 : Math.round((((Math.atan2(dy, dx) * 180) / Math.PI) % 180 + 180) % 180);
+    const matEntry = DRAW_WALL_MATERIALS.find(([v]) => v === this.drawWallMaterial);
+    const matLabel = matEntry ? matEntry[1] : this.drawWallMaterial;
+    const label = `${length.toFixed(2)} m · ${deg}° · ${matLabel}`;
     ctx.save();
     ctx.strokeStyle = COLORS.los;
     ctx.lineWidth = 2.5;
@@ -1676,7 +1729,7 @@ export const SimCanvas = {
       }
       const distance = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
       if (distance >= 0.25) {
-        this.pushEvent("add_wall_at", { p1, p2 });
+        this.pushEvent("add_wall_at", { p1, p2, material: this.drawWallMaterial });
       } else if (typeof window !== "undefined" && window.dispatchEvent) {
         window.dispatchEvent(
           new CustomEvent("chronos:toast", {
@@ -1822,6 +1875,16 @@ export const SimCanvas = {
         this.heatMetricSelect.parentNode.removeChild(this.heatMetricSelect);
       }
       this.heatMetricSelect = null;
+    }
+    if (this.drawWallMaterialSelect) {
+      if (this.onDrawWallMaterialChange) {
+        this.drawWallMaterialSelect.removeEventListener("change", this.onDrawWallMaterialChange);
+      }
+      this.onDrawWallMaterialChange = null;
+      if (this.drawWallMaterialSelect.parentNode) {
+        this.drawWallMaterialSelect.parentNode.removeChild(this.drawWallMaterialSelect);
+      }
+      this.drawWallMaterialSelect = null;
     }
     if (this.drawWallBtn) {
       if (this.onDrawWallToggle) {
