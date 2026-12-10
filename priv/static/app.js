@@ -305,7 +305,8 @@ const RF_LABS = [
   },
   { id: "urban-canyon", title: "Urban Canyon · Multipath Reflections", scenario: "urban_canyon", carrierFreq: "5800000000", fresnel: true, fresnelOn: true, heatmap: "rssi", heatMetric: "rssi", metric: "rssi", telemetryTab: "pdp", telemetry: "pdp", insight: "Parallel concrete & brick facades trap reflections down the canyon — inspect CIR/PDP taps." },
   { id: "warehouse-metal", title: "Metal Warehouse · 40 dB Shadow Cliff", scenario: "warehouse", carrierFreq: "2400000000", fresnel: true, fresnelOn: true, heatmap: "snr", heatMetric: "snr", metric: "snr", telemetryTab: "overview", telemetry: "overview", insight: "Metallic racking adds 40 dB per-wall transmission loss — watch coverage % & Fresnel blockage." },
-  { id: "amc-orbit", title: "Adaptive Modulation (AMC) · Live MCS Stepping", scenario: "warehouse", carrierFreq: "2400000000", modulation: "auto", fresnel: true, fresnelOn: true, heatmap: "snr", heatMetric: "snr", metric: "snr", telemetryTab: "overview", telemetry: "overview", insight: "Auto (AMC) steps live between BPSK, QPSK, 16-QAM & 64-QAM as the receiver crosses the metallic warehouse racking shadows." }
+  { id: "amc-orbit", title: "Adaptive Modulation (AMC) · Live MCS Stepping", scenario: "warehouse", carrierFreq: "2400000000", modulation: "auto", fresnel: true, fresnelOn: true, heatmap: "snr", heatMetric: "snr", metric: "snr", telemetryTab: "overview", telemetry: "overview", insight: "Auto (AMC) steps live between BPSK, QPSK, 16-QAM & 64-QAM as the receiver crosses the metallic warehouse racking shadows." },
+  { id: "multi-ap-survey", title: "Multi-AP Site-Survey · Coverage Boost", scenario: "warehouse", carrierFreq: "2400000000", heatmap: "snr", heatMetric: "snr", metric: "snr", fresnel: true, fresnelOn: true, insight: "At 2.4 GHz, open Scene & Walls and click Add AP (TX) to place tx2 — watch SNR coverage jump sharply with independent 3D Fresnel zones." }
 ];
 window.RF_LABS = RF_LABS;
 
@@ -755,6 +756,7 @@ const COMMANDS = [
   { id: "lab-urban-canyon", title: "RF Lab: Urban Canyon · Multipath Reflections", keywords: "rf lab urban canyon multipath reflections street facades pdp cir", hint: "RF Labs", run: () => applyRfLab("urban-canyon") },
   { id: "lab-warehouse-metal", title: "RF Lab: Metal Warehouse · 40 dB Shadow Cliff", keywords: "rf lab metal warehouse shadow cliff racking snr coverage", hint: "RF Labs", run: () => applyRfLab("warehouse-metal") },
   { id: "lab-amc-orbit", title: "RF Lab: Adaptive Modulation (AMC)", keywords: "rf lab guided amc auto adaptive modulation mcs orbit", hint: "RF Labs", run: () => applyRfLab("amc-orbit") },
+  { id: "lab-multi-ap-survey", title: "RF Lab: Multi-AP Site-Survey · Coverage Boost", keywords: "rf lab multi-ap site survey coverage boost warehouse snr add ap tx2", hint: "RF Labs", run: () => applyRfLab("multi-ap-survey") },
   // Modulation
   { id: "mod-bpsk", title: "Modulation · BPSK", keywords: "modulation bpsk rf", run: () => applyModulation("bpsk", "BPSK") },
   { id: "mod-qpsk", title: "Modulation · QPSK", keywords: "modulation qpsk rf", run: () => applyModulation("qpsk", "QPSK") },
@@ -2237,6 +2239,112 @@ window.exportRfReport = exportRfReport;
 
 let rayInspectorWired = false;
 let rayInspectorSignature = null;
+let lockedRayIdx = null;
+let lockedRayKey = null;
+let lastRayPaths = [];
+let hoveredRayIdx = null;
+let rayHighlightWired = false;
+
+function emitRayHighlight() {
+  const active = hoveredRayIdx !== null ? hoveredRayIdx : lockedRayIdx;
+  document.documentElement.dataset.chronosHighlightedRay = active === null ? "" : String(active);
+  const rowsEl = document.querySelector("[data-ray-rows]");
+  rowsEl?.querySelectorAll("tr[data-ray-idx]").forEach((tr) => {
+    const selected = Number(tr.dataset.rayIdx) === lockedRayIdx;
+    tr.classList.toggle("is-selected", selected);
+    tr.setAttribute("aria-selected", selected ? "true" : "false");
+  });
+  window.dispatchEvent(new CustomEvent("chronos:highlight-ray", { detail: { index: active } }));
+}
+
+function rayIdentityBase(path) {
+  return `${(path && path.tx_id) || ""}|${(path && path.kind) || ""}|${path && path.bounces != null ? path.bounces : 0}`;
+}
+
+function rayIdentityKey(path, sameSigRank) {
+  return `${rayIdentityBase(path)}|${sameSigRank}`;
+}
+
+function rayIdentityKeysFor(paths) {
+  const counts = new Map();
+  const ordered = (paths || []).map((path, idx) => ({ path, idx }));
+  ordered.sort((a, b) => {
+    const da = rayPathDelayNs(a.path);
+    const db = rayPathDelayNs(b.path);
+    const av = da === null ? Infinity : da;
+    const bv = db === null ? Infinity : db;
+    if (av !== bv) return av - bv;
+    return a.idx - b.idx;
+  });
+  const keys = new Array((paths || []).length).fill(null);
+  for (const { path, idx } of ordered) {
+    const base = rayIdentityBase(path);
+    const rank = counts.get(base) || 0;
+    counts.set(base, rank + 1);
+    keys[idx] = rayIdentityKey(path, rank);
+  }
+  return keys;
+}
+
+function initRayHighlight() {
+  if (rayHighlightWired) return;
+  const rowsEl = document.querySelector("[data-ray-rows]");
+  if (!rowsEl) return;
+  rayHighlightWired = true;
+  const rowIdx = (event) => {
+    const tr = closestFrom(event.target, "tr[data-ray-idx]");
+    return tr ? Number(tr.dataset.rayIdx) : null;
+  };
+  rowsEl.addEventListener("pointerover", (event) => {
+    const idx = rowIdx(event);
+    if (idx === null || !Number.isFinite(idx)) return;
+    hoveredRayIdx = idx;
+    emitRayHighlight();
+  });
+  rowsEl.addEventListener("pointerleave", () => {
+    hoveredRayIdx = null;
+    emitRayHighlight();
+  });
+  rowsEl.addEventListener("focusin", (event) => {
+    const idx = rowIdx(event);
+    if (idx === null || !Number.isFinite(idx)) return;
+    hoveredRayIdx = idx;
+    emitRayHighlight();
+  });
+  rowsEl.addEventListener("focusout", (event) => {
+    if (event.relatedTarget && rowsEl.contains(event.relatedTarget)) return;
+    hoveredRayIdx = null;
+    emitRayHighlight();
+  });
+  const toggleLocked = (event) => {
+    const idx = rowIdx(event);
+    if (idx === null || !Number.isFinite(idx)) return;
+    if (lockedRayIdx === idx) {
+      lockedRayIdx = null;
+      lockedRayKey = null;
+      hoveredRayIdx = null;
+    } else {
+      lockedRayIdx = idx;
+      const keys = rayIdentityKeysFor(lastRayPaths);
+      lockedRayKey = idx >= 0 && idx < keys.length ? keys[idx] : null;
+    }
+    emitRayHighlight();
+  };
+  rowsEl.addEventListener("click", toggleLocked);
+  rowsEl.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " " && event.key !== "Spacebar") return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggleLocked(event);
+  });
+  window.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || lockedRayIdx === null) return;
+    lockedRayIdx = null;
+    lockedRayKey = null;
+    hoveredRayIdx = null;
+    emitRayHighlight();
+  });
+}
 
 function rayFinite(value) {
   const n = Number(value);
@@ -2287,6 +2395,7 @@ function rayFmt(value, decimals) {
 function initRayInspector() {
   if (rayInspectorWired) return;
   rayInspectorWired = true;
+  initRayHighlight();
 
   // Multi-AP serving summary (Wave 17): one chip per transmitter showing its
   // path count, with the strongest AP starred. `frame.paths` carries tx_id
@@ -2373,6 +2482,24 @@ function initRayInspector() {
 
   const syncFromFrame = (frame) => {
     const paths = (frame && frame.paths) || [];
+    lastRayPaths = paths;
+    if (lockedRayKey !== null) {
+      const keys = rayIdentityKeysFor(paths);
+      const matchIdx = keys.indexOf(lockedRayKey);
+      if (matchIdx === -1) {
+        lockedRayIdx = null;
+        lockedRayKey = null;
+        // hovered index is positional too; drop it if it is now out of range
+        if (hoveredRayIdx !== null && hoveredRayIdx >= paths.length) hoveredRayIdx = null;
+        emitRayHighlight();
+      } else if (lockedRayIdx !== matchIdx) {
+        lockedRayIdx = matchIdx;
+        emitRayHighlight();
+      }
+    } else if (lockedRayIdx !== null && lockedRayIdx >= paths.length) {
+      lockedRayIdx = null;
+      emitRayHighlight();
+    }
     const rowsEl = document.querySelector("[data-ray-rows]");
     const countEl = document.querySelector("[data-ray-count]");
     if (!countEl) return;
@@ -2435,6 +2562,8 @@ function initRayInspector() {
       if (!tr) {
         tr = document.createElement("tr");
         tr.tabIndex = 0;
+        tr.dataset.rayIdx = String(row.index);
+        tr.classList.add("ray-row");
         tr.setAttribute("data-ray-index", String(row.index));
         tr.setAttribute("data-ray-kind", row.kind);
         tr.setAttribute("data-ray-key", key);
@@ -2444,6 +2573,9 @@ function initRayInspector() {
           tr.appendChild(td);
         });
       } else {
+        tr.dataset.rayIdx = String(row.index);
+        tr.classList.add("ray-row");
+        tr.tabIndex = 0;
         tr.setAttribute("data-ray-index", String(row.index));
         tr.setAttribute("data-ray-kind", row.kind);
         if (!tr.getAttribute("data-ray-key")) tr.setAttribute("data-ray-key", key);
@@ -2500,6 +2632,11 @@ function initRayInspector() {
       const first = rowsEl.querySelector("tr[data-ray-index]");
       if (first) first.focus();
     }
+    rowsEl.querySelectorAll("tr[data-ray-idx]").forEach((tr) => {
+      const selected = Number(tr.dataset.rayIdx) === lockedRayIdx;
+      tr.classList.toggle("is-selected", selected);
+      tr.setAttribute("aria-selected", selected ? "true" : "false");
+    });
     void focusedKey;
   };
 
@@ -2574,6 +2711,7 @@ function initStudioChrome() {
   initRailTabs();
   initLayoutSplitters();
   initWalkTest();
+  initRayHighlight();
   initRayInspector();
   initRfLabs();
   buildCommandPalette();

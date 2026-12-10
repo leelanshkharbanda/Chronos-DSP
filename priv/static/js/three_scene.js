@@ -326,6 +326,7 @@ export const ThreeScene = {
     this.antennaOn = false;
     this.antennaGroup = null;
     this.antennaMeshes = new Map();
+    this.highlightedRayIdx = null;
     this.onChronosCamera = null;
     this.onChronosLayer = null;
     this.onChronosPdpHover = null;
@@ -338,9 +339,16 @@ export const ThreeScene = {
     this.onChronosCamera = (event) => this.handleChronosCamera(event);
     this.onChronosLayer = (event) => this.handleChronosLayer(event);
     this.onChronosPdpHover = (event) => this.handleChronosPdpHover(event);
+    this.onChronosHighlightRay = (event) => {
+      this.highlightedRayIdx = event.detail?.index ?? null;
+      const frame = this.lastFrame || this.frame;
+      if (frame) this.syncPaths(frame.paths || [], this.frameBounds(frame));
+      if (this.reducedMotion) this.requestRender();
+    };
     this.el.addEventListener("chronos:camera", this.onChronosCamera);
     this.el.addEventListener("chronos:layer", this.onChronosLayer);
     window.addEventListener("chronos:pdp-hover", this.onChronosPdpHover);
+    window.addEventListener("chronos:highlight-ray", this.onChronosHighlightRay);
     this.onChronosSnapshot = () => {
       if (!this.renderer || !this.scene || !this.camera) return;
       this.renderer.render(this.scene, this.camera);
@@ -1337,7 +1345,11 @@ export const ThreeScene = {
     this.paths.forEach((entry, k) => {
       if (!entry.material) return;
       const base = entry.baseOpacity != null ? entry.baseOpacity : entry.material.opacity;
-      entry.material.opacity = !key ? base : k === key ? 1 : 0.22;
+      if (this.highlightedRayIdx !== null && this.highlightedRayIdx !== undefined) {
+        entry.material.opacity = Number(String(k).split(":")[0]) === this.highlightedRayIdx ? 1.0 : base * 0.18;
+      } else {
+        entry.material.opacity = !key ? base : k === key ? 1 : 0.22;
+      }
       if (entry.material.emissiveIntensity !== undefined) {
         entry.material.emissiveIntensity = key && k === key ? 0.85 : 0.38;
       }
@@ -2526,7 +2538,8 @@ export const ThreeScene = {
 
       const gain = gains[index];
       const relGain = gain != null && maxGain != null ? gain - maxGain : 0;
-      const gatePass = gain == null || maxGain == null || relGain >= (this.dynamicRangeDb != null ? this.dynamicRangeDb : -40);
+      const isHighlightedRay = this.highlightedRayIdx === index;
+      const gatePass = isHighlightedRay || gain == null || maxGain == null || relGain >= (this.dynamicRangeDb != null ? this.dynamicRangeDb : -40);
       if (gatePass) visibleCount += 1;
       const radius = maxRadius * clamp(Math.pow(10, relGain / 40), 0.18, 1);
 
@@ -2629,6 +2642,11 @@ export const ThreeScene = {
       entry.path = path;
       entry.kind = kind;
       entry.pathKey = key;
+      if (entry.material) {
+        const base = entry.baseOpacity != null ? entry.baseOpacity : entry.material.opacity;
+        entry.material.opacity =
+          this.highlightedRayIdx !== null ? (index === this.highlightedRayIdx ? 1.0 : base * 0.18) : base;
+      }
       if (entry.group) entry.group.visible = gatePass;
       entry.visible = gatePass;
       if (gatePass && entry.hitMeshes) {
@@ -2786,6 +2804,8 @@ export const ThreeScene = {
     this.onChronosLayer = null;
     if (typeof window !== "undefined" && this.onChronosPdpHover) window.removeEventListener("chronos:pdp-hover", this.onChronosPdpHover);
     this.onChronosPdpHover = null;
+    if (typeof window !== "undefined" && this.onChronosHighlightRay) window.removeEventListener("chronos:highlight-ray", this.onChronosHighlightRay);
+    this.onChronosHighlightRay = null;
     if (this.el && this.onChronosSnapshot) this.el.removeEventListener("chronos:snapshot", this.onChronosSnapshot);
     this.onChronosSnapshot = null;
     if (typeof window !== "undefined" && this.onChronosHeatMetric) window.removeEventListener("chronos:heat-metric", this.onChronosHeatMetric);
