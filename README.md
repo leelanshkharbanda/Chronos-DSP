@@ -167,18 +167,38 @@ and a command palette.
 `open_field`, `statistical_tdl` (ITU-R M.1225 Indoor A), `corridor`
 (L-corridor), and `office_glass` (Glass partition).
 
-**3D stage**: free-orbit 3D view (vendored three.js + OrbitControls, WebGL2
-with a Canvas 2D fallback). Drag TX/RX in 3D; click a wall to select it in the
-inspector; hover a path for gain/delay/Doppler readouts. Layers: RF heatmap
-(3D floor coverage with peak/floor readout) and a **floor probe** — hover the
-floor to read local power — plus wavefront pulses. The Top-down 2D view is the
-Canvas 2D fallback and the wall-drag surface.
+**3D stage** (v1.0.0): free-orbit 3D view (vendored three.js + OrbitControls,
+WebGL2 with a Canvas 2D fallback). Drag TX/RX in 3D — **Shift+Drag Z-elevation**:
+Shift+drag changes Z height; click a wall to select it in the inspector; hover a
+path for gain/delay/Doppler readouts. Layers: **3D First Fresnel Zone** (`F`)
+and **3D Antenna Radiation Lobes** (`A`), RF heatmap (3D floor coverage with
+peak/floor readout) and a **floor probe** — hover the floor to read local power
+— plus wavefront pulses. Multi-Band Carrier 915 MHz–60 GHz with
+frequency-dependent wall penetration loss (RF disclosure, `#carrier-freq`). The
+Top-down 2D view is the Canvas 2D fallback and the wall-drag surface.
 
-**Telemetry dock**: Overview (constellation/waveform/spectrum), All 5 panels,
-and single-panel tabs (Constellation, Waveform, Spectrum, CIR/PDP, BER).
-Badges: constellation shows live **EVM %**; CIR shows **σ_τ (rms delay
-spread)** with path count. **Freeze** pins the current trace as a ghost
-compare trace; **Unfreeze** clears it. **Expand** toggles the dock layout.
+**Telemetry dock** (v1.0.0): Overview (constellation/waveform/spectrum), All 5
+panels, and single-panel tabs (Constellation, Waveform, Spectrum, CIR/PDP,
+BER, `|H(f)|`). The `|H(f)|` panel shows **$B_c$ + Deep-Fade Notch Markers**.
+**Real-Time RF Spectrogram Waterfall** replaces the spectrum chart on toggle
+(`[data-waterfall-toggle]`). Badges: constellation shows live **EVM %**; CIR
+shows **σ_τ (rms delay spread)** with path count; `|H(f)|` shows **$B_c$**.
+**Freeze** pins the current trace as a ghost compare trace; **Unfreeze** clears
+it. **Expand** toggles the dock layout; **Resizable Splitters** resize the rail
+and dock panes by dragging.
+
+**Multipath Ray Inspector** (Scene rail): per-path rows (gain/delay/Doppler)
+with a `[data-ray-count]` total (`N paths`).
+
+**Walk-Test Recorder** (`#walk-test`): record a walk test, view **Outage %**
+(frame SNR outage), switch SNR/BER metric, and export **CSV**.
+
+**6 Guided RF Labs** (`[data-lab-menu]` → `[data-lab-popover]`): guided
+experiments including `mmwave-28` (28 GHz multi-band carrier). Picking a lab
+shows its banner.
+
+**Exports**: PNG snapshot, JSON scene copy, and Markdown Report Export
+(`[data-action="export-report"]`).
 
 **Keyboard shortcuts** (`?` opens the shortcut sheet, `Esc` closes dialogs):
 
@@ -193,7 +213,9 @@ compare trace; **Unfreeze** clears it. **Expand** toggles the dock layout.
 | `W` | Toggle Wavefront Pulses |
 | `T` | Freeze / Unfreeze telemetry trace |
 | `1` / `2` / `3` | Perspective / Top / Isometric camera |
-| `F` | Fit camera |
+| `F` | 3D First Fresnel Zone toggle (camera Fit is now only via the view button) |
+| `A` | 3D Antenna Radiation Lobes toggle |
+| `Shift`+Drag | Z-elevation (change TX/RX/wall Z height in 3D) |
 | `⌘Z` | Undo |
 
 End-to-end prove-it-works check (all scenarios, chrome, and viewports):
