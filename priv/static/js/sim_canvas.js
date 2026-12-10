@@ -447,6 +447,7 @@ export const SimCanvas = {
     this.heatMetric = normalizeHeatMetric(readChronosUiState().heatMetric);
     this.covTier = normalizeCovTier(readChronosUiState().covTier);
     this.onCovTierEvent = null;
+    this.onBaselineCovEvent = null;
     this.heatMetricSelect = null;
     this.onHeatMetricChange = null;
     this.floorProbeEl = null;
@@ -520,6 +521,12 @@ export const SimCanvas = {
     };
     if (typeof window !== "undefined" && window.addEventListener) {
       window.addEventListener("chronos:cov-tier", this.onCovTierEvent);
+    }
+    this.onBaselineCovEvent = () => {
+      if (this.lastFrame) this.scheduleDraw();
+    };
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("chronos:baseline-cov", this.onBaselineCovEvent);
     }
 
     this.walkSamples = [];
@@ -1256,7 +1263,7 @@ export const SimCanvas = {
           ? "0 to 100 dB"
           : "-110 to -30 dBm";
     const thresholds = covThresholds(this.covTier);
-    const covText =
+    let covText =
       this.heatCoveragePct != null && Number.isFinite(this.heatCoveragePct)
         ? metric === "shadow"
           ? `Shadowed ${this.heatCoveragePct.toFixed(1)}%`
@@ -1264,6 +1271,78 @@ export const SimCanvas = {
             ? `Cov ${this.heatCoveragePct.toFixed(1)}% ≥ ${thresholds.snrDb} dB`
             : `Cov ${this.heatCoveragePct.toFixed(1)}% ≥ ${thresholds.rssiDbm} dBm`
         : "";
+    const visible2d =
+      !(this.el && this.el.hidden) && !(this.canvas && this.canvas.offsetParent === null);
+    if (visible2d && typeof window !== "undefined") {
+      const frameNodes = (this.frame && this.frame.nodes) || [];
+      const txNodes = frameNodes.filter((node) => node && node.type === "tx" && node.pos);
+      const hasTx = this.frame ? txNodes.length > 0 : Number.isFinite(this.heatCoveragePct);
+      const rawBounds =
+        (this.view && this.view.bounds) || (this.frame && this.frame.bounds) || null;
+      let boundsKey = null;
+      if (rawBounds && rawBounds.min && rawBounds.max) {
+        let minX = Number(rawBounds.min[0]);
+        let minY = Number(rawBounds.min[1]);
+        let maxX = Number(rawBounds.max[0]);
+        let maxY = Number(rawBounds.max[1]);
+        frameNodes.forEach((node) => {
+          if (!node || !node.pos) return;
+          minX = Math.min(minX, Number(node.pos[0]) || 0);
+          minY = Math.min(minY, Number(node.pos[1]) || 0);
+          maxX = Math.max(maxX, Number(node.pos[0]) || 0);
+          maxY = Math.max(maxY, Number(node.pos[1]) || 0);
+        });
+        ((this.frame && this.frame.walls) || []).forEach((wall) => {
+          ((wall && wall.vertices) || []).forEach((vertex) => {
+            minX = Math.min(minX, Number(vertex[0]) || 0);
+            minY = Math.min(minY, Number(vertex[1]) || 0);
+            maxX = Math.max(maxX, Number(vertex[0]) || 0);
+            maxY = Math.max(maxY, Number(vertex[1]) || 0);
+          });
+        });
+        if ([minX, minY, maxX, maxY].every((value) => Number.isFinite(value))) {
+          boundsKey = `${minX.toFixed(2)},${minY.toFixed(2)},${maxX.toFixed(2)},${maxY.toFixed(2)}`;
+        }
+      }
+      const covPct = this.heatCoveragePct;
+      const threshold = metric === "snr" ? thresholds.snrDb : thresholds.rssiDbm;
+      const coverageState =
+        metric !== "shadow" && hasTx && Number.isFinite(covPct)
+          ? {
+              pct: covPct,
+              metric,
+              tier: normalizeCovTier(this.covTier),
+              boundsKey,
+              frameTick:
+                this.frame && Number.isFinite(Number(this.frame.tick))
+                  ? Math.round(Number(this.frame.tick))
+                  : null,
+              thresholdLabel: metric === "snr" ? `SNR ≥ ${threshold} dB` : `RSSI ≥ ${threshold} dBm`
+            }
+          : null;
+      window.__chronosCoverageState = coverageState;
+      let delta = null;
+      const base = window.__chronosBaselineCov;
+      if (
+        coverageState &&
+        base &&
+        Number.isFinite(base.pct) &&
+        base.metric === coverageState.metric &&
+        base.tier === coverageState.tier &&
+        base.boundsKey === coverageState.boundsKey
+      ) {
+        delta = covPct - base.pct;
+      }
+      try {
+        if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
+          document.documentElement.dataset.chronosCovDelta = delta === null ? "" : delta.toFixed(1);
+        }
+      } catch (_error) {}
+      if (covText && delta !== null) {
+        covText +=
+          delta > 0.05 ? ` (+${delta.toFixed(1)}%)` : delta < -0.05 ? ` (−${Math.abs(delta).toFixed(1)}%)` : " (0.0%)";
+      }
+    }
     const barW = 96;
     const barH = 8;
     const x = 18;
@@ -2520,6 +2599,10 @@ export const SimCanvas = {
   },
 
   destroyed() {
+    if (this.onBaselineCovEvent && typeof window !== "undefined" && window.removeEventListener) {
+      window.removeEventListener("chronos:baseline-cov", this.onBaselineCovEvent);
+    }
+    this.onBaselineCovEvent = null;
     if (this.onChronosHighlightRay && typeof window !== "undefined" && window.removeEventListener) {
       window.removeEventListener("chronos:highlight-ray", this.onChronosHighlightRay);
     }
