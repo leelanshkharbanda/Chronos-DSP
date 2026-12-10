@@ -5,7 +5,7 @@ Read `README.md`, `CONTRIBUTING.md`, `GLOSSARY.md`, and `docs/ARCHITECTURE.md` b
 ## Orchestration & Worktrees
 - **Worktrees:** Symlink shared `deps` before running checks (`ln -sfn /Users/leelanshkharbanda/Chronos-DSP/deps .worktrees/<name>/deps`), and never stage/commit the `deps` symlink, `.audit/`, `priv/scenes/`, or `tools/`.
 - **Worker scope:** Keep delegated `meta/muse-ember-1.1` edits to 1–3 files; instruct workers to apply edits only and return immediately without running `mix`, `cargo`, or `git` commands (orchestrator runs verification and commits).
-- **Concurrency & deadlines:** `external-executors` `run_opencode` calls serialize inside the MCP stdio loop and Antigravity cancels MCP calls at `180s`; use `run_batch` with `timeout_seconds: 165` (`standalone: true`) or parallel backgrounded shell runs for concurrent slices.
+- **Concurrency & deadlines:** `external-executors` dispatches `tools/call` concurrently (`max_workers=16`) with `standalone: true` and `timeout_seconds: 165` defaults (staying under Antigravity's `180s` MCP cutoff); use `run_batch`, parallel `run_opencode`, or backgrounded shell runs for concurrent slices.
 
 ## Chronos-DSP Invariants (Verified Lessons)
 - **Design tokens (`mix tokens.check`):** Zero raw hex/rgb literals outside `scripts/tokens.json` generated blocks, zero `< 11px` CSS font sizes. Regenerate with `mix run scripts/tokens_gen.exs` after changing tokens.
