@@ -840,20 +840,49 @@ defmodule ChronosWeb.SimLive do
     }
   end
 
-  # XY Euclidean length between the first two vertices; 0.0 when fewer than
-  # two vertices or non-finite coordinates. Frames carry vertices as lists,
-  # world walls as tuples, so both shapes are accepted.
-  defp wall_length_m([{x1, y1, _}, {x2, y2, _} | _])
-       when is_number(x1) and is_number(y1) and is_number(x2) and is_number(y2) do
-    wall_length_distance(x1, y1, x2, y2)
-  end
+  # XY Euclidean length as the maximum pairwise distance between all valid
+  # vertices; independent of vertex order (an imported wall may start with a
+  # vertical edge {x, y, -1}, {x, y, 1}). Returns 0.0 when fewer than two
+  # finite XY points. Frames carry vertices as lists, world walls as tuples,
+  # so both shapes are accepted. Walls have ~4 vertices, so O(n^2) is fine.
+  defp wall_length_m(vertices) when is_list(vertices) do
+    points =
+      Enum.flat_map(vertices, fn
+        {x, y, _} -> finite_xy_point(x, y)
+        [x, y | _] -> finite_xy_point(x, y)
+        _ -> []
+      end)
 
-  defp wall_length_m([[x1, y1 | _], [x2, y2 | _] | _])
-       when is_number(x1) and is_number(y1) and is_number(x2) and is_number(y2) do
-    wall_length_distance(x1, y1, x2, y2)
+    case points do
+      [_single] ->
+        0.0
+
+      [] ->
+        0.0
+
+      _ ->
+        distances =
+          for {{x1, y1}, i} <- Enum.with_index(points),
+              {{x2, y2}, j} <- Enum.with_index(points),
+              j > i do
+            wall_length_distance(x1, y1, x2, y2)
+          end
+
+        Enum.max(distances, &>=/2, fn -> 0.0 end)
+    end
   end
 
   defp wall_length_m(_vertices), do: 0.0
+
+  defp finite_xy_point(x, y) when is_number(x) and is_number(y) do
+    if Chronos.Channel.Physics.finite?(x) and Chronos.Channel.Physics.finite?(y) do
+      [{x, y}]
+    else
+      []
+    end
+  end
+
+  defp finite_xy_point(_x, _y), do: []
 
   defp wall_length_distance(x1, y1, x2, y2) do
     if Chronos.Channel.Physics.finite?(x1) and Chronos.Channel.Physics.finite?(y1) and

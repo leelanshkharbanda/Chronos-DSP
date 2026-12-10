@@ -1653,7 +1653,8 @@ defmodule ChronosWeb.SimLiveTest do
   end
 
   describe "Wave 6 wall metrics and config file share" do
-    test "wall cards render length and frequency-scaled transmission loss; Share renders download/load", %{conn: conn} do
+    test "wall cards render length and frequency-scaled transmission loss; Share renders download/load",
+         %{conn: conn} do
       {:ok, view, _html} = live(conn, "/")
       pause_and_drain(view)
 
@@ -1670,7 +1671,13 @@ defmodule ChronosWeb.SimLiveTest do
       assert wall_y.transmission_loss_db == 18.0
 
       assert view |> has_element?(".wall-meta", "dB")
-      assert view |> has_element?("#download-config-btn[data-action='download-config']", "Download .txt")
+
+      assert view
+             |> has_element?(
+               "#download-config-btn[data-action='download-config']",
+               "Download .txt"
+             )
+
       assert view |> has_element?("#load-config-btn[data-action='load-config']", "Load .txt")
       assert view |> has_element?("#config-file-input[type='file'][accept='.txt,text/plain']")
 

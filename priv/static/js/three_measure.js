@@ -14,7 +14,7 @@ export function buildMeasure(host, colors) {
   if (!THREE) return;
   host.measureGroup = new THREE.Group();
   host.measureGroup.name = "rf-measure";
-  host.measureGroup.visible = false;
+  host.measureGroup.visible = Boolean(host.measureOn);
   host.measureGroup.frustumCulled = false;
   host.world.add(host.measureGroup);
   host.measurePoints = [];

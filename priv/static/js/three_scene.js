@@ -666,6 +666,7 @@ export const ThreeScene = {
     buildFresnel(this, SCENE3D_COLORS);
     buildAntenna(this, SCENE3D_COLORS);
     buildMeasure(this, SCENE3D_COLORS);
+    if (this.controls && this.measureOn) this.controls.enabled = false;
 
     this.buildCraftControls();
 
@@ -1109,7 +1110,7 @@ export const ThreeScene = {
     this.controls.target.lerpVectors(tween.fromTarget, tween.toTarget, eased);
     if (t >= 1) {
       this.cameraTween = null;
-      this.controls.enabled = true;
+      this.controls.enabled = !this.measureOn && !this.dragState;
     } else {
       this.camera.lookAt(this.controls.target);
     }
@@ -1119,7 +1120,7 @@ export const ThreeScene = {
   cancelCameraTween() {
     if (this.cameraTween) {
       this.cameraTween = null;
-      if (this.controls) this.controls.enabled = true;
+      if (this.controls) this.controls.enabled = !this.measureOn && !this.dragState;
     }
   },
 

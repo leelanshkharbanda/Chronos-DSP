@@ -1034,7 +1034,7 @@ document.addEventListener("click", (event) => {
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast("Config downloaded");
     } else if (action === "load-config") {
       const fileInput = document.getElementById("config-file-input");
@@ -1052,12 +1052,16 @@ document.addEventListener("click", (event) => {
   }
 });
 
+let configFileReadSeq = 0;
+
 document.addEventListener("change", (event) => {
   const input = closestFrom(event.target, "#config-file-input");
   if (!input) return;
   const file = input.files && input.files[0];
   if (!file) return;
+  const seq = ++configFileReadSeq;
   const done = (text) => {
+    if (seq !== configFileReadSeq) return;
     const importEl = document.getElementById("config-import");
     if (importEl) importEl.value = text;
     document.getElementById("config-import-form")?.requestSubmit();
