@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-10
+
+### Added
+
+- Interactive 2D Draw Wall Tool: toggle `Draw Wall` on the top-down floorplan (`SimCanvas`), click-and-drag (mouse, touch, or pen) with live dashed preview and length readout (`m`), bounds clamping, short-drag toast feedback, `Escape` cancel, and one-step undoable commit (`SceneEdit.add_wall_at/4` + LiveView `add_wall_at`).
+- Global `A` keyboard shortcut to toggle 3D Antenna Radiation Patterns from anywhere outside inputs, plus `SHORTCUT_ROWS` and `⌘K` Command Palette entries.
+
+### Fixed
+
+- 2D heatmap legend now clears the scale bar cleanly on all viewport sizes, and `.draw-wall-btn` stacks below the heatmap metric selector on narrow canvases (`< 560px`).
+- Hardened `SceneEdit.parse_point/1` against oversized integer / non-finite payloads before float conversion and clamped drawn wall coordinates to editable scene bounds.
+
 ## [1.0.0] - 2026-12-10
 
 ### Added
