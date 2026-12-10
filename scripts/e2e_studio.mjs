@@ -1537,22 +1537,45 @@ async function main() {
       try {
         const covEl = page.locator(".scene-3d-heat-coverage").first();
         await covEl.scrollIntoViewIfNeeded().catch(() => {});
+        const readPct = () =>
+          page.evaluate(() => {
+            const el = document.querySelector("[data-heat-coverage-pct]");
+            return el ? Number(el.getAttribute("data-heat-coverage-pct")) : NaN;
+          });
+        const nomPct = await readPct();
         await covEl.click({ timeout: 5000 });
         const high = await waitFor(
           () =>
             page.evaluate(() => {
               const cov = document.querySelector(".scene-3d-heat-coverage");
               const text = cov ? cov.textContent || "" : "";
+              const pctEl = document.querySelector("[data-heat-coverage-pct]");
+              const pct = pctEl ? Number(pctEl.getAttribute("data-heat-coverage-pct")) : NaN;
               return document.querySelector('[data-cov-tier="high"]') &&
-                (text.includes("20 dB") || text.includes("-65 dBm"))
-                ? { tier: "high", text: text.trim() }
+                (text.includes("20 dB") || text.includes("-65 dBm")) &&
+                Number.isFinite(pct)
+                ? { tier: "high", text: text.trim(), pct }
                 : null;
             }),
           10000
         );
-        await covEl.click({ timeout: 5000 }).catch(() => {});
-        await sleep(300);
-        await covEl.click({ timeout: 5000 }).catch(() => {});
+        await covEl.click({ timeout: 5000 });
+        const edge = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const cov = document.querySelector(".scene-3d-heat-coverage");
+              const text = cov ? cov.textContent || "" : "";
+              const pctEl = document.querySelector("[data-heat-coverage-pct]");
+              const pct = pctEl ? Number(pctEl.getAttribute("data-heat-coverage-pct")) : NaN;
+              return document.querySelector('[data-cov-tier="edge"]') &&
+                (text.includes("3 dB") || text.includes("-85 dBm")) &&
+                Number.isFinite(pct)
+                ? { tier: "edge", text: text.trim(), pct }
+                : null;
+            }),
+          10000
+        );
+        await covEl.click({ timeout: 5000 });
         const nominal = await waitFor(
           () =>
             page.evaluate(() => {
@@ -1561,17 +1584,30 @@ async function main() {
             }),
           10000
         );
+        const monotonic =
+          Number.isFinite(nomPct) &&
+          high != null &&
+          edge != null &&
+          high.pct <= nomPct &&
+          nomPct <= edge.pct &&
+          high.pct < edge.pct;
         covTier = {
+          nomPct,
           high: Boolean(high),
-          text: high ? high.text : "",
-          nominal: nominal != null
+          highPct: high ? high.pct : NaN,
+          highText: high ? high.text : "",
+          edge: Boolean(edge),
+          edgePct: edge ? edge.pct : NaN,
+          edgeText: edge ? edge.text : "",
+          nominal: nominal != null,
+          monotonic
         };
       } catch {}
       check(
         "three.cov-tier-cycle",
-        Boolean(covTier && covTier.high && covTier.nominal),
+        Boolean(covTier && covTier.high && covTier.edge && covTier.nominal && covTier.monotonic),
         covTier
-          ? `highTier=${covTier.high} text="${covTier.text}" returnedToNominal=${covTier.nominal}`
+          ? `high=${covTier.highPct}% (${covTier.highText}) nom=${covTier.nomPct}% edge=${covTier.edgePct}% (${covTier.edgeText}) monotonic=${covTier.monotonic} returnedToNominal=${covTier.nominal}`
           : ".scene-3d-heat-coverage cov-tier cycle interaction failed"
       );
     }
@@ -1611,30 +1647,42 @@ async function main() {
     {
       let warehouseLab = null;
       try {
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 });
+        const orbitBtn = page.locator('button[phx-click="scenario"][phx-value-id="orbit"]').first();
+        await orbitBtn.click({ timeout: 5000 });
+        await waitForScenario(page, "orbit", "Orbit + corner walls");
         const menu = page.locator("[data-lab-menu]").first();
         await menu.scrollIntoViewIfNeeded().catch(() => {});
         await menu.click({ timeout: 5000 });
-        const exists = await waitFor(
+        const popoverVisible = await waitFor(
           () =>
             page.evaluate(() => {
               const pop = document.querySelector("[data-lab-popover]");
-              return !!pop && !!pop.querySelector('[data-lab-item="warehouse-metal"]');
+              return !!pop && !pop.hidden && !!pop.querySelector('[data-lab-item="warehouse-metal"]');
             }),
           5000
         );
-        await page.keyboard.press("Escape");
-        await sleep(300);
-        const closed = await page.evaluate(() => {
-          const pop = document.querySelector("[data-lab-popover]");
-          return !pop || pop.hidden;
-        });
-        warehouseLab = { exists: Boolean(exists), closed: Boolean(closed) };
+        await page.locator('[data-lab-item="warehouse-metal"]').first().click({ timeout: 5000 });
+        const activated = Boolean(await waitForScenario(page, "warehouse", "Metal warehouse"));
+        const snrApplied = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const legend = document.querySelector(".scene-3d-heat-legend");
+              return legend && legend.dataset.heatMetric === "snr";
+            }),
+          5000
+        );
+        warehouseLab = {
+          popoverVisible: Boolean(popoverVisible),
+          activated,
+          snrApplied: Boolean(snrApplied)
+        };
       } catch {}
       check(
         "lab.warehouse-metal",
-        Boolean(warehouseLab && warehouseLab.exists && warehouseLab.closed),
+        Boolean(warehouseLab && warehouseLab.popoverVisible && warehouseLab.activated && warehouseLab.snrApplied),
         warehouseLab
-          ? `[data-lab-item="warehouse-metal"] exists inside [data-lab-popover]=${warehouseLab.exists} closedCleanly=${warehouseLab.closed}`
+          ? `popoverVisible=${warehouseLab.popoverVisible} warehouseActive=${warehouseLab.activated} snrHeatmap=${warehouseLab.snrApplied}`
           : "[data-lab-menu]/[data-lab-popover] warehouse-metal lab interaction failed"
       );
     }

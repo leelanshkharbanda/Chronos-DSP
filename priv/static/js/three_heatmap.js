@@ -113,13 +113,17 @@ export function buildHeatmap(host, SCENE3D_COLORS) {
     covEl.style.cssText = "display:block;font-size:11px;line-height:1.4;margin-top:2px;opacity:0.9;background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:0;text-align:left;pointer-events:auto;";
     covEl.textContent = "";
     covEl.addEventListener("click", () => {
+      if (normalizeHeatMetric(host.heatMetric) === "shadow") return;
       const current = normalizeCovTier(host.covTier);
       const next = current === "nominal" ? "high" : current === "high" ? "edge" : "nominal";
       writeChronosUiState({ covTier: next });
       host.covTier = next;
-      window.dispatchEvent(new CustomEvent("chronos:cov-tier", { detail: { covTier: next, chronosCovTier: next } }));
-      host.heatmapDirty = true;
-      updateHeatmapIfDirty(host);
+      if (typeof window === "undefined") {
+        host.heatmapDirty = true;
+        updateHeatmapIfDirty(host);
+      } else {
+        window.dispatchEvent(new CustomEvent("chronos:cov-tier", { detail: { covTier: next, chronosCovTier: next } }));
+      }
     });
     legend.appendChild(canvas);
     legend.appendChild(labels);
@@ -170,6 +174,9 @@ export function paintHeatLegend(host, peak, floor, metric) {
     host.heatmapLegendEl.dataset.covTier = normalizeCovTier(host.covTier);
   }
   if (host.heatCoverageEl) {
+    const isShadow = activeMetric === "shadow";
+    host.heatCoverageEl.disabled = isShadow;
+    host.heatCoverageEl.style.cursor = isShadow ? "default" : "pointer";
     const thresholds = covThresholds(host.covTier);
     host.heatCoverageEl.dataset.covTier = normalizeCovTier(host.covTier);
     if (host.heatCoveragePct != null && Number.isFinite(host.heatCoveragePct)) {

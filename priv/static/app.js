@@ -702,7 +702,9 @@ const COMMANDS = [
   { id: "lab-l-corridor", title: "RF Lab: L-Corridor Waveguide Multipath", keywords: "rf lab l corridor waveguide multipath hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("l-corridor") },
   { id: "lab-glass-snr", title: "RF Lab: Glass Partition SNR Budget", keywords: "rf lab glass partition snr budget office", hint: "RF Labs", run: () => applyRfLab("glass-snr") },
   { id: "lab-tdl-fading", title: "RF Lab: Statistical TDL Indoor-A Fading", keywords: "rf lab statistical tdl indoor fading hf 100 mhz", hint: "RF Labs", run: () => applyRfLab("tdl-fading") },
-  { id: "lab-mmwave-28", title: "RF Lab: 28 GHz mmWave Attenuation", keywords: "rf lab 28 ghz mmwave attenuation carrier fresnel shadow hf", hint: "RF Labs", run: () => applyRfLab("mmwave-28") }
+  { id: "lab-mmwave-28", title: "RF Lab: 28 GHz mmWave Attenuation", keywords: "rf lab 28 ghz mmwave attenuation carrier fresnel shadow hf", hint: "RF Labs", run: () => applyRfLab("mmwave-28") },
+  { id: "lab-urban-canyon", title: "RF Lab: Urban Canyon · Multipath Reflections", keywords: "rf lab urban canyon multipath reflections street facades pdp cir", hint: "RF Labs", run: () => applyRfLab("urban-canyon") },
+  { id: "lab-warehouse-metal", title: "RF Lab: Metal Warehouse · 40 dB Shadow Cliff", keywords: "rf lab metal warehouse shadow cliff racking snr coverage", hint: "RF Labs", run: () => applyRfLab("warehouse-metal") }
 ];
 
 function scoreCommand(query, text) {
@@ -1056,7 +1058,6 @@ document.addEventListener("click", (event) => {
     if (value === "pin_baseline") toast("Baseline pinned");
     else if (value === "clear_baseline") toast("Baseline cleared");
     else if (value === "add_wall") toast("Wall added");
-    else if (value === "clear_walls") toast("Walls cleared");
   }
 });
 
@@ -2356,6 +2357,8 @@ window.addEventListener("chronos:toast", (e) => {
   const msg = e && e.detail && e.detail.message;
   if (msg) toast(msg);
 });
+
+window.addEventListener("phx:chronos_toast", (e) => { const msg = e && e.detail && e.detail.message; if (msg) toast(msg); });
 
 const csrfToken = document.querySelector("meta[name='csrf-token']")?.getAttribute("content");
 

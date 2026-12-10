@@ -559,7 +559,15 @@ defmodule ChronosWeb.SimLive do
   end
 
   def handle_event("clear_walls", _params, socket) do
-    apply_panel_edit(socket, fn world, _bounds -> PanelEdit.clear_walls(world) end)
+    case apply_panel_edit(socket, fn world, _bounds -> PanelEdit.clear_walls(world) end) do
+      {:noreply, updated_socket}
+      when updated_socket.assigns.panel.wall_count == 0 and
+             socket.assigns.panel.wall_count > 0 ->
+        {:noreply, push_event(updated_socket, "chronos_toast", %{message: "Walls cleared"})}
+
+      other ->
+        other
+    end
   end
 
   # -- URL share + plain-text config (F2/F3) --------------------------------
