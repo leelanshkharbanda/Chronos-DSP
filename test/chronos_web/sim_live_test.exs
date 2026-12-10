@@ -903,8 +903,10 @@ defmodule ChronosWeb.SimLiveTest do
       assert length(walls) == 3
       assert Enum.count(walls, &(&1.material == "glass")) == 2
       assert Enum.count(walls, &(&1.material == "concrete")) == 1
+
       assert Enum.map(walls, & &1.id) |> Enum.sort() ==
                ["template_wall_1", "template_wall_2", "template_wall_3"]
+
       assert_push_event(view, "chronos_toast", %{message: "Applied Office layout"})
 
       # Unknown template names are logged and ignored.

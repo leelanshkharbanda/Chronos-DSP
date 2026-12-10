@@ -593,7 +593,9 @@ defmodule ChronosWeb.SimLive do
            socket,
            fn world, bounds -> PanelEdit.add_tx(world, bounds) end,
            nil,
-           nil, keep_bounds: true) do
+           nil,
+           keep_bounds: true
+         ) do
       {:noreply, updated_socket}
       when updated_socket.assigns.panel.tx_count > socket.assigns.panel.tx_count ->
         {:noreply, push_event(updated_socket, "chronos_toast", %{message: "Access point added"})}
@@ -608,7 +610,9 @@ defmodule ChronosWeb.SimLive do
            socket,
            fn world, _bounds -> PanelEdit.remove_tx(world, id) end,
            nil,
-           nil, keep_bounds: true) do
+           nil,
+           keep_bounds: true
+         ) do
       {:noreply, updated_socket}
       when updated_socket.assigns.panel.tx_count < socket.assigns.panel.tx_count ->
         {:noreply,
@@ -627,25 +631,21 @@ defmodule ChronosWeb.SimLive do
       when is_binary(template) and template in ["room", "corridor", "office"] do
     label = %{"room" => "Room", "corridor" => "Corridor", "office" => "Office"}[template]
 
-    case apply_panel_edit(
-           socket,
-           fn world, bounds ->
-             case PanelEdit.apply_template(world, bounds, template) do
-               {:ok, updated, _label} -> {:ok, updated}
-               {:error, reason} -> {:error, reason}
-             end
-           end,
-           nil,
-           nil,
-           keep_bounds: true
-         ) do
-      {:noreply, updated_socket} ->
-        {:noreply,
-         push_event(updated_socket, "chronos_toast", %{message: "Applied #{label} layout"})}
+    {:noreply, updated_socket} =
+      apply_panel_edit(
+        socket,
+        fn world, bounds ->
+          case PanelEdit.apply_template(world, bounds, template) do
+            {:ok, updated, _label} -> {:ok, updated}
+            {:error, reason} -> {:error, reason}
+          end
+        end,
+        nil,
+        nil,
+        keep_bounds: true
+      )
 
-      other ->
-        other
-    end
+    {:noreply, push_event(updated_socket, "chronos_toast", %{message: "Applied #{label} layout"})}
   end
 
   def handle_event("apply_template", %{"template" => template}, socket)

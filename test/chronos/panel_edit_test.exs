@@ -381,8 +381,10 @@ defmodule Chronos.PanelEditTest do
       assert length(walls) == 4
       assert Enum.all?(walls, &(&1.material == :drywall))
       assert Enum.all?(walls, &(&1.attenuation_db == nil))
+
       assert Enum.map(walls, & &1.id) |> Enum.sort() ==
                ["template_wall_1", "template_wall_2", "template_wall_3", "template_wall_4"]
+
       assert updated.nodes == original.nodes
       assert_walls_inside_bounds(walls, bounds())
     end

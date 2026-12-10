@@ -420,6 +420,7 @@ defmodule Chronos.PanelEdit do
     height = y1 - y0
     mx = (x0 + x1) / 2.0
     my = (y0 + y1) / 2.0
+
     {mx - frac * width / 2.0, my - frac * height / 2.0, mx + frac * width / 2.0,
      my + frac * height / 2.0}
   end
