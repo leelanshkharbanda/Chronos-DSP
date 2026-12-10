@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-10
+
+### Added
+
+- Adaptive Modulation & Coding (`Auto (AMC)`): automatically steps live across `BPSK`, `QPSK`, `16-QAM`, and `64-QAM` using coherent multipath SNR (including static carrier phase cancellation, safe log subtraction for tiny noise floors, and zero-path BPSK fallback), wired end-to-end across `Modem.select_amc/1`, `SimFrame`, `SimServer`, `RunState`, `ApiParams`, `#modulation-select`, `⌘K` palette, and the 9th Guided RF Lab (`Adaptive Modulation (AMC) · Live MCS Stepping` in Metal Warehouse).
+- 45° Shift-Snap Architectural Wall Drawing in 2D `SimCanvas`: hold `Shift` while drawing walls to lock to exact `0° / 45° / 90° / 135°` angles with ray-clamped boundary preservation (never tilts diagonals at scene edges), live `· 45° snap` badge, and live `Shift` keydown/keyup preview updates.
+- Expanded `scripts/e2e_studio.mjs` to **56 end-to-end assertions** (`dsp.modulation-amc` verifying live `AMC · BPSK` HUD + constellation badge) and updated `README.md`.
+
 ## [1.5.0] - 2026-12-10
 
 ### Added
