@@ -374,7 +374,8 @@ defmodule Chronos.Channel.StatisticalTDL do
         kind: :statistical,
         bounces: 0,
         points: [tx.pos, rx.pos],
-        interactions: []
+        interactions: [],
+        tx_id: tx.id
       }
 
       {path, state}

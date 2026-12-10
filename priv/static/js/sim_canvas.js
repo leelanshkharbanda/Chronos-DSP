@@ -450,6 +450,7 @@ export const SimCanvas = {
     this.heatMetricSelect = null;
     this.onHeatMetricChange = null;
     this.floorProbeEl = null;
+    this.floorProbePointer = null;
     this.onHeatMetricEvent = null;
     this.drawWallMode = false;
     this.drawWallPreview = null;
@@ -544,6 +545,7 @@ export const SimCanvas = {
       this.isometric = mode === "isometric";
       this.drag = null;
       this.hover = null;
+      this.floorProbePointer = null;
       this.clearFloorProbe();
       this.drawWallPreview = null;
       this.drawWallPointerId = null;
@@ -916,6 +918,17 @@ export const SimCanvas = {
     if (this.hover) this.drawHover(ctx, view);
     if (this.drawWallPreview) this.drawDrawWallPreview(ctx, view);
     if (this.drag && this.drag.preview) this.drawDragCue(ctx);
+    // The scene may have changed under a stationary pointer (undo, TX add/
+    // remove, drag commit): refresh the 2D probe against the latest frame,
+    // and hide it outright when a single TX can no longer be "serving".
+    if (!view.isometric) {
+      if (this.floorProbePointer) {
+        this.updateFloorProbe(this.floorProbePointer[0], this.floorProbePointer[1]);
+      } else {
+        const probeTxCount = (frame.nodes || []).filter((node) => node.type === "tx").length;
+        if (probeTxCount <= 1) this.clearFloorProbe();
+      }
+    }
     if (!view.isometric) this.drawHeatLegend(ctx, w, h);
     this.drawScaleBar(ctx, { w, h, ...view });
   },
@@ -2208,6 +2221,7 @@ export const SimCanvas = {
 
     if (!this.drag) {
       if (this.canvas && event.pointerType === "mouse") {
+        this.floorProbePointer = [px, py];
         this.updateFloorProbe(px, py);
         if (this.drawWallMode) {
           this.canvas.style.cursor = "crosshair";
@@ -2399,6 +2413,7 @@ export const SimCanvas = {
   },
 
   onWindowBlur() {
+    this.floorProbePointer = null;
     if (this.drawWallPreview) {
       this.drawWallPreview = null;
       this.drawWallPointerId = null;
@@ -2408,6 +2423,7 @@ export const SimCanvas = {
   },
 
   onPointerLeave() {
+    this.floorProbePointer = null;
     this.clearFloorProbe();
     if (!this.hover && this.hoverKey === "") return;
     const hadPathHover = this.hover && this.hover.kind === "path";

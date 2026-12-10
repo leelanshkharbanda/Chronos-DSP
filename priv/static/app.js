@@ -2289,11 +2289,11 @@ function initRayInspector() {
   rayInspectorWired = true;
 
   // Multi-AP serving summary (Wave 17): one chip per transmitter showing its
-  // path count, with the strongest AP starred. `frame.paths` carries no
-  // tx_id (see `Chronos.SimFrame.encode_path/1`), so a path is attributed to
-  // the transmitter nearest its first polyline point — i.e. the TX it
-  // originates from. When a tx_id/source field is present it is used
-  // directly. Only shown with >1 transmitters.
+  // path count, with the strongest AP starred. `frame.paths` carries tx_id
+  // (see `Chronos.SimFrame.encode_path/1`), which is preferred when it names
+  // an active TX; only otherwise is a path attributed to the transmitter
+  // nearest its first polyline point — i.e. the TX it originates from. Only
+  // shown with >1 transmitters.
   let apSummarySignature = null;
 
   const syncApServingSummary = (frame) => {
@@ -2316,7 +2316,9 @@ function initRayInspector() {
     const txIdOf = (path) => {
       if (!path) return null;
       const direct = path.tx_id ?? path.txId ?? path.source ?? path.source_id ?? path.src ?? null;
-      if (direct !== null && direct !== undefined && direct !== "") return String(direct);
+      if (direct !== null && direct !== undefined && direct !== "" && stats.has(String(direct))) {
+        return String(direct);
+      }
       const first = Array.isArray(path.points) ? path.points[0] : null;
       if (!Array.isArray(first)) return null;
       let bestId = null;
@@ -2353,9 +2355,8 @@ function initRayInspector() {
       }
     });
 
-    const signature = Array.from(stats.values())
-      .map((entry) => `${entry.id}:${entry.pathCount}:${entry.power === -Infinity ? "—" : entry.power.toFixed(2)}`)
-      .join("|");
+    const rows = Array.from(stats.values()).map((entry) => ({ id: entry.id, count: entry.pathCount }));
+    const signature = `${servingTxId ?? ""}|${rows.map((r) => `${r.id}:${r.count}`).join(",")}`;
     if (signature === apSummarySignature) return;
     apSummarySignature = signature;
 

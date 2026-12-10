@@ -16,7 +16,9 @@ defmodule Chronos.Channel.Path do
     * `points` - the polyline the signal follows, including the transmitter and
       receiver positions;
     * `interactions` - what happened along the path, one entry per interaction
-      (`:reflection`, `:transmission`, or `:diffraction`).
+      (`:reflection`, `:transmission`, or `:diffraction`);
+    * `tx_id` - the originating transmitter id (`nil` for paths built outside
+      `Chronos.Channel.paths_for_rx/3`), used to attribute display paths.
 
   The `phase` default of `0.0` is only for compatibility with plain struct
   construction; every builder in this application sets it explicitly.
@@ -31,7 +33,8 @@ defmodule Chronos.Channel.Path do
     kind: :los,
     bounces: 0,
     points: [],
-    interactions: []
+    interactions: [],
+    tx_id: nil
   ]
 
   @type kind :: :los | :reflection | :transmission | :diffraction | :statistical
@@ -49,7 +52,8 @@ defmodule Chronos.Channel.Path do
           kind: kind(),
           bounces: non_neg_integer(),
           points: [vec3()],
-          interactions: [interaction()]
+          interactions: [interaction()],
+          tx_id: term()
         }
 
   @doc """
