@@ -208,6 +208,8 @@ transmission loss (`m · … dB`); **Undo** removes it cleanly.
 
 **Bidirectional Wall Selection Sync (3D/2D ↔ Inspector)** (v2.8.0): clicking a wall in the 3D or 2D view highlights its Scene inspector card, clicking a wall card selects the wall in the scene, and `Esc` clears the selection.
 
+**Channel Bandwidth Selector (20–400 MHz Wi-Fi / 5G NR presets)** in **Advanced RF** & `⌘K` (v2.9.0): pick the channel bandwidth (20–400 MHz); the Shannon capacity (`[data-hud-capacity]`) and thermal noise floor scale live with the selected bandwidth.
+
 **Telemetry dock** (v1.0.0): Overview (constellation/waveform/spectrum), All 5
 panels, and single-panel tabs (Constellation, Waveform, Spectrum, CIR/PDP,
 BER, `|H(f)|`). The `|H(f)|` panel shows **$B_c$ + Deep-Fade Notch Markers**.
@@ -271,7 +273,7 @@ NODE_PATH=tools/ui_oracle/node_modules node scripts/e2e_studio.mjs [url] [outDir
 
 Defaults to `http://127.0.0.1:4000/`; pass an `outDir` to save
 `e2e_desktop.png`, `e2e_tablet.png`, and `e2e_mobile.png` screenshots. Exits
-non-zero on any console error, page exception, or failed assertion. (68 assertions in v2.8.0, including `walktest.export-json`, `desktop.no-stage-clip`, `controls.link-budget-breakdown`, `rail.multi-ap-summary`, `rail.ray-highlight`, `three.baseline-cov-delta`, `three.handoff-boundary`, and `scene.wall-selection-sync`.) v2.5.0 adds **Live Spatial Coverage % Delta (`ΔCov`) on Pin Baseline**: pinning a baseline from the Controls rail shows the live coverage change (`+x.x%`) in the 3D heat legend until cleared. v2.6.0 adds the Walk-Test **JSON** export (`chronos-walk-test-tick<N>.json`, guarded by `walktest.export-json`) and **2D `ΔCov` parity** between the 3D and top-down heatmaps. v2.7.0 adds the **Multi-AP RF Handoff / Roaming Boundary Overlay** on both 3D & 2D heatmaps when 2+ APs are active, guarded by `three.handoff-boundary`. v2.8.0 adds **Bidirectional Wall Selection Sync (3D/2D ↔ Inspector)**, guarded by `scene.wall-selection-sync`.
+non-zero on any console error, page exception, or failed assertion. (69 assertions in v2.9.0, including `walktest.export-json`, `desktop.no-stage-clip`, `controls.link-budget-breakdown`, `rail.multi-ap-summary`, `rail.ray-highlight`, `three.baseline-cov-delta`, `three.handoff-boundary`, `scene.wall-selection-sync`, and `rf.channel-bandwidth`.) v2.5.0 adds **Live Spatial Coverage % Delta (`ΔCov`) on Pin Baseline**: pinning a baseline from the Controls rail shows the live coverage change (`+x.x%`) in the 3D heat legend until cleared. v2.6.0 adds the Walk-Test **JSON** export (`chronos-walk-test-tick<N>.json`, guarded by `walktest.export-json`) and **2D `ΔCov` parity** between the 3D and top-down heatmaps. v2.7.0 adds the **Multi-AP RF Handoff / Roaming Boundary Overlay** on both 3D & 2D heatmaps when 2+ APs are active, guarded by `three.handoff-boundary`. v2.8.0 adds **Bidirectional Wall Selection Sync (3D/2D ↔ Inspector)**, guarded by `scene.wall-selection-sync`. v2.9.0 adds the **Channel Bandwidth Selector (20–400 MHz Wi-Fi / 5G NR presets)**, guarded by `rf.channel-bandwidth`.
 
 ## JSON API
 
