@@ -843,11 +843,11 @@ const COMMANDS = [
   { id: "mod-qam64", title: "Modulation · 64-QAM", keywords: "modulation 64-qam qam64 rf", run: () => applyModulation("qam64", "64-QAM") },
   { id: "mod-auto", title: "Modulation · Auto (AMC)", keywords: "modulation amc auto adaptive mcs rate bpsk qpsk qam rf", run: () => applyModulation("auto", "Auto (AMC)") },
   // Channel bandwidth
-  { id: "bw-20", title: "Bandwidth · 20 MHz", keywords: "bandwidth channel 20 mhz wifi rf", run: () => applyBandwidth("20000000.0", "20 MHz") },
-  { id: "bw-40", title: "Bandwidth · 40 MHz", keywords: "bandwidth channel 40 mhz wifi rf", run: () => applyBandwidth("40000000.0", "40 MHz") },
-  { id: "bw-80", title: "Bandwidth · 80 MHz", keywords: "bandwidth channel 80 mhz wifi 6 rf", run: () => applyBandwidth("80000000.0", "80 MHz") },
-  { id: "bw-160", title: "Bandwidth · 160 MHz", keywords: "bandwidth channel 160 mhz wifi 6e rf", run: () => applyBandwidth("160000000.0", "160 MHz") },
-  { id: "bw-400", title: "Bandwidth · 400 MHz", keywords: "bandwidth channel 400 mhz 5g mmwave nr rf", run: () => applyBandwidth("400000000.0", "400 MHz") }
+  { id: "bw-20", title: "Bandwidth · 20 MHz", keywords: "bandwidth channel 20 mhz wifi rf", run: () => applyBandwidth("20000000", "20 MHz") },
+  { id: "bw-40", title: "Bandwidth · 40 MHz", keywords: "bandwidth channel 40 mhz wifi rf", run: () => applyBandwidth("40000000", "40 MHz") },
+  { id: "bw-80", title: "Bandwidth · 80 MHz", keywords: "bandwidth channel 80 mhz wifi 6 rf", run: () => applyBandwidth("80000000", "80 MHz") },
+  { id: "bw-160", title: "Bandwidth · 160 MHz", keywords: "bandwidth channel 160 mhz wifi 6e rf", run: () => applyBandwidth("160000000", "160 MHz") },
+  { id: "bw-400", title: "Bandwidth · 400 MHz", keywords: "bandwidth channel 400 mhz 5g mmwave nr rf", run: () => applyBandwidth("400000000", "400 MHz") }
 ];
 
 function scoreCommand(query, text) {
@@ -2307,7 +2307,16 @@ function buildRfReportMarkdown() {
     "# Chronos-DSP RF Link Report",
     "",
     ...(bandwidthHz !== null && Number.isFinite(bandwidthHz)
-      ? [`- **Channel Bandwidth:** ${rfReportFmt(bandwidthHz / 1.0e6, 0)} MHz`, ""]
+      ? [
+          `- **Channel Bandwidth:** ${
+            bandwidthHz >= 1e6
+              ? `${parseFloat((bandwidthHz / 1e6).toFixed(3))} MHz`
+              : bandwidthHz >= 1e3
+                ? `${parseFloat((bandwidthHz / 1e3).toFixed(3))} kHz`
+                : `${parseFloat(bandwidthHz.toFixed(3))} Hz`
+          }`,
+          ""
+        ]
       : []),
     "## Session Summary",
     "",

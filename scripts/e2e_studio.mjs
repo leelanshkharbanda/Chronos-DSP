@@ -2659,6 +2659,13 @@ async function main() {
         const select = page.locator("#bandwidth-select").first();
         await select.scrollIntoViewIfNeeded().catch(() => {});
         await select.selectOption("100000000", { timeout: 5000 });
+        await waitFor(
+          () =>
+            page.evaluate(
+              () => window.lastFrame?.metrics?.bandwidth_hz === 100000000
+            ),
+          10000
+        );
         const readMbps = () =>
           page.evaluate(() => {
             const el = document.querySelector("[data-link-hud] [data-hud-capacity]");
@@ -2674,6 +2681,13 @@ async function main() {
           10000
         );
         await select.selectOption("20000000", { timeout: 5000 });
+        await waitFor(
+          () =>
+            page.evaluate(
+              () => window.lastFrame?.metrics?.bandwidth_hz === 20000000
+            ),
+          10000
+        );
         const mbps20 = await waitFor(
           async () => {
             const v = await readMbps();

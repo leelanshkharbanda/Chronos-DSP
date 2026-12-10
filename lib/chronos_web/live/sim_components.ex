@@ -1143,7 +1143,14 @@ defmodule ChronosWeb.SimComponents do
   defp bandwidth_label(100_000_000.0), do: "100 MHz (default)"
   defp bandwidth_label(160_000_000.0), do: "160 MHz (Wi-Fi 6E)"
   defp bandwidth_label(400_000_000.0), do: "400 MHz (5G mmWave)"
-  defp bandwidth_label(hz), do: "#{format_scale(hz / 1.0e6)} MHz (clamped)"
+
+  defp bandwidth_label(hz) when hz >= 1_000_000.0,
+    do: "#{format_scale(hz / 1.0e6)} MHz (custom)"
+
+  defp bandwidth_label(hz) when hz >= 1_000.0,
+    do: "#{format_scale(hz / 1.0e3)} kHz (custom)"
+
+  defp bandwidth_label(hz), do: "#{format_scale(hz)} Hz (custom)"
 
   defp modulation_label(scheme), do: Chronos.Modem.label(scheme)
 end
