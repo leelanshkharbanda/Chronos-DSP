@@ -253,10 +253,13 @@ export function updateHeatmapIfDirty(host) {
   host.heatCableLoss = Number(cableLoss);
   host.heatNoiseDbm = noiseDbm;
   const txFlat = [];
+  const txIds = [];
   txNodes.forEach((tx) => {
     txFlat.push(Number(tx.pos[0]) || 0, Number(tx.pos[1]) || 0, Number(tx.pos[2]) || 0);
+    txIds.push(String(tx.id || "tx1"));
   });
   host.heatTxFlat = txFlat;
+  host.heatTxIds = txIds;
   const N = 64;
   const vals = new Float32Array(N * N);
   let peak = -Infinity;
@@ -359,6 +362,7 @@ export function updateFloorProbe(host, raycaster) {
     return;
   }
   const txs = host.heatTxFlat;
+  const txIds = host.heatTxIds || [];
   const segs = host.heatWallSegs;
   const lam = host.heatLam;
   const metric = normalizeHeatMetric(host.heatMetricActive || host.heatMetric);
@@ -366,6 +370,7 @@ export function updateFloorProbe(host, raycaster) {
   let best = metric === "shadow" ? Infinity : -Infinity;
   let bestD = 0;
   let bestWalls = 0;
+  let bestTxId = null;
   for (let t = 0; t < txs.length; t += 3) {
     const txX = txs[t];
     const tyY = txs[t + 1];
@@ -382,6 +387,7 @@ export function updateFloorProbe(host, raycaster) {
       best = value;
       bestD = d3d;
       bestWalls = wallCount;
+      bestTxId = txIds[t / 3] || null;
     }
   }
   if (!Number.isFinite(best)) {
@@ -391,7 +397,10 @@ export function updateFloorProbe(host, raycaster) {
   }
   const label = metric === "snr" ? "SNR" : metric === "shadow" ? "Loss" : "RSSI";
   const unit = metric === "rssi" ? "dBm" : "dB";
-  el.textContent = "Probe " + label + " " + best.toFixed(1) + " " + unit + " \u00b7 " + bestD.toFixed(1) + "m \u00b7 " + bestWalls + "w";
+  el.textContent =
+    txIds.length > 1 && bestTxId
+      ? "Probe " + label + " " + best.toFixed(1) + " " + unit + " \u00b7 " + bestTxId + " \u00b7 " + bestD.toFixed(1) + " m \u00b7 " + bestWalls + "w"
+      : "Probe " + label + " " + best.toFixed(1) + " " + unit + " \u00b7 " + bestD.toFixed(1) + "m \u00b7 " + bestWalls + "w";
   el.hidden = false;
 }
 export function hideFloorProbe(host) {
@@ -407,6 +416,7 @@ export function disposeHeatmap(host) {
   host.onCovTierEvent = null;
   host.heatWallSegs = null;
   host.heatTxFlat = null;
+  host.heatTxIds = null;
   host.heatPlane = null;
   host.heatHitPoint = null;
   host.heatProbeEl = null;
