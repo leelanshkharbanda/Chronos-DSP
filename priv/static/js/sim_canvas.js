@@ -474,6 +474,8 @@ export const SimCanvas = {
     this._onWalkTest = null;
     this.highlightedRayIdx = null;
     this.onChronosHighlightRay = null;
+    this.selectedWallId = null;
+    this.onChronosSelectWall = null;
 
     this.scheduleDraw = this.scheduleDraw.bind(this);
     this.onResize = this.onResize.bind(this);
@@ -546,6 +548,13 @@ export const SimCanvas = {
     };
     if (typeof window !== "undefined" && window.addEventListener) {
       window.addEventListener("chronos:highlight-ray", this.onChronosHighlightRay);
+    }
+    this.onChronosSelectWall = (e) => {
+      this.selectedWallId = e.detail?.id || null;
+      if (this.lastFrame) this.scheduleDraw();
+    };
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("chronos:select-wall", this.onChronosSelectWall);
     }
 
     this.handleEvent("sim_frame", (frame) => {
@@ -1481,6 +1490,18 @@ export const SimCanvas = {
       drywall: { width: 2.5, dash: [] },
       glass: { width: 2, dash: [5, 4] }
     }[wall.material] || { width: 3, dash: [] };
+    // v2.8.0 selected-wall glow: a crisp wider stroke behind the wall
+    // segment (base width + 4 at 0.55 alpha) in the palette accent, drawn
+    // before the normal stroke so the fill/edge stay on top.
+    if (this.selectedWallId && String(wall.id) === String(this.selectedWallId)) {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = wallStyle.width + 4;
+      ctx.strokeStyle = COLORS.rx || COLORS.los;
+      ctx.stroke();
+      ctx.restore();
+      ctx.globalAlpha = 1.0;
+    }
     ctx.lineWidth = wallStyle.width;
     ctx.setLineDash(wallStyle.dash);
     ctx.strokeStyle = COLORS.wallStroke;
@@ -2347,6 +2368,22 @@ export const SimCanvas = {
       }
     }
 
+    // v2.8.0: picking a wall (segment or vertex) selects it on the shared
+    // bus so the rail + 3D view highlight the same wall. Guarded so Node
+    // mock-DOM tests without a window never throw.
+    if (
+      (target.kind === "wall" || target.kind === "wall_vertex") &&
+      target.id != null &&
+      typeof window !== "undefined" &&
+      window.dispatchEvent
+    ) {
+      try {
+        window.dispatchEvent(
+          new CustomEvent("chronos:select-wall", { detail: { id: target.id, source: "2d" } })
+        );
+      } catch (_error) {}
+    }
+
     this.drag = drag;
     this.drag.startPointer = [px, py];
     this.dragPointer = [px, py];
@@ -2520,7 +2557,9 @@ export const SimCanvas = {
       const movePx = Math.hypot(upX - this.drag.startPointer[0], upY - this.drag.startPointer[1]);
       if (movePx < 5 && typeof window !== "undefined" && window.dispatchEvent) {
         window.dispatchEvent(
-          new CustomEvent("chronos:wall-select", { detail: { id: this.drag.target.id } })
+          new CustomEvent("chronos:select-wall", {
+            detail: { id: this.drag.target.id, source: "2d" }
+          })
         );
       }
     }
@@ -2666,6 +2705,10 @@ export const SimCanvas = {
       window.removeEventListener("chronos:highlight-ray", this.onChronosHighlightRay);
     }
     this.onChronosHighlightRay = null;
+    if (this.onChronosSelectWall && typeof window !== "undefined" && window.removeEventListener) {
+      window.removeEventListener("chronos:select-wall", this.onChronosSelectWall);
+    }
+    this.onChronosSelectWall = null;
     if (this._onWalkTest && typeof window !== "undefined" && window.removeEventListener) {
       window.removeEventListener("chronos:walktest", this._onWalkTest);
     }
