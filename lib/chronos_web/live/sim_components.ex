@@ -292,6 +292,7 @@ defmodule ChronosWeb.SimComponents do
   attr(:tx_gain_dbi, :float, required: true)
   attr(:rx_gain_dbi, :float, required: true)
   attr(:cable_loss_db, :float, required: true)
+  attr(:noise_figure_db, :float, required: true)
   attr(:antenna_gain_range, :any, required: true)
   attr(:frame, :map, required: true)
   attr(:baseline, :any, default: nil)
@@ -540,6 +541,22 @@ defmodule ChronosWeb.SimComponents do
           <span class="slider-value"><%= format_db(@cable_loss_db) %> dB</span>
         </form>
         <.field_message field_errors={@field_errors} field="cable_loss_db" />
+        <form class="slider-row" onsubmit="return false;">
+          <label class="slider-label" for="noise-figure-slider">Noise Figure (NF)</label>
+          <input
+            type="range"
+            id="noise-figure-slider"
+            name="value"
+            min="0"
+            max={max(60.0, @noise_figure_db)}
+            step="0.5"
+            value={@noise_figure_db}
+            phx-change="noise_figure_db"
+            aria-label="Receiver noise figure in dB"
+          />
+          <span class="slider-value"><%= format_db(@noise_figure_db) %> dB</span>
+        </form>
+        <.field_message field_errors={@field_errors} field="noise_figure_db" />
         <p class="muted antenna-gain-note">
           Gains apply in physical and absolute modes (Friis Gt/Gr) and are
           disabled in normalized mode, where the path model uses unit gain
@@ -663,6 +680,7 @@ defmodule ChronosWeb.SimComponents do
                 phx-debounce="300"
               />
               <span class="muted">m</span>
+              <button type="button" class="btn-chip node-focus-btn" data-focus-node={node.id} title={"Focus 3D camera on #{node.id}"}>Focus</button>
               <button
                 :if={node.type in [:tx, "tx"]}
                 class="button ghost small"
