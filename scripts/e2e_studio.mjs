@@ -2716,6 +2716,121 @@ async function main() {
       );
     }
 
+    {
+      let cableCopy = null;
+      try {
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
+        await sleep(300);
+        const disclosure = page.locator("details.advanced-rf, details.rf-disclosure").first();
+        const isOpen = await disclosure.evaluate((el) => el.open === true).catch(() => false);
+        if (!isOpen) {
+          await disclosure.locator("summary").first().click({ timeout: 5000 }).catch(() => {});
+          await sleep(300);
+        }
+        const beforeLoss = await page
+          .evaluate(() => window.lastFrame?.metrics?.cable_loss_db ?? null)
+          .catch(() => null);
+        const slider = page.locator("#cable-loss-slider").first();
+        await slider.scrollIntoViewIfNeeded().catch(() => {});
+        await slider.fill("8", { timeout: 5000 }).catch(() => {});
+        await slider
+          .evaluate((el) => {
+            el.value = "8";
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+          })
+          .catch(() => {});
+        const got8 = await waitFor(
+          () => page.evaluate(() => window.lastFrame?.metrics?.cable_loss_db === 8),
+          3000,
+          100
+        );
+        const copyBtn = page.locator('[data-action="copy-link-budget"]').first();
+        await copyBtn.scrollIntoViewIfNeeded().catch(() => {});
+        // Spy on the actual clipboard write so the test verifies the exact
+        // string handed to navigator.clipboard.writeText (headless Chromium
+        // may reject or silently drop the real write), while still calling
+        // through to the original implementation when present.
+        await page
+          .evaluate(() => {
+            window.__chronosClipboardWrites = [];
+            const clipboard = navigator.clipboard;
+            const original =
+              clipboard && typeof clipboard.writeText === "function"
+                ? clipboard.writeText.bind(clipboard)
+                : null;
+            const spy = async (text) => {
+              window.__chronosClipboardWrites.push(String(text));
+              if (original) {
+                try {
+                  return await original(text);
+                } catch {
+                  return undefined;
+                }
+              }
+              return undefined;
+            };
+            window.__chronosClipboardSpy = spy;
+            try {
+              if (clipboard) clipboard.writeText = spy;
+            } catch {}
+            if (!clipboard || clipboard.writeText !== spy) {
+              try {
+                Object.defineProperty(navigator, "clipboard", {
+                  value: { writeText: spy },
+                  configurable: true,
+                  writable: true
+                });
+              } catch {}
+            }
+          })
+          .catch(() => {});
+        await copyBtn.click({ timeout: 5000 }).catch(() => {});
+        const copied = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const writes = window.__chronosClipboardWrites || [];
+              const text = writes.length ? String(writes[writes.length - 1]) : "";
+              return (
+                text.includes("TX Power") &&
+                text.includes("Cable Loss") &&
+                text.includes("8.0 dB") &&
+                text.includes("Fade Margin")
+              );
+            }),
+          2000,
+          100
+        );
+        const panelOpen = await page
+          .evaluate(() => {
+            const el = document.querySelector("details[data-link-budget-panel]");
+            return !!el && el.open === true;
+          })
+          .catch(() => false);
+        // Restore the default cable loss (2 dB).
+        await slider
+          .evaluate((el) => {
+            el.value = "2";
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+          })
+          .catch(() => {});
+        cableCopy = {
+          beforeLoss,
+          lossOk: Boolean(got8),
+          copied: Boolean(copied),
+          panelOpen: Boolean(panelOpen)
+        };
+      } catch {}
+      check(
+        "rf.cable-loss-and-copy",
+        Boolean(cableCopy && cableCopy.lossOk && cableCopy.copied && cableCopy.panelOpen),
+        cableCopy
+          ? `cable_loss_db ${cableCopy.beforeLoss} -> 8 ok=${cableCopy.lossOk} copied=${cableCopy.copied} panelOpen=${cableCopy.panelOpen}`
+          : '#cable-loss-slider=8 / [data-action="copy-link-budget"] interaction failed'
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {

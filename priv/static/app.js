@@ -1315,6 +1315,69 @@ function updateLinkBudgetBreakdown(frame) {
 }
 window.updateLinkBudgetBreakdown = updateLinkBudgetBreakdown;
 
+// --- 1-click copy of the link-budget grid as Markdown ----------------------
+// Reads the client-patched #link-budget-grid readouts (TX Power, FSPL,
+// Excess / wall loss, RX Power, Noise Floor, Link SNR, Required SNR, Fade
+// Margin), copies a clean Markdown table, and stashes the exact text on
+// window.__chronosLastCopiedBudget for tests/automation. The capture-phase
+// listener prevents the <details> toggle, so Copy never collapses the panel.
+
+function buildLinkBudgetMarkdown() {
+  const grid = document.getElementById("link-budget-grid");
+  const read = (selector) => {
+    const el = grid ? grid.querySelector(selector) : null;
+    const text = el ? String(el.textContent || "").trim() : "";
+    return text ? text.replace(/\|/g, "\\|") : "—";
+  };
+  const metrics = (window.lastFrame && window.lastFrame.metrics) || {};
+  const gainCell = (value, unit) => {
+    const n = lbFinite(value);
+    return n === null ? "—" : `${lbPlain(n, 1)} ${unit}`;
+  };
+  const rows = [
+    ["TX Power", read("[data-lb-tx]")],
+    ["TX Gain", gainCell(metrics.tx_gain_dbi, "dBi")],
+    ["RX Gain", gainCell(metrics.rx_gain_dbi, "dBi")],
+    ["Cable Loss", gainCell(metrics.cable_loss_db, "dB")],
+    ["FSPL", read("[data-lb-fspl]")],
+    ["Excess / wall loss", read("[data-lb-excess]")],
+    ["RX Power", read("[data-lb-rx]")],
+    ["Noise Floor", read("[data-lb-noise]")],
+    ["Link SNR", read("[data-lb-snr]")],
+    ["Required SNR", read("[data-lb-req]")],
+    ["Fade Margin", read("[data-lb-margin]")]
+  ];
+  return (
+    [
+      "## Link Budget",
+      "",
+      "| Metric | Value |",
+      "| --- | --- |",
+      ...rows.map(([name, value]) => `| ${name} | ${value} |`)
+    ].join("\n") + "\n"
+  );
+}
+
+function copyLinkBudgetMarkdown() {
+  const md = buildLinkBudgetMarkdown();
+  window.__chronosLastCopiedBudget = md;
+  copyTextWithFallback(md, "Link budget copied");
+  return md;
+}
+window.copyLinkBudgetMarkdown = copyLinkBudgetMarkdown;
+
+document.addEventListener(
+  "click",
+  (event) => {
+    const btn = closestFrom(event.target, '[data-action="copy-link-budget"]');
+    if (!btn) return;
+    event.preventDefault();
+    event.stopPropagation();
+    copyLinkBudgetMarkdown();
+  },
+  true
+);
+
 let configFileReadSeq = 0;
 
 document.addEventListener("change", (event) => {

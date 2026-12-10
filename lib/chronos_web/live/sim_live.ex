@@ -497,6 +497,25 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
+  # Cable/feeder loss: a render option, validated server-side against the
+  # shared cable-loss range. Out-of-range values clamp to the nearest bound
+  # and the validator's message is shown next to the slider.
+  def handle_event("cable_loss_db", %{"value" => value}, socket) when is_binary(value) do
+    case parse_clamped(value, ApiParams.cable_loss_range(), &ApiParams.validate_cable_loss/1) do
+      {:ok, loss, note} ->
+        {:noreply, updated_socket} =
+          socket
+          |> put_field_error("cable_loss_db", note)
+          |> apply_render_option([cable_loss_db: loss], &SimServer.set_cable_loss_db(&1, loss))
+
+        {:noreply,
+         push_patch(updated_socket, to: updated_socket.assigns.share_url, replace: true)}
+
+      {:error, message} ->
+        {:noreply, put_field_error(socket, "cable_loss_db", message)}
+    end
+  end
+
   def handle_event("set_wall_attenuation", %{"id" => id, "value" => value}, socket)
       when is_binary(id) and is_binary(value) do
     apply_float_panel_edit(
@@ -823,6 +842,7 @@ defmodule ChronosWeb.SimLive do
             modulation_schemes={@modulation_schemes}
             tx_gain_dbi={@tx_gain_dbi}
             rx_gain_dbi={@rx_gain_dbi}
+            cable_loss_db={@cable_loss_db}
             antenna_gain_range={@antenna_gain_range}
             frame={@frame}
             baseline={@baseline}
