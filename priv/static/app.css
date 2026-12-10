@@ -2822,8 +2822,8 @@ textarea {
   }
 
   .scene-3d-craft-hud {
-    top: auto;
-    bottom: 8px;
+    top: 8px;
+    bottom: auto;
     left: 8px;
     right: 8px;
     max-width: none;
@@ -2837,14 +2837,14 @@ textarea {
   }
 
   .scene-3d-heat-legend {
+    top: auto;
+    bottom: 8px;
     left: 8px;
-    top: 38px;
-    bottom: auto;
   }
 
   .scene-3d-hud {
     left: 8px;
-    top: 76px;
+    top: 52px;
   }
 
   .walk-test {

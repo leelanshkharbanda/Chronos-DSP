@@ -2053,7 +2053,7 @@ async function main() {
             return el ? el.getBoundingClientRect() : null;
           };
           const rail = rectOf(".rail, aside.sidebar, .side");
-          const scenePanel = rectOf(".panel.scene");
+          const scenePanel = rectOf(".panel.scene-panel");
           const telemetryPanel = rectOf(".panel.telemetry");
           const stage3d = rectOf("#sim-3d, .scene-3d");
           const craftHud = rectOf(".scene-3d-craft-hud");
@@ -2062,15 +2062,16 @@ async function main() {
             r
               ? `left=${Math.round(r.left)} right=${Math.round(r.right)} top=${Math.round(r.top)} bottom=${Math.round(r.bottom)}`
               : "missing";
-          const ok1 = !rail || !scenePanel || scenePanel.right <= rail.left + 2;
-          const ok2 = !rail || !telemetryPanel || telemetryPanel.right <= rail.left + 2;
-          const ok3 = !stage3d || !craftHud || craftHud.right <= stage3d.right + 2;
+          const visible = (r) => Boolean(r && r.width > 0 && r.height > 0);
+          const ok1 = visible(rail) && visible(scenePanel) && scenePanel.right <= rail.left + 2;
+          const ok2 = visible(rail) && visible(telemetryPanel) && telemetryPanel.right <= rail.left + 2;
+          const ok3 = visible(stage3d) && visible(craftHud) && craftHud.right <= stage3d.right + 2;
           const ok4 =
-            !rayHud ||
-            !craftHud ||
-            rayHud.bottom <= craftHud.top + 2 ||
-            rayHud.top >= craftHud.bottom - 2 ||
-            rayHud.right <= craftHud.left + 2;
+            visible(rayHud) &&
+            visible(craftHud) &&
+            (rayHud.bottom <= craftHud.top + 2 ||
+              rayHud.top >= craftHud.bottom - 2 ||
+              rayHud.right <= craftHud.left + 2);
           return {
             pass: ok1 && ok2 && ok3 && ok4,
             detail:
