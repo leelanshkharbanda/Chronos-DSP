@@ -291,6 +291,7 @@ defmodule ChronosWeb.SimComponents do
   attr(:modulation_schemes, :list, default: [:bpsk, :qpsk, :qam16, :qam64])
   attr(:tx_gain_dbi, :float, required: true)
   attr(:rx_gain_dbi, :float, required: true)
+  attr(:cable_loss_db, :float, required: true)
   attr(:antenna_gain_range, :any, required: true)
   attr(:frame, :map, required: true)
   attr(:baseline, :any, default: nil)
@@ -355,7 +356,7 @@ defmodule ChronosWeb.SimComponents do
       </div>
 
       <details class="link-budget-panel" data-link-budget-panel open>
-        <summary>Link Budget</summary>
+        <summary class="link-budget-summary"><span>Link Budget</span><button type="button" class="button ghost small link-budget-copy" data-action="copy-link-budget" title="Copy link budget table as Markdown">Copy</button></summary>
         <dl class="link-budget-grid" id="link-budget-grid" phx-update="ignore">
           <div><dt>TX power</dt><dd data-lb-tx>—</dd></div>
           <div><dt>Free-space (FSPL)</dt><dd data-lb-fspl>—</dd></div>
@@ -523,6 +524,22 @@ defmodule ChronosWeb.SimComponents do
           <span class="slider-value"><%= format_gain(@rx_gain_dbi) %> dBi</span>
         </form>
         <.field_message field_errors={@field_errors} field="rx_gain_dbi" />
+        <form class="slider-row" onsubmit="return false;">
+          <label class="slider-label" for="cable-loss-slider">Cable loss</label>
+          <input
+            type="range"
+            id="cable-loss-slider"
+            name="value"
+            min="0"
+            max="15"
+            step="0.5"
+            value={@cable_loss_db}
+            phx-change="cable_loss_db"
+            phx-debounce="150"
+          />
+          <span class="slider-value"><%= format_db(@cable_loss_db) %> dB</span>
+        </form>
+        <.field_message field_errors={@field_errors} field="cable_loss_db" />
         <p class="muted antenna-gain-note">
           Gains apply in physical and absolute modes (Friis Gt/Gr) and are
           disabled in normalized mode, where the path model uses unit gain
