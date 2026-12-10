@@ -149,6 +149,15 @@ function toggleTelemetryFreeze() {
   return true;
 }
 
+function toggleWalkTestRecording() {
+  const toggle = document.querySelector('#walk-test [data-walk-action="toggle"]');
+  if (!toggle || isDisabledEl(toggle)) return false;
+  const wasRecording = toggle.getAttribute("aria-pressed") === "true" || toggle.classList.contains("is-active");
+  toggle.click();
+  toast(wasRecording ? "Walk-test stopped" : "Walking… recording RX");
+  return true;
+}
+
 // --- Transport actions (shared by hotkeys and the palette) -----------------
 
 function togglePlayPause() {
@@ -714,7 +723,8 @@ const COMMANDS = [
   { id: "camera-fit", title: "Fit", hint: "0", keywords: "camera fit preset frame view", run: () => dispatchCamera("fit") },
   // 3D layers
   { id: "layer-heatmap", title: "Toggle RF Heatmap", hint: "H", keywords: "layer rf heatmap toggle overlay", run: () => dispatchLayerToggle("heatmap", "RF Heatmap toggled") },
-  { id: "layer-wavefront", title: "Toggle Wavefront Pulses", hint: "W", keywords: "layer wavefront pulses toggle overlay", run: () => dispatchLayerToggle("wavefront", "Wavefront Pulses toggled") },
+  { id: "layer-wavefront", title: "Toggle Wavefront Pulses", keywords: "layer wavefront pulses toggle overlay", run: () => dispatchLayerToggle("wavefront", "Wavefront Pulses toggled") },
+  { id: "walk-test-toggle", title: "Toggle Walk-Test Recording", hint: "W", keywords: "walk-test walk test recording rssi snr record telemetry", run: () => toggleWalkTestRecording() },
   { id: "layer-fresnel", title: "Toggle Fresnel Zones", hint: "F", keywords: "layer fresnel zones toggle overlay", run: () => dispatchLayerToggle("fresnel", "Fresnel zones toggled") },
   { id: "toggle-antenna", title: "Toggle Antenna Radiation Patterns", hint: "A", keywords: "3d layer antenna pattern dipole lobe toggle", run: () => dispatchLayerToggle("antenna", "Antenna patterns toggled") },
   { id: "layer-measure", title: "Measure RF Distance (3D Tape)", hint: "M", keywords: "measure tape distance fspl fresnel ruler", run: () => dispatchLayerToggle("measure", "RF tape measure toggled") },
@@ -999,7 +1009,7 @@ const SHORTCUT_ROWS = [
   ["R", "Reset"],
   ["⌘Z", "Undo"],
   ["H", "Toggle RF Heatmap"],
-  ["W", "Toggle Wavefront Pulses"],
+  ["W", "Toggle Walk-Test Recording"],
   ["1", "Iso camera"],
   ["2", "Top camera"],
   ["3", "Side camera"],
@@ -1007,7 +1017,7 @@ const SHORTCUT_ROWS = [
   ["0", "Fit camera"],
   ["F", "Toggle Fresnel zones"],
   ["A", "Toggle antenna patterns"],
-  ["M", "Toggle 3D RF tape measure"],
+  ["M", "3D RF Tape Measure"],
   ["T", "Freeze / Unfreeze telemetry trace"],
   ["?", "Show keyboard shortcuts"],
   ["Esc", "Close dialog"]
@@ -1107,6 +1117,96 @@ document.addEventListener("click", (event) => {
   }
 });
 
+// --- Live RF link-budget breakdown ----------------------------------------
+// Client-patched summary in the Controls rail; the grid is
+// phx-update="ignore", so LiveView ticks never morph it.
+
+function lbFinite(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function lbSigned(value, decimals) {
+  const n = lbFinite(value);
+  if (n === null) return "—";
+  const text = Math.abs(n).toFixed(decimals);
+  return n < 0 ? `−${text}` : `+${text}`;
+}
+
+function lbPlain(value, decimals) {
+  const n = lbFinite(value);
+  return n === null ? "—" : n.toFixed(decimals);
+}
+
+function lbSet(el, text, statusClass) {
+  if (!el) return;
+  if (el.textContent !== text) el.textContent = text;
+  const next = statusClass || "";
+  const current = ["is-good", "is-warn", "is-bad"].filter((c) => el.classList.contains(c)).join(" ");
+  if (current !== next) {
+    el.classList.remove("is-good", "is-warn", "is-bad");
+    if (next) el.classList.add(next);
+  }
+}
+
+// Coherent link-budget components for one frame. `excessDb` is the residual
+// vs the full free-space budget (tx + txGain + rxGain − cableLoss − fspl):
+// positive means wall/multipath attenuation (loss), negative means
+// constructive multipath gain.
+function linkBudgetBreakdownValues(metrics) {
+  const m = metrics || {};
+  const mode = m.link_budget_mode != null ? String(m.link_budget_mode) : "";
+  const isAbsolute = mode === "absolute";
+  const txDbm = isAbsolute ? lbFinite(m.tx_power_dbm) : null;
+  const txGainDbi = lbFinite(m.tx_gain_dbi);
+  const rxGainDbi = lbFinite(m.rx_gain_dbi);
+  const cableLossDb = lbFinite(m.cable_loss_db);
+  const fsplDb = lbFinite(m.fspl_db);
+  const received = lbFinite(m.received_power);
+  const rxDbm =
+    isAbsolute && received !== null && received > 0 ? 10 + 10 * Math.log10(received) : null;
+  let excessDb = null;
+  if (
+    rxDbm !== null && txDbm !== null && fsplDb !== null &&
+    txGainDbi !== null && rxGainDbi !== null && cableLossDb !== null
+  ) {
+    const fsRefDbm = txDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb;
+    excessDb = fsRefDbm - rxDbm;
+  }
+  const noiseDbm = isAbsolute ? lbFinite(m.noise_power_dbm) : null;
+  let snrDb = null;
+  if (rxDbm !== null && noiseDbm !== null) snrDb = rxDbm - noiseDbm;
+  else if (!isAbsolute) snrDb = lbFinite(m.snr_db);
+  const requiredSnrDb = lbFinite(m.required_snr_db);
+  const modulationLabel = m.modulation_label ? String(m.modulation_label) : null;
+  const marginDb = snrDb !== null && requiredSnrDb !== null ? snrDb - requiredSnrDb : null;
+  return { mode, isAbsolute, txDbm, fsplDb, rxDbm, excessDb, noiseDbm, snrDb, requiredSnrDb, modulationLabel, marginDb };
+}
+
+function updateLinkBudgetBreakdown(frame) {
+  const grid = document.getElementById("link-budget-grid");
+  if (!grid || !frame) return;
+  const v = linkBudgetBreakdownValues(frame.metrics || {});
+  const set = (sel, text, statusClass) => lbSet(grid.querySelector(sel), text, statusClass);
+  set("[data-lb-tx]", v.txDbm !== null ? `${lbPlain(v.txDbm, 1)} dBm` : "—");
+  set("[data-lb-fspl]", v.fsplDb !== null ? `${lbPlain(v.fsplDb, 1)} dB` : "—");
+  set("[data-lb-excess]", v.excessDb !== null ? `${lbSigned(v.excessDb, 1)} dB` : "—");
+  set("[data-lb-rx]", v.rxDbm !== null ? `${lbPlain(v.rxDbm, 1)} dBm` : "—");
+  set("[data-lb-noise]", v.noiseDbm !== null ? `${lbPlain(v.noiseDbm, 1)} dBm` : "—");
+  set("[data-lb-snr]", v.snrDb !== null ? `${lbPlain(v.snrDb, 1)} dB` : "—");
+  set(
+    "[data-lb-req]",
+    v.requiredSnrDb !== null
+      ? `${lbPlain(v.requiredSnrDb, 1)} dB${v.modulationLabel ? ` (${v.modulationLabel})` : ""}`
+      : "—"
+  );
+  const marginClass =
+    v.marginDb === null ? "" : v.marginDb >= 10 ? "is-good" : v.marginDb >= 0 ? "is-warn" : "is-bad";
+  set("[data-lb-margin]", v.marginDb !== null ? `${lbSigned(v.marginDb, 1)} dB` : "—", marginClass);
+}
+window.updateLinkBudgetBreakdown = updateLinkBudgetBreakdown;
+
 let configFileReadSeq = 0;
 
 document.addEventListener("change", (event) => {
@@ -1170,8 +1270,9 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     dispatchLayerToggle("heatmap", "RF Heatmap toggled");
   } else if (lower === "w") {
+    if (event.repeat) return;
     event.preventDefault();
-    dispatchLayerToggle("wavefront", "Wavefront Pulses toggled");
+    toggleWalkTestRecording();
   } else if (lower === "t") {
     event.preventDefault();
     toggleTelemetryFreeze();
@@ -1707,6 +1808,7 @@ function initWalkTest() {
     const frame = event.detail;
     lastFrame = frame;
     window.lastFrame = frame;
+    updateLinkBudgetBreakdown(frame);
     if (!walkRecording || !frame) return;
     const sample = coherentWalkSample(frame);
     const pos = frameRxPos(frame);
@@ -2003,6 +2105,19 @@ function buildRfReportMarkdown() {
         : receivedPower !== null
           ? receivedPower.toFixed(4)
           : "—";
+  const txPowerDbm = rfReportFinite(metrics.tx_power_dbm);
+  const txGainDbi = rfReportFinite(metrics.tx_gain_dbi) ?? rfReportFinite(config.tx_gain_dbi);
+  const rxGainDbi = rfReportFinite(metrics.rx_gain_dbi) ?? rfReportFinite(config.rx_gain_dbi);
+  const cableLossDb = rfReportFinite(metrics.cable_loss_db) ?? rfReportFinite(config.cable_loss_db);
+  const fsplDb = rfReportFinite(metrics.fspl_db);
+  let excessDb = null;
+  if (
+    linkBudgetMode === "absolute" && rxDbm !== null && txPowerDbm !== null && fsplDb !== null &&
+    txGainDbi !== null && rxGainDbi !== null && cableLossDb !== null
+  ) {
+    const fsRefDbm = txPowerDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb;
+    excessDb = fsRefDbm - rxDbm;
+  }
   const ber = rfReportFinite(metrics.ber);
 
   const paths = (frame && frame.paths) || [];
@@ -2053,6 +2168,9 @@ function buildRfReportMarkdown() {
     `| RX Gain (dBi) | ${rfReportFmt(rfReportFinite(metrics.rx_gain_dbi) ?? rfReportFinite(config.rx_gain_dbi), 1)} |`,
     `| FSPL (dB) | ${rfReportFmt(metrics.fspl_db, 2)} |`,
     `| Shadow Loss (dB) | ${rfReportFmt(metrics.shadow_loss_db, 2)} |`,
+    ...(excessDb !== null
+      ? [`| Excess / Multipath Loss (dB) | ${excessDb >= 0 ? "+" : ""}${excessDb.toFixed(2)} |`]
+      : []),
     `| Coherent RX | ${rfReportCell(coherentRx)} |`,
     `| Noise Floor (dBm) | ${rfReportFmt(noiseDbm, 2)} |`,
     `| Coherent SNR (dB) | ${rfReportFmt(coherentSnrDb, 2)} |`,
@@ -2301,7 +2419,10 @@ function initRayInspector() {
     void focusedKey;
   };
 
-  window.addEventListener("chronos:frame", (event) => syncFromFrame(event.detail));
+  window.addEventListener("chronos:frame", (event) => {
+    updateLinkBudgetBreakdown(event.detail);
+    syncFromFrame(event.detail);
+  });
 
   const dispatchHover = (tr) => {
     if (!tr) return;
@@ -2434,7 +2555,10 @@ if (window.LiveView && window.Phoenix) {
     hooks: Hooks,
     dom: {
       onBeforeElUpdated(from, to) {
-        if (from.tagName === "DETAILS" && from.open) {
+        if (from.tagName === "DETAILS" && from.hasAttribute("data-link-budget-panel")) {
+          if (from.open) to.setAttribute("open", "");
+          else to.removeAttribute("open");
+        } else if (from.tagName === "DETAILS" && from.open) {
           to.setAttribute("open", "");
         }
       }

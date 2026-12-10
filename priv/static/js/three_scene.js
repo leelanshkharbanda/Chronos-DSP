@@ -1744,11 +1744,6 @@ export const ThreeScene = {
       event.preventDefault();
       return;
     }
-    if (event.key === "w" || event.key === "W") {
-      this.setPulsesOn(!this.pulsesOn);
-      event.preventDefault();
-      return;
-    }
     if (event.key === "[" || event.key === "]" || event.key === "n" || event.key === "N") {
       const ids = this.nodeOrder && this.nodeOrder.length ? this.nodeOrder : Array.from(this.nodes.keys());
       if (!ids.length) return;
@@ -1903,7 +1898,7 @@ export const ThreeScene = {
     pulsesBtn.type = "button";
     pulsesBtn.className = "scene-3d-craft-btn pulses-btn";
     pulsesBtn.textContent = "Pulses";
-    pulsesBtn.title = "Toggle wavefront pulses (W)";
+    pulsesBtn.title = "Toggle wavefront pulses";
     pulsesBtn.addEventListener("click", () => this.setPulsesOn(!this.pulsesOn));
     const fresnelBtn = document.createElement("button");
     fresnelBtn.type = "button";

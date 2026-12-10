@@ -2090,6 +2090,58 @@ async function main() {
       );
     }
 
+    {
+      let lb = null;
+      try {
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
+        const readGrid = () =>
+          page.evaluate(() => {
+            const grid = document.getElementById("link-budget-grid");
+            if (!grid) return null;
+            const read = (sel) => {
+              const el = grid.querySelector(sel);
+              return el ? (el.textContent || "").trim() : "";
+            };
+            return {
+              tx: read("[data-lb-tx]"),
+              fspl: read("[data-lb-fspl]"),
+              excess: read("[data-lb-excess]"),
+              rx: read("[data-lb-rx]"),
+              noise: read("[data-lb-noise]"),
+              snr: read("[data-lb-snr]"),
+              req: read("[data-lb-req]"),
+              margin: read("[data-lb-margin]")
+            };
+          });
+        lb = await waitFor(
+          async () => {
+            const vals = await readGrid().catch(() => null);
+            if (!vals) return null;
+            const ok = [vals.tx, vals.fspl, vals.rx, vals.noise, vals.snr, vals.margin].every(
+              (v) => typeof v === "string" && v.includes("dB") && !v.includes("—") && !v.includes("NaN")
+            );
+            return ok ? vals : null;
+          },
+          3000,
+          100
+        );
+        if (!lb) lb = await readGrid().catch(() => null);
+      } catch {}
+      const lbOk = Boolean(
+        lb &&
+          [lb.tx, lb.fspl, lb.rx, lb.noise, lb.snr, lb.margin].every(
+            (v) => typeof v === "string" && v.includes("dB") && !v.includes("—") && !v.includes("NaN")
+          )
+      );
+      check(
+        "controls.link-budget-breakdown",
+        lbOk,
+        lb
+          ? `TX=${lb.tx} FSPL=${lb.fspl} Excess=${lb.excess} RX=${lb.rx} Noise=${lb.noise} SNR=${lb.snr} Margin=${lb.margin}`
+          : "#link-budget-grid [data-lb-*] readouts did not populate with dB values"
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {
