@@ -211,9 +211,9 @@ with a `[data-ray-count]` total (`N paths`).
 **Walk-Test Recorder** (`#walk-test`): record a walk test, view **Outage %**
 (frame SNR outage), switch SNR/BER metric, and export **CSV**.
 
-**6 Guided RF Labs** (`[data-lab-menu]` → `[data-lab-popover]`): guided
-experiments including `mmwave-28` (28 GHz multi-band carrier). Picking a lab
-shows its banner.
+**8 Guided RF Labs** (`[data-lab-menu]` → `[data-lab-popover]` and `⌘K`): guided
+experiments including `mmwave-28` (28 GHz multi-band carrier), `urban-canyon`,
+and `warehouse-metal`. Picking a lab shows its banner.
 
 **Exports**: PNG snapshot, JSON scene copy, and Markdown Report Export
 (`[data-action="export-report"]`).

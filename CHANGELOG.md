@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-10
+
+### Added
+
+- Synced Coverage Threshold Presets (`high` = −65 dBm / 20 dB, `nominal` = −75 dBm / 10 dB, `edge` = −85 dBm / 3 dB): click the 3D heatmap coverage readout (`.scene-3d-heat-coverage`) to cycle thresholds live across both 3D and 2D heatmaps (single rebuild per change, non-interactive in Shadow Loss mode).
+- Undoable `Clear all` walls action (`PanelEdit.clear_walls/1`, LiveView `clear_walls` with server-authoritative `"Walls cleared"` toast, `Scene & Walls` button, and `⌘K` Command Palette entry) so users can clear any floorplan and sketch custom rooms from scratch with 1-step `⌘Z` undo.
+- 2 new Guided RF Labs (`Urban Canyon · Multipath Reflections` and `Metal Warehouse · 40 dB Shadow Cliff`, bringing total RF Labs to 8) wired into both the topbar popover and `⌘K` Command Palette.
+- Expanded `scripts/e2e_studio.mjs` to **54 end-to-end assertions** (including monotonic coverage-tier verification across `high`/`nominal`/`edge`, `Clear all` + Undo, and live Metal Warehouse lab activation).
+
 ## [1.3.0] - 2026-12-10
 
 ### Added
