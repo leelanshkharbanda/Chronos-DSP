@@ -2844,6 +2844,98 @@ async function main() {
       );
     }
 
+    {
+      let nfFocus = null;
+      try {
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
+        await sleep(300);
+        const disclosure = page.locator("details.advanced-rf, details.rf-disclosure").first();
+        const isOpen = await disclosure.evaluate((el) => el.open === true).catch(() => false);
+        if (!isOpen) {
+          await disclosure.locator("summary").first().click({ timeout: 5000 }).catch(() => {});
+          await sleep(300);
+        }
+        const readFrame = () =>
+          page.evaluate(() => {
+            const m = window.lastFrame?.metrics || {};
+            return {
+              noiseFigureDb: m.noise_figure_db ?? null,
+              snrDb: m.snr_db ?? null
+            };
+          });
+        const before = await waitFor(async () => {
+          const f = await readFrame();
+          return f.noiseFigureDb != null && f.snrDb != null ? f : null;
+        }, 10000);
+        const slider = page.locator("#noise-figure-slider").first();
+        await slider.scrollIntoViewIfNeeded().catch(() => {});
+        await slider
+          .evaluate((el) => {
+            el.value = "10";
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+          })
+          .catch(() => {});
+        await waitFor(
+          () => page.evaluate(() => window.lastFrame?.metrics?.noise_figure_db === 10),
+          10000
+        );
+        const after = await waitFor(async () => {
+          const f = await readFrame();
+          return f.noiseFigureDb === 10 && f.snrDb != null ? f : null;
+        }, 10000);
+        await slider
+          .evaluate((el) => {
+            el.value = "40";
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+          })
+          .catch(() => {});
+        await waitFor(
+          () => page.evaluate(() => window.lastFrame?.metrics?.noise_figure_db === 40),
+          10000
+        );
+        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 }).catch(() => {});
+        await sleep(300);
+        const focusBtn = page.locator('[data-focus-node="rx1"]').first();
+        await focusBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await focusBtn.click({ timeout: 5000 }).catch(() => {});
+        const focusedNode = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const el =
+                document.getElementById("scene-3d") || document.getElementById("sim-3d");
+              return el?.dataset?.chronosFocusedNode === "rx1"
+                ? el.dataset.chronosFocusedNode
+                : null;
+            }),
+          5000,
+          100
+        );
+        nfFocus = {
+          beforeNf: before?.noiseFigureDb ?? null,
+          beforeSnr: before?.snrDb ?? null,
+          afterNf: after?.noiseFigureDb ?? null,
+          afterSnr: after?.snrDb ?? null,
+          snrOk: Boolean(
+            before &&
+              after &&
+              Number.isFinite(Number(before.snrDb)) &&
+              Number.isFinite(Number(after.snrDb)) &&
+              Number(after.snrDb) > Number(before.snrDb) + 15
+          ),
+          focusedNode: focusedNode ?? null
+        };
+      } catch {}
+      check(
+        "rf.noise-figure-and-focus",
+        Boolean(nfFocus && nfFocus.snrOk && nfFocus.focusedNode === "rx1"),
+        nfFocus
+          ? `noise_figure_db ${nfFocus.beforeNf} -> 10 SNR ${nfFocus.beforeSnr} -> ${nfFocus.afterSnr} dB ok=${nfFocus.snrOk} focusedNode=${nfFocus.focusedNode}`
+          : '#noise-figure-slider=10 SNR check / [data-focus-node="rx1"] interaction failed'
+      );
+    }
+
     await checkTopDown(page);
 
     if (OUT_DIR) {

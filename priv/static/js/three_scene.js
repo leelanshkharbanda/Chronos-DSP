@@ -382,6 +382,33 @@ export const ThreeScene = {
     };
     window.addEventListener("chronos:heat-metric", this.onChronosHeatMetric);
 
+    this._onFocusNode = (ev) => {
+      const detail = ev?.detail;
+      if (!detail || detail.nodeId == null) return;
+      const nodeId = detail.nodeId;
+      const frameNodes =
+        this.lastFrame?.nodes ||
+        this.frame?.nodes ||
+        (typeof window !== "undefined" ? window.lastFrame?.nodes : null) ||
+        [];
+      const node = frameNodes.find((n) => n && String(n.id) === String(nodeId));
+      if (!node || !this.camera || !this.controls) return;
+      const pos = Array.isArray(node.pos) ? node.pos : [];
+      const nx = Number(pos[0] ?? node.x) || 0;
+      const ny = Number(pos[1] ?? node.y) || 0;
+      const nzValue = Number(pos[2] ?? node.z ?? 1.5);
+      const nz = Number.isFinite(nzValue) ? nzValue : 1.5;
+      if (this.cancelCameraTween) this.cancelCameraTween();
+      this.controls.target.set(nx, ny, nz);
+      this.camera.position.set(nx + 3.9, ny - 3.9, Math.max(nz + 3.5, 1.5));
+      this.controls.update();
+      if (this.el) this.el.dataset.chronosFocusedNode = String(nodeId);
+      if (typeof this.renderNow === "function") this.renderNow();
+      else if (this.reducedMotion) this.requestRender();
+      else if (this.renderScene) this.renderScene();
+    };
+    window.addEventListener("chronos:focus-node", this._onFocusNode);
+
     this.onResize = this.onResize.bind(this);
     this.handleEvent("sim_frame", (frame) => {
       this.frame = frame;
@@ -1042,6 +1069,7 @@ export const ThreeScene = {
   },
 
   setViewPreset(preset) {
+    if (this.el) delete this.el.dataset.chronosFocusedNode;
     if (!this.controls || !this.camera) return;
     if (preset === "fit" || preset === "f" || preset === "F" || preset === "0") {
       writeChronosUiState({ cameraPreset: "fit" });
@@ -2886,6 +2914,8 @@ export const ThreeScene = {
     this.onChronosHeatMetric = null;
     if (typeof window !== "undefined" && this._onWalkTest) window.removeEventListener("chronos:walktest", this._onWalkTest);
     this._onWalkTest = null;
+    if (typeof window !== "undefined" && this._onFocusNode) window.removeEventListener("chronos:focus-node", this._onFocusNode);
+    this._onFocusNode = null;
     disposeWalkTrail(this);
     this.cancelCameraTween();
     if (this.renderer && this.renderer.domElement && this.onCanvasPointerDown) {
