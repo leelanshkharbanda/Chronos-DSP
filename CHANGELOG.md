@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-10
+
+### Added
+
+- **Multi-AP Per-AP Serving Summary** (`lib/chronos/channel.ex`, `lib/chronos/sim_frame.ex`, `lib/chronos_web/live/sim_components.ex`, `priv/static/app.js`, `priv/static/app.css`): tags every propagation path with its originating `tx_id`, rendering a live per-AP serving chip strip (`[data-ap-summary]`, e.g. `tx1 · 2p★  tx2 · 2p`) inside the `Scene & Walls` Ray Inspector whenever multiple transmitters are active (highlighting the strongest serving AP and hiding automatically in single-AP scenes).
+- **2D Best-Server Floor Probe Parity** (`priv/static/js/sim_canvas.js`): hovering the 2D top-down heatmap in Multi-AP scenes displays the winning best-server AP ID (`tx1`, `tx2`, …) matching the 3D floor probe, automatically refreshing on frame/undo changes under a stationary pointer and hiding when returning to single-AP mode.
+- Expanded ExUnit suite to **930 tests/properties** (with zero compiler warnings across all source and test files) and `scripts/e2e_studio.mjs` to **63 end-to-end assertions** (`rail.multi-ap-summary` verifying Playwright-visible AP chips in `Scene & Walls` and hiding on removal).
+
+### Fixed
+
+- Resolved the remaining underscored-variable warnings in `test/chronos/sim_server_test.exs`.
+
 ## [2.2.0] - 2026-12-10
 
 ### Added
