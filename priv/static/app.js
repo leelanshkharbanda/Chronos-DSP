@@ -1399,11 +1399,17 @@ window.initLayoutSplitters = initLayoutSplitters;
 let lastFrame = null;
 let walkRecording = false;
 let walkBuffer = [];
+let walkSegmentId = 0;
 let walkDistance = 0;
 let walkPrevRx = null;
 let walkWired = false;
 let walkMetric = "rssi";
 const WALK_CAPACITY = 6000;
+
+function emitWalkTest() {
+  window.__chronosWalkState = { samples: walkBuffer, metric: walkMetric, recording: walkRecording };
+  window.dispatchEvent(new CustomEvent("chronos:walktest", { detail: { samples: walkBuffer, metric: walkMetric, recording: walkRecording } }));
+}
 
 function walkFinite(value) {
   const n = Number(value);
@@ -1476,6 +1482,8 @@ function coherentWalkSample(frame) {
     rx_x: pos ? pos.x : 0,
     rx_y: pos ? pos.y : 0,
     rx_z: pos ? pos.z : 0,
+    has_pos: Boolean(pos),
+    segment: walkSegmentId,
     rssi,
     rssi_dbm: unit === "dBm" ? rssi : null,
     rssi_unit: unit,
@@ -1635,11 +1643,13 @@ function drawWalkSparkline() {
 
 function clearWalkTest() {
   walkBuffer = [];
+  walkSegmentId = 0;
   walkDistance = 0;
   walkPrevRx = null;
   updateWalkHud();
   syncWalkExportButton();
   drawWalkSparkline();
+  emitWalkTest();
 }
 
 function downloadBlob(blob, filename) {
@@ -1674,7 +1684,9 @@ function exportWalkCsv() {
 }
 
 function setWalkRecording(next) {
+  const wasRecording = walkRecording;
   walkRecording = Boolean(next);
+  if (walkRecording && !wasRecording) walkSegmentId += 1;
   const toggle = document.querySelector('#walk-test [data-walk-action="toggle"]');
   if (toggle) {
     toggle.setAttribute("aria-pressed", walkRecording ? "true" : "false");
@@ -1682,6 +1694,7 @@ function setWalkRecording(next) {
     toggle.classList.toggle("is-active", walkRecording);
   }
   if (walkRecording) walkPrevRx = frameRxPos(lastFrame);
+  emitWalkTest();
 }
 
 function initWalkTest() {
@@ -1709,6 +1722,7 @@ function initWalkTest() {
     syncWalkExportButton();
     updateWalkHud();
     drawWalkSparkline();
+    emitWalkTest();
   });
   document.addEventListener("click", (event) => {
     const root = document.getElementById("walk-test");
@@ -1730,6 +1744,7 @@ function initWalkTest() {
       });
       updateWalkHud();
       drawWalkSparkline();
+      emitWalkTest();
       return;
     }
     const btn = closestFrom(event.target, "[data-walk-action]");
@@ -1748,6 +1763,7 @@ function initWalkTest() {
   syncWalkExportButton();
   updateWalkHud();
   drawWalkSparkline();
+  emitWalkTest();
 }
 window.initWalkTest = initWalkTest;
 

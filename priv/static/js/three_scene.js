@@ -18,6 +18,7 @@ import {
 import { buildFresnel, updateFresnel, disposeFresnel } from "./three_fresnel.js";
 import { buildAntenna, updateAntenna, disposeAntenna } from "./three_antenna.js";
 import { buildMeasure, setMeasureOn as setMeasureOnModule, addMeasurePoint, updateMeasurePreview, updateMeasureLabel, clearMeasure, disposeMeasure } from "./three_measure.js";
+import { initWalkTrail, updateWalkTrail, disposeWalkTrail } from "./three_walktrail.js";
 
 // three.js palette, generated from scripts/tokens.json by `mix tokens`.
 // <generated: tokens>
@@ -658,6 +659,12 @@ export const ThreeScene = {
     this.world.add(this.zStem);
     this.buildPathReadout();
     this.buildHoverCard();
+    initWalkTrail(this);
+    this._onWalkTest = (event) => updateWalkTrail(this, event && event.detail);
+    window.addEventListener("chronos:walktest", this._onWalkTest);
+    if (window.__chronosWalkState && window.__chronosWalkState.samples?.length) {
+      updateWalkTrail(this, window.__chronosWalkState);
+    }
     this.buildHeatmap();
     this.buildPulses();
     const uiState = readChronosUiState();
@@ -2788,6 +2795,9 @@ export const ThreeScene = {
     this.onChronosSnapshot = null;
     if (typeof window !== "undefined" && this.onChronosHeatMetric) window.removeEventListener("chronos:heat-metric", this.onChronosHeatMetric);
     this.onChronosHeatMetric = null;
+    if (typeof window !== "undefined" && this._onWalkTest) window.removeEventListener("chronos:walktest", this._onWalkTest);
+    this._onWalkTest = null;
+    disposeWalkTrail(this);
     this.cancelCameraTween();
     if (this.renderer && this.renderer.domElement && this.onCanvasPointerDown) {
       this.renderer.domElement.removeEventListener("pointerdown", this.onCanvasPointerDown);

@@ -820,6 +820,95 @@ async function main() {
     }
 
     {
+      let trail = null;
+      try {
+        await waitFor(
+          () =>
+            page.evaluate(() => {
+              const count = Number(document.documentElement.dataset.chronosWalkTrailCount || "0");
+              return Number.isFinite(count) && count > 0 ? true : null;
+            }),
+          1500,
+          100
+        );
+        const trailAfterRecord = Number(
+          await page.evaluate(() => document.documentElement.dataset.chronosWalkTrailCount || "0")
+        );
+        // Verify the 2D floorplan trail in Top-down before clearing.
+        let topdownBtn = page.locator('[data-view="topdown"]').first();
+        if ((await topdownBtn.count()) === 0) {
+          topdownBtn = page
+            .locator('button[phx-click="view_mode"][phx-value-mode="top_down"]')
+            .first();
+        }
+        await topdownBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await topdownBtn.click({ timeout: 5000 });
+        const trail2dSeen = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const count = Number(document.documentElement.dataset.chronosWalkTrail2dCount || "0");
+              return Number.isFinite(count) && count > 0 ? true : null;
+            }),
+          2500,
+          100
+        );
+        const trail2dAfterRecord = Number(
+          await page.evaluate(() => document.documentElement.dataset.chronosWalkTrail2dCount || "0")
+        );
+        const clearBtn = page.locator('#walk-test [data-walk-action="clear"]').first();
+        await clearBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await clearBtn.click({ timeout: 5000 });
+        const cleared = await waitFor(
+          () =>
+            page.evaluate(() => {
+              return document.documentElement.dataset.chronosWalkTrailCount === "0" &&
+                document.documentElement.dataset.chronosWalkTrail2dCount === "0"
+                ? true
+                : null;
+            }),
+          2500,
+          100
+        );
+        const trailAfterClear = Number(
+          await page.evaluate(() => document.documentElement.dataset.chronosWalkTrailCount || "0")
+        );
+        const trail2dAfterClear = Number(
+          await page.evaluate(() => document.documentElement.dataset.chronosWalkTrail2dCount || "0")
+        );
+        // Restore 3D for subsequent 3D assertions.
+        let view3dBtn = page.locator('[data-view="3d"]').first();
+        if ((await view3dBtn.count()) === 0) {
+          view3dBtn = page
+            .locator('button[phx-click="view_mode"][phx-value-mode="three_d"]')
+            .first();
+        }
+        await view3dBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await view3dBtn.click({ timeout: 5000 }).catch(() => {});
+        trail = {
+          trailAfterRecord,
+          trail2dAfterRecord,
+          trailAfterClear,
+          trail2dAfterClear,
+          cleared: Boolean(cleared),
+          trail2dSeen: Boolean(trail2dSeen)
+        };
+      } catch {}
+      check(
+        "walktest.trail",
+        Boolean(
+          trail &&
+          trail.trailAfterRecord > 0 &&
+          trail.trail2dAfterRecord > 0 &&
+          trail.trailAfterClear === 0 &&
+          trail.trail2dAfterClear === 0
+        ),
+        trail
+          ? `chronosWalkTrailCount after record=${trail.trailAfterRecord} after clear=${trail.trailAfterClear} chronosWalkTrail2dCount after record=${trail.trail2dAfterRecord} after clear=${trail.trail2dAfterClear}`
+          : "chronosWalkTrailCount trail check failed"
+      );
+    }
+
+    {
       let lab = null;
       try {
         const menu = page.locator("[data-lab-menu]").first();

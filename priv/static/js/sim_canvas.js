@@ -20,6 +20,18 @@ const DRAG_BOUNDS_MARGIN = 0.25;
 const MIN_WALL_EDGE = 0.1;
 const Z_VISUAL_RANGE = 5;
 
+// Live walk-test breadcrumb trail tiers on the 2D floorplan. Colors reuse the
+// shared canvas palette (cyan good / amber warn / rose bad) so no raw color
+// literals appear outside the generated tokens block.
+const WALK_TRAIL_COLORS = {
+  good: COLORS.statistical,
+  warn: COLORS.rx,
+  bad: COLORS.transmission,
+  neutral: COLORS.muted
+};
+
+const WALK_TRAIL_MAX_POINTS = 300;
+
 export const DRAW_WALL_MATERIALS = [["concrete", "Concrete"], ["brick", "Brick"], ["drywall", "Drywall"], ["glass", "Glass"], ["metal", "Metal"], ["plaster", "Plaster"], ["plywood", "Plywood"], ["reinforced_concrete", "Reinforced Concrete"], ["soil", "Soil"], ["water", "Water"], ["wood", "Wood"]];
 
 const finiteOr = (v, fallback) => {
@@ -347,6 +359,7 @@ export const SimCanvas = {
     this.canvas = this.el.querySelector("canvas");
     this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
     this.frame = null;
+    this.lastFrame = null;
     this.raf = null;
     this.width = 1;
     this.height = 1;
@@ -381,6 +394,9 @@ export const SimCanvas = {
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     this.motionQuery = null;
     this.onMotionChange = null;
+    this.walkSamples = [];
+    this.walkMetric = "rssi";
+    this._onWalkTest = null;
 
     this.scheduleDraw = this.scheduleDraw.bind(this);
     this.onResize = this.onResize.bind(this);
@@ -430,8 +446,20 @@ export const SimCanvas = {
       window.addEventListener("chronos:cov-tier", this.onCovTierEvent);
     }
 
+    this.walkSamples = [];
+    this.walkMetric = "rssi";
+    if (typeof window !== "undefined" && window.__chronosWalkState) {
+      this.walkSamples = window.__chronosWalkState.samples || [];
+      this.walkMetric = window.__chronosWalkState.metric || "rssi";
+    }
+    this._onWalkTest = (e) => { const d = e.detail || {}; this.walkSamples = Array.isArray(d.samples) ? d.samples : []; this.walkMetric = d.metric === "snr" ? "snr" : "rssi"; if (this.lastFrame) this.scheduleDraw(); };
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("chronos:walktest", this._onWalkTest);
+    }
+
     this.handleEvent("sim_frame", (frame) => {
       this.frame = frame;
+      this.lastFrame = frame;
       this.scheduleDraw();
     });
 
@@ -723,6 +751,7 @@ export const SimCanvas = {
     } else {
       this.drawWalls(ctx, walls, view.project);
       this.drawPaths(ctx, rawPaths, view.project);
+      this.drawWalkTrail(ctx, view);
       this.drawNodes(ctx, nodes, view.project);
     }
 
@@ -1177,6 +1206,271 @@ export const SimCanvas = {
 
     ctx.stroke();
     ctx.restore();
+  },
+
+  drawWalkTrail(ctx, transform) {
+    const setWalkTrail2dCount = (count) => {
+      try {
+        if (
+          typeof document !== "undefined" &&
+          document.documentElement &&
+          document.documentElement.dataset
+        ) {
+          document.documentElement.dataset.chronosWalkTrail2dCount = String(count);
+        }
+      } catch (_error) {}
+    };
+
+    const view = transform || this.view;
+    const project = (view && view.project) || (transform && typeof transform === "function" ? transform : null);
+    if (!project) {
+      setWalkTrail2dCount(0);
+      return;
+    }
+
+    const finiteNumber = (value) => {
+      if (value == null) return null;
+      const number = Number(value);
+      return Number.isFinite(number) ? number : null;
+    };
+
+    const pointFor = (sample) => {
+      if (!sample) return null;
+      if (Array.isArray(sample.pos) && sample.pos.length >= 2) return sample.pos;
+      if (sample.rx_x != null || sample.rx_y != null) return [sample.rx_x, sample.rx_y];
+      if (sample.x != null || sample.y != null) return [sample.x, sample.y];
+      return null;
+    };
+
+    const samples = Array.isArray(this.walkSamples) ? this.walkSamples : [];
+    const validSamples = [];
+    samples.forEach((sample) => {
+      if (!sample || sample.has_pos === false) return;
+      const world = pointFor(sample);
+      if (!world) return;
+      const x = finiteNumber(world[0]);
+      const y = finiteNumber(world[1]);
+      if (x === null || y === null) return;
+      validSamples.push({ sample, x, y });
+    });
+    if (validSamples.length === 0) {
+      setWalkTrail2dCount(0);
+      return;
+    }
+
+    // Unit-aware range over finite sample.rssi in validSamples,
+    // used to normalize physical (dB) and normalized (lin) RSSI.
+    let rssiMin = null;
+    let rssiMax = null;
+    validSamples.forEach(({ sample }) => {
+      if (!Number.isFinite(sample.rssi)) return;
+      const value = sample.rssi;
+      if (rssiMin === null || value < rssiMin) rssiMin = value;
+      if (rssiMax === null || value > rssiMax) rssiMax = value;
+    });
+
+    const qualityFor = (sample) => {
+      if (!sample) return { tier: "neutral", score: 0.5 };
+      if (this.walkMetric === "snr") {
+        if (!Number.isFinite(sample.snr_db)) return { tier: "neutral", score: 0.5 };
+        const tier = sample.snr_db >= 20 ? "good" : sample.snr_db >= 10 ? "warn" : "bad";
+        return { tier, score: clamp((sample.snr_db - 3) / 19, 0, 1) };
+      }
+      const raw = Number.isFinite(sample.rssi) ? sample.rssi : Number.isFinite(sample.rssi_dbm) ? sample.rssi_dbm : null;
+      if (raw === null) return { tier: "neutral", score: 0.5 };
+      if (sample.rssi_unit === "dBm") {
+        const tier = raw >= -65 ? "good" : raw >= -78 ? "warn" : "bad";
+        return { tier, score: clamp((raw + 85) / 25, 0, 1) };
+      }
+      if (sample.rssi_unit === "dB") {
+        let score;
+        if (rssiMin !== null && rssiMax !== null && rssiMax - rssiMin >= 1e-6) {
+          const span = Math.max(6, rssiMax - rssiMin);
+          const mid = (rssiMin + rssiMax) / 2;
+          score = clamp((raw - (mid - span / 2)) / span, 0, 1);
+        } else {
+          score = clamp((raw + 40) / 40, 0, 1);
+        }
+        const tier = score >= 0.66 ? "good" : score >= 0.33 ? "warn" : "bad";
+        return { tier, score };
+      }
+      // "lin" / normalized fallback for any other unit.
+      let score;
+      if (rssiMin !== null && rssiMax !== null && rssiMax - rssiMin >= 1e-9) {
+        score = clamp((raw - rssiMin) / (rssiMax - rssiMin), 0, 1);
+      } else {
+        score = 0.5;
+      }
+      const tier = score >= 0.66 ? "good" : score >= 0.33 ? "warn" : "bad";
+      return { tier, score };
+    };
+
+    // Group consecutive samples by recording segment so thinning never
+    // merges across a pause/resume and no connecting line is drawn.
+    const segmentGroups = [];
+    validSamples.forEach((entry) => {
+      const segment = entry.sample.segment === undefined ? 0 : entry.sample.segment;
+      const last = segmentGroups[segmentGroups.length - 1];
+      if (last && last.segment === segment) last.entries.push(entry);
+      else segmentGroups.push({ segment, entries: [entry] });
+    });
+
+    // Thinning: if total valid points exceed the budget, keep each
+    // segment's first/last points and, for the interior, bucket points
+    // proportionally and keep the worst-quality (lowest score) sample
+    // in each bucket so brief fades/outages survive.
+    const pickedBySegment = [];
+    const totalValid = validSamples.length;
+    if (totalValid <= WALK_TRAIL_MAX_POINTS) {
+      segmentGroups.forEach(({ entries }) => pickedBySegment.push(entries.slice()));
+    } else {
+      const budget = WALK_TRAIL_MAX_POINTS;
+      // Proportional allocation: floor(budget * len / total), clamped to
+      // [min(2, len), len] so endpoints are preserved.
+      const perSegment = segmentGroups.map(({ entries }) => {
+        const len = entries.length;
+        if (len <= 2) return len;
+        return Math.min(len, Math.max(2, Math.floor((budget * len) / totalValid)));
+      });
+      const idealSegment = segmentGroups.map(({ entries }) => {
+        const len = entries.length;
+        if (len <= 2) return len;
+        return (budget * len) / totalValid;
+      });
+      const totalKeptTarget = () =>
+        perSegment.reduce((sum, n, i) => sum + Math.min(n, segmentGroups[i].entries.length), 0);
+      // Adjust down if proportional rounding overshoots budget: trim from
+      // the segment most over its proportional share that still has >2.
+      let guard = 0;
+      while (totalKeptTarget() > budget && guard < 10000) {
+        guard += 1;
+        let largest = -1;
+        let largestExcess = -Infinity;
+        for (let i = 0; i < perSegment.length; i += 1) {
+          if (perSegment[i] > 2) {
+            const excess = perSegment[i] - idealSegment[i];
+            if (largest < 0 || excess > largestExcess) {
+              largest = i;
+              largestExcess = excess;
+            }
+          }
+        }
+        if (largest < 0) break;
+        perSegment[largest] -= 1;
+      }
+      // Adjust up while under budget: give to segment with largest deficit
+      // relative to its proportional share that still has room.
+      guard = 0;
+      while (totalKeptTarget() < budget && guard < 10000) {
+        guard += 1;
+        let best = -1;
+        let bestDeficit = -Infinity;
+        for (let i = 0; i < perSegment.length; i += 1) {
+          if (perSegment[i] < segmentGroups[i].entries.length) {
+            const deficit = idealSegment[i] - perSegment[i];
+            if (best < 0 || deficit > bestDeficit) {
+              best = i;
+              bestDeficit = deficit;
+            }
+          }
+        }
+        if (best < 0) break;
+        perSegment[best] += 1;
+      }
+      segmentGroups.forEach(({ entries }, segmentIndex) => {
+        if (entries.length === 0) {
+          pickedBySegment.push([]);
+          return;
+        }
+        if (entries.length === 1) {
+          pickedBySegment.push([entries[0]]);
+          return;
+        }
+        if (entries.length === 2) {
+          pickedBySegment.push([entries[0], entries[1]]);
+          return;
+        }
+        const keep = Math.min(perSegment[segmentIndex] || 2, entries.length);
+        if (keep <= 2) {
+          pickedBySegment.push([entries[0], entries[entries.length - 1]]);
+          return;
+        }
+        const interior = entries.slice(1, -1);
+        const bucketCount = keep - 2;
+        const segmentPicked = [entries[0]];
+        // Bucket interior into bucketCount contiguous buckets using
+        // floor boundaries so every interior point is covered once.
+        for (let b = 0; b < bucketCount; b += 1) {
+          const start = Math.floor((b * interior.length) / bucketCount);
+          const end = Math.floor(((b + 1) * interior.length) / bucketCount);
+          if (end <= start) continue;
+          let worst = interior[start];
+          let worstScore = qualityFor(worst.sample).score;
+          for (let j = start + 1; j < end; j += 1) {
+            const score = qualityFor(interior[j].sample).score;
+            if (score < worstScore) {
+              worst = interior[j];
+              worstScore = score;
+            }
+          }
+          segmentPicked.push(worst);
+        }
+        segmentPicked.push(entries[entries.length - 1]);
+        pickedBySegment.push(segmentPicked);
+      });
+    }
+
+    const pointsBySegment = pickedBySegment.map((entries) =>
+      entries.map((entry) => {
+        const [px, py] = project([entry.x, entry.y]);
+        const segment = entry.sample.segment === undefined ? 0 : entry.sample.segment;
+        const { tier } = qualityFor(entry.sample);
+        return { px, py, segment, tier, x: entry.x, y: entry.y };
+      })
+    );
+    let totalDrawnPoints = 0;
+    pointsBySegment.forEach((points) => {
+      totalDrawnPoints += points.length;
+    });
+    if (totalDrawnPoints === 0) {
+      setWalkTrail2dCount(0);
+      return;
+    }
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 2;
+
+    // Draw connecting line segments within each segment only.
+    pointsBySegment.forEach((points) => {
+      for (let i = 1; i < points.length; i += 1) {
+        const a = points[i - 1];
+        const b = points[i];
+        ctx.strokeStyle = WALK_TRAIL_COLORS[b.tier] || COLORS.muted;
+        ctx.beginPath();
+        ctx.moveTo(a.px, a.py);
+        ctx.lineTo(b.px, b.py);
+        ctx.stroke();
+      }
+    });
+
+    pointsBySegment.forEach((points) => {
+      points.forEach((point) => {
+        ctx.beginPath();
+        ctx.arc(point.px, point.py, 3, 0, Math.PI * 2);
+        ctx.fillStyle = WALK_TRAIL_COLORS[point.tier] || COLORS.muted;
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = COLORS.background;
+        ctx.stroke();
+      });
+    });
+
+    ctx.restore();
+    try {
+      document.documentElement.dataset.chronosWalkTrail2dCount = String(totalDrawnPoints);
+    } catch (_error) {}
   },
 
   drawNodes(ctx, nodes, project) {
@@ -1982,6 +2276,10 @@ export const SimCanvas = {
   },
 
   destroyed() {
+    if (this._onWalkTest && typeof window !== "undefined" && window.removeEventListener) {
+      window.removeEventListener("chronos:walktest", this._onWalkTest);
+    }
+    this._onWalkTest = null;
     if (this.onHeatMetricEvent && typeof window !== "undefined" && window.removeEventListener) {
       window.removeEventListener("chronos:heat-metric", this.onHeatMetricEvent);
     }
