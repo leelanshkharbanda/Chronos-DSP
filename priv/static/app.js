@@ -1073,6 +1073,7 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     toggleTelemetryFreeze();
   } else if (lower === "a") {
+    if (event.repeat) return;
     const stage = document.getElementById("sim-3d");
     if (stage && (target === stage || (typeof stage.contains === "function" && stage.contains(target)))) {
       return;
@@ -1080,6 +1081,7 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     dispatchLayerToggle("antenna", "Antenna patterns toggled");
   } else if (key === "1" || key === "2" || key === "3" || key === "4" || key === "0" || lower === "f") {
+    if (lower === "f" && event.repeat) return;
     const stage = document.getElementById("sim-3d");
     if (stage && (target === stage || (typeof stage.contains === "function" && stage.contains(target)))) {
       return;
@@ -2284,6 +2286,11 @@ window.addEventListener("phx:copy_share_url", (e) => {
   } else {
     toast("Copy failed — URL selected");
   }
+});
+
+window.addEventListener("chronos:toast", (e) => {
+  const msg = e && e.detail && e.detail.message;
+  if (msg) toast(msg);
 });
 
 const csrfToken = document.querySelector("meta[name='csrf-token']")?.getAttribute("content");

@@ -500,6 +500,18 @@ export const SimCanvas = {
     btn.addEventListener("click", this.onDrawWallToggle);
     this.el.appendChild(btn);
     this.drawWallBtn = btn;
+    this.positionDrawWallButton();
+  },
+
+  positionDrawWallButton() {
+    if (!this.drawWallBtn || !this.el) return;
+    if (this.el.clientWidth > 0 && this.el.clientWidth < 560) {
+      this.drawWallBtn.style.top = "44px";
+      this.drawWallBtn.style.right = "12px";
+    } else {
+      this.drawWallBtn.style.top = "12px";
+      this.drawWallBtn.style.right = "calc(12px + 128px)";
+    }
   },
 
   setDrawWallMode(on) {
@@ -514,6 +526,7 @@ export const SimCanvas = {
     }
     if (this.canvas) {
       this.canvas.style.cursor = this.drawWallMode ? "crosshair" : "";
+      this.canvas.style.touchAction = this.drawWallMode ? "none" : "";
     }
     this.scheduleDraw();
   },
@@ -528,6 +541,7 @@ export const SimCanvas = {
     }
     if (this.canvas) {
       this.canvas.style.cursor = "";
+      this.canvas.style.touchAction = "";
     }
     this.scheduleDraw();
   },
@@ -567,6 +581,7 @@ export const SimCanvas = {
     const width = Math.max(1, Math.round(this.el.clientWidth));
     const height = Math.max(1, Math.round(this.el.clientHeight));
     if (width === this.width && height === this.height && dpr === this.dpr) {
+      this.positionDrawWallButton();
       this.scheduleDraw();
       return;
     }
@@ -575,6 +590,7 @@ export const SimCanvas = {
     this.dpr = dpr;
     this.canvas.width = Math.round(width * dpr);
     this.canvas.height = Math.round(height * dpr);
+    this.positionDrawWallButton();
     this.scheduleDraw();
   },
 
@@ -1389,6 +1405,15 @@ export const SimCanvas = {
     return [event.clientX - rect.left, event.clientY - rect.top];
   },
 
+  clampDrawPoint(pt) {
+    if (!this.view || !this.view.bounds || !Array.isArray(pt)) return pt;
+    const bounds = this.view.bounds;
+    return [
+      clamp(pt[0], bounds.min[0] - DRAG_BOUNDS_MARGIN, bounds.max[0] + DRAG_BOUNDS_MARGIN),
+      clamp(pt[1], bounds.min[1] - DRAG_BOUNDS_MARGIN, bounds.max[1] + DRAG_BOUNDS_MARGIN)
+    ];
+  },
+
   hitTest(px, py) {
     const view = this.view;
     const frame = this.frame;
@@ -1457,12 +1482,18 @@ export const SimCanvas = {
   },
 
   onPointerDown(event) {
-    if (event.pointerType !== "mouse" || event.button !== 0) return;
-    if (!this.frame || !this.view || this.drag) return;
     if (this.drawWallMode) {
+      const isMouse = event.pointerType === "mouse";
+      const isTouch = event.pointerType === "touch";
+      const isPen = event.pointerType === "pen";
+      if (event.isPrimary === false) return;
+      if (isMouse && event.button !== 0) return;
+      if (!isMouse && !isTouch && !isPen) return;
+      if (!this.frame || !this.view || this.drag) return;
       const [px, py] = this.pointerPos(event);
       const [wx, wy] = this.view.unproject(px, py);
-      this.drawWallPreview = { p1: [wx, wy], p2: [wx, wy] };
+      const p1 = this.clampDrawPoint([wx, wy]);
+      this.drawWallPreview = { p1, p2: [...p1] };
       this.drawWallPointerId = event.pointerId;
       try {
         this.canvas.setPointerCapture(event.pointerId);
@@ -1472,6 +1503,8 @@ export const SimCanvas = {
       event.preventDefault();
       return;
     }
+    if (event.pointerType !== "mouse" || event.button !== 0) return;
+    if (!this.frame || !this.view || this.drag) return;
     const [px, py] = this.pointerPos(event);
     const target = this.hitTest(px, py);
     // Path hover is inspection-only: never start a drag (or capture) from it.
@@ -1516,7 +1549,7 @@ export const SimCanvas = {
       if (event.pointerId !== this.drawWallPointerId) return;
       if (!this.view) return;
       const [wx, wy] = this.view.unproject(px, py);
-      this.drawWallPreview.p2 = [wx, wy];
+      this.drawWallPreview.p2 = this.clampDrawPoint([wx, wy]);
       this.scheduleDraw();
       return;
     }
@@ -1632,12 +1665,26 @@ export const SimCanvas = {
 
   onPointerUp(event) {
     if (this.drawWallMode && this.drawWallPreview) {
-      if (event.pointerId !== this.drawWallPointerId || event.button !== 0) return;
-      const [p1, p2] = [this.drawWallPreview.p1, this.drawWallPreview.p2];
+      if (event.pointerId !== this.drawWallPointerId) return;
+      if (!(event.pointerType === "mouse" ? event.button === 0 : true)) return;
+      const p1 = this.drawWallPreview.p1;
+      let p2 = this.drawWallPreview.p2;
+      if (this.view) {
+        const [px, py] = this.pointerPos(event);
+        const [wx, wy] = this.view.unproject(px, py);
+        p2 = this.clampDrawPoint([wx, wy]);
+      }
       const distance = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
       if (distance >= 0.25) {
         this.pushEvent("add_wall_at", { p1, p2 });
+      } else if (typeof window !== "undefined" && window.dispatchEvent) {
+        window.dispatchEvent(
+          new CustomEvent("chronos:toast", {
+            detail: { message: "Drag at least 0.25 m to place a wall" }
+          })
+        );
       }
+      this.releasePointer(event.pointerId);
       this.exitDrawWallMode();
       return;
     }

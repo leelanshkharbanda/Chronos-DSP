@@ -37,6 +37,7 @@ defmodule Chronos.SceneEdit do
   @min_drawn_wall_length 0.25
   @translation_tolerance 1.0e-6
   @max_grid_step 1_000.0
+  @max_coordinate 1.0e6
 
   @doc "World-unit margin added around the viewport bounds when clamping drags."
   @spec bounds_margin() :: float()
@@ -144,6 +145,7 @@ defmodule Chronos.SceneEdit do
          {:ok, x2, y2} <- parse_point(p2),
          :ok <- validate_finite(x1, y1, x2, y2),
          :ok <- validate_wall_cap(world),
+         {x1, y1, x2, y2} <- maybe_clamp_points({x1, y1, x2, y2}, Keyword.get(opts, :bounds)),
          {:ok, dx, dy, len} <- drawn_length(x1, y1, x2, y2),
          {:ok, material} <- validate_drawn_material(opts) do
       wall_id = World.next_wall_id(world)
@@ -160,9 +162,30 @@ defmodule Chronos.SceneEdit do
     end
   end
 
-  defp parse_point({x, y}) when is_number(x) and is_number(y), do: {:ok, x * 1.0, y * 1.0}
-  defp parse_point([x, y]) when is_number(x) and is_number(y), do: {:ok, x * 1.0, y * 1.0}
+  defp parse_point({x, y}) do
+    if valid_coordinate?(x) and valid_coordinate?(y) do
+      {:ok, x * 1.0, y * 1.0}
+    else
+      {:error, :invalid_payload}
+    end
+  end
+
+  defp parse_point([x, y]) do
+    if valid_coordinate?(x) and valid_coordinate?(y) do
+      {:ok, x * 1.0, y * 1.0}
+    else
+      {:error, :invalid_payload}
+    end
+  end
+
   defp parse_point(_point), do: {:error, :invalid_payload}
+
+  defp valid_coordinate?(value)
+       when is_number(value) and abs(value) <= @max_coordinate do
+    Physics.finite?(value)
+  end
+
+  defp valid_coordinate?(_value), do: false
 
   defp validate_finite(x1, y1, x2, y2) do
     if Physics.finite?(x1) and Physics.finite?(y1) and Physics.finite?(x2) and Physics.finite?(y2) do
@@ -192,6 +215,14 @@ defmodule Chronos.SceneEdit do
     else
       {:error, :too_short}
     end
+  end
+
+  defp maybe_clamp_points({x1, y1, x2, y2}, nil), do: {x1, y1, x2, y2}
+
+  defp maybe_clamp_points({x1, y1, x2, y2}, bounds) do
+    {cx1, cy1} = clamp_point({x1, y1}, bounds)
+    {cx2, cy2} = clamp_point({x2, y2}, bounds)
+    {cx1, cy1, cx2, cy2}
   end
 
   defp validate_drawn_material(opts) do

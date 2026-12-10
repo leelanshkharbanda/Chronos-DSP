@@ -535,11 +535,11 @@ defmodule ChronosWeb.SimLive do
   # removes it. SceneEdit.add_wall_at/4 returns {world, id}; unwrap to the
   # {world} shape apply_panel_edit expects.
   def handle_event("add_wall_at", %{"p1" => p1, "p2" => p2} = params, socket) do
-    apply_panel_edit(socket, fn world, _bounds ->
+    apply_panel_edit(socket, fn world, bounds ->
       opts =
         case Map.get(params, "material") do
-          material when is_binary(material) -> [material: material]
-          _ -> []
+          material when is_binary(material) -> [bounds: bounds, material: material]
+          _ -> [bounds: bounds]
         end
 
       case SceneEdit.add_wall_at(world, p1, p2, opts) do
@@ -953,13 +953,16 @@ defmodule ChronosWeb.SimLive do
     put_error(socket, "That element no longer exists in the scene.")
   end
 
+  defp put_panel_edit_error(socket, _field, :wall_cap_reached) do
+    put_error(socket, "Wall limit reached — remove a wall to add another.")
+  end
+
   defp put_panel_edit_error(socket, field, reason),
     do: put_field_error(socket, field, panel_edit_message(reason))
 
   defp panel_edit_message(:invalid_value), do: "value out of range"
   defp panel_edit_message(:invalid_payload), do: "malformed value"
   defp panel_edit_message(:too_short), do: "wall too short"
-  defp panel_edit_message(:wall_cap_reached), do: "wall limit reached"
   defp panel_edit_message(reason), do: "rejected: #{inspect(reason)}"
 
   # The material's own reflection loss for a wall id (used when the Auto
