@@ -227,9 +227,9 @@ defmodule Chronos.SimServerTest do
 
       # Raise the receiver without pinning it (keep the orbit velocity), so
       # the orbit keeps moving rx1 in x/y but must not snap z back to 0.0.
-      {_x, _y, _z} = World.node(world, :rx1).pos
+      {x, y, _z} = World.node(world, :rx1).pos
       rx_vel = World.node(world, :rx1).vel
-      pos = {_x, _y, 2.5}
+      pos = {x, y, 2.5}
       {:ok, edited} = World.move_node(world, :rx1, pos, rx_vel)
       assert :ok = SimServer.update_world(pid, edited)
       assert rx_pos(pid) == pos

@@ -1982,6 +1982,87 @@ async function main() {
     }
 
     {
+      let multiApSummary = null;
+      try {
+        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 }).catch(() => {});
+        await sleep(300);
+        const addBtn = page.locator('button[phx-click="add_tx"]').first();
+        await addBtn.scrollIntoViewIfNeeded().catch(() => {});
+        await addBtn.click({ timeout: 5000 });
+        const addedTx = await waitFor(
+          async () =>
+            ((await page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').count().catch(() => 0)) > 0
+              ? true
+              : null),
+          10000
+        );
+        await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
+        const disclosureCount = await page.locator(".rf-disclosure").count().catch(() => 0);
+        if (disclosureCount > 0) {
+          const disclosure = page.locator(".rf-disclosure").first();
+          const isOpen = await disclosure.evaluate((el) => el.open === true).catch(() => false);
+          if (!isOpen) {
+            await disclosure.locator("summary").first().click({ timeout: 5000 }).catch(() => {});
+          }
+        }
+        await page.evaluate(() => {
+          const host = document.querySelector("#ray-inspector");
+          const details = host ? host.closest("details") : null;
+          if (details && !details.open) details.open = true;
+        });
+        const summary = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const el = document.querySelector("[data-ap-summary]:not([hidden])");
+              const text = el ? el.textContent || "" : "";
+              return text.includes("tx1") && text.includes("tx2") ? { text: text.trim() } : null;
+            }),
+          3000
+        );
+        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 }).catch(() => {});
+        await sleep(300);
+        const removeBtn = page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').first();
+        if ((await page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').count()) > 0) {
+          await removeBtn.scrollIntoViewIfNeeded().catch(() => {});
+          await removeBtn.click({ timeout: 5000 }).catch(() => {});
+        }
+        const removed = await waitFor(
+          async () =>
+            ((await page.locator('button[phx-click="remove_tx"][phx-value-id="tx2"]').count().catch(() => -1)) === 0 ? true : null),
+          10000
+        );
+        const hiddenAgain = await waitFor(
+          () =>
+            page.evaluate(() => {
+              const el = document.querySelector("[data-ap-summary]");
+              return el && (el.hidden || el.hasAttribute("hidden")) ? true : null;
+            }),
+          10000
+        );
+        multiApSummary = {
+          added: Boolean(addedTx),
+          shown: Boolean(summary),
+          summaryText: summary ? summary.text : "",
+          removed: Boolean(removed),
+          hiddenAgain: Boolean(hiddenAgain)
+        };
+      } catch {}
+      check(
+        "rail.multi-ap-summary",
+        Boolean(
+          multiApSummary &&
+            multiApSummary.added &&
+            multiApSummary.shown &&
+            multiApSummary.removed &&
+            multiApSummary.hiddenAgain
+        ),
+        multiApSummary
+          ? `added=${multiApSummary.added} shown=${multiApSummary.shown} summary="${multiApSummary.summaryText}" removed=${multiApSummary.removed} hiddenAgain=${multiApSummary.hiddenAgain}`
+          : "[data-ap-summary] did not list tx1 and tx2 after add_tx, or did not hide after remove_tx tx2"
+      );
+    }
+
+    {
       let floorplanTemplate = null;
       try {
         await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 });

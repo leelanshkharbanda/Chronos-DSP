@@ -202,7 +202,7 @@ transmission loss (`m · … dB`); **Undo** removes it cleanly.
 
 **1-Click Architectural Floorplan Templates** (`Room`, `Corridor`, `Office` in **Scene & Walls** & `⌘K`, undoable) and **RF Coverage Iso-Contour Boundary Overlay** on 3D & 2D heatmaps (v2.0.0): bounds-fitted layouts with a doorway gap, concrete hallway, and glass partitions.
 
-**Multi-AP Site-Survey Mode**: use **Add AP (TX)** / **Add Access Point (TX)** to add transmitters (up to 4 transmitters) and **Remove** to delete an extra AP; best-server logic drives the 3D/2D heatmaps and the live spatial coverage % readout, so each added AP boosts covered floor area. In Multi-AP scenes the **3D First Fresnel Zones** render independently per AP (cyan/amber/red clearance per link) and the **3D Floor Probe** reports the best-server AP ID (`tx1`/`tx2`/…) alongside the local value, distance, and wall count.
+**Multi-AP Site-Survey Mode**: use **Add AP (TX)** / **Add Access Point (TX)** to add transmitters (up to 4 transmitters) and **Remove** to delete an extra AP; best-server logic drives the 3D/2D heatmaps and the live spatial coverage % readout, so each added AP boosts covered floor area. In Multi-AP scenes the **3D First Fresnel Zones** render independently per AP (cyan/amber/red clearance per link) and the **3D Floor Probe** reports the best-server AP ID (`tx1`/`tx2`/…) alongside the local value, distance, and wall count. The **Ray Inspector** also shows a **Multi-AP Per-AP Serving Summary** (`[data-ap-summary]`) listing each AP's serving share in multi-AP scenes, with **2D Best-Server Floor Probe parity** so the top-down view reports the winning AP the same way as 3D.
 
 **Telemetry dock** (v1.0.0): Overview (constellation/waveform/spectrum), All 5
 panels, and single-panel tabs (Constellation, Waveform, Spectrum, CIR/PDP,
@@ -262,7 +262,7 @@ NODE_PATH=tools/ui_oracle/node_modules node scripts/e2e_studio.mjs [url] [outDir
 
 Defaults to `http://127.0.0.1:4000/`; pass an `outDir` to save
 `e2e_desktop.png`, `e2e_tablet.png`, and `e2e_mobile.png` screenshots. Exits
-non-zero on any console error, page exception, or failed assertion. (62 assertions in v2.2.0, including `desktop.no-stage-clip` and `controls.link-budget-breakdown`.)
+non-zero on any console error, page exception, or failed assertion. (63 assertions in v2.3.0, including `desktop.no-stage-clip`, `controls.link-budget-breakdown`, and `rail.multi-ap-summary`.)
 
 ## JSON API
 
