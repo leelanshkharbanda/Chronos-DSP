@@ -17,6 +17,7 @@ defmodule ChronosWeb.SimLive do
   alias Chronos.FloorReference
   alias Chronos.Material
   alias Chronos.PanelEdit
+  alias Chronos.Project
   alias Chronos.Project.Case, as: ProjectCase
   alias Chronos.RunState
   alias Chronos.Scenario
@@ -35,6 +36,7 @@ defmodule ChronosWeb.SimLive do
   alias ChronosWeb.FloorReferenceControls
   alias ChronosWeb.LocalProjects
   alias ChronosWeb.LocalProjects.Panel, as: LocalProjectPanel
+  alias ChronosWeb.{RFBench, RFConfiguration}
   alias ChronosWeb.SpatialControls
   alias ChronosWeb.WorldAuthoring
 
@@ -134,6 +136,11 @@ defmodule ChronosWeb.SimLive do
         bench_comparison: nil,
         bench_comparing: false,
         bench_inspection_revision: nil,
+        rf_draft: nil,
+        rf_case: nil,
+        rf_revision: nil,
+        rf_dirty: false,
+        rf_problem: nil,
         undo_stack: [],
         redo_stack: [],
         world_edit_selection: nil,
@@ -167,7 +174,8 @@ defmodule ChronosWeb.SimLive do
            )
            |> put_frame(opened_frame)
            |> set_scene_baseline()
-           |> push_start_frame(opened_frame)}
+           |> push_start_frame(opened_frame)
+           |> restore_rf_case(context.item)}
 
         {:error, reason} ->
           {:ok,
@@ -320,6 +328,7 @@ defmodule ChronosWeb.SimLive do
         |> push_event("baseline_cleared", %{})
         |> push_start_frame(frame)
         |> sync_selected_run_state()
+        |> restore_rf_case(item)
 
       send_update(LocalProjectPanel, id: "local-project", opened_case: item.id)
       {:noreply, next}
@@ -398,39 +407,88 @@ defmodule ChronosWeb.SimLive do
   end
 
   def handle_event("pin_baseline", params, socket) do
-    revision = socket.assigns.frame_revision
-    tick = socket.assigns.frame.tick
-
-    case pin_request(params, revision) do
-      {:changed, requested} ->
-        {:noreply, push_event(socket, "baseline_pin_rejected", %{frame_revision: requested})}
-
-      :current ->
-        case safe_snapshot(socket.assigns.sim) do
-          {:ok, %{tick: ^tick} = snapshot} ->
-            baseline =
-              socket.assigns.frame
-              |> baseline_snapshot(snapshot, selected_run_state(socket, snapshot))
-              |> Map.put(:frame_revision, revision)
-              |> Map.put(:bench_case, maybe_bench_case(socket))
-
-            {:noreply,
-             socket
-             |> assign(baseline: baseline, bench_comparison: nil, bench_inspection_revision: nil)
-             |> push_event("baseline_pinned", %{
-               frame_revision: revision,
-               tick: tick,
-               case_name:
-                 if(socket.assigns.bench_workspace,
-                   do: bench_case_name(socket.assigns.frame, socket.assigns.scenario)
-                 )
-             })}
-
-          _not_current ->
-            {:noreply, put_error(socket, "Could not pin the current frame.")}
-        end
+    if rf_stale?(socket.assigns) do
+      {:noreply,
+       put_error(
+         socket,
+         "Measure the current RF settings before pinning, or use the raw scene preview instead."
+       )}
+    else
+      pin_baseline(params, socket)
     end
   end
+
+  def handle_event("rf_bind", _, %{assigns: %{bench_workspace: true}} = socket) do
+    draft =
+      RFConfiguration.bind(
+        socket.assigns.frame.nodes,
+        state_from_assigns(socket.assigns),
+        socket.assigns.rf_draft
+      )
+
+    {:noreply,
+     socket
+     |> assign(rf_draft: draft, rf_dirty: true, rf_problem: nil)
+     |> push_event("bench_focus", %{target: "rf-source-mode"})}
+  end
+
+  def handle_event("rf_clear", _, %{assigns: %{bench_workspace: true}} = socket) do
+    next =
+      socket
+      |> restore_rf_case(nil)
+      |> push_event("bench_focus", %{target: "rf-bind"})
+
+    {:noreply, if(socket.assigns.rf_case, do: LocalProjects.note_edit(socket, next), else: next)}
+  end
+
+  def handle_event("rf_settings_change", params, %{assigns: %{rf_draft: %{} = draft}} = socket) do
+    next = RFConfiguration.update(draft, params)
+
+    if next == draft do
+      {:noreply, socket}
+    else
+      {:noreply, assign(socket, rf_draft: next, rf_dirty: true, rf_problem: nil)}
+    end
+  end
+
+  def handle_event("rf_measure", params, %{assigns: %{rf_draft: %{} = draft}} = socket) do
+    draft = RFConfiguration.update(draft, params)
+    selected = socket.assigns
+
+    result =
+      with :ok <- rf_measurement_allowed(selected, params, draft),
+           {:ok, document} <- RFConfiguration.document(draft),
+           {:ok, item} <- LocalProjects.capture(selected.sim, draft.receiver, document),
+           true <- item.settings.tick == selected.frame.tick do
+        {:ok, item}
+      else
+        false -> RFConfiguration.invalid("problem", "The stage tick changed. Measure again.")
+        {:error, %Project.Error{} = error} -> {:error, RFConfiguration.input_error(error, draft)}
+        {:error, _} = error -> error
+      end
+
+    case result do
+      {:ok, item} ->
+        if selected.local_project_ready && LocalProjects.enabled?(selected.local_project_session),
+          do: send_update(LocalProjectPanel, id: "local-project", edited_case: item)
+
+        {:noreply,
+         socket
+         |> restore_rf_case(item)
+         |> push_event("bench_focus", %{target: "rf-reading-title"})}
+
+      {:error, problem} ->
+        {:noreply,
+         socket
+         |> assign(rf_draft: draft, rf_dirty: true, rf_problem: problem)
+         |> push_event("bench_focus", %{target: "rf-" <> problem.control})}
+    end
+  end
+
+  def handle_event("rf_measure", _, socket), do: {:noreply, socket}
+  def handle_event("rf_settings_change", _, socket), do: {:noreply, socket}
+  def handle_event("rf_bind", _, socket), do: {:noreply, socket}
+  def handle_event("rf_clear", _, socket), do: {:noreply, socket}
 
   def handle_event("toggle_teaching_guide", _params, socket) do
     {:noreply, update(socket, :show_teaching_guide, &(!&1))}
@@ -528,6 +586,7 @@ defmodule ChronosWeb.SimLive do
           |> put_floor_reference(selected.checkpoint.world.floor_reference)
           |> push_start_frame(frame)
           |> sync_selected_run_state()
+          |> restore_rf_case(selected.rf_case)
           |> push_event("bench_case_opened", %{side: side})
 
         {:noreply, assign(next, bench_inspection_revision: next.assigns.frame_revision)}
@@ -1201,7 +1260,7 @@ defmodule ChronosWeb.SimLive do
             <div>
               <button type="button" class="button ghost small" data-action="snapshot-png">Stage PNG</button>
               <button type="button" class="button ghost small" data-action="copy-scene-json">Copy scene JSON</button>
-              <button type="button" class="button ghost small" data-action="export-report">RF report</button>
+              <button type="button" class="button ghost small" data-action="export-report"><%= if @rf_case, do: "Raw preview report", else: "RF report" %></button>
             </div>
           </details>
           <button :if={!@bench_workspace} type="button" class="button ghost small topbar-cmd-btn" data-action="snapshot-png" title="Save stage PNG snapshot">PNG</button>
@@ -1213,6 +1272,9 @@ defmodule ChronosWeb.SimLive do
       </header>
 
       <p :if={@error} class="banner banner-error" role="alert"><%= @error %></p>
+      <p :if={@rf_case} id="rf-stage-preview" class="teaching-lab-preview">
+        Stage and ordinary plots: raw geometry preview. Open RF Experiment for the separate measurement.
+      </p>
       <p :if={@teaching && @teaching.context.run["experiment"] && !@show_teaching_guide} class="teaching-lab-preview">
         Live raw preview. Reopen the guide for the saved experiment policy and evidence.
       </p>
@@ -1223,6 +1285,8 @@ defmodule ChronosWeb.SimLive do
         draft={@local_project_draft}
         session={@local_project_session}
         sim={@sim}
+        rf_stale={rf_stale?(assigns)}
+        rf_case={@rf_case}
       />
 
       <.transport_controls
@@ -1372,6 +1436,7 @@ defmodule ChronosWeb.SimLive do
           <div class="rail-tabs" role="tablist" aria-label="Inspector">
             <button type="button" role="tab" class="rail-tab is-active" id="rail-tab-controls" aria-controls="rail-panel-controls" data-rail-tab="controls" aria-selected="true" tabindex="0">Controls</button>
             <button type="button" role="tab" class="rail-tab" id="rail-tab-scene" aria-controls="rail-panel-scene" data-rail-tab="scene" aria-selected="false" tabindex="-1">Scene &amp; Walls</button>
+            <button :if={@bench_workspace} type="button" role="tab" class="rail-tab" id="rail-tab-rf" aria-controls="rail-panel-rf" data-rail-tab="rf" aria-selected="false" tabindex="-1">RF Experiment</button>
             <button :if={!@local_project_session} type="button" role="tab" class="rail-tab" id="rail-tab-share" aria-controls="rail-panel-share" data-rail-tab="share" aria-selected="false" tabindex="-1">Config</button>
           </div>
           <div id="rail-panel-controls" class="rail-page" data-rail-page="controls" role="tabpanel" aria-labelledby="rail-tab-controls">
@@ -1403,6 +1468,18 @@ defmodule ChronosWeb.SimLive do
             undo_stack={@undo_stack}
             scene_dirty={@scene_dirty}
           />
+          </div>
+          <div :if={@bench_workspace} id="rail-panel-rf" class="rail-page" data-rail-page="rf" role="tabpanel" aria-labelledby="rail-tab-rf" hidden>
+            <RFBench.controls
+              draft={@rf_draft}
+              case={@rf_case}
+              problem={@rf_problem}
+              bound={@rf_draft && RFConfiguration.bound?(@rf_draft, @frame.nodes) || false}
+              stale={rf_stale?(assigns)}
+              running={@running}
+              tick={@frame.tick}
+              revision={@frame_revision}
+            />
           </div>
           <div :if={!@local_project_session} id="rail-panel-share" class="rail-page" data-rail-page="share" role="tabpanel" aria-labelledby="rail-tab-share" hidden>
           <.config_panel
@@ -1455,6 +1532,105 @@ defmodule ChronosWeb.SimLive do
     """
   end
 
+  defp pin_baseline(params, socket) do
+    revision = socket.assigns.frame_revision
+    tick = socket.assigns.frame.tick
+
+    case pin_request(params, revision) do
+      {:changed, requested} ->
+        {:noreply, push_event(socket, "baseline_pin_rejected", %{frame_revision: requested})}
+
+      :current ->
+        case safe_snapshot(socket.assigns.sim) do
+          {:ok, %{tick: ^tick} = snapshot} ->
+            baseline =
+              socket.assigns.frame
+              |> baseline_snapshot(snapshot, selected_run_state(socket, snapshot))
+              |> Map.put(:frame_revision, revision)
+              |> Map.put(:bench_case, maybe_bench_case(socket))
+
+            if socket.assigns.local_project_ready &&
+                 LocalProjects.enabled?(socket.assigns.local_project_session) do
+              case get_in(baseline, [:bench_case, :rf_case]) do
+                %ProjectCase{experiment_evidence: %{}} = item ->
+                  send_update(LocalProjectPanel, id: "local-project", pinned_rf_case: item)
+
+                _preview ->
+                  :ok
+              end
+            end
+
+            {:noreply,
+             socket
+             |> assign(baseline: baseline, bench_comparison: nil, bench_inspection_revision: nil)
+             |> push_event("baseline_pinned", %{
+               frame_revision: revision,
+               tick: tick,
+               case_name:
+                 if(socket.assigns.bench_workspace,
+                   do: bench_case_name(socket.assigns.frame, socket.assigns.scenario)
+                 )
+             })}
+
+          _not_current ->
+            {:noreply, put_error(socket, "Could not pin the current frame.")}
+        end
+    end
+  end
+
+  defp restore_rf_case(socket, %ProjectCase{experiment: %{} = _} = item) do
+    assign(socket,
+      rf_case: item,
+      rf_draft: RFConfiguration.restore(item),
+      rf_revision: socket.assigns.frame_revision,
+      rf_dirty: false,
+      rf_problem: nil
+    )
+  end
+
+  defp restore_rf_case(socket, _),
+    do:
+      assign(socket,
+        rf_case: nil,
+        rf_draft: nil,
+        rf_revision: nil,
+        rf_dirty: false,
+        rf_problem: nil
+      )
+
+  defp rf_stale?(assigns) do
+    assigns.rf_dirty or
+      (!is_nil(assigns.rf_case) and
+         (assigns.running or assigns.rf_revision != assigns.frame_revision))
+  end
+
+  defp rf_measurement_allowed(assigns, params, draft) do
+    cond do
+      !assigns.bench_workspace or !is_pid(assigns.sim) ->
+        RFConfiguration.invalid("problem", "Wait for the Measurement Bench to connect.")
+
+      assigns.running ->
+        RFConfiguration.invalid("problem", "Pause before measuring.")
+
+      !Map.has_key?(params, "rf_revision") or
+          pin_request(%{"frame_revision" => params["rf_revision"]}, assigns.frame_revision) !=
+            :current ->
+        RFConfiguration.invalid(
+          "problem",
+          "The stage frame changed. Review the current tick and measure again."
+        )
+
+      !RFConfiguration.bound?(draft, assigns.frame.nodes) ->
+        RFConfiguration.invalid(
+          "problem",
+          "Scene radio IDs changed. Refresh the bindings and choose the receiver and serving transmitter."
+        )
+
+      true ->
+        :ok
+    end
+  end
+
   defp maybe_bench_case(%{assigns: %{bench_workspace: true, sim: pid}} = socket)
        when is_pid(pid) do
     with {:ok, {settings, checkpoint, receiver, %{frame: frame}}} <-
@@ -1466,6 +1642,7 @@ defmodule ChronosWeb.SimLive do
         checkpoint: checkpoint,
         receiver: receiver,
         frame: frame,
+        rf_case: if(rf_stale?(socket.assigns), do: nil, else: socket.assigns.rf_case),
         scene_baseline: scene_baseline,
         view_mode: socket.assigns.view_mode,
         undo_stack: socket.assigns.undo_stack,

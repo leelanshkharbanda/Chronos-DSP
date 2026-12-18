@@ -86,6 +86,10 @@ defmodule ChronosWeb.LocalProjects do
 
   # Explicitly invoked after a validated settings, receiver, or stage edit.
   # Playback and transport changes never visit this seam.
+  # A stage edit cannot overwrite the user's last accepted RF observation.
+  # The bench asks the user to reacquire or explicitly switch back to the raw preview.
+  def note_edit(_previous, %{assigns: %{rf_case: %Case{}}} = updated), do: updated
+
   def note_edit(
         _previous,
         %{assigns: %{local_project_session: session, sim: pid}} = updated
@@ -106,14 +110,17 @@ defmodule ChronosWeb.LocalProjects do
 
   def note_edit(_previous, updated), do: updated
 
-  def capture(pid) when is_pid(pid) do
-    Project.capture(pid, "captured")
+  def capture(pid, receiver \\ nil, experiment \\ nil)
+
+  def capture(pid, receiver, experiment) when is_pid(pid) do
+    Project.capture(pid, "captured", receiver, experiment)
   catch
     :exit, _ ->
       error(:render_failed, "project", "The current measurement is no longer available.")
   end
 
-  def capture(_), do: error(:render_failed, "project", "Wait for the measurement before saving.")
+  def capture(_, _, _),
+    do: error(:render_failed, "project", "Wait for the measurement before saving.")
 
   def initial_draft(%Case{} = item) do
     with {:ok, project} <-
@@ -129,7 +136,7 @@ defmodule ChronosWeb.LocalProjects do
       same_inputs?(active, item) ->
         {:ok, project}
 
-      active.id == project.baseline.id ->
+      active.id == project.baseline.id or pinned_rf?(active.id) ->
         add_case(project, item)
 
       true ->
@@ -142,16 +149,29 @@ defmodule ChronosWeb.LocalProjects do
     end
   end
 
-  def add_case(%Project{} = project, %Case{} = item) do
+  def add_case(%Project{} = project, %Case{} = item),
+    do: append_case(project, item, "variant", true)
+
+  def pin_rf_case(%Project{} = project, %Case{experiment: %{}, experiment_evidence: %{}} = item) do
+    if Enum.any?(project.variants, &(pinned_rf?(&1.id) and same_inputs?(&1, item))),
+      do: {:ok, project},
+      else: append_case(project, item, "rf-pin", false)
+  end
+
+  def pinned_rf?(id), do: Regex.match?(~r/\Arf-pin-[1-9][0-9]*\z/, id)
+
+  defp append_case(project, item, prefix, activate?) do
     ids = MapSet.new([project.baseline.id | Enum.map(project.variants, & &1.id)])
 
     id =
       Enum.find_value(1..32, fn n ->
-        if !MapSet.member?(ids, "variant-#{n}"), do: "variant-#{n}"
+        candidate = "#{prefix}-#{n}"
+        if !MapSet.member?(ids, candidate), do: candidate
       end)
 
     if length(project.variants) < 31 do
-      {:ok, %{project | variants: project.variants ++ [%{item | id: id}], active_variant: id}}
+      active = if activate?, do: id, else: project.active_variant
+      {:ok, %{project | variants: project.variants ++ [%{item | id: id}], active_variant: active}}
     else
       error(:invalid_input, "case", "This project already contains the maximum of 32 cases.")
     end
@@ -159,6 +179,8 @@ defmodule ChronosWeb.LocalProjects do
 
   defp same_inputs?(left, right) do
     left.receiver_id == right.receiver_id and
+      left.experiment == right.experiment and
+      (is_nil(left.experiment) or left.experiment_evidence == right.experiment_evidence) and
       %{left.settings | tick: 0} == %{right.settings | tick: 0} and
       comparable_world(left.checkpoint.world) == comparable_world(right.checkpoint.world) and
       left.checkpoint.held_nodes == right.checkpoint.held_nodes

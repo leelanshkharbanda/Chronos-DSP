@@ -1155,6 +1155,7 @@ body.is-rail-dragging * {
    when another tab is selected. */
 html[data-rail-tab="controls"] .rail-tab[data-rail-tab="controls"],
 html[data-rail-tab="scene"] .rail-tab[data-rail-tab="scene"],
+html[data-rail-tab="rf"] .rail-tab[data-rail-tab="rf"],
 html[data-rail-tab="share"] .rail-tab[data-rail-tab="share"] {
   color: var(--text-primary);
   border-bottom-color: var(--text-primary);
@@ -1167,6 +1168,7 @@ html[data-rail-tab] .rail-tab.is-active {
 
 html[data-rail-tab="controls"] .rail-tab[data-rail-tab="controls"].is-active,
 html[data-rail-tab="scene"] .rail-tab[data-rail-tab="scene"].is-active,
+html[data-rail-tab="rf"] .rail-tab[data-rail-tab="rf"].is-active,
 html[data-rail-tab="share"] .rail-tab[data-rail-tab="share"].is-active {
   color: var(--text-primary);
   border-bottom-color: var(--text-primary);
@@ -1183,6 +1185,7 @@ html[data-rail-tab="share"] .rail-tab[data-rail-tab="share"].is-active {
 html:not([data-rail-tab]) .rail-page[data-rail-page="controls"],
 html[data-rail-tab="controls"] .rail-page[data-rail-page="controls"],
 html[data-rail-tab="scene"] .rail-page[data-rail-page="scene"],
+html[data-rail-tab="rf"] .rail-page[data-rail-page="rf"],
 html[data-rail-tab="share"] .rail-page[data-rail-page="share"] {
   display: block;
 }
@@ -3778,3 +3781,30 @@ html[data-bench-inspector="closed"] .measurement-shell .rail-splitter { display:
 .teaching-lab-guide pre { overflow: auto; }
 .teaching-lab-guide code { overflow-wrap: anywhere; }
 .teaching-lab-preview { margin: 0; padding: 5px 12px; color: var(--text-secondary); }
+
+
+.rf-bench { display: grid; gap: 10px; min-inline-size: 0; padding: 12px; }
+.rf-bench h3, .rf-bench h4, .rf-bench p { margin: 0; }
+.rf-bench form, .rf-bench fieldset { display: grid; gap: 6px; min-inline-size: 0; }
+.rf-bench fieldset { border: 1px solid var(--border-ui); padding: 8px; }
+.rf-bench :is(input, select) {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 33px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-ui);
+  border-radius: 4px;
+  background: var(--surface-panel-alt);
+  color: var(--text-primary);
+  font: inherit;
+}
+.rf-bench :is(input, select)[aria-invalid="true"] { border-color: var(--series-warn); }
+.rf-bench dl { display: grid; grid-template-columns: 1fr minmax(0, 1fr); gap: 4px 8px; margin: 0; }
+.rf-bench dt { color: var(--text-secondary); }
+.rf-bench dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.rf-bench :is(.rf-identity, #rf-reading-id) { overflow-wrap: anywhere; }
+.rf-bench #rf-reading-id { font: 600 12px/1.45 var(--font-mono); }
+.rf-reading { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border-subtle); background: var(--surface-panel-alt); }
+.rf-reading h4 { scroll-margin-top: 36px; }
+.rf-reading p:not(#rf-reading-id) { color: var(--text-secondary); font-size: 13px; }
+.rf-samples { overflow: auto; max-block-size: 220px; }

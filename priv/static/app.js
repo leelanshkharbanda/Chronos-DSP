@@ -668,7 +668,7 @@ window.initRfLabs = initRfLabs;
 
 // --- Inspector rail tabs ---------------------------------------------------
 
-const RAIL_TABS = ["controls", "scene", "share"];
+const RAIL_TABS = ["controls", "scene", "rf", "share"];
 const RAIL_STORAGE_KEY = "chronos.railTab";
 let railTabsWired = false;
 
@@ -1251,6 +1251,7 @@ function focusBench(id, fallback) {
     const target = [id, fallback].filter(Boolean)
       .map((key) => document.getElementById(key))
       .find((el) => el && !el.disabled && el.getClientRects().length > 0);
+    if (id === "rf-reading-title") target?.scrollIntoView({ block: "nearest" });
     target?.focus({ preventScroll: true });
   });
 }

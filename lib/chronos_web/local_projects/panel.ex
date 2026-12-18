@@ -17,6 +17,8 @@ defmodule ChronosWeb.LocalProjects.Panel do
        error: nil,
        case_pending: nil,
        timer: nil,
+       rf_stale: false,
+       rf_case: nil,
        write_blocked: false
      )}
   end
@@ -38,6 +40,10 @@ defmodule ChronosWeb.LocalProjects.Panel do
 
   def update(%{edited_case: %Case{} = item}, socket) do
     {:ok, update_draft(socket, &LocalProjects.update_case(&1, item))}
+  end
+
+  def update(%{pinned_rf_case: %Case{} = item}, socket) do
+    {:ok, update_draft(socket, &LocalProjects.pin_rf_case(&1, item))}
   end
 
   def update(%{capture_error: true}, socket) do
@@ -71,8 +77,11 @@ defmodule ChronosWeb.LocalProjects.Panel do
      )}
   end
 
-  def update(%{session: session, sim: sim, draft: supplied}, socket) do
-    socket = assign(socket, session: session, sim: sim)
+  def update(
+        %{session: session, sim: sim, draft: supplied, rf_stale: stale, rf_case: rf_case},
+        socket
+      ) do
+    socket = assign(socket, session: session, sim: sim, rf_stale: stale, rf_case: rf_case)
 
     cond do
       !LocalProjects.enabled?(session) ->
@@ -102,7 +111,7 @@ defmodule ChronosWeb.LocalProjects.Panel do
   def handle_event("save", params, socket) do
     socket = metadata(socket, params)
 
-    if writable?(socket) && is_nil(socket.assigns.error) do
+    if writable?(socket) && !socket.assigns.rf_stale && is_nil(socket.assigns.error) do
       {:noreply, socket |> clear_timer() |> write(&Store.save/2)}
     else
       {:noreply, socket}
@@ -114,7 +123,7 @@ defmodule ChronosWeb.LocalProjects.Panel do
         %{"name" => name},
         %{assigns: %{draft: %Store.Draft{} = draft}} = socket
       ) do
-    if draft_access?(socket) do
+    if draft_access?(socket) && !socket.assigns.rf_stale do
       result =
         with {:ok, store} <- LocalProjects.store(socket.assigns.session) do
           Store.save_as(store, draft, name)
@@ -133,8 +142,13 @@ defmodule ChronosWeb.LocalProjects.Panel do
   end
 
   def handle_event("new_variant", _, socket) do
-    if draft_access?(socket) do
-      case LocalProjects.capture(socket.assigns.sim) do
+    if draft_access?(socket) && !socket.assigns.rf_stale do
+      capture =
+        if socket.assigns.rf_case,
+          do: {:ok, socket.assigns.rf_case},
+          else: LocalProjects.capture(socket.assigns.sim)
+
+      case capture do
         {:ok, item} -> {:noreply, update_draft(socket, &LocalProjects.add_case(&1, item))}
         {:error, error} -> {:noreply, failed(socket, error)}
       end
@@ -179,7 +193,7 @@ defmodule ChronosWeb.LocalProjects.Panel do
             <button
               type="submit"
               class="project-button is-primary"
-              disabled={@draft.pending_recovery or @write_blocked or @case_pending != nil}
+              disabled={@draft.pending_recovery or @write_blocked or @case_pending != nil or @rf_stale}
             >Save</button>
           </div>
           <details class="project-notes" id="local-project-notes">
@@ -202,17 +216,18 @@ defmodule ChronosWeb.LocalProjects.Panel do
               phx-value-id={item.id}
               aria-pressed={to_string(item.id == @draft.snapshot.project.active_variant)}
               disabled={@case_pending != nil}
-            ><%= item.id %> · tick <%= item.settings.tick %></button>
+            ><%= if LocalProjects.pinned_rf?(item.id), do: "Pinned RF · " %><%= item.id %> · tick <%= item.settings.tick %></button>
             <button
               type="button"
               class="project-button"
               phx-click="new_variant"
               phx-target={@myself}
+              disabled={@rf_stale}
             >Capture frame as new case</button>
           </nav>
           <form class="project-copy" phx-submit="save_as" phx-target={@myself}>
             <label>Copy name <input type="text" name="name" maxlength="160" required /></label>
-            <button type="submit" class="project-button">Save As</button>
+            <button type="submit" class="project-button" disabled={@rf_stale}>Save As</button>
           </form>
           <div class="project-actions">
             <a :if={@draft.saved} href={Components.project_path(@draft.id)}>Saved versions and export</a>

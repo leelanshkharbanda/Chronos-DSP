@@ -56,6 +56,9 @@ defmodule ChronosWeb.BenchComparison do
           Back to bench
         </button>
       </header>
+      <p :if={@baseline[:rf_case] || @variant[:rf_case]} class="bench-comparison-warning">
+        This table compares raw geometry previews, not RF policies. Each pinned RF measurement stays attached to its sampled frame.
+      </p>
       <div class="bench-comparison-grid">
         <div>
           <table id="bench-input-comparison" class="bench-table">
