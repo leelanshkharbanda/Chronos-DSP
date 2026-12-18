@@ -94,9 +94,11 @@ packed delay (seconds), gain (linear amplitude, including receiver cable loss
 in Absolute mode), Doppler (Hz), and phase (radians) used by either engine.
 Wall IDs identify the route; for diffraction they identify the wall sequence,
 not a fixed edge point. Statistical IDs identify the profile and tap index.
-`source_ids` still lists all configured transmitters. The current demo sends
-the same waveform from each source; these results do not model independent
-interference or select a serving transmitter.
+`source_ids` still lists all configured transmitters. Unflagged project replay
+uses the shared-waveform demonstration. For opt-in independent interference,
+an explicit serving transmitter, or reception timing, choose a versioned
+experiment policy as described in the [cochannel lab](COCHANNEL_LAB.md).
+That evidence is separate from the legacy result structure.
 
 The DSP path set keeps at most 32 paths for the selected receiver. The stage
 searches independently for up to 64 per displayed receiver. The versioned

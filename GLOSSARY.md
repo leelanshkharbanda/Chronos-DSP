@@ -122,9 +122,9 @@ and from the older transport-specific defaults.
 _Avoid_: raw request params, profile (when the values are already resolved)
 
 **Tick**:
-One simulation step advancing 0.1 s of simulation time; the dashboard's
-wall-clock interval between ticks is fixed at 100 ms (there is no speed
-control). `Chronos.Timestep` is the single source of truth for both values.
+One step advancing exactly 0.1 s of simulated time. Live playback targets
+100 ms between steps in wall time. It slows when needed rather than changing
+the step size or skipping steps. `Chronos.Timestep` names both values.
 
 **Portable project**:
 A versioned experiment file containing a baseline and ordered variants, each
