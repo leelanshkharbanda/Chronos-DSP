@@ -50,6 +50,35 @@ another revision or a different dependency lock.
 | Compare, freeze, export | Pin the actual case; open **Compare** then the Evidence data table and export. | [SimFrame](../lib/chronos/sim_frame.ex) supplies the selected observations. [Frame-consumer browser tests](../scripts/e2e_frame_consumers.mjs) and [waveform tests](../scripts/e2e_wave_evidence.mjs) keep plot, table and CSV attributable. Show missing/incompatible quantities explicitly. |
 | Interrupt a save | Edit one input after manual Save; compare versions, recover as a copy and reopen original. | [Project Store](../lib/chronos/project/store.ex) owns commit publication and recovery. [Local project browser test](../scripts/e2e_local_projects.mjs) observes real independent IDs and exports. Do not replace the manual save implicitly. |
 
+## Real assistive-runtime check
+
+On Debian 13.7 x86-64, actual Firefox ESR 153.5.1 and Orca 48.1 used a
+fresh authenticated native Studio in a loopback-only environment.
+The verification drove real keyboard input and observed the speech
+requests accepted by Speech Dispatcher 0.12.0 with its dummy output.
+It did not use a human participant, a hardware speaker, a simulated
+DOM focus event, VoiceOver or NVDA.
+
+Firefox's accessibility mapping for a pre-mounted `role=status`
+announcer produced the intended text but Orca suppressed the first
+updates. The accepted neutral, pre-mounted live region uses explicit
+polite/atomic semantics without that status-bar mapping. The same
+test then confirmed “Pinned Open field at tick 7.”, “Baseline cleared.”,
+and the guided “Pinned Open field at tick 7. Next: Add concrete wall.”
+It verified that the toolbar retained focus, the guided control moved
+focus to “Add concrete wall,” and the comparison still exposed “What
+changed?” and its power evidence. Repeated clear and pin operations
+were each accepted once. This qualifies the tested runtime behavior
+only.
+
+The independent Linux package used the same three product source files
+as the composed Orca fix: the root layout
+(`0668d0dc…`), `SimLive` (`4fb37482…`), and browser script
+(`3ddea9d5…`). The recorded live served script matched the verified
+package file. Do not substitute this test for the student and engineer
+walkthroughs, or treat Firefox+Orca as a claim about other assistive
+stacks.
+
 ## Gates not satisfied by the recorded trials
 
 No physical clean-device minimum, signed production upgrade or
