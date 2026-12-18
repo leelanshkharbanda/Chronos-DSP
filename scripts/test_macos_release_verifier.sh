@@ -33,7 +33,8 @@ printf '#!/bin/sh\nexit 99\n' > "$release/bin/chronos"
 chmod +x "$release/bin/chronos"
 printf '1 3.2.0' > "$release/releases/start_erl.data"
 printf 'int main(void) { return 0; }\n' | clang -arch arm64 -x c - -o "$release/erts-1/bin/beam.smp"
-cp "$release/erts-1/bin/beam.smp" "$release/lib/chronos-3.2.0/priv/native/chronos_dsp.so"
+nif="$release/lib/chronos-3.2.0/priv/native/chronos_dsp.so"
+printf 'void fixture(void) {}\n' | clang -arch arm64 -dynamiclib -x c - -o "$nif"
 printf 'synthetic phoenix\n' > "$release/lib/phoenix-1.7.0/priv/static/phoenix.js"
 live_view="$release/lib/phoenix_live_view-0.20.0/priv/static/phoenix_live_view.js"
 printf 'synthetic live view\n' > "$live_view"
@@ -54,6 +55,28 @@ expect_failure() {
 }
 
 "${audit[@]}"
+beam="$release/erts-1/bin/beam.smp"
+cp "$beam" "$scratch/valid-beam"
+cp "$nif" "$scratch/valid-nif"
+cp "$nif" "$beam"
+chmod +x "$beam"
+expect_failure "ERTS is not an arm64 Mach-O executable."
+cp "$scratch/valid-beam" "$beam"
+cp "$beam" "$nif"
+expect_failure "Rust DSP is not an arm64 Mach-O dylib or bundle."
+cp "$scratch/valid-nif" "$nif"
+
+printf 'unreadable fixture\n' > "$release/Unreadable File"
+chmod 000 "$release/Unreadable File"
+expect_failure "Staged release file is not readable: Unreadable File."
+chmod 600 "$release/Unreadable File"
+rm "$release/Unreadable File"
+
+ln -s "$release" "$scratch/Root Link"
+audit=("$source_tree/bin/verify-macos-release" --audit "$scratch/Root Link/")
+expect_failure "Staged release root is a symlink."
+audit=("$source_tree/bin/verify-macos-release" --audit "$release")
+
 for asset in js/sim_canvas.js js/dsp_charts.js js/shared.js js/waterfall.js vendor/three.core.min.js; do
   mv "$studio/$asset" "$scratch/removed"
   expect_failure "Missing studio asset: $asset"
@@ -76,6 +99,9 @@ expect_failure "Could not traverse the entire staged release."
 chmod 700 "$blocked"
 ln -s "$studio/app.js" "$blocked/Extra Link"
 expect_failure "Staged release contains a symlink:"
+audit=("$source_tree/bin/verify-macos-release" --smoke "$release")
+expect_failure "Staged release contains a symlink:"
+audit=("$source_tree/bin/verify-macos-release" --audit "$release")
 rm "$blocked/Extra Link"
 # Framework leaf names need not end in .dylib; validate the selected slice.
 framework="$release/bin/Probe Framework.framework"
@@ -102,4 +128,8 @@ lipo -create "$scratch/x86_64" "$scratch/arm64" -output "$target"
 "${audit[@]}"
 lipo -create "$scratch/x86_64" "$release/erts-1/bin/beam.smp" -output "$target"
 expect_failure "$wrong_kind"
+clang -arch arm64 -dynamiclib "$scratch/probe.c" \
+  -install_name '/usr/lib/../lib/chronos-fixture.dylib' -o "$target"
+clang -arch arm64 "$scratch/main.c" "$target" -o "$release/bin/probe"
+expect_failure "External or unresolved load: bin/probe -> /usr/lib/../lib/chronos-fixture.dylib"
 echo "PASS: macOS release verifier checked missing, changed, inaccessible and wrong-kind dependencies."

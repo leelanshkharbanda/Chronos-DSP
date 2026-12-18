@@ -11,7 +11,10 @@ if [[ $# -ne 2 || ( $1 != --audit && $1 != --smoke ) ]]; then
 fi
 [[ $(uname -s) == Darwin ]] || fail "Run this check on macOS."
 mode=$1
-release=$(cd -- "$2" && pwd -P) || fail "Release directory is missing."
+input=$2
+while [[ $input == */ && $input != / ]]; do input=${input%/}; done
+[[ ! -L $input ]] || fail "Staged release root is a symlink."
+release=$(cd -- "$input" && pwd -P) || fail "Release directory is missing."
 [[ -x $release/bin/chronos ]] || fail "Missing executable bin/chronos."
 [[ -r $release/releases/start_erl.data ]] || fail "Missing release version data."
 read -r erts version extra <<< "$(cat "$release/releases/start_erl.data")"
@@ -66,25 +69,39 @@ check_framework() {
 phoenix=$(check_framework phoenix.js "$release"/lib/phoenix-*/priv/static/phoenix.js) || exit 1
 live_view=$(check_framework phoenix_live_view.js "$release"/lib/phoenix_live_view-*/priv/static/phoenix_live_view.js) || exit 1
 
+# Validate the inputs before inspecting Mach-O files or copying the release.
+find "$release" \( -type f -o -type l \) -print0 > "$scratch/release-entries" ||
+  fail "Could not traverse the entire staged release."
+while IFS= read -r -d '' entry; do
+  [[ ! -L $entry ]] || fail "Staged release contains a symlink: ${entry#"$release"/}."
+  [[ -r $entry ]] || fail "Staged release file is not readable: ${entry#"$release"/}."
+done < "$scratch/release-entries"
+
+arch=arm64
+is_arm64_macho() {
+  local kind header
+  kind=$(file -b -- "$1") && [[ $kind == Mach-O* ]] &&
+    lipo "$1" -verify_arch "$arch" >/dev/null 2>&1 &&
+    header=$(otool -arch "$arch" -hv "$1" 2>/dev/null) &&
+    awk -v type="$2" '
+      $1 == "MH_MAGIC_64" { headers++; valid = ($2 == "ARM64" && $5 ~ type) }
+      END { exit !(headers == 1 && valid) }' <<< "$header"
+}
+
+is_arm64_macho "$release/$beam" '^EXECUTE$' || fail "ERTS is not an arm64 Mach-O executable."
+is_arm64_macho "$release/$nif" '^(DYLIB|BUNDLE)$' || fail "Rust DSP is not an arm64 Mach-O dylib or bundle."
+
+system_load() {
+  case "$1" in
+    *//*|*/./*|*/../*|*/.|*/..|*/) return 1 ;;
+    /usr/lib/*|/System/Library/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 if [[ $mode == --audit ]]; then
-  # This is a conservative preflight. Relative loader paths must resolve inside
-  # the release. Do not guess at @rpath or @executable_path search order.
-  find "$release" \( -type f -o -type l \) -print0 > "$scratch/release-entries" ||
-    fail "Could not traverse the entire staged release."
-
-  arch=arm64
-  lipo "$release/$beam" -verify_arch "$arch" || fail "ERTS is not $arch."
-  lipo "$release/$nif" -verify_arch "$arch" || fail "Rust DSP is not $arch."
-
-  is_arm64_dylib() {
-    local kind header
-    kind=$(file -b -- "$1") && [[ $kind == Mach-O* ]] &&
-      lipo "$1" -verify_arch "$arch" >/dev/null 2>&1 &&
-      header=$(otool -arch "$arch" -hv "$1" 2>/dev/null) &&
-      awk '$1 == "MH_MAGIC_64" { headers++; valid = ($2 == "ARM64" && $5 == "DYLIB") }
-           END { exit !(headers == 1 && valid) }' <<< "$header"
-  }
-
+  # Check only canonical system paths and bundle-relative loads. A system
+  # path is a preflight candidate, not proof that dyld provides the library.
   count=0
   failures=0
   while IFS= read -r -d '' binary; do
@@ -104,14 +121,16 @@ if [[ $mode == --audit ]]; then
         sub(/^[[:space:]]+name[[:space:]]+/, ""); sub(/ \(offset [0-9]+\)$/, ""); print
       }' <<< "$commands")
     while IFS= read -r path; do
+      if [[ -z $path ]] || system_load "$path"; then
+        continue
+      fi
       case "$path" in
-        ''|/usr/lib/*|/System/Library/*) continue ;;
         @loader_path/*)
           bundled="${binary%/*}/${path#@loader_path/}"
           if [[ -f $bundled && ! -L $bundled ]] &&
                dir=$(cd -- "${bundled%/*}" && pwd -P) &&
                [[ $dir == "$release" || $dir == "$release/"* ]]; then
-            if is_arm64_dylib "$dir/${bundled##*/}"; then
+            if is_arm64_macho "$dir/${bundled##*/}" '^DYLIB$'; then
               continue
             fi
             printf 'Expected bundled arm64 Mach-O dylib: %s -> %s\n' "${binary#"$release"/}" "$path" >&2
@@ -177,7 +196,7 @@ fi
 listeners=$(lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN -Fn | sed -n 's/^n//p')
 [[ $listeners == "127.0.0.1:$port" ]] || fail "Expected one loopback TCP listener on the trial process."
 
-get() { curl --noproxy '*' --fail --silent --show-error --max-time 5 "http://127.0.0.1:$port$1"; }
+get() { env -i "PATH=$PATH" curl -q --noproxy '*' --fail --silent --show-error --max-time 5 "http://127.0.0.1:$port$1"; }
 ready=$(get /readyz)
 for field in '"nif_loaded":true' '"require_nif":true' '"build_env":"prod"'; do
   [[ $ready == *"$field"* ]] || fail "Readiness does not include $field."
