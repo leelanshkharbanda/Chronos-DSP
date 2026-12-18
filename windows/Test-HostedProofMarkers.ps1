@@ -1,0 +1,105 @@
+# Portable tests of the actual parent proof reader; no Windows account, network or package.
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'MaintainedCryptoPhases.ps1')
+. (Join-Path $PSScriptRoot 'SupportStoragePhases.ps1')
+. (Join-Path $PSScriptRoot 'HostedProofMarkers.ps1')
+
+function Get-ScriptAst([string] $Name) {
+    $tokens = $null; $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $Name), [ref] $tokens, [ref] $errors)
+    if ($errors.Count -ne 0) { throw "Could not parse $Name." }
+    return $ast
+}
+$driver = Get-ScriptAst 'Verify-Hosted.ps1'
+$invoke = $driver.Find({ param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+    $Node.Name -ceq 'Invoke-Proof' }, $false)
+. ([scriptblock]::Create($invoke.Extent.Text))
+
+# Any renamed package milestone must have a deliberately reviewed public receipt.
+$build = Get-ScriptAst 'Build-Trial.ps1'
+$packagePhases = @($build.FindAll({ param($Node) $Node -is [System.Management.Automation.Language.CommandAst] -and
+    $Node.GetCommandName() -ceq 'Start-BuildPhase' }, $true) | ForEach-Object { $_.CommandElements[1].Value })
+if ((@($packagePhases | Sort-Object) -join ';') -cne (@($script:HostedPackagePhases | Sort-Object) -join ';')) {
+    throw 'Hosted package phase catalog drifted.'
+}
+
+function Start-Process {
+    param($FilePath, $ArgumentList, $WorkingDirectory, $RedirectStandardOutput, $RedirectStandardError,
+        [switch] $Wait, [switch] $PassThru, $Credential, [switch] $LoadUserProfile)
+    [IO.File]::WriteAllLines($RedirectStandardOutput, [string[]] $script:MockOut)
+    [IO.File]::WriteAllLines($RedirectStandardError, [string[]] $script:MockErr)
+    $process = [pscustomobject]@{ ExitCode = $script:MockExitCode }
+    Add-Member -InputObject $process -MemberType ScriptMethod -Name Dispose -Value {}
+    Add-Member -InputObject $process -MemberType ScriptMethod -Name WaitForExit -Value { param($Timeout); return $true }
+    return $process
+}
+function Assert-Proof([string] $Mode, $ExitCode, [string[]] $Stdout, [string[]] $Stderr, [string[]] $Public,
+    [string] $ErrorText = '', [switch] $Fallback) {
+    $script:MockOut = $Stdout
+    $script:MockErr = $Stderr
+    $script:MockExitCode = $ExitCode
+    $reported = [Collections.Generic.List[string]]::new()
+    $failure = $null
+    try {
+        Invoke-Proof 'unexecuted-fixture.ps1' $Mode -StandardUser:($Mode -cin @('Host', 'Lifecycle', 'SupportStorage')) |
+            ForEach-Object { $reported.Add($_) }
+    } catch { $failure = $_.Exception }
+    $expectedFailure = $ErrorText -cne ''
+    if (($null -ne $failure) -ne $expectedFailure -or ($expectedFailure -and
+        ($failure.Message -cne $ErrorText -or ($failure.Data['ChronosHostedPrerequisite'] -eq $true) -ne $Fallback.IsPresent)) -or
+        (($reported -join "|") -cne ($Public -join "|"))) {
+        throw ("Unexpected public result from synthetic " + $Mode + ' proof/exit case.')
+    }
+    if (@([IO.Directory]::EnumerateFileSystemEntries($tools)).Count -ne 0) { throw 'Proof captures were not removed.' }
+}
+
+$tools = Join-Path ([IO.Path]::GetTempPath()) ('chronos-proof-protocol-' + [Guid]::NewGuid().ToString('N'))
+$fixture = $tools
+$psExe = 'unexecuted-powershell'
+$hiddenPass = 'PASS: innocuous text that is not an approved public receipt'
+$hiddenBlock = 'BLOCKED: innocuous text that is not an approved public receipt'
+[void] [IO.Directory]::CreateDirectory($tools)
+try {
+    foreach ($mode in 'Host', 'BeamTools', 'Maintained', 'StockDebug', 'Lifecycle', 'SupportStorage') {
+        $terminal = $script:HostedProofTerminal[$mode]
+        $fixed = if ($mode -ceq 'SupportStorage') { 'BLOCKED: standard-user private support storage missing or invalid completion marker' }
+            else { 'Windows proof did not complete.' }
+        $blocker = @(if ($mode -cne 'SupportStorage') { 'BLOCKED: Windows ' + $mode + ' proof missing successful terminal receipt' })
+        $wrongTerminal = if ($mode -ceq 'Host') { $script:HostedProofTerminal.BeamTools } else { $script:HostedProofTerminal.Host }
+        Assert-Proof $mode 0 @($terminal) @($hiddenBlock) @($terminal)
+        Assert-Proof $mode 0 @($terminal, $terminal) @() $blocker $fixed
+        Assert-Proof $mode 1 @($terminal, $hiddenPass) @($hiddenBlock) $blocker $fixed
+        Assert-Proof $mode $null @($terminal) @() $blocker $fixed
+        Assert-Proof $mode 0 @($hiddenPass, ($terminal + ' innocent suffix'), $wrongTerminal) @($hiddenBlock) $blocker $fixed
+    }
+
+    $beam = $script:HostedProgressMarkers.BeamTools[0]
+    $knownBeam = 'BLOCKED: Windows BEAM native tool failed'
+    $beamBlock = 'BLOCKED: Windows BeamTools proof missing successful terminal receipt'
+    Assert-Proof BeamTools 1 @($beam, "$beam suffix", $script:HostedProofTerminal.BeamTools) @($knownBeam, "$knownBeam suffix") @($beam, $knownBeam, $beamBlock) 'Windows proof did not complete.'
+    Assert-Proof BeamTools 0 @($beam, $script:HostedProofTerminal.BeamTools) @($knownBeam) @($beam, $knownBeam, $beamBlock) 'Windows proof did not complete.'
+
+    $native = 'PASS: Windows maintained crypto native prerequisites'
+    $cryptoReason = 'BLOCKED: Windows crypto preinstalled MSYS2 gpgv.exe'
+    $prerequisite = $script:HostedProofPrerequisite
+    $maintainedFailed = 'BLOCKED: Windows Maintained proof missing successful terminal receipt'
+    Assert-Proof Maintained 78 @($native) @($cryptoReason, "$cryptoReason suffix", $prerequisite) @($native, $cryptoReason, $prerequisite) 'Windows maintained crypto prerequisites blocked.' -Fallback
+    Assert-Proof Maintained 78 @() @($prerequisite, $prerequisite) @($maintainedFailed) 'Windows proof did not complete.'
+    Assert-Proof Maintained 78 @() @("$prerequisite suffix") @($maintainedFailed) 'Windows proof did not complete.'
+    Assert-Proof Maintained 78 @($script:HostedProofTerminal.Maintained) @($prerequisite) @($maintainedFailed) 'Windows proof did not complete.'
+    Assert-Proof Maintained 1 @() @($prerequisite) @($maintainedFailed) 'Windows proof did not complete.'
+
+    $vs = 'PASS: Visual Studio active x64 toolset 14.52.37025 uses VC145'
+    $crt = 'PASS: vcruntime140_1.dll version 14.52.37029.0 Microsoft Authenticode Valid'
+    $phase = 'PASS: Windows package locked native Cargo tests'
+    $stock = $script:HostedProofTerminal.StockDebug
+    Assert-Proof StockDebug 0 @($vs, $crt, $phase, $native, "$crt suffix", $vs.Replace('VC145','VC143'), $stock) @() @(
+        'PASS: approved Visual Studio x64 VC145 toolset', 'PASS: verified x64 Microsoft Authenticode vcruntime140_1.dll', $phase, $stock)
+
+    $support = 'BLOCKED: standard-user private support storage private creation denied'
+    $supportFail = 'BLOCKED: standard-user private support storage missing or invalid completion marker'
+    Assert-Proof SupportStorage 1 @() @($support, "$support suffix") @() $support
+    Assert-Proof SupportStorage 1 @() @($support, $support) @() $supportFail
+    Assert-Proof SupportStorage 0 @($script:HostedProofTerminal.SupportStorage, $hiddenPass) @() @() $supportFail
+    Write-Output 'PASS: public proof protocol rejects unknown text, wrong modes, missing exits, duplicate and false terminal receipts'
+} finally { [IO.Directory]::Delete($tools, $true) }

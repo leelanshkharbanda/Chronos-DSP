@@ -10,17 +10,25 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
-    $env:GITHUB_REPOSITORY -cne 'leelanshkharbanda/Chronos-DSP' -or
-    $env:GITHUB_REF -cne 'refs/heads/wayfinder/implementation' -or $env:GITHUB_EVENT_NAME -cne 'push' -or
-    $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64' -or
-    $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1 -or
-    -not [Environment]::Is64BitProcess) {
-    throw 'Requires the approved disposable Windows x64 verification job.'
+. (Join-Path $PSScriptRoot 'MaintainedCryptoPhases.ps1')
+$phase = 'protected hosted Windows x64 crypto driver'
+try {
+    if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+        $env:GITHUB_REPOSITORY -cne 'leelanshkharbanda/Chronos-DSP' -or
+        $env:GITHUB_REF -cne 'refs/heads/wayfinder/implementation' -or $env:GITHUB_EVENT_NAME -cne 'push' -or
+        $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64' -or
+        $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1 -or
+        -not [Environment]::Is64BitProcess) {
+        throw 'Requires the approved disposable Windows x64 verification job.'
+    }
+    . (Join-Path $PSScriptRoot '../priv/windows/Security.ps1')
+    . (Join-Path $PSScriptRoot 'Package.ps1')
+    . (Join-Path $PSScriptRoot 'Stage-MsysGnuMake.ps1')
+} catch {
+    Write-WindowsCryptoBlocker $phase
+    if ($Worker) { exit 1 }
+    throw
 }
-. (Join-Path $PSScriptRoot '../priv/windows/Security.ps1')
-. (Join-Path $PSScriptRoot 'Package.ps1')
-. (Join-Path $PSScriptRoot 'Stage-MsysGnuMake.ps1')
 
 function Require([bool] $Condition, [string] $Reason) {
     if (-not $Condition) { throw $Reason }
@@ -65,64 +73,80 @@ function AssertCandidatePE([string] $File, [string[]] $ExpectedExports) {
     Require (($exports -join ',') -ceq (($ExpectedExports | Sort-Object) -join ',')) 'ABI export set differs from pinned OTP.'
 }
 
-$WorkRoot = [IO.Path]::GetFullPath($WorkRoot)
-$OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
-$OtpRoot = [IO.Path]::GetFullPath($OtpRoot)
-$OtpSourceArchive = [IO.Path]::GetFullPath($OtpSourceArchive)
-$OpenSslSourceArchive = [IO.Path]::GetFullPath($OpenSslSourceArchive)
-$VcRedist = [IO.Path]::GetFullPath($VcRedist)
-$runnerTemp = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
-$private = [IO.Path]::GetDirectoryName($WorkRoot)
-Require ([IO.Path]::GetDirectoryName($private) -ieq $runnerTemp -and
-    [IO.Path]::GetFileName($private) -cmatch '\Achronos-tools-[a-f0-9]{32}\z') 'Use a protected Chronos builder folder under RUNNER_TEMP.'
-Assert-PrivateItem $private
-foreach ($path in @($WorkRoot, $OutputRoot, $OtpRoot, $OtpSourceArchive, $OpenSslSourceArchive)) {
-    Assert-NormalPath $path
-    Require ($path.StartsWith(($private + '\'), [StringComparison]::OrdinalIgnoreCase) -and
-        $path -cmatch '\A[A-Za-z]:\\[A-Za-z0-9._\\-]+\z') 'Use ordinary, space-free paths within the protected builder folder.'
+$phase = 'protected crypto input paths'
+try {
+    $WorkRoot = [IO.Path]::GetFullPath($WorkRoot)
+    $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
+    $OtpRoot = [IO.Path]::GetFullPath($OtpRoot)
+    $OtpSourceArchive = [IO.Path]::GetFullPath($OtpSourceArchive)
+    $OpenSslSourceArchive = [IO.Path]::GetFullPath($OpenSslSourceArchive)
+    $VcRedist = [IO.Path]::GetFullPath($VcRedist)
+    $runnerTemp = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
+    $private = [IO.Path]::GetDirectoryName($WorkRoot)
+    Require ([IO.Path]::GetDirectoryName($private) -ieq $runnerTemp -and
+        [IO.Path]::GetFileName($private) -cmatch '\Achronos-tools-[a-f0-9]{32}\z') 'Use a protected Chronos builder folder under RUNNER_TEMP.'
+    Assert-PrivateItem $private
+    foreach ($path in @($WorkRoot, $OutputRoot, $OtpRoot, $OtpSourceArchive, $OpenSslSourceArchive)) {
+        Assert-NormalPath $path
+        Require ($path.StartsWith(($private + '\'), [StringComparison]::OrdinalIgnoreCase) -and
+            $path -cmatch '\A[A-Za-z]:\\[A-Za-z0-9._\\-]+\z') 'Use ordinary, space-free paths within the protected builder folder.'
+    }
+    Require ([IO.Path]::GetDirectoryName($OutputRoot) -ieq $private -and
+        [IO.Path]::GetDirectoryName($OtpRoot) -ieq $private -and
+        $OtpRoot -ine $WorkRoot -and $OutputRoot -ine $WorkRoot -and $OutputRoot -ine $OtpRoot -and
+        -not (Test-Path -LiteralPath $OutputRoot)) 'Use separate OTP input, work and new output folders.'
+    $system = [Environment]::SystemDirectory
+    $verified = Join-Path $WorkRoot 'verified-otp'
+} catch {
+    Write-WindowsCryptoBlocker $phase
+    if ($Worker) { exit 1 }
+    throw
 }
-Require ([IO.Path]::GetDirectoryName($OutputRoot) -ieq $private -and
-    [IO.Path]::GetDirectoryName($OtpRoot) -ieq $private -and
-    $OtpRoot -ine $WorkRoot -and $OutputRoot -ine $WorkRoot -and $OutputRoot -ine $OtpRoot -and
-    -not (Test-Path -LiteralPath $OutputRoot)) 'Use separate OTP input, work and new output folders.'
-$system = [Environment]::SystemDirectory
-$verified = Join-Path $WorkRoot 'verified-otp'
 if (-not $Worker) {
-    Initialize-PrivateDirectory $WorkRoot
-    Require (@(Get-ChildItem -LiteralPath $WorkRoot -Force).Count -eq 0) 'Use an empty crypto work folder.'
-    $out = Join-Path $WorkRoot 'worker.out'
-    $err = Join-Path $WorkRoot 'worker.err'
-    $arguments = @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', "`"$PSCommandPath`"",
-        '-OtpRoot', "`"$OtpRoot`"", '-OtpSourceArchive', "`"$OtpSourceArchive`"",
-        '-OpenSslSourceArchive', "`"$OpenSslSourceArchive`"", '-WorkRoot', "`"$WorkRoot`"",
-        '-OutputRoot', "`"$OutputRoot`"", '-VcRedist', "`"$VcRedist`"", '-Worker')
-    if ($PreflightOnly) { $arguments += '-PreflightOnly' }
-    $process = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell/v1.0/powershell.exe') `
-        -ArgumentList ($arguments -join ' ') -WorkingDirectory $WorkRoot -NoNewWindow -PassThru `
-        -RedirectStandardOutput $out -RedirectStandardError $err
+    $process = $null
     try {
+        $phase = 'fresh private crypto workspace'
+        Initialize-PrivateDirectory $WorkRoot
+        Require (@(Get-ChildItem -LiteralPath $WorkRoot -Force).Count -eq 0) 'Use an empty crypto work folder.'
+        $out = Join-Path $WorkRoot 'worker.out'
+        $err = Join-Path $WorkRoot 'worker.err'
+        $arguments = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', "`"$PSCommandPath`"",
+            '-OtpRoot', "`"$OtpRoot`"", '-OtpSourceArchive', "`"$OtpSourceArchive`"",
+            '-OpenSslSourceArchive', "`"$OpenSslSourceArchive`"", '-WorkRoot', "`"$WorkRoot`"",
+            '-OutputRoot', "`"$OutputRoot`"", '-VcRedist', "`"$VcRedist`"", '-Worker')
+        if ($PreflightOnly) { $arguments += '-PreflightOnly' }
+        $phase = 'native crypto worker launch'
+        $process = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell/v1.0/powershell.exe') `
+            -ArgumentList ($arguments -join ' ') -WorkingDirectory $WorkRoot -NoNewWindow -PassThru `
+            -RedirectStandardOutput $out -RedirectStandardError $err
         $timeout = if ($PreflightOnly) { 30000 } else { 900000 }
+        $phase = 'native crypto worker deadline'
         if (-not $process.WaitForExit($timeout)) {
-            [Console]::Error.WriteLine('BLOCKED: Windows crypto trial deadline.')
             & (Join-Path $system 'taskkill.exe') /PID $process.Id /T /F 2>&1 | Out-Null
             throw 'Windows crypto build timed out.'
         }
+        $phase = 'native crypto worker result files'
         $marker = if ($PreflightOnly) { 'PASS: Windows maintained crypto native prerequisites' }
             else { 'PASS: Windows OTP 28.3.1 maintained OpenSSL 3.5.10 native crypto KAT' }
         $lines = @(Get-Content -LiteralPath $out)
         $makeMarker = 'PASS: Windows verified isolated MSYS2 GNU Make 4.4.1'
         if ($makeMarker -cin $lines) { Write-Output $makeMarker }
-        if ($process.ExitCode -ne 0 -or $marker -cnotin $lines -or
-            (-not $PreflightOnly -and -not [IO.Directory]::Exists($verified))) {
-            Get-Content -LiteralPath $err | Where-Object {
-                $_ -cmatch '\ABLOCKED: Windows crypto [A-Za-z0-9 .()+/-]{1,100}\z'
-            } | ForEach-Object { [Console]::Error.WriteLine($_) }
-            throw 'Windows maintained crypto QA failed; no candidate was activated.'
+        if ($process.ExitCode -ne 0) {
+            $phase = 'native crypto worker exit with no fixed phase'
+            $reported = @(Get-Content -LiteralPath $err | ForEach-Object { Read-WindowsCryptoPhase $_ })
+            if ($reported.Count -eq 1) { $phase = $reported[0] }
+            throw 'Windows maintained crypto worker failed.'
         }
+        $phase = 'native crypto worker completion marker'
+        Require ($marker -cin $lines -and ($PreflightOnly -or [IO.Directory]::Exists($verified))) 'Expected the fixed successful crypto marker.'
+        $phase = 'verified private crypto candidate activation'
         if (-not $PreflightOnly) { [IO.Directory]::Move($verified, $OutputRoot) }
         Write-Output $marker
+    } catch {
+        Write-WindowsCryptoBlocker $phase
+        throw
     } finally {
-        $process.Dispose()
+        if ($null -ne $process) { $process.Dispose() }
     }
     return
 }
@@ -290,6 +314,6 @@ try {
     Copy-Item -LiteralPath (Join-Path $openssl 'LICENSE.txt') -Destination (Join-Path $verified 'CHRONOS-OPENSSL-LICENSE.txt')
     Write-Output 'PASS: Windows OTP 28.3.1 maintained OpenSSL 3.5.10 native crypto KAT'
 } catch {
-    [Console]::Error.WriteLine(('BLOCKED: Windows crypto ' + $phase))
+    Write-WindowsCryptoBlocker $phase
     exit 1
 }

@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Stop'
 $fixture = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $fixture 'priv/windows/Security.ps1')
 . (Join-Path $PSScriptRoot 'Package.ps1')
+. (Join-Path $PSScriptRoot 'SupportStoragePhases.ps1')
 $archive = Join-Path $fixture 'trial-a.zip'
 $phase = 'host preflight'
 
@@ -74,9 +75,16 @@ try {
     switch ($Mode) {
         'SupportStorage' {
             $phase = 'standard-user private support storage'
-            $result = @(& (Join-Path $PSScriptRoot 'Test-PrivateSupportStorage.ps1'))
-            Require ($result.Count -eq 1 -and $result[0] -ceq
-                'Windows standard-user helper qualified: private creation, existing-file preservation, shared-folder refusal.') 'Private support storage proof did not complete.'
+            try {
+                $result = @(& (Join-Path $PSScriptRoot 'Test-PrivateSupportStorage.ps1'))
+                Require ($result.Count -eq 1 -and $result[0] -ceq
+                    'Windows standard-user helper qualified: private creation, existing-file preservation, shared-folder refusal.') 'Private support storage proof did not complete.'
+            } catch {
+                $fixed = Read-SupportStorageMarker $_.Exception.Message
+                if (-not $fixed) { throw }
+                [Console]::Error.WriteLine($fixed)
+                exit 1
+            }
             Pass 'Windows standard-user private support storage'
         }
         'Host' {
@@ -164,8 +172,13 @@ try {
                     OutputRoot = $candidate
                     VcRedist = $crt
                 }
-                try { & $builder @params -PreflightOnly -WorkRoot (Join-Path $BuildRoot 'crypto-preflight') }
-                catch {
+                try {
+                    if (-not [IO.File]::Exists($builder)) {
+                        [Console]::Error.WriteLine('BLOCKED: Windows crypto crypto controller source unavailable')
+                        throw 'Expected the reviewed crypto controller source.'
+                    }
+                    & $builder @params -PreflightOnly -WorkRoot (Join-Path $BuildRoot 'crypto-preflight')
+                } catch {
                     [Console]::Error.WriteLine('BLOCKED: maintained prerequisites before source transfer')
                     exit 78
                 }

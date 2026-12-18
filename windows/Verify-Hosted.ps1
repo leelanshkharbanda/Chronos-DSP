@@ -15,6 +15,9 @@ $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $repo 'priv/windows/Security.ps1')
 . (Join-Path $PSScriptRoot 'Package.ps1')
 . (Join-Path $PSScriptRoot 'HostedBeamEnvironment.ps1')
+. (Join-Path $PSScriptRoot 'MaintainedCryptoPhases.ps1')
+. (Join-Path $PSScriptRoot 'SupportStoragePhases.ps1')
+. (Join-Path $PSScriptRoot 'HostedProofMarkers.ps1')
 $system = [Environment]::SystemDirectory
 $psExe = Join-Path $system 'WindowsPowerShell/v1.0/powershell.exe'
 $fixture = Join-Path ([IO.Path]::GetPathRoot($system)) ('Chronos CI ' + [Guid]::NewGuid().ToString('N'))
@@ -24,13 +27,19 @@ $credential = [System.Management.Automation.PSCredential]::new(('.\' + $signIn),
 $account = $null
 $tools = $null
 $phase = 'isolated Windows fixture'
+$verified = $false
+$stockDebug = $false
 
 function Receive-Pinned([string] $Url, [string] $File, [string] $Digest) {
     # The inbox executable avoids Windows PowerShell's heavy per-chunk progress
     # callback on the large OTP asset. Only its numeric exit code can be logged.
     $curl = Join-Path $system 'curl.exe'
     & $curl --disable --proto '=https' --proto-redir '=https' --fail --silent --location --retry 2 --retry-max-time 240 --connect-timeout 15 --max-time 180 --output $File $Url
-    if ($LASTEXITCODE -ne 0) { throw ('Pinned download exit code ' + $LASTEXITCODE + '.') }
+    if ($LASTEXITCODE -ne 0) {
+        $failure = [InvalidOperationException]::new('Pinned download failed.')
+        $failure.Data['ChronosPinnedCurlCode'] = [int] $LASTEXITCODE
+        throw $failure
+    }
     $actual = (Get-FileHash -LiteralPath $File -Algorithm ('SHA' + (4 * $Digest.Length))).Hash
     if ($actual -ine $Digest) { throw 'Official distribution checksum mismatch.' }
 }
@@ -59,42 +68,93 @@ function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) 
         $params.ArgumentList += ' -BuildRoot "' + $tools + '"'
     }
     if ($supportStorage) { $params.Wait = $false }
+    if ($Mode -cnotin $script:HostedProofTerminal.Keys) { throw 'Unknown Windows proof mode.' }
+    $expected = $script:HostedProofTerminal[$Mode]
     $process = $null
+    $complete = $false
     try {
-        $process = Start-Process @params
+        try { $process = Start-Process @params }
+        catch {
+            if ($supportStorage) { throw 'BLOCKED: standard-user private support storage controller launch' }
+            throw 'Windows proof child could not start.'
+        }
         if ($supportStorage) {
-            if (-not $process.WaitForExit(60000)) {
+            try { $finished = $process.WaitForExit(60000) }
+            catch { throw 'BLOCKED: standard-user private support storage missing or invalid completion marker' }
+            if (-not $finished) {
                 try {
                     & (Join-Path $system 'taskkill.exe') /PID $process.Id /T /F 2>&1 | Out-Null
                     [void] $process.WaitForExit(5000)
                 } catch {}
-                throw 'Private support storage proof timed out.'
-            }
-            $expected = 'PASS: Windows standard-user private support storage'
-            $lines = @(Get-Content -LiteralPath $out -TotalCount 2)
-            if ($process.ExitCode -ne 0 -or $lines.Count -ne 1 -or $lines[0] -cne $expected) {
-                throw 'Private support storage proof did not report success.'
-            }
-        } else {
-            Get-Content -LiteralPath $out | Where-Object {
-                $_ -cmatch '\APASS: [A-Za-z0-9_ ,.+:()/-]+\z'
-            } | Write-Output
-            if ($process.ExitCode -ne 0) {
-                $reason = @(Get-Content -LiteralPath $err | Where-Object { $_ -cmatch '\ABLOCKED: [A-Za-z0-9_ ,.+:()/-]+\z' })
-                if ($Mode -ceq 'Maintained' -and $process.ExitCode -eq 78 -and
-                    'BLOCKED: maintained prerequisites before source transfer' -cin $reason) {
-                    Write-Output ($reason -join ' ')
-                    throw 'Windows maintained crypto prerequisites blocked.'
-                }
-                throw ("Windows proof failed at " + $Mode + '. ' + ($reason -join ' '))
+                throw 'BLOCKED: standard-user private support storage controller timeout'
             }
         }
+
+        $exitCode = $null
+        try { $exitCode = $process.ExitCode } catch {}
+        $terminalCount = 0
+        $stdoutCount = 0
+        $progress = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        if ([IO.File]::Exists($out)) {
+            foreach ($line in [IO.File]::ReadLines($out)) {
+                $stdoutCount += 1
+                if ($line -ceq $expected) { $terminalCount += 1; continue }
+                $fixed = Read-HostedProgressMarker $Mode $line
+                if ($fixed -and $progress.Add($fixed)) { Write-Output $fixed }
+            }
+        }
+        $blocked = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+        $prerequisiteCount = 0
+        $blockedCount = 0
+        if ([IO.File]::Exists($err)) {
+            foreach ($line in [IO.File]::ReadLines($err)) {
+                if ($line -ceq $script:HostedProofPrerequisite) { $prerequisiteCount += 1 }
+                if (Test-HostedProofMarker $Mode $line -Blocked) {
+                    if (-not $blocked.Contains($line)) { $blocked.Add($line, $null) }
+                    $blockedCount += 1
+                }
+            }
+        }
+
+        if ($supportStorage) {
+            if ($null -ne $exitCode -and $exitCode -ne 0 -and $blockedCount -eq 1) {
+                $fixed = @(foreach ($line in $blocked.Keys) { Read-SupportStorageMarker $line })
+                if ($fixed.Count -eq 1) { throw $fixed[0] }
+            }
+            if ($null -eq $exitCode -or $exitCode -ne 0 -or $terminalCount -ne 1 -or
+                $stdoutCount -ne 1 -or $blocked.Count -ne 0) {
+                throw 'BLOCKED: standard-user private support storage missing or invalid completion marker'
+            }
+        } else {
+            $fallback = $Mode -ceq 'Maintained' -and $exitCode -eq 78 -and $terminalCount -eq 0 -and $prerequisiteCount -eq 1
+            foreach ($line in $blocked.Keys) {
+                if ($fallback -or $line -cne $script:HostedProofPrerequisite) { Write-Output $line }
+            }
+            if ($fallback) {
+                $cryptoPhases = @(foreach ($line in $blocked.Keys) { Read-WindowsCryptoPhase $line })
+                if ($cryptoPhases.Count -ne 1) { Write-Output 'BLOCKED: Windows crypto no recognized maintained preflight phase' }
+                $failure = [InvalidOperationException]::new('Windows maintained crypto prerequisites blocked.')
+                $failure.Data['ChronosHostedPrerequisite'] = $true
+                throw $failure
+            }
+            if ($null -eq $exitCode -or $exitCode -ne 0 -or $terminalCount -ne 1 -or $blocked.Count -ne 0) {
+                Write-Output ('BLOCKED: Windows ' + $Mode + ' proof missing successful terminal receipt')
+                throw 'Windows proof did not complete.'
+            }
+        }
+        $complete = $true
     } finally {
-        if ($null -ne $process) { $process.Dispose() }
-        [IO.File]::Delete($out)
-        [IO.File]::Delete($err)
+        $captureClean = $true
+        try { if ($null -ne $process) { $process.Dispose() } } catch { $captureClean = $false }
+        foreach ($file in $out, $err) {
+            try { [IO.File]::Delete($file) } catch { $captureClean = $false }
+        }
+        if (-not $captureClean) {
+            Write-Output 'BLOCKED: Windows proof capture cleanup'
+            if ($complete) { throw 'Windows proof capture cleanup failed.' }
+        }
     }
-    if ($supportStorage) { Write-Output $expected }
+    Write-Output $expected
 }
 
 try {
@@ -130,7 +190,9 @@ try {
     try { Invoke-Proof $proof SupportStorage -StandardUser }
     catch {
         $supportStorageBlocked = $true
-        Write-Output 'BLOCKED: standard-user private support storage'
+        $fixed = Read-SupportStorageMarker $_.Exception.Message -Controller
+        if ($fixed) { Write-Output $fixed }
+        else { Write-Output 'BLOCKED: standard-user private support storage' }
     }
     $phase = 'tool manifest'
     $versions = @(Get-Content -LiteralPath (Join-Path $repo '.tool-versions'))
@@ -174,12 +236,11 @@ try {
     $phase = 'isolated Windows BEAM tool and dependency preflight'
     Invoke-Proof (Join-Path $PSScriptRoot 'Test-PinnedBeamBootstrap.ps1') BeamTools
     # The isolated user has read-only access to the fixture, no access to build tools.
-    $stockDebug = $false
     $phase = 'protected maintained crypto and unsigned Windows package'
     try {
         Invoke-Proof (Join-Path $PSScriptRoot 'Test-Hosted.ps1') Maintained
     } catch {
-        if ($_.Exception.Message -cne 'Windows maintained crypto prerequisites blocked.') { throw }
+        if ($_.Exception.Data['ChronosHostedPrerequisite'] -ne $true) { throw }
         # A classified preflight exit occurred before source transfer or any package build.
         # Diagnose the app using known stock OTP once, never as a maintained-runtime fallback.
         $stockDebug = $true
@@ -196,6 +257,7 @@ try {
     Invoke-Proof $proof Lifecycle -StandardUser
     if ($stockDebug) {
         Write-Output 'PASS: stock app-only synthetic lifecycle. Maintained crypto remains blocked. Do not distribute.'
+        $phase = 'maintained crypto qualification'
         throw 'Windows maintained crypto prerequisites blocked.'
     }
     Write-Output 'PASS: maintained unsigned package completed the standard-user synthetic lifecycle'
@@ -203,19 +265,25 @@ try {
         $phase = 'standard-user private support storage'
         throw 'Private support storage proof was blocked.'
     }
+    $verified = $true
 } catch {
-    $reason = $_.Exception.Message
-    if ($reason -ceq 'Windows maintained crypto prerequisites blocked.') { throw $reason }
-    if ($reason -cmatch '\AWindows proof failed at (Host|Lifecycle|Maintained|StockDebug|BeamTools)\. ([A-Za-z0-9_ ,.+:()/-]*)\z') { throw $reason }
-    $safe = if ($reason -cmatch '\APinned download exit code [0-9]{1,3}\.\z' -or
-        $reason -in @('Official distribution checksum mismatch.', 'Unexpected pinned OTP or Elixir archive layout.',
-            'The tool pin manifest must be reviewed when .tool-versions changes.')) { ' ' + $reason } else { '' }
-    throw ('Windows verification failed during ' + $phase + '.' + $safe + ' No artifacts were published.')
+    $code = $_.Exception.Data['ChronosPinnedCurlCode']
+    $safe = if ($code -is [int] -and $code -gt 0 -and $code -le 255) { ' Pinned download exit code ' + $code + '.' }
+        else { '' }
+    $stockHold = if ($stockDebug) { ' Stock diagnostics do not qualify maintained crypto.' } else { '' }
+    throw ('Windows verification failed during ' + $phase + '.' + $safe + $stockHold + ' No artifacts were published.')
 } finally {
+    $fixtureClean = $true
     if ($null -ne $account) {
         # The entire VM, including this account's generated user profile, is discarded by GitHub.
-        Remove-LocalUser -SID $account.SID -ErrorAction SilentlyContinue
+        try { Remove-LocalUser -SID $account.SID -ErrorAction Stop } catch { $fixtureClean = $false }
     }
-    if ([IO.Directory]::Exists($fixture)) { [IO.Directory]::Delete($fixture, $true) }
-    if ($tools -and [IO.Directory]::Exists($tools)) { [IO.Directory]::Delete($tools, $true) }
+    foreach ($directory in $fixture, $tools) {
+        try { if ($directory -and [IO.Directory]::Exists($directory)) { [IO.Directory]::Delete($directory, $true) } }
+        catch { $fixtureClean = $false }
+    }
+    if (-not $fixtureClean) {
+        Write-Output 'BLOCKED: Windows verifier isolated fixture cleanup'
+        if ($verified) { throw 'Windows verifier isolated fixture cleanup failed.' }
+    }
 }
