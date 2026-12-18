@@ -13,7 +13,9 @@ defmodule Chronos.Application do
 
     children =
       if Chronos.Desktop.Session.enabled?(),
-        do: children ++ [Chronos.Desktop.Session, ChronosWeb.Endpoint],
+        do:
+          children ++
+            [Chronos.Desktop.Session, ChronosWeb.LocalSweeps.Runtime, ChronosWeb.Endpoint],
         else: children ++ [ChronosWeb.Endpoint]
 
     opts = [strategy: :one_for_one, name: Chronos.Supervisor]
