@@ -352,6 +352,23 @@ export const ThreeScene = {
       if (this.reducedMotion) this.requestRender();
     };
     this.el.addEventListener("chronos:camera", this.onChronosCamera);
+    this.onBenchViewCapture = ({ detail }) => {
+      if (!this.camera || !this.controls) return;
+      detail.three = {
+        position: this.camera.position.toArray(),
+        target: this.controls.target.toArray(),
+        zoom: this.camera.zoom,
+        selectedNode: this.selectedNodeId,
+        focusedNode: this.el.dataset.chronosFocusedNode || null
+      };
+    };
+    this.onBenchViewRestore = ({ detail }) => {
+      if (!detail.three) return;
+      if (this.camera && this.controls && this.frame) this.restoreBenchCamera(detail.three);
+      else this.pendingBenchCamera = detail.three;
+    };
+    this.el.addEventListener("chronos:bench-view-capture", this.onBenchViewCapture);
+    this.el.addEventListener("chronos:bench-view-restore", this.onBenchViewRestore);
     this.el.addEventListener("chronos:layer", this.onChronosLayer);
     window.addEventListener("chronos:pdp-hover", this.onChronosPdpHover);
     window.addEventListener("chronos:highlight-ray", this.onChronosHighlightRay);
@@ -2233,10 +2250,35 @@ export const ThreeScene = {
       this.frameCamera(bounds);
       this.hasFramed = true;
     }
+    if (this.pendingBenchCamera) {
+      this.restoreBenchCamera(this.pendingBenchCamera);
+      this.pendingBenchCamera = null;
+    }
     this.reconcileHoveredPath();
     this.updateHud(frame.paths || []);
     this.resolveLabelOverlaps();
     if (this.reducedMotion) this.requestRender();
+  },
+
+  restoreBenchCamera(view) {
+    this.cancelCameraTween();
+    const damping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.camera.position.fromArray(view.position);
+    this.controls.target.fromArray(view.target);
+    this.camera.zoom = view.zoom;
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+    this.controls.enableDamping = damping;
+    this.hasFramed = true;
+    this.userOrbited = true;
+    this.selectNode(this.nodes.has(view.selectedNode) ? view.selectedNode : null);
+    if (this.nodes.has(view.focusedNode)) this.el.dataset.chronosFocusedNode = view.focusedNode;
+    else delete this.el.dataset.chronosFocusedNode;
+    window.__chronosFocusedNode = this.el.dataset.chronosFocusedNode || null;
+    window.__chronosPendingFocusNode = null;
+    this.requestRender();
   },
 
   updateHud(paths) {
@@ -2927,6 +2969,9 @@ export const ThreeScene = {
     if (this.el && this.onStageKeyDown) this.el.removeEventListener("keydown", this.onStageKeyDown);
     if (this.el && this.onChronosCamera) this.el.removeEventListener("chronos:camera", this.onChronosCamera);
     this.onChronosCamera = null;
+    this.el?.removeEventListener("chronos:bench-view-capture", this.onBenchViewCapture);
+    this.el?.removeEventListener("chronos:bench-view-restore", this.onBenchViewRestore);
+    this.pendingBenchCamera = null;
     if (this.el && this.onChronosLayer) this.el.removeEventListener("chronos:layer", this.onChronosLayer);
     this.onChronosLayer = null;
     if (typeof window !== "undefined" && this.onChronosPdpHover) window.removeEventListener("chronos:pdp-hover", this.onChronosPdpHover);

@@ -14,10 +14,13 @@ const UndoKeys = {
     };
     this.handleEvent("sim_frame", this.onFrame);
     this.handleEvent("baseline_pinned", ({ frame_revision: revision }) => {
-      const coverage = pendingBaseline?.revision === revision ? pendingBaseline.coverage : null;
+      const accepted = pendingBaseline?.revision === revision ? pendingBaseline : null;
       pendingBaseline = null;
-      publishBaselineCoverage(coverage);
-      toast(coverage ? "Baseline pinned" : "Baseline pinned (link metrics only)");
+      publishBaselineCoverage(accepted?.coverage ?? null);
+      benchViews.baseline = accepted?.view ?? null;
+      benchViews.variant = null;
+      if (accepted?.view?.focusId === "wall-lab-pin") focusBench("wall-lab-add");
+      toast(accepted?.coverage ? "Baseline pinned" : "Baseline pinned (link metrics only)");
     });
     this.handleEvent("baseline_pin_rejected", ({ frame_revision: revision }) => {
       if (pendingBaseline?.revision === revision) pendingBaseline = null;
@@ -25,9 +28,22 @@ const UndoKeys = {
     });
     this.handleEvent("baseline_cleared", () => {
       pendingBaseline = null;
+      benchViews.baseline = null;
+      benchViews.variant = null;
       publishBaselineCoverage(null);
       toast("Baseline cleared");
     });
+    this.handleEvent("bench_focus", ({ target }) => focusBench(target));
+    this.handleEvent("bench_comparison_opened", ({ reused, frame_revision: revision }) => {
+      if (!reused) {
+        benchViews.variant = pendingBenchCompare?.revision === revision ? pendingBenchCompare.view : null;
+      }
+      benchCompareTrigger = pendingBenchCompare?.view?.focusId || "bench-open-compare";
+      pendingBenchCompare = null;
+      focusBench("bench-comparison-title");
+    });
+    this.handleEvent("bench_comparison_closed", () => focusBench(benchCompareTrigger, "bench-open-compare"));
+    this.handleEvent("bench_case_opened", ({ side }) => restoreBenchView(benchViews[side]));
     this.handleEvent("sim_history_reset", () => {
       window.lastFrame = null;
       window.__chronosCoverageState = null;
@@ -1193,6 +1209,43 @@ function openShortcuts() {
 // --- Global wiring ---------------------------------------------------------
 
 let pendingBaseline = null;
+let pendingBenchCompare = null;
+let benchCompareTrigger = "bench-open-compare";
+const benchViews = { baseline: null, variant: null };
+
+function focusBench(id, fallback) {
+  requestAnimationFrame(() => {
+    const target = [id, fallback].filter(Boolean)
+      .map((key) => document.getElementById(key))
+      .find((el) => el && !el.disabled && el.getClientRects().length > 0);
+    target?.focus({ preventScroll: true });
+  });
+}
+
+function captureBenchView(trigger) {
+  if (!document.querySelector(".measurement-shell")) return null;
+  const view = {
+    wallId: selectedWallId,
+    railTab: document.documentElement.dataset.railTab,
+    focusId: trigger.id || null
+  };
+  document.getElementById("sim-3d")?.dispatchEvent(new CustomEvent("chronos:bench-view-capture", { detail: view }));
+  return view;
+}
+
+function restoreBenchView(view) {
+  requestAnimationFrame(() => {
+    if (view) {
+      selectRailTab(view.railTab);
+      const wallExists = window.lastFrame?.walls?.some(({ id }) => String(id) === view.wallId);
+      window.dispatchEvent(new CustomEvent("chronos:select-wall", {
+        detail: { id: wallExists ? view.wallId : null, source: "rail" }
+      }));
+      document.getElementById("sim-3d")?.dispatchEvent(new CustomEvent("chronos:bench-view-restore", { detail: view }));
+    }
+    focusBench(view?.focusId, "bench-open-compare");
+  });
+}
 
 function currentCoverage(frame) {
   const coverage = window.__chronosCoverageState;
@@ -1256,8 +1309,14 @@ document.addEventListener("click", (event) => {
     if (value === "pin_baseline") {
       const revision = Number(phxEl.getAttribute("phx-value-frame_revision"));
       const current = currentCoverage(window.lastFrame);
-      pendingBaseline = { revision, coverage: current?.frameRevision === revision ? { ...current } : null };
-    } else if (value === "add_wall") {
+      pendingBaseline = {
+        revision,
+        coverage: current?.frameRevision === revision ? { ...current } : null,
+        view: captureBenchView(phxEl)
+      };
+    } else if (value === "bench_compare") {
+      pendingBenchCompare = { revision: window.lastFrame?.frame_revision, view: captureBenchView(phxEl) };
+    } else if (value === "add_wall" && phxEl.id !== "wall-lab-add") {
       toast("Wall added");
     }
   }

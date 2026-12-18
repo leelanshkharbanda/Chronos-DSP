@@ -263,7 +263,12 @@ defmodule ChronosWeb.SimLive do
       socket.assigns.bench_comparison &&
           socket.assigns.bench_inspection_revision == socket.assigns.frame_revision ->
         {:noreply,
-         socket |> assign(bench_comparing: true) |> push_event("bench_comparison_opened", %{})}
+         socket
+         |> assign(bench_comparing: true)
+         |> push_event("bench_comparison_opened", %{
+           reused: true,
+           frame_revision: socket.assigns.frame_revision
+         })}
 
       true ->
         with %{bench_case: %{} = baseline} <- socket.assigns.baseline,
@@ -274,7 +279,10 @@ defmodule ChronosWeb.SimLive do
              bench_comparison: %{baseline: baseline, variant: variant},
              bench_comparing: true
            )
-           |> push_event("bench_comparison_opened", %{})}
+           |> push_event("bench_comparison_opened", %{
+             reused: false,
+             frame_revision: socket.assigns.frame_revision
+           })}
         else
           _missing ->
             {:noreply, put_error(socket, "Pin a frame with a receiver before comparing.")}
@@ -647,6 +655,17 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
+  def handle_event("add_wall", %{"source" => "wall-guide"}, socket) do
+    {:noreply, updated} = handle_event("add_wall", %{}, socket)
+
+    next =
+      if length(updated.assigns.frame.walls) > length(socket.assigns.frame.walls),
+        do: push_event(updated, "bench_focus", %{target: "wall-lab-compare"}),
+        else: updated
+
+    {:noreply, next}
+  end
+
   def handle_event("add_wall", _params, socket) do
     apply_panel_edit(
       socket,
@@ -952,7 +971,7 @@ defmodule ChronosWeb.SimLive do
                     </button>
                   <% @frame.walls == [] -> %>
                     <p>Add the default concrete wall at x = 0.70 m.</p>
-                    <button id="wall-lab-add" type="button" class="button primary small" phx-click="add_wall">Add concrete wall</button>
+                    <button id="wall-lab-add" type="button" class="button primary small" phx-click="add_wall" phx-value-source="wall-guide">Add concrete wall</button>
                   <% true -> %>
                     <p>Read the transmission and diffraction paths. Undo restores the original geometry at this tick.</p>
                     <div class="bench-guide-actions">
