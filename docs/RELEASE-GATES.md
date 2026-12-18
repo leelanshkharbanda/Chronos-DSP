@@ -96,6 +96,33 @@ package file. Do not substitute this test for the student and engineer
 walkthroughs, or treat Firefox+Orca as a claim about other assistive
 stacks.
 
+### Studio comparison focus at real Firefox zoom
+
+Tested the built-in One Wall lab with native Studio, Firefox ESR 153.5.1 and
+Debian 13.7 x86-64. A disposable Xvfb display and browser profile used the
+normal private launcher on loopback. With the native window held at
+1,380×920, real Firefox keyboard zoom changed the CSS viewport from
+1,380×835 to 690×418 and device-pixel ratio from 1 to 2. Both browser
+profiles recorded full-page zoom 2.0; a smaller viewport or device-scale
+emulation was not substituted.
+
+Both themes reproduced hidden comparison focus at 200% on the unchanged
+`930eccc` package: the heading stayed above the viewport, and Back to bench
+put focus below it. The follow-up canary paired the same native runtime with
+the exact app.js from product revision `5ac5f5b`. Both installed and served
+bytes matched SHA-256
+`3f94955d88651dd4c5b1bb46bf1723e101ea27827003b3fb1dbcec00d46767ad`.
+
+Keyboard-only Start, Pin, Add concrete wall, Compare and Back to bench
+passed in both themes at both zoom levels. At 200%, the heading was visible
+and center hit-testing succeeded at y 105.3–134.3, below the toolbar. Back
+to bench and Open active frame returned to the visible guide Compare control
+at y 198.3–219.3. The tested controls and tables did not overflow
+horizontally, Escape returned focus from Properties, and the result stayed
+at tick 7: pinned −44.09 dBm, active −57.38 dBm, delta −13.29 dB. This
+browser test is separate from the Orca speech trial above; it is not
+screen-reader use at zoom or a human walkthrough. UI08 remains open.
+
 ## Gates not satisfied by the recorded trials
 
 No physical clean-device minimum, signed production upgrade or
