@@ -132,6 +132,20 @@ defmodule Chronos.Desktop do
     opts = Application.fetch_env!(:chronos, Endpoint)
     http = Keyword.merge(Keyword.fetch!(opts, :http), ip: @ip, port: port)
 
+    # macOS can reject sendfile for a permitted loopback connection inside a
+    # network sandbox. Serve the same bytes through Cowboy's stream fallback.
+    http =
+      if :os.type() == {:unix, :darwin} do
+        Keyword.update(
+          http,
+          :protocol_options,
+          [sendfile: false],
+          &Keyword.put(&1, :sendfile, false)
+        )
+      else
+        http
+      end
+
     Application.put_env(
       :chronos,
       Endpoint,

@@ -1,0 +1,63 @@
+#!/bin/bash
+set -euo pipefail
+# Builder only: use a local pinned release, never modify its Mach-O files.
+fail() { printf 'macOS trial: %s\n' "$*" >&2; exit 1; }
+[[ $# == 5 ]] || fail 'Usage: build-macos-trial RELEASE_DIR NEW_APP_PATH OTP_SOURCE_DIR OPENSSL_SOURCE_DIR ELIXIR_DIR'
+[[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || fail 'An Apple silicon Mac is required.'
+source_root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+input=$1
+while [[ $input == */ && $input != / ]]; do input=${input%/}; done
+[[ ! -L $input ]] || fail 'Input must be a real release directory.'
+release=$(cd -- "$input" && pwd -P)
+out=$(cd -- "$(dirname -- "$2")" && pwd -P)/$(basename -- "$2")
+[[ $out == *.app && ! -e $out && ! -L $out ]] || fail 'Output must be a new .app path.'
+[[ -f $3/LICENSE.txt || -f $3/LICENSE ]] || fail 'Missing verified OTP source/license.'
+[[ -s $4/LICENSE.txt ]] || fail 'Missing verified OpenSSL source/license.'
+[[ -s $5/LICENSE ]] || fail 'Missing verified Elixir installation/license.'
+rev=$(git -C "$source_root" rev-parse HEAD)
+build=${CHRONOS_TRIAL_BUILD:-1}
+[[ $build =~ ^[1-9][0-9]{0,8}$ ]] || fail 'Use a positive numeric CHRONOS_TRIAL_BUILD.'
+[[ -z $(git -C "$source_root" status --porcelain --untracked-files=no) ]] ||
+  fail 'Commit tracked source changes before building so the app’s revision is unambiguous.'
+stage=$(mktemp -d "${out%/*}/.chronos-macos.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+app="$stage/Chronos Studio.app"
+resources="$app/Contents/Resources"
+licenses="$resources/Licenses"
+mkdir -p "$app/Contents/MacOS" "$licenses" "$stage/home" "$stage/runtime"
+"$source_root/bin/verify-macos-release" --audit "$release"
+# The dependency audit cannot distinguish an obsolete libcrypto statically
+# linked into crypto.so from the intended build. Fingerprint the loaded code.
+env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin "HOME=$stage/home" "TMPDIR=$stage/runtime" \
+  "RELEASE_TMP=$stage/runtime" CHRONOS_HEADLESS=1 RELEASE_DISTRIBUTION=none ERL_FLAGS='+S 2:2' \
+  "$release/bin/chronos" eval '
+    "1.19.5" = System.version()
+    "28" = List.to_string(:erlang.system_info(:otp_release))
+    [{<<"OpenSSL">>, _, <<"OpenSSL 3.5.10 ", _::binary>>}] = :crypto.info_lib()
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" =
+      Base.encode16(:crypto.hash(:sha256, "abc"), case: :lower)
+  ' || fail 'Wrong runtime or OpenSSL, or bundled crypto failed its known-answer check.'
+ditto "$release" "$resources/chronos"
+cp "$source_root/scripts/macos/Info.plist" "$app/Contents/Info.plist"
+read -r _ version _ <<< "$(cat "$release/releases/start_erl.data")"
+plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$build" "$app/Contents/Info.plist"
+xcrun clang -fobjc-arc -framework AppKit -arch arm64 -mmacosx-version-min=15.0 \
+  -Wall -Wextra -Werror "$source_root/scripts/macos/Studio.m" -o "$app/Contents/MacOS/ChronosStudio"
+cp "$source_root/LICENSE" "$licenses/Chronos.txt"
+otp_license=$3/LICENSE.txt
+[[ -s $otp_license ]] || otp_license=$3/LICENSE
+cp "$otp_license" "$licenses/Erlang-OTP.txt"
+cp "$4/LICENSE.txt" "$licenses/OpenSSL.txt"
+cp "$5/LICENSE" "$licenses/Elixir.txt"
+if [[ -d $3/LICENSES ]]; then ditto "$3/LICENSES" "$licenses/OTP-upstream"; fi
+for candidate in "$3/NOTICE" "$3/NOTICE.txt" "$4/NOTICE" "$4/NOTICE.txt"; do
+  [[ -f $candidate ]] || continue
+  [[ $candidate == "$3/"* ]] && title=Erlang-OTP || title=OpenSSL
+  cp "$candidate" "$licenses/$title-$(basename -- "$candidate")"
+done
+printf 'Unpublished native trial\nSource revision: %s\n' "$rev" > "$resources/Trial.txt"
+"$source_root/bin/verify-macos-release" --audit "$app"
+mv -n -- "$app" "$out"
+[[ ! -d $app ]] || fail 'Output path already exists.'
+printf '%s\n' "$out"
