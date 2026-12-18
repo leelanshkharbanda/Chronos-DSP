@@ -115,7 +115,7 @@ defmodule Chronos.FloorReference do
 
   defp png_chunks?(<<length::32, type::binary-size(4), rest::binary>>, data?, count)
        when count < 512 and byte_size(rest) >= length + 4 do
-    <<value::binary-size(length), crc::32, remaining::binary>> = rest
+    <<value::binary-size(^length), crc::32, remaining::binary>> = rest
 
     type not in ["IHDR", "IEND", "acTL", "fcTL", "fdAT"] and
       :erlang.crc32(<<type::binary, value::binary>>) == crc and
@@ -130,7 +130,7 @@ defmodule Chronos.FloorReference do
   defp jpeg_dimensions(<<255, marker, length::16, rest::binary>>, dimensions, count)
        when length >= 2 and count < 512 and byte_size(rest) >= length - 2 do
     segment_size = length - 2
-    <<segment::binary-size(segment_size), remaining::binary>> = rest
+    <<segment::binary-size(^segment_size), remaining::binary>> = rest
 
     case {marker, segment, dimensions} do
       {frame, <<8, height::16, width::16, _::binary>>, nil} when frame in @jpeg_frames ->

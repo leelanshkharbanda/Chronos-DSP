@@ -71,7 +71,8 @@ const UndoKeys = {
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (target && target.isContentEditable) return;
       event.preventDefault();
-      this.pushEvent(event.shiftKey || key === "y" ? "redo" : "undo", {});
+      if (event.shiftKey || key === "y") this.pushEvent("redo", {});
+      else this.pushEvent("undo", {});
     };
     window.addEventListener("keydown", this.onKeyDown);
   },

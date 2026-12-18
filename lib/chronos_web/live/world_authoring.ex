@@ -95,7 +95,7 @@ defmodule ChronosWeb.WorldAuthoring do
   end
 
   attr(:id, :string, required: true)
-  attr(:wall, :map, required: true)
+  attr(:wall, :any, required: true)
   attr(:settings, :map, required: true)
   attr(:materials, :list, required: true)
 

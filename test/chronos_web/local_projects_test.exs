@@ -314,9 +314,16 @@ defmodule ChronosWeb.LocalProjectsTest do
     assert has_element?(view, "#world-floor-active")
     assert assigns(view).floor_reference.bounds == %{min: {-1.0, -2.0}, max: {3.0, 0.0}}
     assert assigns(view).frame === obstructed
-    render_hook(view, "floor_reference", %{png | "pixel_b" => [0, 0]})
-    assert has_element?(view, "#world-floor-error")
-    assert assigns(view).floor_reference.document === png
+
+    for malformed <- [
+          %{png | "pixel_b" => [0, 0]},
+          %{png | "image" => "https://example.invalid/floor.png"},
+          %{png | "mime" => "image/svg+xml"}
+        ] do
+      render_hook(view, "floor_reference", malformed)
+      assert has_element?(view, "#world-floor-error")
+      assert assigns(view).floor_reference.document === png
+    end
 
     route_params = %{
       "edit" => "waypoints",

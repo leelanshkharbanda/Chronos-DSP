@@ -95,6 +95,9 @@ defmodule ChronosWeb.SimLive do
         show_first_run_cue: !bench_workspace?,
         show_wall_guide: guided?,
         bench_workspace: bench_workspace?,
+        authored_world:
+          is_struct(initial_run_state.world, World) ||
+            (context.item != nil && context.item.checkpoint.baseline_custom_world),
         local_project_session: context.local_session,
         local_project_draft: context.draft,
         local_project_ready: false,
@@ -170,7 +173,7 @@ defmodule ChronosWeb.SimLive do
     if LocalProjects.enabled?(session) do
       settings =
         if params["world"] == "blank" do
-          %{RunState.new() | world: World.new(), bounds: %{min: {-5.0, -5.0}, max: {5.0, 5.0}}}
+          %{RunState.new() | world: World.new(), bounds: SceneEdit.authoring_bounds()}
         else
           RunState.new()
         end
@@ -276,7 +279,8 @@ defmodule ChronosWeb.SimLive do
           baseline: nil,
           bench_comparison: nil,
           bench_comparing: false,
-          bench_inspection_revision: nil
+          bench_inspection_revision: nil,
+          authored_world: item.checkpoint.baseline_custom_world
         )
         |> put_frame(frame)
         |> set_scene_baseline()
@@ -472,6 +476,7 @@ defmodule ChronosWeb.SimLive do
             sim_ref: Process.monitor(pid),
             running: false,
             view_mode: selected.view_mode,
+            authored_world: selected.checkpoint.baseline_custom_world,
             undo_stack: selected.undo_stack,
             redo_stack: selected.redo_stack,
             world_edit_selection: selected.world_edit_selection,
@@ -511,12 +516,7 @@ defmodule ChronosWeb.SimLive do
              snapshot.tick,
              is_map(socket.assigns.local_project_session)
            ) do
-      keep_bounds =
-        snapshot.bounds == %{min: {-5.0, -5.0}, max: {5.0, 5.0}}
-
-      commit_world(put_field_error(socket, "world_edit", nil), pid, snapshot, updated,
-        keep_bounds: keep_bounds
-      )
+      commit_world(put_field_error(socket, "world_edit", nil), pid, snapshot, updated, [])
     else
       {:error, reason} ->
         {:noreply, put_field_error(socket, "world_edit", WorldAuthoring.error(reason))}
@@ -1241,6 +1241,7 @@ defmodule ChronosWeb.SimLive do
         </nav>
         <div class="workspace-main">
           <.scene_stage
+            authored_world={@authored_world}
             scenario={@scenario}
             view_mode={@view_mode}
             show_first_run_cue={@show_first_run_cue}
@@ -1676,7 +1677,7 @@ defmodule ChronosWeb.SimLive do
 
   defp assign_scenario_settings(socket, scenario_id) do
     settings = RunState.scenario_model_defaults(scenario_id)
-    assign(socket, Map.put(settings, :scenario, scenario_id))
+    assign(socket, Map.merge(settings, %{scenario: scenario_id, authored_world: false}))
   end
 
   # One validated antenna-gain change (#70): the shared API validator rejects
@@ -1886,6 +1887,11 @@ defmodule ChronosWeb.SimLive do
   defp commit_world(socket, _pid, %{world: world}, world, _opts), do: {:noreply, socket}
 
   defp commit_world(socket, pid, snapshot, updated, opts) do
+    opts =
+      if socket.assigns.authored_world && snapshot.bounds == SceneEdit.authoring_bounds(),
+        do: Keyword.put_new(opts, :keep_bounds, true),
+        else: opts
+
     with :ok <- SimServer.update_world(pid, updated, opts),
          {:ok, frame} <- safe_current_frame(pid) do
       next =

@@ -1887,6 +1887,50 @@ input[type="range"]::-moz-range-thumb {
   margin-top: 12px;
 }
 
+#world-authoring,
+#world-floor-reference {
+  padding: 8px;
+  border: 1px solid var(--border-divider);
+  border-radius: 6px;
+}
+
+#world-authoring summary,
+#world-floor-reference summary {
+  cursor: pointer;
+}
+
+#world-authoring form,
+#world-floor-reference form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(5rem, 1fr);
+  align-items: center;
+  gap: 6px 8px;
+  margin-block: 8px;
+}
+
+#world-authoring form input,
+#world-authoring form select,
+#world-floor-reference input {
+  min-width: 0;
+  width: 100%;
+}
+
+#world-authoring form button,
+#world-authoring form p,
+#world-authoring form textarea,
+#world-floor-reference form button,
+#world-floor-reference form p,
+#world-floor-reference form img,
+#world-floor-file {
+  grid-column: 1 / -1;
+}
+
+#world-floor-preview:not([hidden]) {
+  max-width: 100%;
+  height: auto;
+  cursor: crosshair;
+}
+
 .control-label {
   font-size: 11px;
   font-weight: 500;

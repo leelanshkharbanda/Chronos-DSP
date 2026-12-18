@@ -45,6 +45,11 @@ defmodule Chronos.SceneEdit do
   @doc "Limit for authored coordinates in metres, independent of camera zoom."
   def coordinate_limit, do: @coordinate_limit
 
+  @doc "Fixed XY workspace used for a new blank project."
+  def authoring_bounds do
+    %{min: {-@coordinate_limit, -@coordinate_limit}, max: {@coordinate_limit, @coordinate_limit}}
+  end
+
   @doc "Whether a world coordinate is finite and in the authoring range."
   def in_range?(value) when is_number(value) and abs(value) <= @coordinate_limit,
     do: Physics.finite?(value)

@@ -904,7 +904,8 @@ export const SimCanvas = {
       return { bounds, minX, minY, maxX, maxY, scale, project, unproject, gridStep, isometric: true };
     }
 
-    const volume = this.benchMode ? measurementVolume(frame) : null;
+    const authoringBounds = minX === -5 && maxX === 5 && minY === -5 && maxY === 5;
+    const volume = this.benchMode && !authoringBounds ? measurementVolume(frame) : null;
     const scale = volume
       ? Math.max(1e-6, Math.min((w - 4 * pad) / Math.max(1.2, volume.span[0] + 0.7),
         (h - 3 * pad) / Math.max(1.7, volume.span[1] + 0.7)))

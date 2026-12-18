@@ -67,13 +67,15 @@ defmodule ChronosWeb.SimComponents do
   attr(:frame, :map, default: nil)
   slot(:caption)
 
+  attr(:authored_world, :boolean, default: false)
+
   def scene_stage(assigns) do
     ~H"""
     <section class="panel scene-panel">
       <div class="panel-head">
         <div>
           <h2>Scene</h2>
-          <p><%= scenario_name(@scenario) %></p>
+          <p><%= if @authored_world, do: "Authored world", else: scenario_name(@scenario) %></p>
         </div>
         <div class="scene-head-meta">
           <div class="segmented view-toggle" role="group" aria-label="Canvas view">
