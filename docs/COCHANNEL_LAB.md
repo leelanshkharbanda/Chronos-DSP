@@ -1,0 +1,43 @@
+# Cochannel source lab
+
+Use this lab to see why two transmitters carrying the same symbols are not the same as two stations interfering with each other. It is a geometric baseband exercise, not a field prediction.
+
+Keep [the project](../examples/projects/cochannel/cochannel.chronos.json) with the [independent](../examples/projects/cochannel/independent.experiment.json) and [synchronized](../examples/projects/cochannel/synchronized.experiment.json) experiment files. The project holds the selected world, capture position, two saved variants, model and radio settings. The separate versioned experiment holds the source settings and serving choice. Passing the project alone intentionally replays the legacy shared demo. Headless outputs identify both files by SHA-256 and record the effective source policy.
+
+From the repository root, using the bundled `chronos-run` offline:
+
+```sh
+lab=examples/projects/cochannel
+chronos-run "$lab/cochannel.chronos.json" --experiment "$lab/independent.experiment.json" --receiver center --format markdown
+chronos-run "$lab/cochannel.chronos.json" --experiment "$lab/independent.experiment.json" --receiver desk --format metrics-csv
+chronos-run "$lab/cochannel.chronos.json" --experiment "$lab/synchronized.experiment.json" --receiver center --format json
+```
+
+The stations sit at x = −2 m and +2 m. The center receiver is equidistant. The desk is 1 m from west and 5 m from east. Both use one 2.4 GHz carrier, 1,000 samples/s, one sample per symbol and the preserved tick 7 geometry. The `quiet` case deliberately disables normalized AWGN. Add `--variant noise` to use one receiver noise stream at relative power 0.125. The geometry is unchanged.
+
+- At center, independent stations have equal expected powers. SNR has no finite value with zero noise; SINR is **0 dB** because interference equals desired signal. At the desk, the quieter case gives about **13.98 dB SINR** while SNR still has no finite value.
+- At center, the synchronized waves arrive with equal phase and delay. Their desired amplitudes double, so the desired power is **6.0206 dB** above one station. There is no independent interference. In a copy of the synchronized experiment set east's `phase_rad` to `3.141592653589793` for an equal opposite-phase cancellation. The expected desired signal is zero, not an extremely negative finite ratio.
+- Changing `serving_source_key` changes the desired station in independent mode, not the underlying sum of received samples. In synchronized mode all sources carry the desired waveform; the explicit serving ID is an attribution anchor, not an extra transmitter gain or an automatic handoff.
+- An unavailable ratio appears as null in JSON and blank in CSV. Read its state. A true 0 dB is a finite, equal-power ratio.
+
+## Inputs and limits
+
+Every transmitter and receiver has a stable physical key and one scene node binding. If you rename a scene node, update its binding without renaming the physical key. Source list order has no effect. Removing a node requires removing its binding; removing the serving source also requires a deliberate new serving choice. Each source records transmit power (integer dBm), antenna gain (dBi), phase offset (rad) and modulation. Independent sources also record a waveform seed. A shared group instead records one seed and one modulation across all sources. Both use a common carrier and receiver bandwidth; per-source carrier offsets are rejected rather than treated as cochannel energy. Normalized mode retains the legacy geometry-only spreading convention and does not apply antenna gain. Absolute mode applies gain and cable loss and reports calibrated sample powers in dBm; relative modes report relative linear power. I/Q samples are never reported in dBm.
+
+The DSP uses the strongest 32 paths across all sources, with source-key order breaking equal-strength ties. The display search has a separate 64-path cap. They are not guaranteed prefixes when reflection search itself is pruned. A result can describe the retained paths but cannot describe all omitted contributions. Look at `full_scene_ratio_state` and the search-limit and omitted-count fields.
+
+Expected signal power sums complex amplitudes for copies of the same input symbol before squaring. Across independent source groups, expected powers add. The estimator uses unit-energy, zero-mean, independent symbols, finite-window zero padding and fractional-sample interpolation. This is not the observed power of the generated sample block. AWGN is drawn once per receiver using its physical key, the run seed and the selected tick, independently of source order or count. The exercise has no automatic serving selection, actual RF front end, out-of-band filtering, channel coding, field calibration, or calibrated capacity/coverage claim.
+
+## Why these numbers are checkable
+
+For a static normalized line-of-sight path at distance `d`, let `δ = d × sample_rate / 299792458`. In this fixture `0 < δ < 1`. The first output is zero, and the remaining `127` samples interpolate two independent symbols. The expected relative power is
+
+```
+(127 / 128) × ((1 - δ)² + δ²) / d²
+```
+
+Two equal synchronized paths multiply this power by four in phase and cancel at a π offset. Two independent paths leave the two separate expected powers unchanged. The 1 m and 5 m powers differ by approximately 25:1 (13.98 dB). Automated checks solve these cases independently, including cable loss and one thermal noise calculation, and compare the actual native and explicitly selected reference sample blocks. The decimal tolerances in those checks are for these fixtures only. They do not establish radio or cross-machine accuracy.
+
+## Current authoring
+
+The project can be opened as a legacy geometry case. Use `--experiment` and edit a copy of the example file to author source settings. The Studio does not yet edit the experiment policy or show its source-mode SNR/SINR, and the project file itself does not embed the policy. To reproduce the exercise, send both input files, not just the project.
