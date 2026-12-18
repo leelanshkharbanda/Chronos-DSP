@@ -10,7 +10,7 @@ defmodule Chronos.CLI.Result do
     "Bit error rate describes this finite test block and receiver, not a coded or synchronized radio.",
     "Frame paths are for display; the radio measurements use the receiver's bounded DSP path set."
   ]
-  @identity_columns ~w(result_schema_version project_schema_version project_sha256 case_id_json receiver_id_json tick time_s base_seed effective_noise_seed model_version app_version engine engine_version source_ids_json)
+  @identity_columns ~w(result_schema_version project_schema_version project_sha256 case_id_json receiver_id_json tick time_s base_seed effective_noise_seed model_version app_version engine engine_version source_ids_json channel_model_json estimator)
   @radio_fields [
     :modulation,
     :path_count,
@@ -84,7 +84,7 @@ defmodule Chronos.CLI.Result do
     header =
       @identity_columns ++
         Enum.map(@radio_fields, &to_string/1) ++
-        ~w(link_budget_mode checkpoint_tick settings_json limitations_json)
+        ~w(display_path_count link_budget_mode checkpoint_tick settings_json limitations_json)
 
     limitations = Jason.encode!(result.limitations)
 
@@ -99,6 +99,7 @@ defmodule Chronos.CLI.Result do
           identity(result, run) ++
             Enum.map(@radio_fields, fn field -> Map.get(radio, field, Map.get(metrics, field)) end) ++
             [
+              length(run.frame.paths),
               metrics.link_budget_mode,
               result.case.checkpoint_tick,
               Jason.encode!(settings),
@@ -151,6 +152,12 @@ defmodule Chronos.CLI.Result do
       "- Model: ",
       inline(result.model_version),
       "\n",
+      "- Channel: ",
+      inline(Jason.encode!(first.frame.metrics.radio.channel_model)),
+      "\n",
+      "- Estimate algorithm: ",
+      inline(first.frame.metrics.radio.estimator),
+      "\n",
       "- App: ",
       inline(first.engine["app_version"]),
       "\n",
@@ -162,8 +169,8 @@ defmodule Chronos.CLI.Result do
       "- Base seed: ",
       to_string(result.case.settings.values.seed),
       "\n\n",
-      "| Tick | Time (s) | Noise seed | Paths | Modulation | BER (fraction) | Path power sum | Clean signal estimate | Noisy block power | Noise reference | Power unit | Estimated SNR (dB) | Auto selection SNR (dB) | SNR state |\n",
-      "|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---|---:|---:|---|\n",
+      "| Tick | Time (s) | Noise seed | DSP paths | Display paths | Modulation | BER (fraction) | Path power sum | Clean signal estimate | Noisy block power | Noise reference | Power unit | Estimated SNR (dB) | Auto selection SNR (dB) | SNR state |\n",
+      "|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---|---:|---:|---|\n",
       Enum.map(result.observations, &markdown_observation/1),
       "\n## Effective settings at the saved tick\n\n",
       "| Setting | Value | Unit |\n|---|---|---|\n",
@@ -192,7 +199,9 @@ defmodule Chronos.CLI.Result do
       run.engine["app_version"],
       run.engine["engine"],
       run.engine["engine_version"],
-      Jason.encode!(run.source_ids)
+      Jason.encode!(run.source_ids),
+      Jason.encode!(run.frame.metrics.radio.channel_model),
+      run.frame.metrics.radio.estimator
     ]
   end
 
@@ -209,6 +218,7 @@ defmodule Chronos.CLI.Result do
       run.frame.time_s,
       run.effective_noise_seed,
       metrics.path_count,
+      length(run.frame.paths),
       metrics.modulation,
       metrics.ber,
       radio.path_power_sum,

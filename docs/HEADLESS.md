@@ -56,10 +56,14 @@ the earlier tick instead.
 - **Markdown** summarizes the selected replay, with distinct measurements and
   effective settings. It is for reading, not parsing.
 
-CSV files use a header and CRLF. Read `case_id_json`, `receiver_id_json` and
-`source_ids_json` as JSON after parsing the CSV. This preserves the exact
+CSV files use a header and CRLF. Read `case_id_json`, `receiver_id_json`,
+`channel_model_json` and `source_ids_json` as JSON after parsing the CSV. This preserves the exact
 identifiers, including commas and spreadsheet formula prefixes. Join exports
 on `project_sha256`, case, receiver and tick, not file name or row number.
+The transmitter IDs identify configured nodes; they do not imply every source
+contributed a retained path. The metrics CSV and report distinguish the
+DSP path count from the display path count. The display paths do not establish
+which paths were selected or discarded by the DSP cap.
 
 JSON and the headless sample CSV preserve the renderer's binary32 samples as
 round-trip decimal numbers. On this installation the JSON, CSV and Studio

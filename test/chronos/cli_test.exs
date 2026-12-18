@@ -50,11 +50,14 @@ defmodule Chronos.CLITest do
     metrics = result.("concrete-wall", "metrics-csv")
     assert metrics =~ "expected_clean_signal_power"
     assert metrics =~ "observed_block_power"
+    assert metrics =~ "display_path_count"
+    assert metrics =~ "finite_block_iid_v1"
     assert metrics =~ ",dBm,"
 
     markdown = result.("concrete-wall", "markdown")
     assert markdown =~ "Clean signal estimate"
     assert markdown =~ "Noisy block power"
+    assert markdown =~ "finite_block_iid_v1"
     assert markdown =~ "| dBm |"
   end
 
@@ -102,7 +105,10 @@ defmodule Chronos.CLITest do
     assert Enum.map(range["observations"], & &1["samples"]) ==
              Enum.map(expected, fn samples -> Enum.map(samples, &Tuple.to_list/1) end)
 
-    assert sample_csv(export(tmp, options, "samples-csv")) == List.flatten(expected)
+    sample_bytes = export(tmp, options, "samples-csv")
+    assert sample_bytes =~ "finite_block_iid_v1"
+    assert sample_bytes =~ "statistical"
+    assert sample_csv(sample_bytes) == List.flatten(expected)
   end
 
   @tag :tmp_dir
