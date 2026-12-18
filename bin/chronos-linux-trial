@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+"""Developer-only unsigned Chronos release staging for Linux x86-64."""
+import argparse
+import contextlib
+import fcntl
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+LIMIT = 512 * 1024 * 1024
+META_LIMIT = 2 * 1024 * 1024
+COUNT_LIMIT = 10_000
+TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+HASH = re.compile(r"[0-9a-f]{64}")
+REV = re.compile(r"[0-9a-f]{40}")
+COMPONENT = re.compile(r"[A-Za-z0-9_.+-]{1,255}")
+MARKER = "chronos-linux-x64-trial-v1\n"
+EMPTY = {"current": None, "previous": None}
+SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def checked_id(value):
+    require(isinstance(value, str) and TAG.fullmatch(value), "Invalid release ID.")
+    return value
+
+
+def checked_path(value):
+    require(isinstance(value, str) and len(value) <= 240 and all(
+        COMPONENT.fullmatch(part) and part not in (".", "..") for part in value.split("/")
+    ), "Invalid payload path.")
+
+
+def json_bytes(value):
+    return (json.dumps(value, separators=(",", ":"), sort_keys=True) + "\n").encode()
+
+
+def ordinary_file(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        require(stat.S_ISREG(os.fstat(fd).st_mode), "Expected a regular file.")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def collect(tree):
+    require(tree.is_dir() and not tree.is_symlink(), "Expected a real release directory.")
+    records = {}
+    total = 0
+    for item in sorted(tree.rglob("*")):
+        st = item.lstat()
+        if stat.S_ISDIR(st.st_mode):
+            continue
+        require(stat.S_ISREG(st.st_mode), "A release must contain only ordinary files and directories.")
+        name = item.relative_to(tree).as_posix()
+        checked_path(name)
+        total += st.st_size
+        require(total <= LIMIT and len(records) < COUNT_LIMIT, "Release exceeds the trial limits.")
+        with ordinary_file(item) as stream:
+            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+        records[name] = {"sha256": checksum, "size": st.st_size,
+                         "mode": 0o755 if st.st_mode & 0o111 else 0o644}
+    return records
+
+
+def verify_manifest(meta):
+    require(isinstance(meta, dict) and set(meta) == {"schema", "target", "id", "source", "files"}
+            and type(meta["schema"]) is int and meta["schema"] == 1
+            and meta["target"] == "linux-x86_64", "Invalid Linux trial manifest.")
+    checked_id(meta["id"])
+    require(isinstance(meta["source"], str) and REV.fullmatch(meta["source"]), "Expected a full source revision.")
+    files = meta["files"]
+    require(isinstance(files, dict) and 0 < len(files) <= COUNT_LIMIT, "Invalid file count.")
+    total = 0
+    for name, entry in files.items():
+        checked_path(name)
+        require(isinstance(entry, dict) and set(entry) == {"sha256", "size", "mode"}
+                and isinstance(entry["sha256"], str) and HASH.fullmatch(entry["sha256"])
+                and type(entry["size"]) is int and entry["size"] >= 0
+                and type(entry["mode"]) is int and entry["mode"] in (0o644, 0o755), "Invalid file record.")
+        total += entry["size"]
+        require(total <= LIMIT, "Release exceeds the unpacked size limit.")
+        parent = Path(name).parent
+        require(all(part.as_posix() not in files for part in (parent, *parent.parents)),
+                "Payload has a file/directory collision.")
+    require(all(files.get(name, {}).get("mode") == 0o755
+                for name in ("bin/chronos", "bin/chronos-studio", "bin/chronos-run")),
+            "Missing an executable bundled entry point.")
+    for pattern in (r"erts-[^/]+/bin/beam\.smp", r"lib/chronos-[^/]+/priv/native/chronos_dsp\.so",
+                    r"lib/chronos-[^/]+/priv/static/app\.js"):
+        require(sum(re.fullmatch(pattern, name) is not None for name in files) == 1,
+                "Missing or ambiguous ERTS, Chronos native library, or Studio asset.")
+    return files
+
+
+def pack(args):
+    files = collect(args.release)
+    meta = {"schema": 1, "target": "linux-x86_64", "id": args.id, "source": args.source, "files": files}
+    verify_manifest(meta)
+    raw = json_bytes(meta)
+    require(len(raw) <= META_LIMIT, "Manifest exceeds the trial limit.")
+    with tempfile.TemporaryDirectory(dir=args.archive.parent, prefix=".chronos-bundle-") as scratch:
+        tmp = Path(scratch) / "archive"
+        with tmp.open("wb") as output, gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as gz:
+            with tarfile.open(fileobj=gz, mode="w|", format=tarfile.USTAR_FORMAT) as archive:
+                header = tarfile.TarInfo("manifest.json")
+                header.mode = 0o644
+                header.size = len(raw)
+                archive.addfile(header, io.BytesIO(raw))
+                for name, entry in files.items():
+                    header = tarfile.TarInfo("release/" + name)
+                    header.size, header.mode = entry["size"], entry["mode"]
+                    with ordinary_file(args.release / name) as payload:
+                        archive.addfile(header, payload)
+        os.link(tmp, args.archive)  # Never replace a previously generated archive.
+    with ordinary_file(args.archive) as stream:
+        print(hashlib.file_digest(stream, "sha256").hexdigest())
+
+
+def unique_pairs(items):
+    result = dict(items)
+    require(len(items) == len(result), "Duplicate JSON key.")
+    return result
+
+
+def parse(raw):
+    return json.loads(raw, object_pairs_hook=unique_pairs)
+
+
+def unpack(snapshot, target):
+    release = target / "release"
+    release.mkdir()
+    with tarfile.open(snapshot, "r|gz") as archive:
+        first = archive.next()
+        require(first is not None and first.name == "manifest.json" and first.type == tarfile.REGTYPE
+                and first.size <= META_LIMIT, "Missing or oversized manifest.")
+        with archive.extractfile(first) as stream:
+            raw = stream.read()
+        meta = parse(raw)
+        files = verify_manifest(meta)
+        left = set(files)
+        while (member := archive.next()) is not None:
+            require(member.name.startswith("release/") and member.name[8:] in left
+                    and member.type == tarfile.REGTYPE and not member.sparse, "Unexpected archive member.")
+            name = member.name[8:]
+            left.remove(name)
+            entry = files[name]
+            require(member.size == entry["size"] and member.mode == entry["mode"], "Payload metadata mismatch.")
+            path = release / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with archive.extractfile(member) as source, path.open("xb") as sink:
+                shutil.copyfileobj(source, sink)
+            path.chmod(entry["mode"])
+        require(not left, "Missing archive payload.")
+    require(collect(release) == files, "Payload size, permissions or SHA-256 mismatch.")
+    (target / "manifest.json").write_bytes(raw)
+    return meta
+
+
+def private_directory(path):
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0,
+            "Install directories must be real, private and owned by this user.")
+
+
+def fsync_dir(folder):
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def store(prefix):
+    require(os.geteuid() != 0 and platform.system() == "Linux" and platform.machine() == "x86_64",
+            "This trial installer runs only as a non-root user on Linux x86-64.")
+    require(prefix.is_absolute() and prefix == prefix.resolve(), "Use an absolute install directory without symlinks.")
+    data = Path(os.environ.get("CHRONOS_DESKTOP_DATA_DIR") or
+                Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "chronos-dsp").resolve()
+    require(prefix != data and prefix not in data.parents and data not in prefix.parents,
+            "Keep the program directory separate from Chronos user data.")
+    prefix.mkdir(parents=True, mode=0o700, exist_ok=True)
+    private_directory(prefix)
+    lock = os.open(prefix / ".lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        require(stat.S_ISREG(os.fstat(lock).st_mode), "Invalid installer lock.")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        marker = prefix / "owner"
+        if not marker.exists() and not marker.is_symlink():
+            require({child.name for child in prefix.iterdir()} == {".lock"}, "Install directory is not an empty trial store.")
+            with marker.open("x") as out:
+                out.write(MARKER)
+        with ordinary_file(marker) as stream:
+            require(stream.read(len(MARKER) + 1).decode() == MARKER, "Not a Chronos trial install directory.")
+        versions = prefix / "versions"
+        versions.mkdir(mode=0o700, exist_ok=True)
+        private_directory(versions)
+        state = prefix / "active.json"
+        if state.exists() or state.is_symlink():
+            with ordinary_file(state) as stream:
+                active = parse(stream.read(1024))
+            require(isinstance(active, dict) and set(active) == set(EMPTY), "Invalid active-release state.")
+            for key in EMPTY:
+                if active[key] is not None:
+                    checked_id(active[key])
+            require(active["previous"] is None or (active["current"] and active["current"] != active["previous"]),
+                    "Invalid rollback state.")
+        else:
+            active = EMPTY.copy()
+        yield versions, active
+    finally:
+        os.close(lock)
+
+
+def set_active(prefix, state):
+    fd, name = tempfile.mkstemp(prefix=".active-", dir=prefix)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(json_bytes(state))
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(name, prefix / "active.json")
+        fsync_dir(prefix)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def read_installed(candidate):
+    private_directory(candidate)
+    require({p.name for p in candidate.iterdir()} == {"manifest.json", "release"},
+            "Unexpected entries in a managed release directory.")
+    require((candidate / "release").is_dir() and not (candidate / "release").is_symlink(),
+            "Managed release is not a real directory.")
+    with ordinary_file(candidate / "manifest.json") as stream:
+        raw = stream.read(META_LIMIT + 1)
+    require(len(raw) <= META_LIMIT, "Installed manifest exceeds the trial limit.")
+    meta = parse(raw)
+    files = verify_manifest(meta)
+    require(meta["id"] == candidate.name, "Installed release ID does not match its saved manifest.")
+    return files
+
+
+def verify_installed(candidate):
+    files = read_installed(candidate)
+    require(collect(candidate / "release") == files, "Installed release does not match its saved manifest.")
+
+
+def probe(release, scratch):
+    home, temp = scratch / "home", scratch / "tmp"
+    home.mkdir()
+    temp.mkdir()
+    with socket.socket(socket.AF_INET) as port:
+        port.bind(("127.0.0.1", 0))
+        number = str(port.getsockname()[1])
+    env = {"PATH": SYSTEM_PATH, "LANG": "C.UTF-8", "HOME": str(home), "TMPDIR": str(temp),
+           "CHRONOS_DESKTOP_DATA_DIR": str(scratch / "probe-data")}
+    cmd = [str(release / "bin" / "chronos-studio"), "--check", "--port", number]
+    with subprocess.Popen(cmd, cwd=scratch, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=True, text=True) as proc:
+        try:
+            output, _ = proc.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.communicate()
+            raise ValueError("Staged native startup timed out; nothing activated.") from None
+        require(proc.returncode == 0 and "native DSP ready" in output and "(new)." in output,
+                "Staged private native startup failed. The current release and your data were not changed.")
+
+
+def install(args, versions, current):
+    require(HASH.fullmatch(args.sha256), "Supply a verified archive SHA-256, from a trusted source.")
+    with tempfile.TemporaryDirectory(dir=versions, prefix=".stage-") as work:
+        folder = Path(work)
+        snapshot = folder / "archive"
+        digest = hashlib.sha256()
+        count = 0
+        with ordinary_file(args.archive) as src, snapshot.open("xb") as out:
+            while block := src.read(1024 * 1024):
+                count += len(block)
+                require(count <= LIMIT, "Archive exceeds the trial size limit.")
+                digest.update(block)
+                out.write(block)
+        require(digest.hexdigest() == args.sha256, "Archive SHA-256 mismatch; nothing activated.")
+        candidate = folder / "candidate"
+        candidate.mkdir(mode=0o700)
+        meta = unpack(snapshot, candidate)
+        destination = versions / meta["id"]
+        require(not destination.exists() and not destination.is_symlink(), "That release ID already exists.")
+        probe(candidate / "release", folder)
+        for root, directories, files in os.walk(candidate, topdown=False):
+            for filename in files:
+                with ordinary_file(Path(root) / filename) as stream:
+                    os.fsync(stream.fileno())
+            fsync_dir(Path(root))
+        candidate.rename(destination)
+        fsync_dir(versions)
+        set_active(args.prefix, {"current": meta["id"], "previous": current["current"]})
+        print(f"Activated {meta['id']} (unsigned trial).")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prefix", type=Path, default=Path.home() / ".local/opt/chronos-linux-trial")
+    commands = parser.add_subparsers(dest="command", required=True)
+    bundle = commands.add_parser("bundle")
+    bundle.add_argument("release", type=Path)
+    bundle.add_argument("archive", type=Path)
+    bundle.add_argument("--id", required=True)
+    bundle.add_argument("--source", required=True)
+    installer = commands.add_parser("install")
+    installer.add_argument("archive", type=Path)
+    installer.add_argument("--sha256", required=True)
+    for name in ("status", "rollback", "uninstall", "release-path"):
+        commands.add_parser(name)
+    args = parser.parse_args()
+    os.umask(0o077)
+    try:
+        if args.command == "bundle":
+            pack(args)
+            return
+        with store(args.prefix) as (versions, active):
+            if args.command == "install":
+                install(args, versions, active)
+            elif args.command == "status":
+                print(json.dumps(active, sort_keys=True))
+            elif args.command == "release-path":
+                require(active["current"] is not None, "No installed release.")
+                candidate = versions / active["current"]
+                verify_installed(candidate)
+                print(candidate / "release")
+            elif args.command == "rollback":
+                require(active["previous"] is not None, "No previous release to restore.")
+                target = versions / active["previous"]
+                verify_installed(target)
+                with tempfile.TemporaryDirectory(dir=versions, prefix=".stage-") as work:
+                    probe(target / "release", Path(work))
+                set_active(args.prefix, {"current": active["previous"], "previous": active["current"]})
+                print(f"Restored {active['previous']}.")
+            elif args.command == "uninstall":
+                candidates = sorted(versions.iterdir())
+                for candidate in candidates:
+                    checked_id(candidate.name)
+                    read_installed(candidate)  # Identify only managed release directories.
+                set_active(args.prefix, EMPTY)
+                for candidate in candidates:
+                    shutil.rmtree(candidate)
+                print("Removed trial releases. Chronos user data was not removed.")
+    except (OSError, ValueError, tarfile.TarError, subprocess.TimeoutExpired) as exc:
+        parser.exit(1, f"chronos-linux-trial: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()
