@@ -52,6 +52,9 @@ try {
         'HEX_MIRROR_URL','HEX_TRUSTED_MIRROR_URL')) {
         Require ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) 'No alternate or unsafe registry configuration is allowed.'
     }
+    Require ([string]::IsNullOrWhiteSpace($env:MIX_REBAR3) -and
+        $env:REBAR_CACHE_DIR -ieq (Join-Path $BuildRoot 'rebar-cache')) 'Use only the isolated local Rebar installation.'
+    Assert-PrivateItem $env:REBAR_CACHE_DIR
     Initialize-PrivateDirectory $env:MIX_HOME
     Initialize-PrivateDirectory $env:HEX_HOME
 
@@ -90,14 +93,19 @@ true = String.downcase(Path.expand(root)) == String.downcase(Path.expand(System.
 {:ok, _} = Application.ensure_all_started(:hex)
 Hex.State = Code.ensure_loaded!(Hex.State)
 "2.8.0" = to_string(Application.spec(:hex, :vsn))
+nil = Mix.Rebar.env_rebar_path(:rebar3)
+path = Mix.Rebar.local_rebar_path(:rebar3)
+{"escript.exe", [^path, "version"]} = Mix.Rebar.rebar_args(:rebar3, ["version"])
+expected = "924576737f0d3098e1fa4691e6f542bf61036d234c61ebdc18aafef8e2bccf67"
+^expected = path |> File.read!() |> then(&:crypto.hash(:sha256, &1)) |> Base.encode16(case: :lower)
 '@)
     Push-Location -LiteralPath $BuildRoot
     try {
         [void] (Invoke-Checked $mix @('archive.install',$archive,'--force'))
-        [void] (Invoke-Checked $mix @('run','--no-mix-exs','--no-start',$probe))
         $actualRebar = Invoke-Checked $escript @($rebar,'version')
         Require ($actualRebar -match '\Arebar 3\.25\.1 on Erlang/OTP 28 Erts 16\.2(?:\s|\z)') 'Rebar did not run the approved version on the pinned OTP.'
         [void] (Invoke-Checked $mix @('local.rebar','rebar3',$rebar,'--force'))
+        [void] (Invoke-Checked $mix @('run','--no-mix-exs','--no-start',$probe))
     } finally { Pop-Location }
     Write-Output 'PASS: Hex 2.8.0 compiled from official source, loaded Hex.State, and native Rebar 3.25.1 ran on OTP 28.3.1'
 

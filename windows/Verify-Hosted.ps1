@@ -99,6 +99,11 @@ function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) 
 try {
     $tools = Join-Path $env:RUNNER_TEMP ('chronos-tools-' + [Guid]::NewGuid().ToString('N'))
     Initialize-PrivateDirectory $tools
+    $env:TEMP = $tools
+    $env:TMP = $tools
+    $env:REBAR_CACHE_DIR = Join-Path $tools 'rebar-cache'
+    Initialize-PrivateDirectory $env:REBAR_CACHE_DIR
+    [Environment]::SetEnvironmentVariable('MIX_REBAR3', $null)
     $account = New-LocalUser -Name $signIn -Password $password
     $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
     if ($account.SID.Value -notin @(Get-LocalGroupMember -SID $users | ForEach-Object { $_.SID.Value })) {
