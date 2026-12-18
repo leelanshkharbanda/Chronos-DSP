@@ -6,6 +6,7 @@ defmodule Chronos.Sweep.Checkpoint do
   """
 
   alias Chronos.{PrivateFS, SimFrame, Sweep}
+  alias Chronos.Sweep.Plan
 
   @row_bytes 64 * 1024
   @manifest_filename "manifest.json"
@@ -29,7 +30,7 @@ defmodule Chronos.Sweep.Checkpoint do
   defp read(store, plan, engine, tolerate? \\ false) do
     manifest = %{
       "format" => "chronos-sweep-checkpoint",
-      "version" => 1,
+      "version" => Plan.schema_version(plan),
       "plan_id" => plan.id,
       "project_sha256" => plan.project_sha256,
       "project_schema_version" => plan.project_schema_version,
@@ -38,6 +39,11 @@ defmodule Chronos.Sweep.Checkpoint do
       "case_count" => length(plan.runs),
       "engine" => engine
     }
+
+    manifest =
+      if plan.experiment,
+        do: Map.put(manifest, "experiment_sha256", plan.experiment.sha256),
+        else: manifest
 
     with :ok <- prepare(store, manifest) do
       Enum.reduce_while(plan.runs, {:ok, %{}, []}, fn run, {:ok, rows, errors} ->
@@ -164,7 +170,7 @@ defmodule Chronos.Sweep.Checkpoint do
              true <- sha256(payload) == digest,
              {:ok, row} when is_map(row) <- Jason.decode(payload),
              true <- matching_row?(run, row),
-             true <- valid_outcome?(row, engine) do
+             true <- valid_outcome?(row, engine, run) do
           {:ok, row}
         else
           _ -> failure("Checkpoint case #{run.index} is damaged or has different inputs.")
@@ -183,8 +189,22 @@ defmodule Chronos.Sweep.Checkpoint do
       is_map(row["differences_from_source"])
   end
 
-  defp valid_outcome?(%{"status" => "error", "error" => error}, _engine) do
+  defp valid_outcome?(%{"status" => "error", "error" => error}, _engine, _run) do
     is_map(error) and Enum.all?(~w(code field message), &is_binary(error[&1]))
+  end
+
+  defp valid_outcome?(
+         %{"status" => "ok", "samples" => samples, "measurement" => measurement} = row,
+         engine,
+         %{capture_sample_bound: capture}
+       ) do
+    is_map(measurement) and is_list(samples) and length(samples) == capture and
+      measurement["complex_sample_count"] == capture and valid_samples?(samples) and
+      bounded?(measurement["sample_power_linear"], 0, 1.0e79) and
+      valid_rf_score?(measurement, row["receiver_report"]) and
+      valid_rf_engine?(row, engine) and
+      valid_optional_samples?(row["aligned_samples"], SimFrame.sample_count()) and
+      valid_optional_samples?(row["payload_window_samples"], SimFrame.sample_count())
   end
 
   defp valid_outcome?(
@@ -194,20 +214,68 @@ defmodule Chronos.Sweep.Checkpoint do
            "measurement" => measurement,
            "engine" => engine
          },
-         engine
+         engine,
+         _run
        ) do
     is_map(measurement) and is_list(samples) and
       length(samples) == SimFrame.sample_count() and
       length(samples) == measurement["complex_sample_count"] and
       bounded?(measurement["sample_power_linear"], 0, 1.0e79) and
       bounded?(measurement["ber"], 0, 1) and
-      Enum.all?(samples, fn
-        [re, im] -> bounded?(re, -3.403e38, 3.403e38) and bounded?(im, -3.403e38, 3.403e38)
-        _ -> false
-      end)
+      valid_samples?(samples)
   end
 
-  defp valid_outcome?(_, _), do: false
+  defp valid_outcome?(_, _, _), do: false
+
+  defp valid_samples?(samples) do
+    Enum.all?(samples, fn
+      [re, im] -> bounded?(re, -3.403e38, 3.403e38) and bounded?(im, -3.403e38, 3.403e38)
+      _ -> false
+    end)
+  end
+
+  defp valid_optional_samples?(nil, _bound), do: true
+
+  defp valid_optional_samples?(samples, bound),
+    do: is_list(samples) and length(samples) <= bound and valid_samples?(samples)
+
+  defp valid_rf_engine?(%{"engine_state" => "rendered", "engine" => engine}, engine), do: true
+
+  defp valid_rf_engine?(
+         %{"engine_state" => "not_exercised", "engine" => nil, "samples" => samples},
+         _
+       ),
+       do: Enum.all?(samples, fn [re, im] -> re == 0 and im == 0 end)
+
+  defp valid_rf_engine?(_, _), do: false
+
+  defp valid_rf_score?(
+         %{"ber_status" => "unsupported", "ber" => nil, "bits_evaluated" => nil},
+         nil
+       ),
+       do: true
+
+  defp valid_rf_score?(measurement, report) when is_map(report) do
+    keys = ~w(ber sync_status trials bits_evaluated bits_discarded bit_errors)
+    evaluated = report["bits_evaluated"]
+    errors = report["bit_errors"]
+
+    Map.take(measurement, keys) === Map.take(report, keys) and
+      case measurement["ber_status"] do
+        "evaluated" ->
+          report["sync_status"] == "acquired" and is_integer(evaluated) and evaluated > 0 and
+            is_integer(errors) and errors in 0..evaluated and report["ber"] == errors / evaluated
+
+        "unavailable" ->
+          report["sync_status"] in ["failed", "not_attempted"] and evaluated == 0 and
+            report["ber"] == nil and errors == nil
+
+        _ ->
+          false
+      end
+  end
+
+  defp valid_rf_score?(_, _), do: false
 
   defp bounded?(number, lo, hi), do: is_number(number) and number >= lo and number <= hi
 

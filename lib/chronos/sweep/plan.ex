@@ -4,10 +4,13 @@ defmodule Chronos.Sweep.Plan do
   Axes are ordered: material, carrier in Hz, receiver ID, tick, then base seed.
   """
 
-  alias Chronos.{Material, Project, RunState, SimFrame}
+  alias Chronos.{Experiment, Material, Project, RunState, SimFrame}
+  alias Chronos.Receiver.Packet
   alias Chronos.RunState.Options
 
-  @schema_version 1
+  @spec_version 1
+  @configured_schema_version 2
+  @max_dsp_render_samples 262_144
   @max_spec_bytes 16_384
   @max_axis_size 32
   @max_cases 256
@@ -26,7 +29,7 @@ defmodule Chronos.Sweep.Plan do
     :estimate,
     :runs
   ]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [:experiment]
 
   @doc "Maximum size of an encoded sweep specification."
   def max_spec_bytes, do: @max_spec_bytes
@@ -50,11 +53,11 @@ defmodule Chronos.Sweep.Plan do
   def new(%Project{} = project, spec) when is_map(spec) do
     with :ok <- validate_fields(spec),
          {:ok, source} <- Project.case_for(project, spec["case_id"]),
-         :ok <- supported_source(source),
+         {:ok, experiment} <- parse_experiment(source),
          {:ok, project_bytes} <- Project.encode(project),
          {:ok, wall} <- selected_wall(source, spec),
          {:ok, axes} <- axes(source, wall, spec),
-         {:ok, estimate} <- estimate(source, axes) do
+         {:ok, estimate} <- estimate(source, axes, experiment) do
       project_sha256 =
         project_bytes
         |> Jason.decode!(objects: :ordered_objects)
@@ -65,7 +68,7 @@ defmodule Chronos.Sweep.Plan do
       id =
         sha256(
           Jason.encode!([
-            @schema_version,
+            schema_version(experiment),
             project_sha256,
             source.id,
             wall && to_string(wall.id),
@@ -94,7 +97,11 @@ defmodule Chronos.Sweep.Plan do
 
       runs =
         Enum.with_index(runs, 1)
-        |> Enum.map(fn {run, index} -> Map.merge(run, %{index: index, id: "#{id}:#{index}"}) end)
+        |> Enum.map(fn {run, index} ->
+          run
+          |> Map.merge(%{index: index, id: "#{id}:#{index}"})
+          |> Map.merge(run_identity(experiment, run.receiver_id))
+        end)
 
       {:ok,
        %__MODULE__{
@@ -102,6 +109,7 @@ defmodule Chronos.Sweep.Plan do
          project_sha256: project_sha256,
          project_schema_version: Project.schema_version(project),
          source: source,
+         experiment: experiment,
          wall: wall,
          axes: axes,
          estimate: estimate,
@@ -112,19 +120,46 @@ defmodule Chronos.Sweep.Plan do
 
   def new(_, _), do: invalid("sweep", "Choose a valid project and sweep specification.")
 
-  defp supported_source(%{experiment: nil}), do: :ok
+  defp parse_experiment(%{experiment: nil}), do: {:ok, nil}
 
-  defp supported_source(_source),
+  defp parse_experiment(source),
     do:
-      invalid(
-        "case_id",
-        "Sweeps do not yet run explicit RF experiment policies. Replay this case with chronos-run, or select a raw preview case."
-      )
+      Experiment.parse(source.experiment, source.checkpoint.world, source.settings.channel_model)
+
+  @doc false
+  def schema_version(%__MODULE__{experiment: experiment}), do: schema_version(experiment)
+  def schema_version(nil), do: 1
+  def schema_version(%{}), do: @configured_schema_version
+
+  @doc "Receiver node IDs eligible for the case, preserving source-policy bindings."
+  def receiver_ids(%{experiment: %{"source_policy" => %{"receivers" => bound}}}) do
+    Enum.map(bound, &Map.fetch!(&1, "node_id"))
+  end
+
+  def receiver_ids(source) do
+    for {id, %{type: :rx}} <- source.checkpoint.world.nodes, do: to_string(id)
+  end
+
+  defp run_identity(nil, _receiver), do: %{}
+
+  defp run_identity(experiment, receiver) do
+    source = experiment.document["source_policy"]
+    receiver_binding = source && Enum.find(source["receivers"], &(&1["node_id"] == receiver))
+    serving = source && Enum.find(source["sources"], &(&1["key"] == source["serving_source_key"]))
+
+    %{
+      experiment_sha256: experiment.sha256,
+      receiver_key: receiver_binding && receiver_binding["key"],
+      serving_source_key: serving && serving["key"],
+      serving_transmitter_id: serving && serving["node_id"],
+      capture_sample_bound: capture_samples(experiment)
+    }
+  end
 
   @doc "Reports explicit dimensions, estimated work and the seed policy without simulation."
   def preview(%__MODULE__{} = plan) do
     %{
-      schema_version: @schema_version,
+      schema_version: schema_version(plan),
       plan_id: plan.id,
       project_sha256: plan.project_sha256,
       source_case_id: plan.source.id,
@@ -141,9 +176,41 @@ defmodule Chronos.Sweep.Plan do
       estimate: plan.estimate,
       axes: plan.axes,
       units: %{carrier_hz: "Hz", ticks: "0.1 s steps", seeds: "integer"},
-      seed_policy: @seed_policy
+      seed_policy: seed_policy(plan.experiment)
     }
+    |> add_experiment(plan)
   end
+
+  defp add_experiment(preview, %{experiment: nil}), do: preview
+
+  defp add_experiment(preview, plan) do
+    experiment = plan.experiment
+
+    Map.merge(preview, %{
+      project_schema_version: plan.project_schema_version,
+      experiment: %{
+        sha256: experiment.sha256,
+        digest_basis: "canonical_embedded_experiment_json",
+        document: experiment.document
+      },
+      sample_amplitude_unit: "renderer_amplitude",
+      studio_setting_overrides:
+        if(experiment.kind == :sources, do: ~w(tx_power tx_gain_dbi modulation), else: [])
+    })
+  end
+
+  defp seed_policy(%{
+         kind: :sources,
+         document: %{"source_policy" => %{"mode" => "synchronized_shared"}}
+       }),
+       do:
+         "Base seed and tick select receiver-keyed noise. The shared waveform combines them with the saved common seed and fixed shared stream identity. Compare like ticks and seeds."
+
+  defp seed_policy(%{kind: :sources}),
+    do:
+      "Base seed and tick are combined with stable source and receiver keys. Saved per-source waveform seeds are not replaced. Compare like ticks and seeds; do not pool across receivers."
+
+  defp seed_policy(_), do: @seed_policy
 
   @doc false
   def invalid(field, message),
@@ -154,12 +221,12 @@ defmodule Chronos.Sweep.Plan do
       Enum.any?(Map.keys(spec), &(&1 not in @fields)) ->
         invalid("sweep", "Unknown sweep fields. Use only #{Enum.join(@fields, ", ")}.")
 
-      spec["version"] !== @schema_version ->
+      spec["version"] !== @spec_version ->
         {:error,
          %{
            code: :incompatible_version,
            field: "version",
-           message: "Expected sweep specification version #{@schema_version}."
+           message: "Expected sweep specification version #{@spec_version}."
          }}
 
       Map.has_key?(spec, "case_id") and not valid_id?(spec["case_id"]) ->
@@ -195,8 +262,7 @@ defmodule Chronos.Sweep.Plan do
     settings = source.settings
     saved_material = wall && to_string(wall.material)
 
-    receiver_ids =
-      for {id, %{type: :rx}} <- source.checkpoint.world.nodes, do: to_string(id)
+    receiver_ids = receiver_ids(source)
 
     with {:ok, materials} <-
            axis(
@@ -220,7 +286,7 @@ defmodule Chronos.Sweep.Plan do
              "receiver_ids",
              source.receiver_id,
              &(&1 in receiver_ids),
-             "Use exact receiver IDs from this case."
+             "Use exact receiver node IDs bound to this case, not physical keys."
            ),
          {:ok, ticks} <-
            axis(
@@ -237,7 +303,8 @@ defmodule Chronos.Sweep.Plan do
              settings.seed,
              &match?({:ok, _}, Options.validate_seed_value(&1)),
              "Use integer base seeds from 0 through 4294967295."
-           ) do
+           ),
+         :ok <- check_selected_receivers(source, receivers, receiver_ids) do
       {:ok,
        %{
          materials: materials,
@@ -247,6 +314,14 @@ defmodule Chronos.Sweep.Plan do
          seeds: seeds
        }}
     end
+  end
+
+  defp check_selected_receivers(%{experiment: nil}, _selected, _available), do: :ok
+
+  defp check_selected_receivers(_source, selected, available) do
+    if Enum.all?(selected, &(&1 in available)),
+      do: :ok,
+      else: invalid("receiver_ids", "Select a receiver explicitly bound to this RF experiment.")
   end
 
   defp axis(spec, key, default, validate, message) do
@@ -268,7 +343,7 @@ defmodule Chronos.Sweep.Plan do
 
   defp valid_id?(id), do: is_binary(id) and byte_size(id) in 1..256 and String.valid?(id)
 
-  defp estimate(source, axes) do
+  defp estimate(source, axes, experiment) do
     world = source.checkpoint.world
     settings = source.settings
     case_count = axes |> Map.values() |> Enum.map(&length/1) |> Enum.product()
@@ -281,8 +356,13 @@ defmodule Chronos.Sweep.Plan do
 
     # A relative screening estimate, not a runtime measurement. Candidate reflection
     # orders multiply, and each candidate may inspect the scene's wall polygons.
+    source_mode? = match?(%{kind: :sources}, experiment)
+    geometry_passes = if source_mode?, do: 2, else: 1
+    capture = capture_samples(experiment)
+    dsp_render_sample_bound = case_count * capture * render_calls(experiment)
+
     geometry_work =
-      case_count * max(1, transmitters) * (1 + vertices) *
+      case_count * max(1, transmitters) * geometry_passes * (1 + vertices) *
         (1 + reflection_sequences(walls, settings.max_bounces))
 
     cond do
@@ -307,11 +387,17 @@ defmodule Chronos.Sweep.Plan do
           "Estimated geometry work exceeds the sweep budget. Reduce the case count or reflection depth."
         )
 
+      experiment && dsp_render_sample_bound > @max_dsp_render_samples ->
+        invalid(
+          "axes",
+          "Configured DSP render sample bound exceeds #{@max_dsp_render_samples}. Reduce cases or source count."
+        )
+
       true ->
         {:ok,
          %{
            receiver_blocks: case_count,
-           complex_samples: case_count * SimFrame.sample_count(),
+           complex_samples: case_count * capture,
            world_tick_steps: tick_steps,
            relative_geometry_work: geometry_work,
            limits: %{
@@ -319,8 +405,37 @@ defmodule Chronos.Sweep.Plan do
              world_tick_steps: @max_world_ticks,
              relative_geometry_work: @max_geometry_work
            }
-         }}
+         }
+         |> add_render_cost(experiment, capture, dsp_render_sample_bound)}
     end
+  end
+
+  defp capture_samples(%{mode: :timing_aligned}),
+    do: Packet.capture_length(SimFrame.sample_count())
+
+  defp capture_samples(_), do: SimFrame.sample_count()
+
+  # One clean DSP call per independent waveform (or one shared wave), plus a
+  # separately generated noise block. Empty paths or zero noise can skip calls.
+  defp render_calls(%{
+         kind: :sources,
+         document: %{"source_policy" => %{"mode" => "independent", "sources" => sources}}
+       }),
+       do: length(sources) + 1
+
+  defp render_calls(%{kind: :sources}), do: 2
+  defp render_calls(_), do: 1
+
+  defp add_render_cost(cost, nil, _capture, _bound), do: cost
+
+  defp add_render_cost(cost, experiment, capture, bound) do
+    cost
+    |> Map.merge(%{
+      capture_samples_per_case: capture,
+      dsp_calls_per_case_bound: render_calls(experiment),
+      dsp_render_sample_bound: bound
+    })
+    |> put_in([:limits, :dsp_render_samples], @max_dsp_render_samples)
   end
 
   defp reflection_sequences(walls, bounces) when walls > 0 and bounces > 0 do

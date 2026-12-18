@@ -5,7 +5,7 @@ defmodule Chronos.Sweep.Results do
   """
 
   alias Chronos.{Export, Modem, Project}
-  alias Chronos.Sweep.Plan
+  alias Chronos.Sweep.{Plan, RFResult}
 
   @axes [:material, :carrier_hz, :receiver_id, :tick]
   @radio_fields ~w(power_unit path_power_sum expected_clean_signal_power observed_block_power
@@ -14,19 +14,37 @@ defmodule Chronos.Sweep.Results do
 
   def new(plan, engine, status, progress, rows) do
     %{
-      schema_version: 1,
+      schema_version: Plan.schema_version(plan),
       plan: Plan.preview(plan),
       engine: engine,
       status: status,
       progress: progress,
       rows: rows,
       summaries: summarize(plan, rows),
-      limitations: [
-        "Illustrative teaching model; not field calibration.",
-        "Block BER is not a probability claim. Zero observed errors do not establish zero error probability.",
-        "Across-seed sample standard deviations are descriptive, not confidence intervals. Fewer than two successful seeds give no spread estimate."
-      ]
+      limitations:
+        [
+          "Illustrative teaching model; not field calibration.",
+          "Block BER is not a probability claim. Zero observed errors do not establish zero error probability.",
+          "Across-seed sample standard deviations are descriptive, not confidence intervals. Fewer than two successful seeds give no spread estimate."
+        ] ++ rf_limitations(plan)
     }
+  end
+
+  defp rf_limitations(%{experiment: nil}), do: []
+
+  defp rf_limitations(_plan) do
+    [
+      "Complex sample counts describe the full pre-correction capture; evaluated and discarded payload bits come from the receiver report.",
+      "BER summaries include scored blocks only. Failed synchronization and unsupported BER are recorded, not treated as zero errors.",
+      "SNR and SINR are distinct expected ratios, not post-equalization measurements."
+    ]
+  end
+
+  def row(%{experiment: %{}} = plan, input, observation) do
+    plan
+    |> row_header(input)
+    |> Map.merge(RFResult.row(observation))
+    |> Map.put("status", "ok")
   end
 
   def row(plan, input, %{frame: frame, samples: samples}) do
@@ -93,7 +111,8 @@ defmodule Chronos.Sweep.Results do
       csv(
         ~w(plan_id source_case_id_json sweep_status engine) ++
           List.replace_at(fields, 4, "receiver_id_json") ++
-          measures ++ ~w(differences_json error_json) ++ studio_headers(result)
+          measures ++
+          ~w(differences_json error_json) ++ rf_row_headers(result) ++ studio_headers(result)
       ),
       for row <- result.rows do
         values =
@@ -109,7 +128,7 @@ defmodule Chronos.Sweep.Results do
             [
               Jason.encode!(row["differences_from_source"]),
               if(row["error"], do: Jason.encode!(row["error"]))
-            ] ++ studio_values(result)
+            ] ++ rf_row_values(result, row) ++ studio_values(result)
         )
       end
     ]
@@ -121,7 +140,7 @@ defmodule Chronos.Sweep.Results do
         ~w(plan_id sweep_status engine material carrier_hz receiver_id_json tick requested_seeds_json
         successful_seeds_json failed_seeds_json complex_sample_count sample_power_linear_mean
         sample_power_linear_sample_sd block_ber_mean block_ber_sample_sd) ++
-          studio_headers(result)
+          rf_summary_headers(result) ++ studio_headers(result)
       ),
       for row <- result.summaries do
         csv(
@@ -141,11 +160,43 @@ defmodule Chronos.Sweep.Results do
             row.sample_power_linear.sample_sd,
             row.block_ber.mean,
             row.block_ber.sample_sd
-          ] ++ studio_values(result)
+          ] ++ rf_summary_values(result, row) ++ studio_values(result)
         )
       end
     ]
   end
+
+  @rf_columns ~w(receiver_model observed_power_window trials sync_status sync_failure ber_status
+                  bits_discarded symbols_evaluated symbols_discarded snr_db snr_state sinr_db sinr_state)
+  @rf_identity ~w(experiment_sha256 receiver_key serving_source_key serving_transmitter_id engine_state)
+  @rf_summary ~w(acquired_seeds failed_sync_seeds ber_unavailable_seeds)a
+
+  defp rf_row_headers(%{schema_version: 2}),
+    do: @rf_identity ++ @rf_columns ++ ~w(receiver_report_json source_metrics_json)
+
+  defp rf_row_headers(_), do: []
+
+  defp rf_row_values(%{schema_version: 2}, row) do
+    Enum.map(@rf_identity, &row[&1]) ++
+      Enum.map(@rf_columns, &get_in(row, ["measurement", &1])) ++
+      Enum.map(~w(receiver_report source_metrics), &if(row[&1], do: Jason.encode!(row[&1])))
+  end
+
+  defp rf_row_values(_, _), do: []
+
+  defp rf_summary_headers(%{schema_version: 2}),
+    do:
+      ~w(experiment_sha256 acquired_seeds_json failed_sync_seeds_json ber_unavailable_seeds_json bits_evaluated bits_discarded bit_errors)
+
+  defp rf_summary_headers(_), do: []
+
+  defp rf_summary_values(%{schema_version: 2, plan: %{experiment: %{sha256: sha}}}, row) do
+    [sha] ++
+      Enum.map(@rf_summary, &Jason.encode!(Map.fetch!(row, &1))) ++
+      [row.bits_evaluated, row.bits_discarded, row.bit_errors]
+  end
+
+  defp rf_summary_values(_, _), do: []
 
   @studio_fields ~w(project_id revision generation snapshot_sha256)
 
@@ -196,10 +247,14 @@ defmodule Chronos.Sweep.Results do
         failed_seeds: for(%{"status" => "error", "seed" => seed} <- seen, do: seed),
         complex_sample_count: samples,
         sample_power_linear: stats(good, "sample_power_linear"),
-        block_ber: stats(good, "ber")
+        block_ber: stats(Enum.filter(good, &is_number(&1["measurement"]["ber"])), "ber")
       })
+      |> add_rf_summary(plan, good)
     end
   end
+
+  defp add_rf_summary(summary, %{experiment: nil}, _good), do: summary
+  defp add_rf_summary(summary, _plan, good), do: Map.merge(summary, RFResult.summary(good))
 
   defp stats([], _key), do: %{n: 0, mean: nil, sample_sd: nil}
 

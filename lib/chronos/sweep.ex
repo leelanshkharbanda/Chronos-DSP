@@ -5,7 +5,7 @@ defmodule Chronos.Sweep do
   """
 
   alias Chronos.{DSP, Project, World}
-  alias Chronos.Sweep.{Checkpoint, Plan, Results}
+  alias Chronos.Sweep.{Checkpoint, Plan, Results, RFResult}
 
   @pause_ms 10
 
@@ -163,24 +163,25 @@ defmodule Chronos.Sweep do
   defp run_case(plan, input, engine) do
     with {:ok, item} <- apply_inputs(plan, input),
          {:ok, observation} <- Project.render_batch_case(item, input.tick, input.receiver_id),
-         :ok <- same_engine(observation, engine) do
+         :ok <- same_engine(RFResult.engine(observation), observation, engine) do
       Results.row(plan, input, observation)
     else
       {:error, failure} -> Results.failed_row(plan, input, failure)
     end
   end
 
-  defp same_engine(observation, expected) do
-    case observation.frame.metrics.radio.engine do
-      nil ->
-        error(:run_failed, "receiver", "No DSP block was produced for this receiver.")
+  # A cochannel policy can retain no paths and specify exactly zero noise.
+  # This valid all-zero observation never calls a DSP backend.
+  defp same_engine(nil, %{engine: nil}, _expected), do: :ok
 
-      engine ->
-        if Project.engine_provenance(engine) == expected do
-          :ok
-        else
-          error(:run_failed, "engine", "The DSP engine changed during this sweep.")
-        end
+  defp same_engine(nil, _observation, _expected),
+    do: error(:run_failed, "receiver", "No DSP block was produced for this receiver.")
+
+  defp same_engine(engine, _observation, expected) do
+    if engine != "mixed" and Project.engine_provenance(engine) == expected do
+      :ok
+    else
+      error(:run_failed, "engine", "The DSP engine changed during this sweep.")
     end
   end
 

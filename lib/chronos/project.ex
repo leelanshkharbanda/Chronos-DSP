@@ -203,15 +203,14 @@ defmodule Chronos.Project do
   end
 
   @doc false
-  def render_batch_case(%Case{experiment: %{}}, _tick, _receiver_id),
-    do:
-      error(:invalid_input, "case_id", "Batch sweeps do not run explicit RF experiment policies.")
-
   def render_batch_case(%Case{} = item, tick, receiver_id) do
     case SimServer.start_batch_project(item.settings, item.checkpoint, receiver_id) do
       {:ok, pid} ->
         try do
-          observe(pid, tick, receiver_id)
+          render_case(pid, item, tick: tick, receiver_id: receiver_id)
+        rescue
+          exception in [ArgumentError, RuntimeError] ->
+            runtime_error(Exception.message(exception))
         catch
           :exit, _ -> runtime_error(:session_stopped)
         after
