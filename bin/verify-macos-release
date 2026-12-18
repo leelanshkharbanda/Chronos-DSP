@@ -1,0 +1,172 @@
+#!/bin/bash
+set -euo pipefail
+
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+
+if [[ $# -ne 2 || ( $1 != --audit && $1 != --smoke ) ]]; then
+  printf 'Usage: %s {--audit|--smoke} RELEASE_DIR\n' "${0##*/}" >&2
+  exit 2
+fi
+[[ $(uname -s) == Darwin ]] || fail "Run this check on macOS."
+mode=$1
+release=$(cd -- "$2" && pwd -P) || fail "Release directory is missing."
+[[ -x $release/bin/chronos ]] || fail "Missing executable bin/chronos."
+[[ -r $release/releases/start_erl.data ]] || fail "Missing release version data."
+read -r erts version extra <<< "$(cat "$release/releases/start_erl.data")"
+[[ $erts =~ ^[0-9]+(\.[0-9]+)*$ && $version =~ ^[0-9]+(\.[0-9]+)*$ && -z $extra ]] || fail "Expected numeric ERTS and release versions."
+beam="erts-$erts/bin/beam.smp"
+nif="lib/chronos-$version/priv/native/chronos_dsp.so"
+assets=( app.js app.css js/three_scene.js vendor/echarts.min.js
+  vendor/three.module.min.js vendor/three.core.min.js vendor/OrbitControls.js
+  vendor/ViewHelper.js vendor/CSS2DRenderer.js )
+
+[[ -x $release/$beam ]] || fail "Missing bundled ERTS: $beam."
+[[ -s $release/$nif ]] || fail "Missing Rust DSP: $nif."
+for asset in "${assets[@]}"; do
+  [[ -s $release/lib/chronos-$version/priv/static/$asset ]] || fail "Missing studio asset: $asset."
+done
+
+if [[ $mode == --audit ]]; then
+  # This is a conservative preflight. Relative loader paths must resolve inside
+  # the release. Do not guess at @rpath or @executable_path search order.
+  [[ -z $(find "$release" -type l -print -quit) ]] || fail "Staged release contains a symlink."
+  arch=arm64
+  lipo "$release/$beam" -verify_arch "$arch" || fail "ERTS is not $arch."
+  lipo "$release/$nif" -verify_arch "$arch" || fail "Rust DSP is not $arch."
+
+  count=0
+  failures=0
+  while IFS= read -r -d '' binary; do
+    kind=$(file -b -- "$binary") || fail "Cannot inspect ${binary#"$release"/}."
+    [[ $kind == *Mach-O* ]] || continue
+    count=$((count + 1))
+    if ! lipo "$binary" -verify_arch "$arch" 2>/dev/null; then
+      printf 'Wrong architecture: %s\n' "${binary#"$release"/}" >&2
+      failures=$((failures + 1))
+      continue
+    fi
+    commands=$(otool -arch "$arch" -l "$binary") || fail "Cannot read Mach-O commands."
+    loads=$(awk '
+      $1 == "cmd" { load = $2 ~ /^LC_(LOAD|LOAD_WEAK|LAZY_LOAD|REEXPORT|LOAD_UPWARD)_DYLIB$/ }
+      load && $1 == "name" {
+        sub(/^[[:space:]]+name[[:space:]]+/, ""); sub(/ \(offset [0-9]+\)$/, ""); print
+      }' <<< "$commands")
+    while IFS= read -r path; do
+      case "$path" in
+        ''|/usr/lib/*|/System/Library/*) continue ;;
+        @loader_path/*)
+          bundled="${binary%/*}/${path#@loader_path/}"
+          if [[ -f $bundled ]] &&
+               dir=$(cd -- "${bundled%/*}" && pwd -P) &&
+               [[ $dir == "$release" || $dir == "$release/"* ]]; then
+            continue
+          fi
+          ;;
+      esac
+      printf 'External or unresolved load: %s -> %s\n' "${binary#"$release"/}" "$path" >&2
+      failures=$((failures + 1))
+    done <<< "$loads"
+  done < <(find "$release" -type f -print0)
+
+  [[ $failures -eq 0 ]] || fail "$failures incompatible Mach-O entries ($count files inspected)."
+  printf 'PASS: %s Mach-O files passed arm64 and library preflight. No native or clean-install claim.\n' "$count"
+  exit
+fi
+
+[[ $(uname -m) == arm64 ]] || fail "An Apple silicon host is required for the native smoke."
+umask 077
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/chronos-macos-smoke.XXXXXXXX")
+pid=
+cleanup() {
+  if [[ -n $pid ]]; then
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in {1..30}; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+  rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir "$scratch/home" "$scratch/tmp" "$scratch/scenes"
+ditto "$release" "$scratch/Relocated Chronos"
+cd "$scratch"
+
+secret=$(openssl rand -hex 32)
+release_env=( env -i "PATH=$PATH" "HOME=$scratch/home" "TMPDIR=$scratch/tmp"
+  "SCENE_DIR=$scratch/scenes" "RELEASE_TMP=$scratch/runtime" RELEASE_DISTRIBUTION=none
+  PHX_HOST=127.0.0.1 PHX_SCHEME=http FORCE_SSL=false PHX_SERVER=false
+  "SECRET_KEY_BASE=$secret" )
+
+# Start no endpoint until the trial explicitly replaces the production listen
+# address. Readiness is announced only after verifying the real Ranch socket.
+trial='
+  unless Chronos.DSP.Native.nif_loaded(), do: raise("Rust DSP is not loaded")
+
+  tx = Chronos.Packing.pack_complex([{1.0, 0.0}])
+  paths = Chronos.Packing.pack_paths([%{delay_s: 0.0, gain: 1.0, doppler_hz: 0.0, phase: 0.0}])
+  rx = Chronos.DSP.render_rx_block(tx, paths, 48_000.0, 0.0, 1)
+  [{1.0, 0.0}] = Chronos.Packing.unpack_complex!(rx)
+
+  {:ok, _} = Application.ensure_all_started(:plug_cowboy)
+  endpoint = ChronosWeb.Endpoint
+  settings = Application.fetch_env!(:chronos, endpoint)
+  settings = settings |> Keyword.put(:server, true) |> Keyword.put(:http, ip: {127, 0, 0, 1}, port: 0)
+  Application.put_env(:chronos, endpoint, settings)
+  {:ok, _} = Application.ensure_all_started(:chronos)
+  {:ok, {{127, 0, 0, 1}, port}} = endpoint.server_info(:http)
+  IO.puts("CHRONOS_TRIAL_PORT=#{port}")
+  Process.sleep(:infinity)'
+"${release_env[@]}" "./Relocated Chronos/bin/chronos" eval "$trial" > "$scratch/trial.log" 2>&1 &
+pid=$!
+
+port=
+for _ in {1..100}; do
+  port=$(sed -n 's/^CHRONOS_TRIAL_PORT=\([0-9][0-9]*\)$/\1/p' "$scratch/trial.log")
+  [[ -z $port ]] || break
+  kill -0 "$pid" 2>/dev/null || break
+  sleep 0.2
+done
+if [[ ! $port =~ ^[0-9]+$ ]]; then
+  sed -E 's@/[^ ()]+/libcrypto[^ ()]*@<crypto-library-path>@g' "$scratch/trial.log" >&2
+  fail "Relocated release did not start. Inspect the native and OTP load requirements with --audit."
+fi
+listeners=$(lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN -Fn | sed -n 's/^n//p')
+[[ $listeners == "127.0.0.1:$port" ]] || fail "Expected one loopback TCP listener on the trial process."
+
+get() { curl --noproxy '*' --fail --silent --show-error --max-time 5 "http://127.0.0.1:$port$1"; }
+ready=$(get /readyz)
+for field in '"nif_loaded":true' '"require_nif":true' '"build_env":"prod"'; do
+  [[ $ready == *"$field"* ]] || fail "Readiness does not include $field."
+done
+html=$(get /)
+[[ $html == *Chronos-DSP* && $html == *"/assets/app.js"* ]] || fail "Studio HTML did not load."
+for asset in "${assets[@]}"; do
+  get "/assets/$asset" > "$scratch/asset"
+  cmp -s "$scratch/asset" "$scratch/Relocated Chronos/lib/chronos-$version/priv/static/$asset" ||
+    fail "Served bytes do not match bundled asset: $asset."
+done
+for asset in /phoenix/phoenix.js /live/phoenix_live_view.js; do
+  get "$asset" > "$scratch/asset"
+  [[ -s $scratch/asset ]] || fail "Empty framework asset: $asset."
+done
+
+kill -TERM "$pid"
+for _ in {1..50}; do
+  kill -0 "$pid" 2>/dev/null || break
+  sleep 0.1
+done
+kill -0 "$pid" 2>/dev/null && fail "Trial did not exit after SIGTERM."
+wait "$pid" || fail "Trial reported a nonzero exit after SIGTERM."
+pid=
+if get /readyz >/dev/null 2>&1; then
+  fail "The trial port still serves requests after shutdown."
+fi
+printf 'PASS: relocated developer-host smoke (native sample, studio assets, loopback-only TCP, graceful shutdown).\n'
+printf 'This can use host libraries. It is not an installer, launcher, offline or clean-machine qualification.\n'

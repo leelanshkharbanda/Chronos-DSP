@@ -1,0 +1,87 @@
+# Desktop packaging trial
+
+This is a builder and qualification procedure for
+[the desktop installation decision](https://github.com/leelanshkharbanda/Chronos-DSP/issues/107).
+It does not create an installer or implement a desktop launcher. The release
+and deployment workflow still publishes Linux containers, not desktop builds.
+
+## macOS builder checks
+
+On an Apple silicon builder, install the project's pinned toolchains and use
+the normal local dependency setup. Then run:
+
+```sh
+MIX_ENV=prod mix release --overwrite
+bin/verify-macos-release --audit _build/prod/rel/chronos
+bin/verify-macos-release --smoke _build/prod/rel/chronos
+```
+
+Run both checks independently. Record the build revision, OTP, Elixir, Rust,
+macOS version and architecture beside each exit status. The audit uses Apple's
+developer tools `otool` and `lipo`. Those tools must not be a prerequisite
+for a shipped desktop app.
+
+- `--audit` checks for bundled ERTS, the Rust DSP and studio assets. It checks
+  arm64 Mach-O loads against known system locations and bundle-relative
+  `@loader_path` imports. It rejects symlinks and unresolved imports, including
+  `@rpath` and `@executable_path`. It does not prove runtime loading, library
+  signatures, minimum supported macOS, or installability.
+- `--smoke` relocates the release to a temporary path with spaces, clears the
+  inherited environment and sets a system-only `PATH`. It calls the bundled
+  executable, computes a one-path sample with required Rust DSP, runs the
+  studio on an OS-assigned loopback port with Erlang distribution off, checks
+  the real listener and loads HTML and bundled assets. It verifies graceful
+  shutdown. The test uses scratch data, a temporary secret and no browser.
+  A host-installed dylib can still satisfy an absolute load even with no
+  package manager on `PATH`. Treat this as a developer-host smoke only.
+
+### Initial evidence
+
+| Target | Evidence | What remains |
+| --- | --- | --- |
+| Apple silicon macOS | A Homebrew OTP 29.0.2 / Elixir 1.20.1 / Rust 1.89.0 build on macOS 27.2.1 passed the relocated smoke. The 23-binary audit failed on two OTP loads. | Repeat with the supported toolchain and establish the minimum OS, developer-free launch, no-network native wall trial, clean install, signed upgrade and rollback. |
+| Windows x64 | The current Mix release only generates Unix launch scripts. The Rust artifact name check recognizes Windows; no Windows native release was executed. | Build ERTS, the NIF and a Windows launcher on x64, audit DLL dependencies and qualify on a clean Windows target. |
+| Linux x64 | The Docker build makes a Linux release and supplies system libraries in the runtime image. No installer or native Linux desktop test was run for this trial. | Choose a supported glibc baseline, audit the runtime and NIF ELF dependencies, and qualify the artifact without Docker on that target. |
+
+The two failing imports on this Mac are `crypto.so` and
+`otp_test_engine.so` loading Homebrew's
+`/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib`. The Chronos Rust library
+has no non-system load in this build. Its embedded build-time dylib ID is not
+a load. The packaged BEAM binary declares macOS 26.0 as its minimum; the
+evidence above does not establish support even on all 26.x versions.
+
+Copying OpenSSL into a trial folder and changing an OTP crypto load to
+`@loader_path/libcrypto.3.dylib` invalidated the existing arm64 code signature.
+Do not distribute that copy. For the next candidate, link a redistributable
+OpenSSL into OTP at build time, or link a bundled dylib with a relative
+install name before signing. [OTP documents static crypto linking](https://www.erlang.org/docs/28/system/secure_coding.html)
+with `--disable-dynamic-ssl-lib`. Verify the selected OTP patch, crypto
+restart behavior, library versions and third-party notices. Keep final
+signing and notarization separate from these checks.
+
+## Clean-target qualification
+
+On a clean Apple silicon Mac, Windows x64 machine and Linux x64 machine, use
+only the installer, default browser and stock OS tools. Do not install Erlang,
+Elixir, Rust, Docker or a browser runtime to make the test pass. Record which
+developer tools and runtimes were absent, installer checksum, OS version and
+CPU architecture. With the network disconnected (keep loopback available),
+install or open the staged build and:
+
+1. Launch from the normal OS entry point. Confirm the intended browser opens,
+   private access works, only loopback listens and Erlang distribution is off.
+2. Run the wall comparison with the native engine. Check its readiness and
+   compare both exported cases with a headless replay. Record the project
+   revision, settings, values, units and tolerances.
+3. Start a second launcher instance. Check it does not create a competing
+   session. Occupy its preferred port before a separate launch. Check it
+   uses another port or gives an actionable error without using the
+   unrelated listener.
+4. Quit, confirm the process and listener are gone, then relaunch offline.
+   Confirm user data is still present. Capture the safe failure message for
+   a missing or incompatible native library.
+5. Test a signed upgrade and rollback with a saved project, then confirm
+   uninstall retains data unless the owner explicitly removes it.
+
+Keep evidence per target. Do not count a developer-host smoke, a container
+test, a cross-build, or successful file recognition as a clean native run.
