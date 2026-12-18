@@ -12,6 +12,7 @@ defmodule Chronos.SimServer do
   alias Chronos.Channel.Physics
   import Chronos.Geometry, only: [clamp: 3]
   alias Chronos.Channel.StatisticalTDL
+  alias Chronos.Channel.Version
   alias Chronos.RunState
   alias Chronos.RunState.Options
   alias Chronos.SampleRate
@@ -328,6 +329,7 @@ defmodule Chronos.SimServer do
       # Chronos.Channel (geometric channel, 2 bounces, knife-edge
       # diffraction); the scenario's implied channel model still applies
       # unless the caller pinned one explicitly.
+      model_version: Version.from_opts(opts),
       channel_model: normalize_channel_model(opts),
       max_bounces: normalize_max_bounces(Keyword.get(opts, :max_bounces)),
       diffraction_model: normalize_diffraction_model(Keyword.get(opts, :diffraction_model)),

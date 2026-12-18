@@ -72,6 +72,98 @@ defmodule Chronos.ProjectTest do
     end
   end
 
+  test "keeps moving v1 projects replayable and gives new cases the corrected propagation revision" do
+    world =
+      World.new()
+      |> World.add_node(%World.Node{
+        id: "tx",
+        type: :tx,
+        pos: {0.0, 0.0, 0.0},
+        vel: {0.0, 0.0, 0.0}
+      })
+      |> World.add_node(%World.Node{
+        id: "rx",
+        type: :rx,
+        pos: {4.0, 0.0, 0.0},
+        vel: {3.0, 0.0, 0.0}
+      })
+
+    opts = [world: world, link_budget: :normalized, sample_rate: 1_000.0, noise_power: 0.0]
+    assert {:ok, legacy} = SimServer.start_link([model_version: "chronos-propagation-1"] ++ opts)
+    assert {:ok, current} = SimServer.start_link(opts)
+    on_exit(fn -> Enum.each([legacy, current], &Project.close_session/1) end)
+
+    assert {:ok, legacy_case} = Project.capture(legacy, "legacy")
+    assert {:ok, current_case} = Project.capture(current, "current")
+
+    assert {:error, %Error{field: "variants"}} =
+             Project.new(legacy_case, [current_case], "current")
+
+    results =
+      for {item, expected_version, expected_hz} <- [
+            {legacy_case, "chronos-propagation-1", 24.01661485426695},
+            {current_case, "chronos-propagation-2", -24.01661485426695}
+          ] do
+        assert {:ok, project} = Project.new(item, [%{item | id: "same-model"}], item.id)
+        assert {:ok, encoded} = Project.encode(project)
+        assert Jason.decode!(encoded)["model_version"] == expected_version
+        assert {:ok, restored} = Project.decode(encoded)
+        assert Project.model_version(restored) == expected_version
+        assert {:ok, reopened} = Project.open_session(restored)
+        assert {:ok, recaptured} = Project.capture(reopened, "recaptured")
+        assert recaptured.settings.model_version == expected_version
+        assert recaptured.expected == item.expected
+        Project.close_session(reopened)
+
+        assert {:ok, %{frame: frame, samples: samples}} = Project.render(restored)
+        assert frame.model_version == expected_version
+        assert [path] = frame.paths
+        assert_in_delta path.doppler_hz, expected_hz, 1.0e-8
+
+        result =
+          Chronos.CLI.Result.new(restored, "test-digest", item, [
+            %{frame: frame, samples: samples}
+          ])
+
+        assert result.model_version == expected_version
+        assert result.model_version == hd(result.observations).frame.model_version
+        samples
+      end
+
+    assert [legacy_samples, current_samples] = results
+    refute legacy_samples == current_samples
+  end
+
+  test "the saved wall example retains v1 waveforms even though its moving receiver differs in v2" do
+    assert {:ok, project} = Project.read(@example)
+    assert Project.model_version(project) == "chronos-propagation-1"
+    assert {:ok, encoded} = Project.encode(project)
+    assert Jason.decode!(encoded) == Jason.decode!(File.read!(@example))
+
+    [baseline, variant] =
+      for item <- [project.baseline | project.variants] do
+        %{item | settings: %{item.settings | model_version: "chronos-propagation-2"}}
+      end
+
+    assert {:ok, current} = Project.new(baseline, [variant], project.active_variant)
+
+    for id <- [baseline.id, variant.id] do
+      assert {:ok, %{frame: old, samples: old_samples}} = Project.render(project, id)
+      assert {:ok, %{frame: new, samples: new_samples}} = Project.render(current, id)
+      assert old.tick == new.tick and old.time_s == new.time_s
+      assert old.nodes == new.nodes and old.walls == new.walls
+      assert Enum.any?(old.paths, &(&1.doppler_hz != 0.0))
+
+      for {old_ray, new_ray} <- Enum.zip(old.paths, new.paths) do
+        assert Map.delete(old_ray, :doppler_hz) == Map.delete(new_ray, :doppler_hz)
+        assert_in_delta old_ray.doppler_hz, -new_ray.doppler_hz, 1.0e-10
+      end
+
+      assert old.metrics.path_count == new.metrics.path_count
+      refute old_samples == new_samples
+    end
+  end
+
   test "reopens a moving edited scenario and preserves exact state for the next ten steps" do
     assert {:ok, source} =
              SimServer.start_link(scenario: "orbit", tick: 7, link_budget: :normalized)

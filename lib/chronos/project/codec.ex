@@ -2,6 +2,7 @@ defmodule Chronos.Project.Codec do
   @moduledoc false
 
   alias Chronos.{Geometry, Material, Project, RunState, SimFrame, Timestep, World}
+  alias Chronos.Channel.Version
   alias Chronos.Project.{Case, Error}
   alias Chronos.World.{Node, Wall}
 
@@ -45,10 +46,19 @@ defmodule Chronos.Project.Codec do
   def max_bytes, do: @max_bytes
 
   def encode(%Project{} = project) do
+    model_version = Project.model_version(project)
+    compatible!(Version.supported?(model_version), "model_version")
+
+    require!(
+      Enum.all?(project.variants, &(&1.settings.model_version == model_version)),
+      "variants",
+      "Every case must use the same propagation model as the baseline."
+    )
+
     doc = %{
       "format" => @format,
       "version" => @version,
-      "model_version" => Project.model_version(),
+      "model_version" => model_version,
       "step_s" => Timestep.dt_seconds(),
       "geometry_units" => @geometry_units,
       "result_units" => @result_units,
@@ -73,7 +83,15 @@ defmodule Chronos.Project.Codec do
   end
 
   def validate_case(%Case{} = item) do
-    item |> encode_case() |> Jason.encode!() |> parse_json!() |> parse_case!("case")
+    model_version = item.settings.model_version
+    compatible!(Version.supported?(model_version), "model_version")
+
+    item
+    |> encode_case()
+    |> Jason.encode!()
+    |> parse_json!()
+    |> parse_case!("case", model_version)
+
     {:ok, item}
   rescue
     error in Error ->
@@ -93,7 +111,8 @@ defmodule Chronos.Project.Codec do
       "project"
     )
 
-    compatible!(doc["model_version"] == Project.model_version(), "model_version")
+    model_version = doc["model_version"]
+    compatible!(Version.supported?(model_version), "model_version")
     compatible!(doc["step_s"] == Timestep.dt_seconds(), "step_s")
 
     require!(
@@ -110,8 +129,17 @@ defmodule Chronos.Project.Codec do
       "Invalid precision declaration."
     )
 
-    baseline = parse_case!(doc["baseline"], "baseline")
-    variants = collect!(doc["variants"], 1, @max_cases - 1, "variants", &parse_case!/2)
+    baseline = parse_case!(doc["baseline"], "baseline", model_version)
+
+    variants =
+      collect!(
+        doc["variants"],
+        1,
+        @max_cases - 1,
+        "variants",
+        &parse_case!(&1, &2, model_version)
+      )
+
     ids = Enum.map([baseline | variants], & &1.id)
     unique!(ids, "variants")
     active_variant = id!(doc["active_variant"], "active_variant")
@@ -246,9 +274,10 @@ defmodule Chronos.Project.Codec do
   defp encode_bounds(%{min: min, max: max}),
     do: %{"min" => Tuple.to_list(min), "max" => Tuple.to_list(max)}
 
-  defp parse_case!(item, field) do
+  defp parse_case!(item, field, model_version) do
     object!(item, ~w(id settings receiver_id checkpoint provenance expected), field)
     settings = parse_settings!(item["settings"], field <> ".settings")
+    settings = %{settings | model_version: model_version}
     checkpoint = parse_checkpoint!(item["checkpoint"], settings, field <> ".checkpoint")
     receiver_id = id!(item["receiver_id"], field <> ".receiver_id")
 

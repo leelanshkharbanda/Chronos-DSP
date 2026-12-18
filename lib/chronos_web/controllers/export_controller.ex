@@ -169,7 +169,9 @@ defmodule ChronosWeb.ExportController do
     settings = RunState.effective_settings(state)
     settings = if selection, do: Map.put(settings, :selection, selection), else: settings
 
-    put_resp_header(conn, "x-chronos-settings", Jason.encode!(settings))
+    conn
+    |> put_resp_header("x-chronos-settings", Jason.encode!(settings))
+    |> put_resp_header("x-chronos-model-version", state.model_version)
   end
 
   defp record_settings(conn, :legacy_csv, _state, _selection), do: conn

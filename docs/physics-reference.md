@@ -177,6 +177,32 @@ the opposite projection on the first ray leg. Across separate snapshot
 blocks this does not promise continuous oscillators, time-varying
 fractional delay, or waveform history.
 
-The signed-Doppler case is separate from the stationary reference gate.
-A sign discrepancy must be recorded as a model limitation or corrected
-with replay provenance before this case can count as validated.
+A receding receiver previously advanced by about +0.15090084 rad per
+sample in both engines even though the new geometry snapshot moved by
+−0.15090084 rad. Propagation revision 2 corrects the projected Doppler
+sign in geometric paths. Receiver approach, transmitter approach,
+tangential motion, and motion along the last leg of one- and two-bounce
+reflections are also checked. The bounds are 1e-8 Hz on the double-precision
+path value and 1e-6 rad for the increment across two rendered binary32
+samples or snapshots. The statistical profile's seeded draws, which
+have no direction tied to the geometry, do not change.
+
+Old saved projects and unversioned API requests keep revision 1. The
+portable wall example has a moving receiver: its baseline revision-1
+ray is −0.0017708388 Hz. Applying revision 2 to the same geometry flips
+that sign and changes the receive samples, so the stored case is neither
+rewritten nor relabeled. The two revisions should not be pooled as
+equal waveform observations.
+
+## Run the references
+
+From a built source checkout, run both renderers offline:
+
+```sh
+CHRONOS_REQUIRE_NATIVE_TEST=1 MIX_ENV=test mix run --no-start --no-compile -e   'ExUnit.start(); Code.require_file("test/chronos/physics_reference_test.exs")'
+```
+
+Without the flag a missing NIF permits the reference-only run. Using the
+flag requires the native function to load explicitly. For a packaged
+offline observation separate from these analytical checks, use the
+[portable wall exercise](PORTABLE_PROJECT.md).

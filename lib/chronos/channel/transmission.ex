@@ -55,8 +55,7 @@ defmodule Chronos.Channel.Transmission do
      * `loss_db` = sum of `Material.transmission_loss_db(wall)` over the crossed
        walls + `:extra_transmission_loss_db`
      * `gain` = `Physics.path_gain(total_length, loss_db, opts)`
-     * `doppler_hz` = `Physics.doppler_hz(points, tx.vel, rx.vel,
-       Physics.wavelength(opts))`
+     * `doppler_hz` = `Physics.doppler_hz(points, tx.vel, rx.vel, opts)`
      * `phase` = `Physics.path_phase(delay_s, opts)` (transmission adds no
        extra phase beyond the delay phase)
   """
@@ -121,7 +120,7 @@ defmodule Chronos.Channel.Transmission do
     total_length = Physics.path_length(points)
     delay_s = total_length / Physics.speed_of_light(opts)
     gain = Physics.path_gain(total_length, loss_db, opts)
-    doppler_hz = Physics.doppler_hz(points, tx_vel, rx_vel, Physics.wavelength(opts))
+    doppler_hz = Physics.doppler_hz(points, tx_vel, rx_vel, opts)
     phase = Physics.path_phase(delay_s, opts)
 
     # Never emit a non-finite path: delay/gain/doppler/phase feed the

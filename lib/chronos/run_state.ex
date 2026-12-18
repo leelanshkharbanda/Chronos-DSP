@@ -11,12 +11,13 @@ defmodule Chronos.RunState do
   """
 
   alias Chronos.{Scenario, Scene, World}
+  alias Chronos.Channel.Version
   alias Chronos.RunState.Options
 
   @settings_version 1
   @settings_version_text Integer.to_string(@settings_version)
   @defaults Options.defaults()
-  @render_keys Keyword.keys(@defaults) -- [:scenario]
+  @render_keys [:model_version | Keyword.keys(@defaults) -- [:scenario]]
 
   @max_world_payload_bytes 32 * 1024
   @max_world_encoded_bytes div(@max_world_payload_bytes + 2, 3) * 4
@@ -32,7 +33,7 @@ defmodule Chronos.RunState do
   @max_bounds_coordinate @max_coordinate + 1.0
   @min_bounds_span 1.0e-6
 
-  defstruct @defaults ++ [world: nil, bounds: nil]
+  defstruct @defaults ++ [world: nil, bounds: nil, model_version: Version.current()]
 
   @type t :: %__MODULE__{
           scenario: String.t(),
@@ -53,6 +54,7 @@ defmodule Chronos.RunState do
           channel_model: :geometric | {:statistical, atom()},
           diffraction_model: :knife_edge | :utd,
           max_bounces: pos_integer(),
+          model_version: String.t(),
           world: World.t() | nil,
           bounds: Scene.bounds() | nil
         }
@@ -84,7 +86,12 @@ defmodule Chronos.RunState do
   def resolve_settings(params, profile \\ :studio) when is_map(params) do
     with {:ok, normalized} <- normalize_keys(params),
          {:ok, settings} <- Options.resolve(normalized, profile) do
-      {:ok, struct!(__MODULE__, settings)}
+      version =
+        if profile in [:legacy_json, :legacy_csv, :legacy_stream],
+          do: Version.legacy(),
+          else: Version.current()
+
+      {:ok, struct!(__MODULE__, Map.put(settings, :model_version, version))}
     end
   end
 
@@ -104,7 +111,7 @@ defmodule Chronos.RunState do
     values =
       state
       |> Map.from_struct()
-      |> Map.drop([:world, :bounds])
+      |> Map.drop([:world, :bounds, :model_version])
       |> Map.update!(:channel_model, &Options.channel_model_string/1)
 
     %{
@@ -219,7 +226,7 @@ defmodule Chronos.RunState do
   defp scalar_pairs(%__MODULE__{} = state) do
     state
     |> Map.from_struct()
-    |> Map.drop([:world, :bounds])
+    |> Map.drop([:world, :bounds, :model_version])
     |> Map.update!(:channel_model, &Options.channel_model_string/1)
     |> Enum.map(fn {key, value} -> {Atom.to_string(key), string_value(value)} end)
   end

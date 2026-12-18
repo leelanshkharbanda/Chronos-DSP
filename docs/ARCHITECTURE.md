@@ -190,9 +190,12 @@ tick are UI-local state.
   the material's reflection loss only when finite and non-negative; the other
   two always come from the material. The catalogue values are illustrative,
   not calibrated measurements.
-- Doppler is `dot(relative_velocity, path_direction) / wavelength`, with carrier
-  frequency defaulting to 2.4 GHz and `c` to 299,792,458 m/s. The transmitter
-  velocity is projected on the first leg and the receiver velocity on the last.
+- In propagation revision 2, Doppler is the negative rate of change of the
+  path length divided by wavelength, consistent with the carrier phase.
+  The transmitter velocity is projected onto the first leg and the receiver
+  velocity onto the last. Receding lowers frequency. Revision 1 keeps the
+  previous sign for portable replay and unversioned transports. See
+  [independent propagation references](physics-reference.md).
 - `Channel.paths_for_rx/3` caps the paths it returns (`:max_paths`, default 32)
   and keeps the strongest ones first. `:diffraction` and `:transmission` can be
   switched off per call.

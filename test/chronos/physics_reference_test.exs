@@ -236,6 +236,73 @@ defmodule Chronos.PhysicsReferenceTest do
     end
   end
 
+  test "geometric Doppler agrees with carrier phase at a moved snapshot in both DSP engines" do
+    rate = 1_000.0
+    dt = 1.0 / rate
+    los = world({0.0, 0.0, 0.0}, {4.0, 0.0, 0.0})
+    x = %{wall(:x, 0.0, {-4.0, 4.0}, 2.0) | attenuation_db: 6.0}
+
+    y = %World.Wall{
+      id: :y,
+      vertices: [{-4.0, 0.0, -2.0}, {4.0, 0.0, -2.0}, {4.0, 0.0, 2.0}, {-4.0, 0.0, 2.0}],
+      normal: {0.0, 1.0, 0.0},
+      attenuation_db: 3.0
+    }
+
+    single = world({1.0, 0.0, 0.0}, {2.0, 3.0, 0.0}) |> World.add_wall(x)
+    double = world({1.0, 1.0, 0.0}, {2.0, 1.0, 0.0}) |> World.add_wall(x) |> World.add_wall(y)
+    diagonal = 3.0 / :math.sqrt(2.0)
+    oblique = 3.0 / :math.sqrt(13.0)
+    tangent_delta = -2.0 * :math.pi() * (:math.sqrt(16.0 + 0.003 ** 2) - 4.0) * @carrier / @c
+
+    cases = [
+      {los, 0, :rx, {3.0, 0.0, 0.0}, -24.01661485426695, -0.150900841580521},
+      {los, 0, :rx, {-3.0, 0.0, 0.0}, 24.01661485426695, 0.150900841580521},
+      {los, 0, :tx, {3.0, 0.0, 0.0}, 24.01661485426695, 0.150900841580521},
+      {los, 0, :rx, {0.0, 3.0, 0.0}, 0.0, tangent_delta},
+      {single, 1, :rx, {diagonal, diagonal, 0.0}, -24.01661485426695, -0.150900841580521},
+      {double, 2, :rx, {-3.0 * oblique, -2.0 * oblique, 0.0}, 24.01661485426695,
+       0.150900841580521}
+    ]
+
+    results =
+      for {scene, bounces, id, velocity, expected_hz, snapshot_phase} <- cases do
+        {:ok, moved} = World.move_node(scene, id, World.node(scene, id).pos, velocity)
+        [initial] = Enum.filter(paths(moved), &(&1.bounces == bounces))
+        [later] = moved |> World.step(dt) |> paths() |> Enum.filter(&(&1.bounces == bounces))
+        old = render(@constant, [%{initial | doppler_hz: 0.0}], rate)
+        next = render(@constant, [%{later | doppler_hz: 0.0}], rate)
+        samples = render(@constant, [initial], rate)
+        increment = 2.0 * :math.pi() * expected_hz / rate
+
+        for {{engine, [_, one, two | _]},
+             {{engine, [_, before | _]}, {engine, [_, after_step | _]}}} <-
+              Enum.zip(samples, Enum.zip(old, next)) do
+          %{
+            ray: {bounces, id, velocity},
+            engine: engine,
+            expected_hz: expected_hz,
+            actual_hz: initial.doppler_hz,
+            expected_increment_rad: increment,
+            actual_increment_rad: phase_difference(one, two),
+            expected_snapshot_rad: snapshot_phase,
+            actual_snapshot_rad: phase_difference(before, after_step)
+          }
+        end
+      end
+
+    failures =
+      Enum.reject(List.flatten(results), fn row ->
+        abs(row.expected_hz - row.actual_hz) <= 1.0e-8 and
+          abs(row.expected_increment_rad - row.actual_increment_rad) <= 1.0e-6 and
+          abs(row.expected_snapshot_rad - row.actual_snapshot_rad) <= 1.0e-6
+      end)
+
+    assert failures == []
+  end
+
+  defp phase_difference({ar, ai}, {br, bi}), do: :math.atan2(ar * bi - ai * br, ar * br + ai * bi)
+
   defp paths(scene, opts),
     do: Channel.paths_for_rx!(scene, :rx, [carrier_freq_hz: @carrier] ++ opts)
 

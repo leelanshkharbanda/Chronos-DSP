@@ -289,9 +289,8 @@ defmodule Chronos.Channel.TransmissionTest do
 
     # First leg direction: from tx (-1,0,0) to crossing (0,0,0) = (1,0,0)
     # Last leg direction: from crossing (0,0,0) to rx (1,0,0) = (1,0,0)
-    # Doppler = (dot(rx_vel, last_dir) - dot(tx_vel, first_dir)) / wavelength
-    #         = (0 - 1.0) / 1.0 = -1.0 Hz
-    assert path.doppler_hz == -1.0
+    # Approaching TX shortens the path at 1 m/s, so its phase increases.
+    assert path.doppler_hz == 1.0
   end
 
   @tag :transmission

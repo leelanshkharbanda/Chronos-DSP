@@ -1,7 +1,7 @@
 defmodule Chronos.CLI.Result do
   @moduledoc false
 
-  alias Chronos.{Channel, DSP, Export, Project, RunState}
+  alias Chronos.{DSP, Export, Project, RunState}
 
   @schema_version 1
   @limitations [
@@ -44,7 +44,7 @@ defmodule Chronos.CLI.Result do
         provenance: selected.provenance,
         settings: RunState.effective_settings(selected.settings)
       },
-      model_version: Channel.model_version(),
+      model_version: Project.model_version(project),
       precision: %{
         replay: Project.precision(),
         sample_serialization: "round-trip decimal numbers"

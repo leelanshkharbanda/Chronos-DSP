@@ -31,6 +31,7 @@ defmodule Chronos.Channel.Physics do
   describe *where* the path goes and *what* it loses.
   """
 
+  alias Chronos.Channel.Version
   alias Chronos.Geometry
   alias Chronos.SampleRate
 
@@ -537,11 +538,12 @@ defmodule Chronos.Channel.Physics do
   Doppler shift for a path described by its polyline points.
 
   The transmitter velocity is projected onto the first leg and the receiver
-  velocity onto the last leg, so a straight path reduces to
-  `dot(relative_velocity, direction) / wavelength`.
+  velocity onto the last leg. Since the path phase is `-2*pi*L/lambda`,
+  frequency offset is `-(dL/dt)/lambda`; receding terminals lower it.
+  Propagation version 1 selects the former range-rate sign for replay.
   """
-  @spec doppler_hz([vec3()], vec3(), vec3(), float()) :: float()
-  def doppler_hz(points, tx_vel, rx_vel, wavelength) when is_list(points) do
+  @spec doppler_hz([vec3()], vec3(), vec3(), opts()) :: float()
+  def doppler_hz(points, tx_vel, rx_vel, opts) when is_list(points) do
     case points do
       [first, second | _] ->
         last_leg = last_leg_direction(points)
@@ -549,7 +551,8 @@ defmodule Chronos.Channel.Physics do
         with {:ok, first_dir} <- Geometry.normalize(Geometry.sub(second, first)),
              {:ok, last_dir} <- last_leg do
           rate = Geometry.dot(rx_vel, last_dir) - Geometry.dot(tx_vel, first_dir)
-          rate / wavelength
+          sign = opts |> Version.from_opts() |> Version.doppler_sign()
+          sign * rate / wavelength(opts)
         else
           _ -> 0.0
         end

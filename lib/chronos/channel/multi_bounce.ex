@@ -316,7 +316,7 @@ defmodule Chronos.Channel.MultiBounce do
         end)
 
       gain = Physics.path_gain(total_length, loss_db, opts)
-      doppler_hz = Physics.doppler_hz(points, tx.vel, rx.vel, Physics.wavelength(opts))
+      doppler_hz = Physics.doppler_hz(points, tx.vel, rx.vel, opts)
 
       phase =
         Physics.wrap_phase(

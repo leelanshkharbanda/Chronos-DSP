@@ -321,7 +321,6 @@ defmodule Chronos.Channel.Diffraction do
             tx_vel,
             rx_vel,
             opts,
-            wavelength,
             speed_of_light
           )
         ]
@@ -590,13 +589,12 @@ defmodule Chronos.Channel.Diffraction do
          tx_vel,
          rx_vel,
          opts,
-         wavelength,
          speed_of_light
        ) do
     total_length = Physics.path_length(points)
     {loss_db, field_phase} = path_field_terms(field, total_loss_db)
     gain = Physics.path_gain(total_length, loss_db, opts)
-    doppler_hz = Physics.doppler_hz(points, tx_vel, rx_vel, wavelength)
+    doppler_hz = Physics.doppler_hz(points, tx_vel, rx_vel, opts)
     delay_s = total_length / speed_of_light
     phase = path_phase_with_field(delay_s, field_phase, opts)
 

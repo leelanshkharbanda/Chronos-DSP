@@ -67,6 +67,7 @@ defmodule Chronos.Channel do
   alias Chronos.Channel.Physics
   alias Chronos.Channel.StatisticalTDL
   alias Chronos.Channel.Transmission
+  alias Chronos.Channel.Version
   alias Chronos.Geometry
   alias Chronos.World
 
@@ -89,7 +90,7 @@ defmodule Chronos.Channel do
   clean-signal estimator or DSP engine. Change it when path calculations or
   selection change a replay's numerical results.
   """
-  def model_version, do: "chronos-propagation-1"
+  defdelegate model_version(), to: Version, as: :current
 
   @doc """
   Returns the retained paths from all transmitters to `rx_id`.
@@ -221,7 +222,7 @@ defmodule Chronos.Channel do
       distance = Geometry.distance(tx_pos, rx_pos)
       delay_s = distance / Physics.speed_of_light(opts)
       gain = Physics.path_gain(distance, 0.0, opts)
-      doppler_hz = Physics.doppler_hz([tx_pos, rx_pos], tx_vel, rx_vel, Physics.wavelength(opts))
+      doppler_hz = Physics.doppler_hz([tx_pos, rx_pos], tx_vel, rx_vel, opts)
 
       %Path{
         delay_s: delay_s,
@@ -272,7 +273,7 @@ defmodule Chronos.Channel do
           float()
   def doppler(tx_pos, tx_vel, rx_pos, rx_vel, opts) do
     opts = Physics.validate_opts!(opts)
-    Physics.doppler_hz([tx_pos, rx_pos], tx_vel, rx_vel, Physics.wavelength(opts))
+    Physics.doppler_hz([tx_pos, rx_pos], tx_vel, rx_vel, opts)
   end
 
   @doc "Free-space amplitude, normalized so a one-metre path has unit gain."

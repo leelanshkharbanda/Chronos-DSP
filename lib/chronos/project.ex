@@ -27,6 +27,9 @@ defmodule Chronos.Project do
   @doc "Version of the propagation implementation recorded in the portable file."
   defdelegate model_version(), to: Channel
 
+  @doc "Propagation revision shared by every case in this project."
+  def model_version(%__MODULE__{baseline: baseline}), do: baseline.settings.model_version
+
   @doc "Current portable file schema version."
   defdelegate schema_version(), to: Codec
 

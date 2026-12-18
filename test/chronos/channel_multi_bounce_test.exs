@@ -62,7 +62,7 @@ defmodule Chronos.Channel.MultiBounceTest do
     rx = %World.Node{id: :rx, type: :rx, pos: {-2.0, 1.0, 0.0}, vel: {0.0, 0.0, 0.0}}
 
     opts = [speed_of_light: 1.0, carrier_freq_hz: 1.0]
-    expected_doppler = -3.0 / :math.sqrt(10.0)
+    expected_doppler = 3.0 / :math.sqrt(10.0)
 
     [path] = MultiBounce.paths(tx, rx, [wall], [max_bounces: 1] ++ opts)
     assert_in_delta path.doppler_hz, expected_doppler, 1.0e-9

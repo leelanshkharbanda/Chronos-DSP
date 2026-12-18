@@ -42,7 +42,7 @@ defmodule Chronos.CLITest do
     assert before["frame"]["nodes"] == after_wall["frame"]["nodes"]
     assert after_wall["engine"]["engine"] == after_wall["frame"]["metrics"]["radio"]["engine"]
     assert after_wall["engine"]["engine_version"] not in ["", nil]
-    assert wall["model_version"] == Project.model_version()
+    assert wall["model_version"] == "chronos-propagation-1"
     assert wall["model_version"] == after_wall["frame"]["model_version"]
 
     assert %{

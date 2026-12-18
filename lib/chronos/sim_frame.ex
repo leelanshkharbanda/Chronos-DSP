@@ -125,7 +125,7 @@ defmodule Chronos.SimFrame do
         |> Enum.map(&encode_wall(&1, carrier_freq_hz)),
       paths: paths,
       display_path_sets: display_path_sets,
-      model_version: Channel.model_version(),
+      model_version: Chronos.Channel.Version.from_opts(opts),
       metrics: metrics,
       dsp: dsp
     }
@@ -227,6 +227,7 @@ defmodule Chronos.SimFrame do
         rx_gain_dbi: Keyword.get(opts, :rx_gain_dbi, 0.0)
       ] ++
         Keyword.take(opts, [
+          :model_version,
           :channel_model,
           :delay_scale,
           :carrier_freq_hz,

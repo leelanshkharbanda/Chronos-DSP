@@ -49,6 +49,13 @@ MIX_ENV=test mix run --no-start --no-compile scripts/make_wall_project.exs > /tm
   separate from the schema version and from each case's app/engine provenance.
   Changing model math, receiver behavior, or a renderer's numerical contract
   requires updating the corresponding version and reviewing the fixtures.
+- File schema 1 supports both `chronos-propagation-1` and
+  `chronos-propagation-2`. New captures use revision 2, which corrects the
+  geometric Doppler sign. Existing cases keep their recorded revision on
+  open, rerun, and re-save, including the wall example above. A project
+  cannot mix cases from different revisions. The CLI reports the revision
+  it used in JSON and CSV. Old binaries that only know revision 1 reject
+  revision 2 rather than silently rendering it.
 - The baseline and ordered variants carry the effective settings and units,
   selected receiver ID, selected world time, positions, velocities, material
   and reflection override, bounds, initial world/tick/bounds, motion law and
