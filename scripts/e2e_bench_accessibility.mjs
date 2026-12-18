@@ -180,6 +180,87 @@ async function qualifyContextLoss(page, origin) {
   checks.push("actual-webgl-loss-pause-focus-and-explicit-recovery");
 }
 
+async function choosePlot(page, label, mode) {
+  const options = page.locator(".bench-plot-options > summary");
+  const tab = page.getByRole("tab", { name: label, exact: true });
+  if (!await tab.isVisible()) await options.press("Enter");
+  const now = page.locator("[data-telemetry-tab][aria-selected=true]");
+  for (let i = 0; i < 8 && await now.getAttribute("data-telemetry-tab") !== mode; i++) {
+    await now.press("ArrowRight");
+  }
+  assert.equal(await tab.getAttribute("aria-selected"), "true");
+  await options.press("Enter");
+  await page.locator("#chart-" + mode + " canvas").waitFor({ state: "visible" });
+}
+
+const drawnPlot = (page, key) => page.locator("#chart-" + key).evaluate((el) => {
+  const option = window.echarts.getInstanceByDom(el).getOption();
+  const data = option.series[0].data;
+  return {
+    zoom: (option.dataZoom || []).map(({ start, end }) => [start, end]),
+    rows: data.map((item) => Array.isArray(item) ? item : item.value)
+  };
+});
+
+async function qualifyPlots(page) {
+  const plots = [
+    ["Constellation", "constellation", /renderer amplitude/],
+    ["Spectrum", "spectrum", /Frequency \(Hz\)/],
+    ["BER", "ber", /Block BER \(fraction\)/],
+    ["CIR", "pdp", /Excess delay \((ns|µs)\)/],
+    ["H(f)", "hf", /Relative magnitude \(dB\)/],
+  ];
+  let tick = 7;
+  const step = page.locator("#bench-transport").getByRole("button", { name: "Step", exact: true });
+  for (const [label, key, unit] of plots) {
+    await choosePlot(page, label, key);
+    await page.getByRole("button", { name: "Zoom in", exact: true }).press("Enter");
+    let before = await drawnPlot(page, key);
+    assert(before.rows.length > 0, key);
+    assert(before.zoom.length > 0 && before.zoom.every(([start, end]) => start > 0 && end < 100), key + " zoom");
+    await page.getByRole("button", { name: "Reset zoom", exact: true }).press("Enter");
+    before = await drawnPlot(page, key);
+    assert(before.zoom.every(([start, end]) => start === 0 && end === 100), key + " reset");
+    await page.getByRole("button", { name: "Freeze plot", exact: true }).press("Enter");
+    await step.press("Enter");
+    await waitFrame(page, tick + 1);
+    assert.deepEqual((await drawnPlot(page, key)).rows, before.rows, key + " frozen primary series");
+    assert.match(await page.locator("[data-plot-readout]").innerText(), new RegExp("Frozen .*tick " + tick + "\\b"));
+    await page.getByRole("button", { name: "Plot table", exact: true }).press("Enter");
+    const table = page.getByRole("region", { name: "Plot data table" }).getByRole("table");
+    assert.match(await table.getByRole("columnheader").allTextContents().then((list) => list.join(" ")), unit);
+    const row = page.getByRole("slider", { name: "Plot row", exact: true });
+    await row.press("Home");
+    const index = before.rows.length > 1 ? 1 : 0;
+    if (index) await row.press("ArrowRight");
+    const plotted = before.rows[index];
+    assert.deepEqual(await table.locator("[data-current-sample] td").allTextContents(), [index, ...plotted].map(String));
+    const saved = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export plot CSV", exact: true }).press("Enter");
+    const file = await saved;
+    assert.equal(file.suggestedFilename(), `chronos-${key}-tick-${tick}.csv`);
+    const [header, ...records] = (await readFile(await file.path(), "utf8")).trim().split(/\r?\n/);
+    assert.match(header, unit);
+    assert.equal(records.length, before.rows.length);
+    const [exportTick, revision, seed, receiver, exportIndex, x, y] = records[index].split(",");
+    assert.equal(Number(exportTick), tick);
+    assert(revision.length > 0 && seed.length > 0 && receiver.includes("rx1"), key + " provenance");
+    assert.equal(Number(exportIndex), index);
+    assert([Number(x), Number(y)].every((value, i) => value === plotted[i]));
+    await page.getByRole("button", { name: "Plot table", exact: true }).press("Enter");
+    await page.getByRole("button", { name: "Resume plot", exact: true }).press("Enter");
+    tick += 1;
+    assert.match(await page.locator("[data-plot-readout]").innerText(), new RegExp("tick " + tick + "\\b"));
+    checks.push(key + "-axes-freeze-tick-cursor-table-exact-csv");
+  }
+  await choosePlot(page, "Waveform", "waveform");
+  await page.getByRole("button", { name: "Zoom in", exact: true }).press("Enter");
+  assert((await drawnPlot(page, "waveform")).zoom.some(([start, end]) => start > 0 && end < 100));
+  await page.getByRole("button", { name: "Reset zoom", exact: true }).press("Enter");
+  assert((await drawnPlot(page, "waveform")).zoom.every(([start, end]) => start === 0 && end === 100));
+  checks.push("waveform-keyboard-zoom-and-reset");
+}
+
 async function main() {
   const port = await freePort();
   await writeFile(opener, '#!/bin/sh\numask 077\nprintf "%s\\n" "$1" > "$CAPTURE_GRANT"\n', { mode: 0o700 });
@@ -264,6 +345,7 @@ async function main() {
   }
   assert.deepEqual(failures, []);
   await qualifyContextLoss(page, url.origin);
+  await qualifyPlots(page);
   assert.deepEqual(problems, []);
 }
 

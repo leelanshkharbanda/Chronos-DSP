@@ -3,6 +3,7 @@
 import { pathHexColor } from "./shared.js";
 import { mountWaterfall } from "./waterfall.js";
 import { BenchWaveEvidence } from "./bench_wave_evidence.js";
+import { BenchPlotEvidence } from "./bench_plot_evidence.js";
 import { lightBenchPalette } from "./bench_theme.js";
 
 // ECharts theme, generated from scripts/tokens.json by `mix tokens`.
@@ -413,6 +414,12 @@ export const DspCharts = {
       paint: () => this.paintBenchWaveform(),
       announce: (message) => window.toast?.(message)
     }) : null;
+    this.plotEvidence = benchMode ? new BenchPlotEvidence(telemetryRoot, {
+      chart: (id) => this.charts[id],
+      repaint: () => this.resizeVisible(),
+      announce: (message) => window.toast?.(message)
+    }) : null;
+    const setEvidenceMode = (mode) => this.plotEvidence?.setMode(mode, mode === "spectrum" && this.waterfallOn);
     const syncPlotTabs = (selectedMode) => {
       telemetryRoot.querySelectorAll("button[data-telemetry-tab]").forEach((btn) => {
         const isActive = btn.dataset.telemetryTab === selectedMode;
@@ -427,6 +434,7 @@ export const DspCharts = {
     this.el.setAttribute("role", "tabpanel");
     syncPlotTabs(this.el.dataset.telemetryMode);
     this.waveEvidence?.setMode(this.el.dataset.telemetryMode);
+    setEvidenceMode(this.el.dataset.telemetryMode);
     this._boundPlotKeys = (event) => {
       const active = event.target.closest("button[data-telemetry-tab]");
       if (!active || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -445,6 +453,7 @@ export const DspCharts = {
         const tab = tabBtn.dataset.telemetryTab;
         this.el.dataset.telemetryMode = tab;
         this.waveEvidence?.setMode(tab);
+        setEvidenceMode(tab);
         syncPlotTabs(tab);
         try {
           localStorage.setItem(storageKey, tab);
@@ -516,6 +525,7 @@ export const DspCharts = {
       const waterfallBtn = event.target.closest("button[data-waterfall-toggle]");
       if (waterfallBtn) {
         this.waterfallOn = !this.waterfallOn;
+        setEvidenceMode(this.el.dataset.telemetryMode);
         try {
           localStorage.setItem("chronos.waterfall", this.waterfallOn ? "1" : "0");
         } catch (e) {}
@@ -602,8 +612,12 @@ export const DspCharts = {
     this.handleEvent("sim_history_reset", () => {
       this.clearHistory();
       this.waveEvidence?.invalidate("missing");
+      this.plotEvidence?.invalidate();
     });
-    this.handleEvent("bench_measurement_stale", () => this.waveEvidence?.invalidate());
+    this.handleEvent("bench_measurement_stale", () => {
+      this.waveEvidence?.invalidate();
+      this.plotEvidence?.invalidate();
+    });
     this.handleEvent("sim_frame", (frame) => {
       this.waveEvidence?.observe(frame);
       if (benchMode) telemetryRoot.querySelector("[data-evidence-receiver]").textContent = "RX · " + (frame.metrics?.rx_id || "—");
@@ -751,6 +765,7 @@ export const DspCharts = {
       if (!this.waterfall) this.ensureWaterfall();
       if (this.waterfall) this.waterfall.resize();
     }
+    this.plotEvidence?.applyZoom();
   },
 
   clearHistory() {
@@ -767,14 +782,9 @@ export const DspCharts = {
     const tick = Number.isFinite(frame.tick) ? frame.tick : 0;
     if (tick < this.lastTick) this.clearHistory();
 
-    const ber =
-      frame.metrics && Number.isFinite(Number(frame.metrics.ber)) ? Number(frame.metrics.ber) : 0;
-    const sample = { tick, ber };
-    if (tick === this.lastTick) {
-      this.history[this.history.length - 1] = sample;
-    } else {
-      this.history.push(sample);
-    }
+    const ber = frame.metrics?.ber;
+    if (this.history.at(-1)?.tick === tick) this.history.pop();
+    if (Number.isFinite(ber) && ber >= 0 && ber <= 1) this.history.push({ tick, ber });
     this.lastTick = tick;
     this._pendingWaterfallPush = true;
     // Keep full history; decimation happens at render time (see decimateHistory)
@@ -926,19 +936,16 @@ export const DspCharts = {
             ? qam64Levels.flatMap((i) => qam64Levels.map((q) => [i * evmScale, q * evmScale]))
             : [[-a, -a], [-a, a], [a, -a], [a, a]];
 
-    const constellationEl = document.getElementById("chart-constellation");
-    if (this.charts.constellation && constellationEl && constellationEl.clientWidth >= 8) {
-      this.charts.constellation.setOption({
-        xAxis: { min: -bound, max: bound, interval: tickInterval },
-        yAxis: { min: -bound, max: bound, interval: tickInterval },
-        series: [
-          { data: constellation },
-          { data: constellationTargets },
-          { data: constellation },
-          { data: this._frozen ? this._frozen.constellation : [] }
-        ]
-      });
-    }
+    this.paintEvidence("constellation", frame, {
+      xAxis: { min: -bound, max: bound, interval: tickInterval },
+      yAxis: { min: -bound, max: bound, interval: tickInterval },
+      series: [
+        { data: constellation },
+        { data: constellationTargets },
+        { data: constellation },
+        { data: this._frozen ? this._frozen.constellation : [] }
+      ]
+    }, evmPct != null ? `${modLabel} · EVM ${evmPct.toFixed(1)}%` : modLabel);
     const waveformEl = document.getElementById("chart-waveform");
     if (this.waveEvidence) {
       this.paintBenchWaveform();
@@ -974,10 +981,9 @@ export const DspCharts = {
         this.lastWaterfallTick = frame.tick;
       }
     }
-    const spectrumEl = document.getElementById("chart-spectrum");
-    if (!this.waterfallOn && this.charts.spectrum && spectrumEl && spectrumEl.clientWidth >= 8) {
+    if (!this.waterfallOn) {
       const fMax = sampleRate / 2;
-      this.charts.spectrum.setOption({
+      this.paintEvidence("spectrum", frame, {
         xAxis: {
           name: formatHz(fMax).split(" ").pop(),
           max: fMax
@@ -1005,45 +1011,37 @@ export const DspCharts = {
           },
           { data: this._frozen ? this._frozen.spectrum : [] }
         ]
-      });
+      }, peakHz != null && peakDb != null ? `${formatHz(peakHz)} · ${fmtNum(peakDb, 1)} dB` : "");
     }
-    const berEl = document.getElementById("chart-ber");
-    if (this.charts.ber && berEl && berEl.clientWidth >= 8) {
-      this.charts.ber.setOption({ series: [{ data: ber }] });
-    }
-    if (this.charts.pdp) {
-      const xAxis = { name: pdp.unit };
-      if (pdp.axisMax != null) xAxis.max = pdp.axisMax;
-      const pdpEl = document.getElementById("chart-pdp");
-      const itemsWithStyle = pdp.items.map((item) => ({
-        ...item,
-        itemStyle: { ...(item.itemStyle || {}) },
-        originalItemStyle: { ...(item.itemStyle || {}) }
-      }));
-      this._pdpItems = itemsWithStyle;
-      if (pdpEl && pdpEl.clientWidth >= 8) {
-        this.charts.pdp.setOption({
-          xAxis,
-          yAxis: { min: undefined, max: pdp.yMax },
-          series: [{ data: itemsWithStyle }]
-        });
-      }
-    }
-    const hfEl = document.getElementById("chart-hf");
-    if (this.charts.hf && hfEl && hfEl.clientWidth >= 8) {
-      this.charts.hf.setOption({
-        xAxis: { min: -bandwidthHz / 2, max: bandwidthHz / 2 },
-        series: [
-          {
-            data: hf.items,
-            markPoint: {
-              data: hf.notch ? [{ name: "Notch", coord: [hf.notch.dfHz, hf.notch.db] }] : []
-            }
-          },
-          { data: this._frozen ? this._frozen.hf : [] }
-        ]
-      });
-    }
+    this.paintEvidence("ber", frame, { series: [{ data: ber }] },
+      ber.length ? `BER ${fmtNum(ber.at(-1)[1], 4)}` : "");
+    const itemsWithStyle = pdp.items.map((item) => ({
+      ...item,
+      itemStyle: { ...(item.itemStyle || {}) },
+      originalItemStyle: { ...(item.itemStyle || {}) }
+    }));
+    const displayedPdp = this.paintEvidence("pdp", frame, {
+      xAxis: { name: pdp.unit, max: pdp.axisMax ?? null },
+      yAxis: { min: undefined, max: pdp.yMax },
+      series: [{ data: itemsWithStyle }]
+    }, `στ ${pdp.rmsSpread.toFixed(1)} ${pdp.unit} · ${(frame.paths || []).length} paths`, [
+      "Excess delay (" + pdp.unit + ")", "Path power (dB, renderer reference)"
+    ]);
+    this._pdpItems = displayedPdp.series[0].data;
+    this._pdpUnit = displayedPdp.xAxis.name;
+    const bcLabel = Number.isFinite(hf.bcHz) ? formatHz(hf.bcHz) : "—";
+    this.paintEvidence("hf", frame, {
+      xAxis: { min: -bandwidthHz / 2, max: bandwidthHz / 2 },
+      series: [
+        {
+          data: hf.items,
+          markPoint: {
+            data: hf.notch ? [{ name: "Notch", coord: [hf.notch.dfHz, hf.notch.db] }] : []
+          }
+        },
+        { data: this._frozen ? this._frozen.hf : [] }
+      ]
+    }, hf.notch ? `Bc ${bcLabel} · Fade ${hf.notch.db.toFixed(1)} dB` : `Bc ${bcLabel} · Flat`);
     // Floating Link-Health HUD patch (SSR values are replaced per frame).
     {
       const hudHealth = linkHealth(frame);
@@ -1077,38 +1075,20 @@ export const DspCharts = {
         if (modEl) modEl.textContent = hudHealth.modulation_label;
       }
     }
-    // Live badges.
-    if (this.badges) {
-      if (this.badges.constellation) this.badges.constellation.textContent = evmPct != null ? `${modLabel} \u00b7 EVM ${evmPct.toFixed(1)}%` : modLabel;
-      if (this.badges.waveform) {
-        let maxAbs = 0;
-        for (const w of waveform) {
-          const v = Math.abs(Number(w[1]) || 0);
-          if (v > maxAbs) maxAbs = v;
-        }
-        this.badges.waveform.textContent = `±${fmtNum(maxAbs, 3)}`;
-      }
-      if (this.badges.spectrum) {
-        this.badges.spectrum.textContent =
-          peakHz != null && peakDb != null ? `${formatHz(peakHz)} · ${fmtNum(peakDb, 1)} dB` : "";
-      }
-      if (this.badges.ber) {
-        let lastBer = null;
-        if (ber.length) lastBer = ber[ber.length - 1][1];
-        this.badges.ber.textContent = lastBer != null ? `BER ${fmtNum(lastBer, 4)}` : "";
-      }
-      if (this.badges.pdp) {
-        const pathsLen = (frame.paths || []).length;
-        this.badges.pdp.textContent = "\u03c3\u03c4 " + pdp.rmsSpread.toFixed(1) + " " + pdp.unit + " \u00b7 " + pathsLen + " paths";
-      }
-      if (this.badges.hf) {
-        const bcLabel =
-          hf.bcHz != null && Number.isFinite(hf.bcHz) ? formatHz(hf.bcHz) : "—";
-        this.badges.hf.textContent = hf.notch
-          ? `Bc ${bcLabel} · Fade ${hf.notch.db.toFixed(1)} dB`
-          : `Bc ${bcLabel} · Flat`;
-      }
+    if (this.badges?.waveform) {
+      const peak = waveform.reduce((max, point) => Math.max(max, Math.abs(Number(point[1]) || 0)), 0);
+      this.badges.waveform.textContent = `±${fmtNum(peak, 3)}`;
     }
+  },
+
+  paintEvidence(id, frame, options, badge, columns) {
+    const current = { ...options, badge };
+    const shown = this.plotEvidence?.offer(id, frame, current, columns) ?? current;
+    const { badge: shownBadge, ...plot } = shown;
+    const el = document.getElementById("chart-" + id);
+    if (this.charts[id] && el && el.clientWidth >= 8) this.charts[id].setOption(plot);
+    if (this.badges[id]) this.badges[id].textContent = shownBadge;
+    return plot;
   },
 
   // The sample rate used to bin the PDP. The server pushes it on the frame
@@ -1169,6 +1149,7 @@ export const DspCharts = {
 
   disconnected() {
     this.waveEvidence?.invalidate();
+    this.plotEvidence?.invalidate();
   },
 
   optionsFor(id) {
@@ -1684,6 +1665,8 @@ export const DspCharts = {
   destroyed() {
     this.waveEvidence?.destroy();
     this.waveEvidence = null;
+    this.plotEvidence?.destroy();
+    this.plotEvidence = null;
     if (this._boundPlotKeys) this._telemetryRoot?.removeEventListener("keydown", this._boundPlotKeys);
     this._boundPlotKeys = null;
     this._frozen = null;

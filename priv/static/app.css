@@ -3551,6 +3551,25 @@ html[data-bench-inspector="closed"] .measurement-shell .rail-splitter { display:
 
 .bench-wave-controls[hidden], .bench-wave-numerical[hidden] { display: none; }
 
+.bench-plot-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-divider);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.bench-plot-controls[hidden], .bench-plot-controls [hidden] { display: none; }
+.bench-plot-controls [role="group"] { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; }
+.bench-plot-controls [data-plot-row-controls] { flex-basis: 100%; }
+.bench-plot-controls input { width: 76px; }
+.bench-plot-controls [data-plot-value] { font-family: var(--font-mono); overflow-wrap: anywhere; }
+#dsp-charts .chart-card[data-numerical] > .chart { display: none; }
+#bench-plot-numerical:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+
+
 .bench-wave-controls [data-bench-wave-status] { color: var(--text-primary); }
 .bench-wave-controls label { margin-inline-start: auto; }
 .bench-wave-controls [data-bench-wave-value] { font: 12px var(--font-mono); }

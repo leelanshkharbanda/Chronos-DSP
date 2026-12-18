@@ -275,7 +275,32 @@ defmodule ChronosWeb.SimComponents do
         <button type="button" class="button ghost small" data-bench-wave-export disabled>Export waveform CSV</button>
       </div>
 
+      <div class="bench-plot-controls" data-bench-plot-controls hidden>
+        <span data-plot-readout></span>
+        <div data-plot-row-controls role="group" aria-label="Plot data">
+          <label for="bench-plot-cursor">Plot row</label>
+          <input type="range" id="bench-plot-cursor" min="0" max="0" value="0" disabled />
+          <span data-plot-value></span>
+          <button type="button" class="button ghost small" data-plot-action="freeze" data-plot-freeze aria-pressed="false">Freeze plot</button>
+          <button type="button" class="button ghost small" data-plot-action="table" data-plot-table aria-controls="bench-plot-numerical" aria-pressed="false">Plot table</button>
+          <button type="button" class="button ghost small" data-plot-action="export" data-plot-export>Export plot CSV</button>
+        </div>
+        <div role="group" aria-label="Plot zoom" data-plot-zoom-controls>
+          <button type="button" class="button ghost small" data-plot-action="zoom-in">Zoom in</button>
+          <button type="button" class="button ghost small" data-plot-action="zoom-out">Zoom out</button>
+          <button type="button" class="button ghost small" data-plot-action="zoom-reset">Reset zoom</button>
+          <output aria-label="Zoom factor" data-plot-zoom>1×</output>
+        </div>
+      </div>
+
       <div id="dsp-charts" phx-hook="DspCharts" phx-update="ignore" class="chart-grid" data-telemetry-mode="overview">
+        <div id="bench-plot-numerical" class="bench-wave-numerical" tabindex="0" role="region" aria-label="Plot data table" hidden>
+          <table>
+            <caption>Plot data</caption>
+            <thead><tr><th scope="col">Row</th><th scope="col">X</th><th scope="col">Y</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
         <figure class="chart-card" data-chart="constellation">
           <figcaption><span>Constellation</span><span class="chart-badge" data-chart-badge="constellation">QPSK</span></figcaption>
           <div id="chart-constellation" class="chart"></div>

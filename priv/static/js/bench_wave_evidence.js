@@ -138,6 +138,9 @@ export class BenchWaveEvidence {
     this.cursor.value = String(this.index);
     this.cursor.disabled = !trace;
     this.exportButton.disabled = !trace;
+    const waveSelected = ["waveform", "overview", "all"].includes(this.mode);
+    this.freezeButton.hidden = !waveSelected;
+    this.controls.hidden = !waveSelected;
     this.freezeButton.disabled = !trace;
     this.freezeButton.setAttribute("aria-label", this.frozen ? "Unfreeze waveform" : "Freeze waveform");
     this.freezeButton.textContent = this.frozen ? "Unfreeze" : "Freeze";
