@@ -1,6 +1,6 @@
 defmodule Chronos.Sim do
   alias Chronos.Channel
-  alias Chronos.Channel.Physics
+  alias Chronos.Channel.{PathProvenance, Physics}
   alias Chronos.Packing
   alias Chronos.SampleRate
   alias Chronos.World
@@ -20,8 +20,7 @@ defmodule Chronos.Sim do
   id; a receiver missing from the map is computed as usual. The `:link_budget`
   channel opt defaults to `:absolute`; pass `:link_budget: :normalized` for
   the historical normalized amplitude. Callers that need the same paths
-  elsewhere in a frame (the dashboard's display paths, the metrics path
-  count) pass them in instead of recomputing them.
+  for measurements pass them in instead of recomputing them.
   """
   @spec render(World.t(), binary(), keyword(), %{optional(term()) => list(Channel.Path.t())}) ::
           map()
@@ -38,7 +37,25 @@ defmodule Chronos.Sim do
           %{optional(term()) => {binary(), :native | :reference}}
   def render_with_engine(%World{} = world, tx_block, opts, paths_by_rx) do
     opts = Keyword.put_new(opts, :link_budget, :absolute)
+    receivers = world |> World.nodes_by_type(:rx) |> Enum.map(& &1.id)
 
+    render_receivers(receivers, tx_block, opts, fn receiver ->
+      Map.get_lazy(paths_by_rx, receiver, fn -> Channel.paths_for_rx!(world, receiver, opts) end)
+    end)
+    |> Map.new(fn {receiver, {block, engine, _packed}} -> {receiver, {block, engine}} end)
+  end
+
+  @doc false
+  def render_selected(receiver, tx_block, opts, selection) do
+    opts = Keyword.put_new(opts, :link_budget, :absolute)
+
+    %{^receiver => {block, engine, packed}} =
+      render_receivers([receiver], tx_block, opts, fn ^receiver -> selection.paths end)
+
+    {block, engine, PathProvenance.rendered(receiver, selection, packed)}
+  end
+
+  defp render_receivers(receivers, tx_block, opts, paths_for_receiver) do
     sample_rate =
       opts
       |> Keyword.get(:sample_rate, SampleRate.default())
@@ -48,7 +65,6 @@ defmodule Chronos.Sim do
     # the sample linear domain; otherwise the raw legacy :noise_power scalar.
     noise_power = Physics.render_noise_power(opts)
     seed = Keyword.get(opts, :seed, Chronos.RunState.Options.default_seed())
-    receivers = World.nodes_by_type(world, :rx)
 
     :telemetry.span(
       [:chronos, :sim, :render],
@@ -56,11 +72,8 @@ defmodule Chronos.Sim do
       fn ->
         result =
           receivers
-          |> Enum.map(fn rx ->
-            paths =
-              Map.get_lazy(paths_by_rx, rx.id, fn ->
-                Channel.paths_for_rx!(world, rx.id, opts)
-              end)
+          |> Map.new(fn receiver ->
+            paths = paths_for_receiver.(receiver)
 
             # Pack the readout-aligned amplitude: in :absolute mode this bakes
             # the receiver cable loss (and global-gain normalization) into the
@@ -74,7 +87,7 @@ defmodule Chronos.Sim do
               end)
               |> Packing.pack_paths()
 
-            block_with_engine =
+            {block, engine} =
               Chronos.DSP.render_rx_block_with_engine(
                 tx_block,
                 paths_bin,
@@ -83,9 +96,8 @@ defmodule Chronos.Sim do
                 seed
               )
 
-            {rx.id, block_with_engine}
+            {receiver, {block, engine, paths_bin}}
           end)
-          |> Map.new()
 
         {result,
          %{

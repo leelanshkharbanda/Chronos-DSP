@@ -16,6 +16,16 @@ defmodule Chronos.DSP do
 
   @missing_nif_warning_key {__MODULE__, :missing_nif_warning_emitted}
 
+  @doc "Version metadata for the actual engine that rendered a block."
+  def provenance(nil), do: nil
+
+  def provenance(engine) when engine in [:native, :reference, "native", "reference"] do
+    engine = to_string(engine)
+    version = if engine == "native", do: "0.1.0", else: "reference-dsp-1"
+    app_version = Application.spec(:chronos, :vsn) |> to_string()
+    %{"app_version" => app_version, "engine" => engine, "engine_version" => version}
+  end
+
   @doc """
   Returns true when the native NIF is loadable.
 

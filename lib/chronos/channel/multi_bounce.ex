@@ -57,44 +57,48 @@ defmodule Chronos.Channel.MultiBounce do
   """
   @spec paths(World.Node.t(), World.Node.t(), list(wall()), opts()) :: [Path.t()]
   def paths(tx, rx, walls, opts \\ []) do
+    {paths, _limit} = select_paths(tx, rx, walls, opts)
+    paths
+  end
+
+  @doc false
+  def select_paths(tx, rx, walls, opts) do
     opts = Physics.validate_opts!(opts)
     max_bounces = Keyword.get(opts, :max_bounces, 2)
     max_paths = Keyword.get(opts, :max_paths, 64)
     max_candidates = Keyword.get(opts, :max_candidates, @default_max_candidates)
-
-    # Sort walls by id for deterministic enumeration
     sorted_walls = Enum.sort_by(walls, &to_string(&1.id))
 
-    # Build paths for each candidate sequence, stopping at the path cap. The
-    # candidate stream is bounded as well, because the number of ordered wall
-    # sequences grows factorially with the wall count and bounce order.
-    # Duplicate geometry is skipped as it is found, so the cap counts distinct
-    # paths rather than letting corner duplicates consume cap slots.
-    {paths, _keys} =
+    {paths, _keys, limit} =
       sorted_walls
       |> sequence_stream(max_bounces)
-      |> Stream.take(max_candidates)
-      |> Enum.reduce_while({[], MapSet.new()}, fn seq, {acc, keys} ->
-        if MapSet.size(keys) >= max_paths do
-          {:halt, {acc, keys}}
-        else
-          case build_path_for_sequence(tx, rx, seq, sorted_walls, opts) do
-            {:ok, path} ->
-              key = path_key(path)
+      |> Stream.with_index()
+      |> Enum.reduce_while({[], MapSet.new(), nil}, fn {seq, index}, {acc, keys, nil} ->
+        cond do
+          index >= max_candidates ->
+            {:halt, {acc, keys, :reflection_candidate_cap}}
 
-              if MapSet.member?(keys, key) do
-                {:cont, {acc, keys}}
-              else
-                {:cont, {[path | acc], MapSet.put(keys, key)}}
-              end
+          MapSet.size(keys) >= max_paths ->
+            {:halt, {acc, keys, :reflection_path_cap}}
 
-            {:error, _reason} ->
-              {:cont, {acc, keys}}
-          end
+          true ->
+            case build_path_for_sequence(tx, rx, seq, sorted_walls, opts) do
+              {:ok, path} ->
+                key = path_key(path)
+
+                if MapSet.member?(keys, key) do
+                  {:cont, {acc, keys, nil}}
+                else
+                  {:cont, {[path | acc], MapSet.put(keys, key), nil}}
+                end
+
+              {:error, _reason} ->
+                {:cont, {acc, keys, nil}}
+            end
         end
       end)
 
-    Enum.reverse(paths)
+    {Enum.reverse(paths), limit}
   end
 
   # Two bounce orders can describe the same physical path (a path that hits

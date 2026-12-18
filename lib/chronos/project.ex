@@ -7,7 +7,7 @@ defmodule Chronos.Project do
   session. A case can be replayed at its checkpoint or continued forward.
   """
 
-  alias Chronos.{DSP, RunState, SimServer}
+  alias Chronos.{Channel, DSP, RunState, SimServer}
   alias Chronos.Project.Codec
 
   defmodule Case do
@@ -24,8 +24,8 @@ defmodule Chronos.Project do
   @enforce_keys [:baseline, :variants, :active_variant]
   defstruct @enforce_keys
 
-  @doc "Version of the propagation, kinematics and result contract."
-  def model_version, do: "chronos-propagation-1"
+  @doc "Version of the propagation implementation recorded in the portable file."
+  defdelegate model_version(), to: Channel
 
   @doc "Current portable file schema version."
   defdelegate schema_version(), to: Codec
@@ -38,12 +38,7 @@ defmodule Chronos.Project do
     do: engine_provenance(if(DSP.nif_loaded?(), do: :native, else: :reference))
 
   @doc "Version metadata for the engine reported by a rendered frame."
-  def engine_provenance(engine) when engine in [:native, :reference, "native", "reference"] do
-    engine = to_string(engine)
-    version = if engine == "native", do: "0.1.0", else: "reference-dsp-1"
-    app_version = Application.spec(:chronos, :vsn) |> to_string()
-    %{"app_version" => app_version, "engine" => engine, "engine_version" => version}
-  end
+  defdelegate engine_provenance(engine), to: DSP, as: :provenance
 
   @doc "Checked precision of the portable wall exercise on this Mac."
   def precision do

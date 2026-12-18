@@ -12,7 +12,7 @@ defmodule Chronos.SimFrame do
   """
 
   alias Chronos.Channel
-  alias Chronos.Channel.Physics
+  alias Chronos.Channel.{PathProvenance, Physics}
   alias Chronos.Geometry
   alias Chronos.LinkMeasurement
   alias Chronos.Metrics
@@ -38,6 +38,8 @@ defmodule Chronos.SimFrame do
           nodes: list(map()),
           walls: list(map()),
           paths: list(map()),
+          display_path_sets: list(map()),
+          model_version: String.t(),
           metrics: map(),
           dsp: map()
         }
@@ -108,7 +110,7 @@ defmodule Chronos.SimFrame do
     render_world = select_receiver(world, Keyword.get(opts, :receiver_id))
     {metrics, dsp, samples, render_opts, cache} = do_metrics_and_dsp(render_world, opts, cache)
     carrier_freq_hz = Physics.carrier_freq_hz(opts)
-    paths = build_paths(render_world, render_opts, cache)
+    {paths, display_path_sets} = build_paths(render_world, render_opts, cache)
 
     frame = %{
       tick: tick,
@@ -122,6 +124,8 @@ defmodule Chronos.SimFrame do
         |> Enum.sort_by(&to_string(&1.id))
         |> Enum.map(&encode_wall(&1, carrier_freq_hz)),
       paths: paths,
+      display_path_sets: display_path_sets,
+      model_version: Channel.model_version(),
       metrics: metrics,
       dsp: dsp
     }
@@ -147,6 +151,7 @@ defmodule Chronos.SimFrame do
   """
   @spec metrics_and_dsp(World.t(), keyword()) :: {map(), map()}
   def metrics_and_dsp(%World{} = world, opts) do
+    world = select_receiver(world, Keyword.get(opts, :receiver_id))
     {metrics, dsp, _samples, _render_opts, _cache} = do_metrics_and_dsp(world, opts, %{})
     {metrics, dsp}
   end
@@ -172,6 +177,8 @@ defmodule Chronos.SimFrame do
   """
   @spec metrics(World.t(), keyword()) :: map()
   def metrics(%World{} = world, opts) do
+    world = select_receiver(world, Keyword.get(opts, :receiver_id))
+
     case render_metrics(world, opts, %{}) do
       {:empty, metrics, _render_opts, _cache} -> metrics
       {:ok, metrics, _samples, _render_opts, _cache} -> metrics
@@ -185,6 +192,8 @@ defmodule Chronos.SimFrame do
   @doc "Returns the same uncorrected first-receiver block used for frame metrics."
   @spec samples(World.t(), keyword()) :: [{float(), float()}]
   def samples(%World{} = world, opts) do
+    world = select_receiver(world, Keyword.get(opts, :receiver_id))
+
     case render_metrics(world, opts, %{}) do
       {:empty, _metrics, _render_opts, _cache} -> []
       {:ok, _metrics, samples, _render_opts, _cache} -> samples
@@ -232,19 +241,21 @@ defmodule Chronos.SimFrame do
     build_metrics(world, render_opts, cache)
   end
 
-  # The dashboard draws the same paths the DSP renders, so the display paths
-  # come straight from the channel model instead of a second copy of the
-  # geometry code. Channel options (statistical TDL and its delay scale)
-  # travel with the frame via render_opts so the canvas matches the rendered signal.
+  # This is a separate search for display, with a larger path budget. Keep the
+  # legacy flat geometry and publish receiver-scoped IDs in the same order.
   defp build_paths(world, opts, cache) do
     channel_opts = Keyword.put(opts, :max_paths, @display_path_limit)
 
-    world
-    |> nodes_of_type(:rx)
-    |> Enum.flat_map(fn rx ->
-      {paths, _cache} = cached_paths(cache, world, rx.id, channel_opts)
-      Enum.map(paths, &encode_path/1)
-    end)
+    {sets, summaries} =
+      world
+      |> nodes_of_type(:rx)
+      |> Enum.map(fn rx ->
+        {selection, _cache} = cached_paths(cache, world, rx.id, channel_opts)
+        {Enum.map(selection.paths, &encode_path/1), PathProvenance.display(rx.id, selection)}
+      end)
+      |> Enum.unzip()
+
+    {List.flatten(sets), summaries}
   end
 
   # One path computation per (receiver, channel options) per frame. The world
@@ -258,12 +269,12 @@ defmodule Chronos.SimFrame do
     key = {rx_id, opts}
 
     case cache do
-      %{^key => paths} ->
-        {paths, cache}
+      %{^key => selection} ->
+        {selection, cache}
 
       _ ->
-        paths = Channel.paths_for_rx!(world, rx_id, opts)
-        {paths, Map.put(cache, key, paths)}
+        selection = Channel.path_selection!(world, rx_id, opts)
+        {selection, Map.put(cache, key, selection)}
     end
   end
 
@@ -285,13 +296,15 @@ defmodule Chronos.SimFrame do
          |> Map.merge(link)
          |> Map.merge(absolute_metrics([], opts))
          |> Map.merge(modulation_metrics(requested, empty_effective))
+         |> Map.put(:dsp_path_set, nil)
          |> Map.put(:radio, LinkMeasurement.describe(estimate, nil, nil, requested, opts)), opts,
          cache}
 
       [rx | _] ->
         # Compute this receiver's paths once and reuse them for the rendered
         # block and the path count (previously two separate calls).
-        {paths, cache} = cached_paths(cache, world, rx.id, opts)
+        {selection, cache} = cached_paths(cache, world, rx.id, opts)
+        paths = selection.paths
 
         estimate = LinkMeasurement.estimate(paths, @constellation_points, opts)
         effective_mod = effective_modulation(requested, estimate)
@@ -299,10 +312,7 @@ defmodule Chronos.SimFrame do
         bits_count = @constellation_points * Modem.bits_per_symbol(effective_mod)
         {bits, tx_block} = default_tx_block(bits_count, effective_mod)
 
-        {rx_block, engine} =
-          world
-          |> Sim.render_with_engine(tx_block, opts, %{rx.id => paths})
-          |> Map.fetch!(rx.id)
+        {rx_block, engine, dsp_path_set} = Sim.render_selected(rx.id, tx_block, opts, selection)
 
         samples = Packing.unpack_complex!(rx_block)
         observed_power = Metrics.received_power(samples)
@@ -343,7 +353,8 @@ defmodule Chronos.SimFrame do
           link
           |> Map.merge(%{
             ber: Modem.ber(bits, rx_bits),
-            path_count: length(paths),
+            path_count: dsp_path_set.count,
+            dsp_path_set: dsp_path_set,
             received_power: observed_power,
             rx_id: to_string(rx.id)
           })

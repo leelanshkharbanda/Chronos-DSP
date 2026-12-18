@@ -18,7 +18,9 @@ defmodule Chronos.Channel.Path do
     * `interactions` - what happened along the path, one entry per interaction
       (`:reflection`, `:transmission`, or `:diffraction`);
     * `tx_id` - the originating transmitter id (`nil` for paths built outside
-      `Chronos.Channel.paths_for_rx/3`), used to attribute display paths.
+      `Chronos.Channel.paths_for_rx/3`), used to attribute display and rendered paths;
+    * `profile_tap` - the statistical profile ID and zero-based tap index, or
+      `nil` for a geometric path.
 
   The `phase` default of `0.0` is only for compatibility with plain struct
   construction; every builder in this application sets it explicitly.
@@ -34,7 +36,8 @@ defmodule Chronos.Channel.Path do
     bounces: 0,
     points: [],
     interactions: [],
-    tx_id: nil
+    tx_id: nil,
+    profile_tap: nil
   ]
 
   @type kind :: :los | :reflection | :transmission | :diffraction | :statistical
@@ -53,7 +56,8 @@ defmodule Chronos.Channel.Path do
           bounces: non_neg_integer(),
           points: [vec3()],
           interactions: [interaction()],
-          tx_id: term()
+          tx_id: term(),
+          profile_tap: {atom(), non_neg_integer()} | nil
         }
 
   @doc """

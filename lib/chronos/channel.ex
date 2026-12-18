@@ -73,14 +73,48 @@ defmodule Chronos.Channel do
   @default_max_bounces 2
   @default_max_paths 32
 
+  @type selection :: %{
+          paths: [Path.t()],
+          cap: pos_integer(),
+          count: non_neg_integer(),
+          enumerated_count: non_neg_integer(),
+          dropped_at_final_cap: non_neg_integer(),
+          omitted_count: non_neg_integer() | nil,
+          truncation: String.t(),
+          search_limits: [%{tx_id: String.t(), reason: String.t()}]
+        }
+
   @doc """
-  Returns every path from all transmitters to `rx_id`.
+  Identifies the propagation implementation, not the project schema, app,
+  clean-signal estimator or DSP engine. Change it when path calculations or
+  selection change a replay's numerical results.
+  """
+  def model_version, do: "chronos-propagation-1"
+
+  @doc """
+  Returns the retained paths from all transmitters to `rx_id`.
 
   Returns `{:error, :unknown_rx}` when the receiver id does not exist.
   """
   @spec paths_for_rx(World.t(), term(), keyword()) ::
           {:ok, list(Path.t())} | {:error, :unknown_rx}
   def paths_for_rx(%World{} = world, rx_id, opts \\ []) do
+    case path_selection(world, rx_id, opts) do
+      {:ok, %{paths: paths}} -> {:ok, paths}
+      {:error, :unknown_rx} = error -> error
+    end
+  end
+
+  @doc "Returns the ordered paths and what is known about the bounded search for this receiver."
+  @spec path_selection!(World.t(), term(), keyword()) :: selection()
+  def path_selection!(%World{} = world, rx_id, opts) do
+    case path_selection(world, rx_id, opts) do
+      {:ok, selection} -> selection
+      {:error, :unknown_rx} -> raise ArgumentError, "unknown rx node: #{inspect(rx_id)}"
+    end
+  end
+
+  defp path_selection(world, rx_id, opts) do
     opts = Physics.validate_opts!(opts)
     opts = StatisticalTDL.validate_opts!(opts)
 
@@ -98,27 +132,34 @@ defmodule Chronos.Channel do
 
         path_opts = Keyword.put_new(opts, :max_paths, @default_max_paths)
 
-        paths =
+        {candidates, search_limits} =
           case StatisticalTDL.channel_model(opts) do
-            :geometric ->
-              Enum.flat_map(txs, fn tx ->
-                los = los_path(tx, rx, walls, opts)
-                reflections = MultiBounce.paths(tx, rx, walls, bounce_opts(path_opts))
-                diffraction = Diffraction.paths(tx, rx, walls, path_opts)
-                transmission = Transmission.paths(tx, rx, walls, path_opts)
-
-                [los | reflections ++ diffraction ++ transmission]
-                |> Enum.reject(&is_nil/1)
-                |> Enum.map(&%{&1 | tx_id: tx.id})
-              end)
-
-            {:statistical, _profile} ->
-              StatisticalTDL.paths(txs, rx, opts)
+            :geometric -> geometric_candidates(txs, rx, walls, path_opts)
+            {:statistical, _profile} -> {StatisticalTDL.paths(txs, rx, opts), []}
           end
 
-        # Sort across ALL transmitters before capping, so the cap keeps the
-        # strongest paths in the scene, not the strongest of the first tx.
-        {:ok, paths |> sort_by_strength() |> Enum.take(max_paths(path_opts))}
+        # Keep the strongest paths across all transmitters, not the first TX.
+        cap = max_paths(path_opts)
+        paths = candidates |> sort_by_strength() |> Enum.take(cap)
+        count = length(paths)
+        enumerated = length(candidates)
+
+        {:ok,
+         %{
+           paths: paths,
+           cap: cap,
+           count: count,
+           enumerated_count: enumerated,
+           dropped_at_final_cap: enumerated - count,
+           omitted_count: if(search_limits == [], do: enumerated - count),
+           truncation:
+             cond do
+               enumerated > count -> "truncated"
+               search_limits != [] -> "unknown"
+               true -> "complete"
+             end,
+           search_limits: search_limits
+         }}
 
       %World.Node{} ->
         {:error, :unknown_rx}
@@ -126,6 +167,29 @@ defmodule Chronos.Channel do
       nil ->
         {:error, :unknown_rx}
     end
+  end
+
+  defp geometric_candidates(txs, rx, walls, opts) do
+    {paths, limits} =
+      Enum.flat_map_reduce(txs, [], fn tx, limits ->
+        los = los_path(tx, rx, walls, opts)
+        {reflections, limit} = MultiBounce.select_paths(tx, rx, walls, bounce_opts(opts))
+        diffraction = Diffraction.paths(tx, rx, walls, opts)
+        transmission = Transmission.paths(tx, rx, walls, opts)
+
+        paths =
+          [los | reflections ++ diffraction ++ transmission]
+          |> Enum.reject(&is_nil/1)
+          |> Enum.map(&%{&1 | tx_id: tx.id})
+
+        {paths,
+         if(limit,
+           do: [%{tx_id: to_string(tx.id), reason: to_string(limit)} | limits],
+           else: limits
+         )}
+      end)
+
+    {paths, Enum.reverse(limits)}
   end
 
   @doc "Like `paths_for_rx/3` but raises for an unknown receiver."

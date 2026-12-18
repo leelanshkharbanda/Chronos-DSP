@@ -361,7 +361,8 @@ defmodule Chronos.Channel.StatisticalTDL do
     reference_delay = distance / Physics.speed_of_light(opts)
     reference_gain = Physics.path_gain(distance, 0.0, opts)
 
-    Enum.map_reduce(profile.taps, state, fn {delay_ns, power_db}, state ->
+    Enum.map_reduce(Enum.with_index(profile.taps), state, fn {{delay_ns, power_db}, index},
+                                                             state ->
       {u, state} = next_uniform(state)
       delay_s = reference_delay + delay_ns * @ns_to_s * scale
 
@@ -374,7 +375,8 @@ defmodule Chronos.Channel.StatisticalTDL do
         bounces: 0,
         points: [tx.pos, rx.pos],
         interactions: [],
-        tx_id: tx.id
+        tx_id: tx.id,
+        profile_tap: {profile.id, index}
       }
 
       {path, state}
