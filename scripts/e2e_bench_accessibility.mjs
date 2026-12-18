@@ -1,7 +1,7 @@
 // Checks bench accessibility and appearance in a real, authenticated native release.
 // Uses only disposable data and never prints a desktop grant.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -549,11 +549,20 @@ async function qualifyWalkCsvText(page, origin) {
   const fixture = resolve("examples/projects/open-field-wall.chronos.json");
   const content = await readFile(fixture, "utf8");
   const label = "-west receiver";
-  const renamed = content.replaceAll('"rx1"', JSON.stringify(label));
-  assert.notEqual(renamed, content);
+  const portable = JSON.parse(content, (key, value) => {
+    if (value?.builtin === "rx1" && Object.keys(value).length === 1) return label;
+    return key !== "builtin" && value === "rx1" ? label : value;
+  });
+  portable.active_variant = "baseline";
+  for (const item of [portable.baseline, ...portable.variants]) {
+    item.checkpoint.edited_world = true;
+    item.checkpoint.motion = "linear";
+  }
+  assert.equal(portable.baseline.receiver_id, label);
   const project = "Imported Walk CSV test";
   const copy = join(scratch, "renamed-receiver.chronos.json");
-  await writeFile(copy, renamed);
+  await writeFile(copy, JSON.stringify(portable));
+  execFileSync(join(release, "bin", "chronos-run"), [copy, "--variant", "baseline", "--range", "8:8", "--format", "json"]);
 
   await page.goto(origin + "/studio");
   await link(page, "Open projects").press("Enter");
