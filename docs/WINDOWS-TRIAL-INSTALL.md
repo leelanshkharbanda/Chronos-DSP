@@ -158,6 +158,9 @@ local paths, browser grant URLs, keys, project content, or crash dumps.
 
 ## Do not distribute the stock-OTP trial
 
+See the [exact Windows crypto audit and release gate](WINDOWS-CRYPTO-AUDIT.md)
+for the stock DLL digests, both native components and the tested scope.
+
 Read-only inspection of the checksum-pinned Windows OTP zip found
 `OpenSSL 3.1.0 14 Mar 2023` in its x64 `crypto.dll`. The PE imports do
 not include an external OpenSSL DLL, consistent with a statically linked
