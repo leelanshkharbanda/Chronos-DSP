@@ -71,6 +71,23 @@ changed?” and its power evidence. Repeated clear and pin operations
 were each accepted once. This qualifies the tested runtime behavior
 only.
 
+To repeat the assistive check, use a fresh user/browser profile with Orca
+and Firefox ESR enabled and run `./bin/chronos-studio` from the tested native
+Linux release on loopback. Start **One wall, same tick** at tick 7 and use
+only Tab and Enter:
+
+1. Use the toolbar's **Pin baseline**; verify the spoken confirmation and
+   that focus stays on the same control, now **Clear pin**. Clear it and
+   verify the spoken confirmation again.
+2. Use **Pin baseline for this lab**. Verify the distinct name, confirmation
+   and next-action instruction. The actual focused control should now
+   be **Add concrete wall**. Activate it and **Compare**. Find **What changed?**
+   and the units in **Power evidence**.
+3. Clear and pin again on the same frame. Confirm the message is announced
+   without advancing time or swallowing an equal repeat. Record the actual
+   runtime, browser and screen reader versions and the observed speech,
+   not just an accessibility-tree snapshot.
+
 The independent Linux package used the same three product source files
 as the composed Orca fix: the root layout
 (`0668d0dc…`), `SimLive` (`4fb37482…`), and browser script

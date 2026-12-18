@@ -1,7 +1,10 @@
 # Windows x64 local packaging trial
 
-This is staged source, not a qualified Windows release. No installer has
-been run on Windows. The target is a stock Windows 11 x64 user account with
+This is a verification trial, not a qualified Windows release. The
+[hosted trials](WINDOWS-OTP-CRYPTO-BUILD-TRIAL.md#observed-hosted-result)
+passed native toolchain, CRT and NTFS checks but did not produce or run
+a complete installed Windows package. The target is a stock Windows 11
+x64 user account with
 a local NTFS profile and the built-in .NET Framework and Windows PowerShell.
 Windows on ARM, network profiles, junction-based profiles, and POSIX tools
 are outside this trial. There is no service, registry registration, auto
@@ -12,9 +15,13 @@ updater, firewall change, or internet request at runtime.
 The builder uses the versions in `.tool-versions`, the x64 MSVC Rust target,
 Git and the x64 Visual C++ development environment. Use an ordinary user
 account and a clean checkout, without local scenes or custom build
-variables. Use the approved Microsoft x64 app-local `Microsoft.VC143.CRT`
-redist directory from Visual Studio. The build checks the supplied DLL
-signatures and headers, runs locked Rust tests, builds the Mix release,
+variables. Use the approved, signed Microsoft x64 app-local CRT from the
+active Visual Studio toolset: `Microsoft.VC143.CRT` with supported v143
+and `Microsoft.VC145.CRT` with supported v145. The hosted VS2026 trial
+selected v145 and confirmed all three app-local DLLs at file version
+14.52.37029.0 with Valid Microsoft Authenticode. That is a CRT check,
+not a completed Windows package or an OS support declaration.
+The build checks the supplied DLL signatures and headers, runs locked Rust tests, builds the Mix release,
 compiles the two native console entry points using the Windows .NET
 Framework compiler and runs the staged release through the native wall
 pair. No third-party runtimes should be installed on the test machine.
@@ -23,7 +30,7 @@ In 64-bit Windows PowerShell, from the repository:
 
 ```powershell
 .\windows\Test-Package.ps1
-.\windows\Build-Trial.ps1 -Id trial-a -Output 'C:\Chronos Trials\trial-a.zip' -VcRedist 'C:\path to the approved x64 Microsoft.VC143.CRT'
+.\windows\Build-Trial.ps1 -Id trial-a -Output 'C:\Chronos Trials\trial-a.zip' -VcRedist 'C:\path to the approved matching x64 CRT directory'
 ```
 
 The builder will not overwrite an existing ZIP. It returns the archive
@@ -123,9 +130,9 @@ gate ran the Windows executable, P/Invoke calls, or native installer.
 
 | Target | Evidence | Missing evidence |
 | --- | --- | --- |
-| Windows 11 x64, builder | Build and tests are staged | MSVC/OTP/Rust version gates, app-local DLL closure, native release, shipped launcher, replay |
-| Windows 11 x64, stock user | No run | Offline launch, default browser, second launch, busy port, shutdown, another account cannot read data, and clean install without developer tools |
-| Windows 11 x64, stock upgrade | No run | Distinct A/B releases, known-good state after corrupt update or interrupted install, rollback, programs removed and project data retained |
+| Standard hosted Windows x64 VM | Native C# x64 launcher/storage compilation and NTFS ACL, file-identity and replacement checks passed. Official source pins, x64 MSVC and signed app-local CRT checks reached actual runner properties. See [the isolated crypto trial](WINDOWS-OTP-CRYPTO-BUILD-TRIAL.md). | Maintain GNU make on the approved toolchain and resolve the separately observed locked Mix dependency stage. Then verify actual packaged native private launch, wall replay, update and rollback. |
+| Windows 11 x64, clean physical device | No physical device trial | Offline launch, real default browser, second launch, busy port, shutdown, cross-account privacy and clean install without developer tools. |
+| Windows 11 x64, clean physical upgrade | No physical device trial | Distinct valid releases, known-good state after a corrupt update or interrupted install, rollback, program-only removal and retained project data. |
 | Signed release | No signature or approved signing identity | Complete third-party notices, approved signer, signatures verified offline, publisher identity and trust pinned before activation, SmartScreen behavior on a clean download |
 | macOS arm64 / Linux x64 | Separate trials | This document provides no platform qualification |
 
@@ -141,7 +148,7 @@ to an unwritable location and repeated atomic overwrite on NTFS. Project
 and sweep storage now use Windows ACL and link checks in place of POSIX
 mode bits. The Windows helper checks actual file IDs before CLI overwrite
 and publishes within the same NTFS directory without a copy fallback.
-The tests still need a real Windows system. OTP flushes regular file
+The hosted NTFS helper checks are not a full clean-device lifecycle. OTP flushes regular file
 contents through FlushFileBuffers. Chronos requests write-through
 publication, but does not promise a directory fsync equivalent or survival
 of arbitrary power loss on Windows. Test resume after cancellation,

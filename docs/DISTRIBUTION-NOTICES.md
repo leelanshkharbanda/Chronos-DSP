@@ -145,6 +145,17 @@ It loaded **OpenSSL 3.5.10** from the host
 bundled or statically linked copy, unlike the tested Mac candidate. Do not
 substitute the version of an `openssl` command from PATH for this check.
 
+### Exact Mac and Linux successors
+
+Both unsigned local product trials use
+`930ecccfed65140392a1151674c73a4c5c06211e`. Their package artifacts
+and receipt hashes are distinct:
+
+| Exact candidate | Verification and its limits |
+| --- | --- |
+| Apple silicon [app build 4](MACOS-TRIAL-INSTALL.md#successor-with-csv-safeguards-and-the-screen-reader-repair) | Outer manifest `25eb9e90ee11a1fb20e61e42921e69a43f7cf8033bc4c215871dab5cd181e66f`; inventory `239815cd8843b6da1d798e2b0286d3692aa9ed7b687d41078d27f601d8e13831`. 60 components, 95 notice texts, 23 native objects, no unresolved inventory entries. This reports the exact unsigned local stage. |
+| Debian x86-64 [notice-bearing archive](LINUX-TRIAL-INSTALL.md#notice-bearing-successor) | Archive `1f906ca63ec1834124b39192b71160d448a9a89ef7d3079d9c573c7935cd1378`; inventory `d4f2af8d647a30e2e51256d4f3b67139a4b82d65297d13c2d279e950965aa85b`. 66 components, 103 notice texts, 24 ELF hashes, no unresolved inventory entries. The clean consumer read and verified the exact installed additions. |
+
 ### Other packages
 
 Run the gate for each new Linux and Mac candidate and separately on an

@@ -104,6 +104,31 @@ three valid rows, then resumed to 32 results identical to an uninterrupted
 run. Release checks for the notice-bearing derivative are recorded in
 [the distribution inventory](DISTRIBUTION-NOTICES.md).
 
+### Notice-bearing successor
+
+Exact product `930ecccfed65140392a1151674c73a4c5c06211e` was tested from
+the final notice-bearing archive (SHA-256
+`1f906ca63ec1834124b39192b71160d448a9a89ef7d3079d9c573c7935cd1378`).
+The same pinned Debian 13.8 x86-64 filesystem ran with loopback only, a
+fresh home, UID/GID 1000, no effective capabilities, no browser, and no
+developer toolchains. The prior tested archive installed first. A real
+upgrade selected the new release, which passed private native
+readiness and verified all installed notices and ELF hashes. A later
+staged candidate with a damaged native library was rejected before
+activation. Rollback and program-only uninstall kept the synthetic
+project and private launch state byte-for-byte.
+
+A separate **One Wall Lab** companion preserved only the public
+fixture and participant instructions. Its relative packaged CLI
+command generated all four formats for both cases without a browser,
+source checkout or network. The 2,816 ordered binary32 complex samples
+matched the existing SHA-256
+`b3523cf6127111d805eced503ee3119e5b79af34ae7ed5ff1adb2d07ca43408d`.
+The earlier archives remained unchanged. See
+[the final notice inventory](DISTRIBUTION-NOTICES.md#exact-mac-and-linux-successors).
+No default-browser, signed or physical-device claim follows from these
+namespaced runs.
+
 The source-only lifecycle script `scripts/test_linux_trial_install.py`
 consumes those two real trial archives and the public wall fixture; run it
 as a non-root user in a loopback-only network namespace. It does not

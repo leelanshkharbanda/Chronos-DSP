@@ -1,10 +1,26 @@
 # Windows OTP crypto-only rebuild trial
 
-This is a **review-only, unexecuted Windows recipe**, not a CI change,
-install procedure, signed package or permission to distribute. The
-[stock Windows trial](WINDOWS-TRIAL-INSTALL.md) stays blocked until
-a Windows-native build, verification and clean target qualify it. Do not
-replace a system OTP installation or a previously approved package.
+This is a **verification-only build trial**, not an install procedure, a
+signed package or permission to distribute. The
+[existing standard hosted verification](https://github.com/leelanshkharbanda/Chronos-DSP/actions/runs/50322358118)
+ran its protected driver at `4bf3ca8` without changing workflow triggers
+or permissions. A functioning stock debug branch, if reached, is not a
+pass for the maintained OpenSSL rebuild. The [stock Windows trial](WINDOWS-TRIAL-INSTALL.md)
+remains blocked for distribution. Do not replace a system OTP installation
+or a previously approved package.
+
+## Observed hosted result
+
+The hosted run completed with failure. The maintained path stopped
+before fetching or building source because the VM lacked the required
+MSYS2 GNU `make`. The separate, deliberately failing stock diagnostic
+confirmed the Windows PowerShell 5.1/C# x64 and NTFS/ZIP checks, the
+official runtime-input hashes, signed VC145 dependencies, pinned native
+OTP/Elixir/Rust startup, and locked native Cargo tests. It failed at
+`mix deps.get --only prod --check-locked` before compiling the app.
+It did not produce a staged package, run private native DSP or exercise
+an installed lifecycle. No artifacts were uploaded. Do not infer a
+specific cause for the Mix failure from the named stage alone.
 
 ## Keep the headers, ERTS and Erlang modules on one pin
 
@@ -166,7 +182,8 @@ approved driver is responsible for removing its scratch paths.
    and rollback evidence, exact dependency notices, unrelated clean
    laptop and signed installer verification. A working smoke test or
    embedded version string is not enough to remove the distribution
-   block. This recipe does not edit or trigger CI, sign, publish or upload.
+   block. The local recipe does not edit workflow configuration, sign, publish or upload.
+   Hosted execution uses only the separately approved verification event.
 
 The backport was locally verified against the exact archived source
 files, including repeat application and a modified input rejection.

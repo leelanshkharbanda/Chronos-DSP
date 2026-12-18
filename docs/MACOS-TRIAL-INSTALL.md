@@ -128,7 +128,7 @@ then test a quarantined download, offline launch, approved upgrade and
 rollback without development tools, and normal Quit on that clean target.
 This developer-host proof does not qualify Intel Macs, Windows or Linux.
 
-### Final local product artifact
+### Earlier local product artifact (build 3)
 
 Trial build 3 used exact product source
 `7b7417091fda885320f862085ea0a56a1fe8e979`. Its frozen manifest lists
@@ -155,6 +155,42 @@ wall cases in all four CLI formats; build 3 also matched the same 2,816
 pair digest with all networking denied. These are still local trial
 results, not a signed installer, normal Finder/browser handoff, or clean
 target qualification.
+
+### Successor with CSV safeguards and the screen-reader repair
+
+Local trial build 4 used exact product source
+`930ecccfed65140392a1151674c73a4c5c06211e`. Its frozen detached bundle
+manifest lists 1,681 files and 45,922,032 bytes. Manifest SHA-256:
+`25eb9e90ee11a1fb20e61e42921e69a43f7cf8033bc4c215871dab5cd181e66f`.
+Build 3 remained unchanged and matched its prior manifest file by file.
+
+The app reused the verified static OpenSSL 3.5.10 runtime. All 23
+Mach-O dependency checks passed. Strict code-signature verification
+passed for the 22 runtime Mach-O objects; the AppKit launcher's existing
+linker-generated ad hoc code signature passed a code-only check. The
+outer app has no sealed resources or Developer ID and was not signed
+for distribution. The notice collector independently found 60 component
+records, 95 notices and 23 native hashes, with the same inventory hash
+as build 3 and no unresolved entries.
+
+Under a loopback-only policy, the actual app served the neutral polite
+live region and byte-identical CSV serializer. The served module kept a
+negative measurement numeric and protected formula-like text. The
+separate Linux Orca speech test covered the same product code; this
+local Mac HTTP check is not a VoiceOver result.
+
+A genuine staged build 3 to build 4 upgrade and rollback preserved
+project and launch-key bytes. A broken native candidate was blocked.
+The final relocated app passed native readiness with fresh private
+data. Both packaged CLIs reproduced the 2,816-pair wall digest; build 4
+also passed with all networking denied. The separate **One Wall Lab**
+participant companion includes only public data and instructions.
+Both the direct relative CLI command and its eight-file runner passed
+offline against the exact tracked fixture. The packaged support utility
+also passed under all-network deny: preview wrote nothing; an explicit
+report used mode 0600 and refused to replace an existing file; update
+verification refused a candidate with no pinned trust key. No Finder
+handoff or clean-machine signing gate is implied.
 
 For macOS desktop launches, Cowboy reads and writes static files in
 chunks rather than using `sendfile`: the test's Seatbelt profile denied
