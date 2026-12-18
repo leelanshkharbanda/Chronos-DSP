@@ -96,7 +96,7 @@ let toastTimer = null;
 function toast(msg) {
   const el = document.getElementById("toast");
   if (!el) return;
-  if (el.textContent !== msg) el.textContent = msg;
+  el.textContent = msg;
   el.classList.add("is-on");
   if (toastTimer) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {

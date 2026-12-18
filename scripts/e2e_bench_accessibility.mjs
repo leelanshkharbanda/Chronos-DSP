@@ -583,6 +583,17 @@ async function qualifyWalkUnits(page) {
     assert.equal(segment.rssi.mean, row.rssi);
   }
   checks.push("actual-walk-json-distinct-dBm-and-relative-linear-segments-no-pooled-average");
+  const announcement = page.getByRole("status").and(page.locator("#toast"));
+  await announcement.filter({ hasText: "Walk-test JSON saved" }).waitFor();
+  const textNode = await announcement.evaluateHandle((el) => el.firstChild);
+  const second = page.waitForEvent("download");
+  await walk.getByRole("button", { name: "JSON", exact: true }).press("Enter");
+  await second;
+  await page.waitForFunction((original) => document.getElementById("toast").firstChild !== original, textNode);
+  assert.equal(await announcement.textContent(), "Walk-test JSON saved");
+  await textNode.dispose();
+  checks.push("repeated-user-download-refreshes-the-same-live-region");
+
 }
 
 async function qualifyWalkCsvText(page, origin) {
