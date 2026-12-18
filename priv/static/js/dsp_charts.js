@@ -413,18 +413,39 @@ export const DspCharts = {
       paint: () => this.paintBenchWaveform(),
       announce: (message) => window.toast?.(message)
     }) : null;
+    const syncPlotTabs = (selectedMode) => {
+      telemetryRoot.querySelectorAll("button[data-telemetry-tab]").forEach((btn) => {
+        const isActive = btn.dataset.telemetryTab === selectedMode;
+        btn.id = "plot-tab-" + btn.dataset.telemetryTab;
+        btn.setAttribute("aria-controls", this.el.id);
+        btn.setAttribute("aria-selected", String(isActive));
+        btn.classList.toggle("is-active", isActive);
+        btn.tabIndex = isActive ? 0 : -1;
+        if (isActive) this.el.setAttribute("aria-labelledby", btn.id);
+      });
+    };
+    this.el.setAttribute("role", "tabpanel");
+    syncPlotTabs(this.el.dataset.telemetryMode);
     this.waveEvidence?.setMode(this.el.dataset.telemetryMode);
+    this._boundPlotKeys = (event) => {
+      const active = event.target.closest("button[data-telemetry-tab]");
+      if (!active || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      const tabs = Array.from(telemetryRoot.querySelectorAll("button[data-telemetry-tab]"));
+      const index = tabs.indexOf(active);
+      const destination = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
+        (index + (event.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length;
+      event.preventDefault();
+      tabs[destination].click();
+      tabs[destination].focus();
+    };
+    telemetryRoot.addEventListener("keydown", this._boundPlotKeys);
     this._boundDockClick = (event) => {
       const tabBtn = event.target.closest("button[data-telemetry-tab]");
       if (tabBtn) {
         const tab = tabBtn.dataset.telemetryTab;
         this.el.dataset.telemetryMode = tab;
         this.waveEvidence?.setMode(tab);
-        telemetryRoot.querySelectorAll("button[data-telemetry-tab]").forEach((btn) => {
-          const isActive = btn === tabBtn;
-          btn.classList.toggle("is-active", isActive);
-          btn.setAttribute("aria-selected", isActive ? "true" : "false");
-        });
+        syncPlotTabs(tab);
         try {
           localStorage.setItem(storageKey, tab);
         } catch (e) {}
@@ -538,6 +559,7 @@ export const DspCharts = {
         }
         expandBtn.textContent = isExpanded ? "Expand" : "Compact";
         expandBtn.setAttribute("aria-pressed", isExpanded ? "false" : "true");
+        if (telemetryEl.closest(".measurement-shell")) window.dispatchEvent(new Event("resize"));
         requestAnimationFrame(() => this.resizeVisible());
       }
     };
@@ -1662,6 +1684,8 @@ export const DspCharts = {
   destroyed() {
     this.waveEvidence?.destroy();
     this.waveEvidence = null;
+    if (this._boundPlotKeys) this._telemetryRoot?.removeEventListener("keydown", this._boundPlotKeys);
+    this._boundPlotKeys = null;
     this._frozen = null;
     if (this.observers && this.observers.length) {
       this.observers.forEach((obs) => obs.disconnect());

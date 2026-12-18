@@ -1633,6 +1633,7 @@ function applyDockHeight(heightPx, persist) {
   const max = Math.max(140, Math.round(window.innerHeight * 0.6));
   const clamped = clampLayoutValue(Math.round(heightPx), 140, max);
   document.documentElement.style.setProperty("--chronos-dock-h", `${clamped}px`);
+  syncBenchDock();
   if (persist) {
     try {
       window.localStorage.setItem("chronos.dockH", `${clamped}px`);
@@ -1660,6 +1661,35 @@ function currentVarPx(name, fallback) {
   const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const parsed = parseFloat(raw);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function syncBenchDock() {
+  const dock = document.querySelector(".measurement-shell #evidence-dock");
+  const splitter = document.querySelector(".measurement-shell #bench-dock-splitter");
+  if (!dock || !splitter) return;
+  const root = document.documentElement;
+  if (!matchMedia("(min-width: 1080px) and (min-height: 760px)").matches) {
+    delete root.dataset.benchDockCollapsed;
+  }
+  const hidden = root.dataset.benchDockCollapsed === "true";
+  const chosenHeight = currentVarPx("--chronos-dock-h", currentVarPx("--dock-h", 212));
+  const max = Math.max(140, Math.round(innerHeight * 0.6));
+  const height = hidden ? 0 : Math.min(max, root.dataset.dock === "expanded" ? Math.round(innerHeight * 0.46) : chosenHeight);
+  splitter.setAttribute("aria-valuemin", "0");
+  splitter.setAttribute("aria-valuemax", String(max));
+  splitter.setAttribute("aria-valuenow", String(height));
+  splitter.setAttribute("aria-valuetext", hidden ? "Collapsed" : height + " pixels");
+  dock.inert = hidden;
+  dock.setAttribute("aria-hidden", String(hidden));
+}
+
+function collapseBenchDock(collapsed) {
+  if (!document.querySelector(".measurement-shell #evidence-dock")) return;
+  const root = document.documentElement;
+  if ((root.dataset.benchDockCollapsed === "true") === collapsed) return;
+  if (collapsed) root.dataset.benchDockCollapsed = "true";
+  else delete root.dataset.benchDockCollapsed;
+  window.dispatchEvent(new Event("resize"));
 }
 
 function exitDockExpanded() {
@@ -1698,8 +1728,10 @@ function initLayoutSplitters() {
     const savedRail = window.localStorage.getItem("chronos.railW");
     if (savedRail) applyRailWidth(parseFloat(savedRail), false);
   } catch (_error) {}
+  syncBenchDock();
   if (splittersWired) return;
   splittersWired = true;
+  window.addEventListener("resize", syncBenchDock);
 
   let drag = null;
 
@@ -1709,7 +1741,10 @@ function initLayoutSplitters() {
     const kind = splitter.getAttribute("data-splitter");
     if (kind !== "dock" && kind !== "rail") return;
     event.preventDefault();
-    if (kind === "dock") exitDockExpanded();
+    if (kind === "dock") {
+      collapseBenchDock(false);
+      exitDockExpanded();
+    }
     drag = {
       kind,
       startX: event.clientX,
@@ -1772,15 +1807,23 @@ function initLayoutSplitters() {
     let handled = true;
     if (kind === "dock") {
       const current = currentVarPx("--chronos-dock-h", currentVarPx("--dock-h", 212));
-      if (event.key === "ArrowUp") {
+      const isBench = Boolean(splitter.closest(".measurement-shell"));
+      if (isBench && (event.key === "Enter" || event.key === "Home")) {
+        const collapsed = event.key === "Home" || document.documentElement.dataset.benchDockCollapsed !== "true";
+        collapseBenchDock(collapsed);
+      } else if (event.key === "ArrowUp") {
+        collapseBenchDock(false);
         exitDockExpanded();
         applyDockHeight(current + step, true);
       } else if (event.key === "ArrowDown") {
+        collapseBenchDock(false);
         exitDockExpanded();
         applyDockHeight(current - step, true);
       } else if (event.key === "Home") applyDockHeight(140, true);
-      else if (event.key === "End") applyDockHeight(Math.round(window.innerHeight * 0.6), true);
-      else handled = false;
+      else if (event.key === "End") {
+        collapseBenchDock(false);
+        applyDockHeight(Math.round(window.innerHeight * 0.6), true);
+      } else handled = false;
     } else {
       const current = currentVarPx("--chronos-rail-w", currentVarPx("--rail-w", 340));
       if (event.key === "ArrowLeft") applyRailWidth(current + step, true);
@@ -3251,6 +3294,11 @@ if (window.LiveView && window.Phoenix) {
     dom: {
       onBeforeElUpdated(from, to) {
         if (to.id === "bench-inspector-toggle") to.setAttribute("aria-expanded", String(benchInspectorOpen()));
+        if (to.id === "bench-dock-splitter" || to.id === "evidence-dock") {
+          for (const name of ["aria-valuemin", "aria-valuemax", "aria-valuenow", "aria-valuetext", "aria-hidden", "inert"]) {
+            if (from.hasAttribute(name)) to.setAttribute(name, from.getAttribute(name));
+          }
+        }
         if (to.matches("[data-rail-tab]")) {
           const active = to.dataset.railTab === document.documentElement.dataset.railTab;
           to.classList.toggle("is-active", active);

@@ -514,6 +514,7 @@ export const SimCanvas = {
     }
     this.coverageShown = !this.benchMode;
     if (this.benchMode) {
+      if (this.canvas) this.canvas.tabIndex = 0;
       this.benchOptions = stageOptions("Plan options");
       this.benchControls = document.createElement("div");
       this.benchControls.className = "bench-plan-options-controls";
@@ -2735,6 +2736,11 @@ export const SimCanvas = {
     if (this.drawWallMode) {
       event.preventDefault();
       this.exitDrawWallMode();
+      return;
+    }
+    if (this.benchMode && !this.drag && this.selectedWallId && this.el.contains(document.activeElement)) {
+      event.preventDefault();
+      window.dispatchEvent(new CustomEvent("chronos:select-wall", { detail: { id: null, source: "2d" } }));
       return;
     }
     if (!this.drag) return;

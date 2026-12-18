@@ -1909,6 +1909,12 @@ export const ThreeScene = {
       clearMeasure(this);
       return;
     }
+    if (event.key === "Escape" && this.benchMode && (this.selectedNodeId != null || this.selectedWallId != null)) {
+      event.preventDefault();
+      this.selectNode(null);
+      window.dispatchEvent(new CustomEvent("chronos:select-wall", { detail: { id: null, source: "3d" } }));
+      return;
+    }
     if ((event.key === "m" || event.key === "M") && !event.repeat) {
       event.preventDefault();
       this.setMeasureOn(!this.measureOn);

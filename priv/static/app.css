@@ -3698,3 +3698,10 @@ html[data-bench-inspector="closed"] .measurement-shell .rail-splitter { display:
     margin-inline-end: var(--bench-drawer-occlusion);
   }
 }
+
+@media (min-width: 1080px) and (min-height: 760px) {
+  html[data-bench-dock-collapsed="true"] .measurement-shell .workspace-main {
+    grid-template-rows: minmax(0, 1fr) auto 7px 0;
+  }
+  html[data-bench-dock-collapsed="true"] .measurement-shell #evidence-dock { display: none; }
+}

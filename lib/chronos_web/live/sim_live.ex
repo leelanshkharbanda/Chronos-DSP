@@ -1197,7 +1197,7 @@ defmodule ChronosWeb.SimLive do
             aria-controls="evidence-dock"
             tabindex="0"
             aria-label="Resize evidence dock"
-            title="Arrow keys or drag to resize · double-click to reset"
+            title={if @bench_workspace, do: "Arrow keys or drag to resize · Enter to collapse or restore", else: "Arrow keys or drag to resize · Double-click to reset"}
           ></div>
           <.telemetry_panel />
         </div>

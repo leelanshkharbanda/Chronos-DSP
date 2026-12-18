@@ -110,6 +110,8 @@ try {
   assert(close(returnedVariant.position, variant.position));
   assert(close(returnedVariant.target, variant.target));
   assert.equal(returnedVariant.selectedNode, variant.selectedNode);
+  await page.locator("#sim-3d").press("Escape");
+  assert.equal((await captureCamera(page)).selectedNode, null);
   await context.close();
 
   const fallback = await browser.newContext({viewport: {width: 1280, height: 800}, reducedMotion: "reduce", colorScheme: "light"});
@@ -155,6 +157,8 @@ try {
   await plan.getByRole("button", {name: "Open active frame"}).click();
   await plan.waitForFunction(() => window.lastFrame?.tick === 7 && document.documentElement.dataset.chronos2dSelectedWall === "wall_1");
   assert(await plan.locator("#sim-canvas").isVisible());
+  await plan.locator("#sim-canvas canvas").press("Escape");
+  await plan.waitForFunction(() => !document.documentElement.dataset.chronos2dSelectedWall);
   await plan.locator("#wall-lab-undo").press("Enter");
   await plan.waitForFunction(() => window.lastFrame?.tick === 7 && window.lastFrame?.walls.length === 0);
   await fallback.close();
