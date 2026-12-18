@@ -97,7 +97,7 @@ comparing views.
 
 - **Keyboard-only:** Use Tab, Shift+Tab, Enter, and Space. No pointer, browser
   search, or developer tools for the participant. Check that focus is visible
-  and reaches the lab link, **Top-down**, **Pin baseline**, the **Scene & Walls**
+  and reaches the lab link, **Top-down**, **Pin baseline for this lab**, the **Scene & Walls**
   tab, **Add wall**, **Report**, and **Undo**. Check focus after each server
   update, especially where a button disappears. Record clipped controls,
   traps, missing names, whether keyboard activation worked, and whether the

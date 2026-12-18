@@ -21,7 +21,7 @@ expected native package cannot start, keep the project and run the
 ## One wall, same tick
 
 In Studio, choose **Start at tick 7** under **One wall, same tick**. You start
-paused. Choose **Pin baseline**.
+paused. Choose **Pin baseline for this lab**.
 Choose **Add concrete wall**, then **Compare**. Check tick 7 and the same RX on
 both sides. Record whether the line of sight is present, then compare path
 power sum and observed block power in the same units. Path powers are summed
