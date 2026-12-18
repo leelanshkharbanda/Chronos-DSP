@@ -55,6 +55,8 @@ try {
   await page.getByRole("link", { name: "New blank project", exact: true }).click();
   await page.waitForFunction(() => window.lastFrame?.tick === 0);
   assert.deepEqual(await page.evaluate(() => [window.lastFrame.nodes, window.lastFrame.walls]), [[], []]);
+  assert.match(await page.locator(".footer").innerText(), /Authored project world/);
+  assert.doesNotMatch(await page.locator(".footer").innerText(), /orbits/);
   await stage.locator("canvas[data-engine]").waitFor({ state: "visible" });
   const sceneTab = page.getByRole("tab", { name: "Scene & Walls" });
   if (!(await sceneTab.isVisible())) await page.locator("#bench-inspector-toggle").press("Enter");

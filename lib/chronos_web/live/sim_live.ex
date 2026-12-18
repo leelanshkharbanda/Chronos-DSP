@@ -1381,7 +1381,13 @@ defmodule ChronosWeb.SimLive do
 
       <footer class="footer">
         <span><%= view_footer(@view_mode) %></span>
-        <span><%= if @live_action == :wall_lab, do: bench_case_name(@frame, @scenario), else: scenario_description(@scenario) %></span>
+        <span>
+          <%= cond do %>
+            <% @authored_world -> %>Authored project world
+            <% @live_action == :wall_lab -> %><%= bench_case_name(@frame, @scenario) %>
+            <% true -> %><%= scenario_description(@scenario) %>
+          <% end %>
+        </span>
       </footer>
     </main>
     """
