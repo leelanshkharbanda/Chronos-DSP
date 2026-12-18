@@ -3783,7 +3783,16 @@ html[data-bench-inspector="closed"] .measurement-shell .rail-splitter { display:
 .teaching-lab-preview { margin: 0; padding: 5px 12px; color: var(--text-secondary); }
 
 
-.rf-bench { display: grid; gap: 10px; min-inline-size: 0; padding: 12px; }
+.rf-bench {
+  --rf-warning: var(--series-warn);
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  padding: 12px;
+}
+@media (prefers-color-scheme: light) {
+  .measurement-shell .rf-bench { --rf-warning: var(--accent-warm); }
+}
 .rf-bench h3, .rf-bench h4, .rf-bench p { margin: 0; }
 .rf-bench form, .rf-bench fieldset { display: grid; gap: 6px; min-inline-size: 0; }
 .rf-bench fieldset { border: 1px solid var(--border-ui); padding: 8px; }
@@ -3798,7 +3807,12 @@ html[data-bench-inspector="closed"] .measurement-shell .rail-splitter { display:
   color: var(--text-primary);
   font: inherit;
 }
-.rf-bench :is(input, select)[aria-invalid="true"] { border-color: var(--series-warn); }
+.rf-bench :is(input, select)[aria-invalid="true"] { border-color: var(--rf-warning); }
+.rf-bench #rf-problem {
+  color: var(--rf-warning);
+  border-inline-start: 2px solid var(--rf-warning);
+  padding-inline-start: 8px;
+}
 .rf-bench dl { display: grid; grid-template-columns: 1fr minmax(0, 1fr); gap: 4px 8px; margin: 0; }
 .rf-bench dt { color: var(--text-secondary); }
 .rf-bench dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }

@@ -1,0 +1,207 @@
+// Checks bench accessibility and appearance in a real, authenticated native release.
+// Uses only disposable data and never prints a desktop grant.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { launchChromium } from "./browser_playwright.mjs";
+
+const [, , releaseArg, evidenceArg] = process.argv;
+assert(releaseArg, "Usage: node scripts/e2e_bench_accessibility.mjs <release> [evidence-folder]");
+const release = resolve(releaseArg);
+const scratch = await mkdtemp(join(tmpdir(), "chronos-bench-accessibility-"));
+const grantFile = join(scratch, "grant");
+const opener = join(scratch, "opener");
+const control = resolve("examples/projects/cochannel/cochannel.chronos.json");
+const checks = [];
+const problems = [];
+let browser;
+let app;
+
+const freePort = async () => {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  server.close();
+  await once(server, "close");
+  return port;
+};
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const link = (page, name) => page.getByRole("link", { name, exact: true });
+const status = (page) => page.locator("#local-project .project-save-status");
+const waitFrame = (page, tick) => page.waitForFunction((n) => window.lastFrame?.tick === n, tick);
+
+async function openRF(page) {
+  const tab = page.getByRole("tab", { name: "RF Experiment", exact: true });
+  if (!(await tab.isVisible())) {
+    await button(page, "Properties").press("Enter");
+  }
+  await tab.press("Enter");
+}
+
+async function contrast(control, property, limit, against = "self") {
+  const result = await control.evaluate((el, [property, against]) => {
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const style = getComputedStyle(el);
+    let surface = against === "self" ? el : el.parentElement;
+    while (surface && getComputedStyle(surface).backgroundColor === "rgba(0, 0, 0, 0)") {
+      surface = surface.parentElement;
+    }
+    const foreground = style[property];
+    const background = getComputedStyle(surface).backgroundColor;
+    const luminance = (color) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const rgba = ctx.getImageData(0, 0, 1, 1).data;
+      if (rgba[3] !== 255) throw new Error("Expected an opaque foreground or surface: " + color);
+      return [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
+        const value = rgba[index] / 255;
+        return sum + weight * (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+      }, 0);
+    };
+    const a = luminance(foreground);
+    const b = luminance(background);
+    return { foreground, background, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
+  }, [property, against]);
+  assert(result.ratio >= limit, property + ` should reach ${limit}:1: ` + JSON.stringify(result));
+  return result.ratio;
+}
+
+async function qualifyProjectContrast(page) {
+  const project = page.locator("#local-project");
+  const projects = project.getByRole("link", { name: "Projects", exact: true });
+  const title = project.getByRole("textbox", { name: "Project name", exact: true });
+  assert.equal(await title.inputValue(), "Cochannel contrast fixture");
+  const ratios = [
+    await contrast(projects, "color", 4.5),
+    await contrast(title, "color", 4.5),
+    await contrast(title, "borderTopColor", 3, "outside"),
+    await contrast(project.locator(".project-current-case"), "color", 4.5),
+    await contrast(project.locator(".project-save-status"), "color", 4.5)
+  ];
+  await projects.press("Tab");
+  assert(await title.evaluate((el) => el === document.activeElement && el.matches(":focus-visible")));
+  assert.equal(await title.evaluate((el) => getComputedStyle(el).outlineWidth), "2px");
+  ratios.push(await contrast(title, "outlineColor", 3, "outside"));
+  await title.press("Shift+Tab");
+  assert(await projects.evaluate((el) => el === document.activeElement && el.matches(":focus-visible")));
+  ratios.push(await contrast(projects, "outlineColor", 3));
+  return Math.min(...ratios).toFixed(2);
+}
+
+async function qualifyInvalidRFContrast(page) {
+  const error = page.locator("#rf-problem");
+  const input = page.getByRole("group", { name: "tx-west" }).getByRole("spinbutton", { name: "Transmit power (dBm)" });
+  assert(await input.evaluate((el) => el === document.activeElement && el.matches(":focus-visible")));
+  const ratios = [
+    await contrast(error, "color", 4.5),
+    await contrast(input, "color", 4.5),
+    await contrast(input, "borderTopColor", 3, "outside"),
+    await contrast(input, "outlineColor", 3, "outside"),
+  ];
+  return Math.min(...ratios).toFixed(2);
+}
+
+async function main() {
+  const port = await freePort();
+  await writeFile(opener, '#!/bin/sh\numask 077\nprintf "%s\\n" "$1" > "$CAPTURE_GRANT"\n', { mode: 0o700 });
+  app = spawn(join(release, "bin", "chronos-studio"), ["--port", String(port)], {
+    env: {
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+      HOME: scratch,
+      TMPDIR: scratch,
+      CHRONOS_DESKTOP_DATA_DIR: join(scratch, "private"),
+      CHRONOS_DESKTOP_BROWSER: opener,
+      CAPTURE_GRANT: grantFile,
+      ERL_FLAGS: "+S 2:2 +A 2 +SDcpu 1 +SDio 1",
+    },
+    stdio: "ignore",
+  });
+  let url;
+  for (let attempt = 0; attempt < 180; attempt++) {
+    assert.equal(app.exitCode, null, "Native Studio exited during startup");
+    const grant = await readFile(grantFile, "utf8").catch(() => "");
+    if (grant.trim()) {
+      url = new URL(grant.trim());
+      break;
+    }
+    await sleep(50);
+  }
+  assert(url);
+
+  assert(url);
+  browser = await launchChromium();
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 }, colorScheme: "dark", reducedMotion: "reduce",
+  });
+  const page = await context.newPage();
+  page.on("pageerror", (error) => problems.push(error.message));
+  page.setDefaultTimeout(8000);
+  await page.goto(url.href);
+  await page.waitForURL("**/studio");
+  await link(page, "Open projects").press("Enter");
+  await page.getByRole("textbox", { name: "Project name", exact: true }).fill("Cochannel contrast fixture");
+  await page.locator('input[type="file"]').setInputFiles(control);
+  await button(page, "Import copy").press("Enter");
+  await page.getByRole("heading", { name: "Cochannel contrast fixture", exact: true }).waitFor();
+  await link(page, "Open saved project").press("Enter");
+  await status(page).filter({ hasText: "Saved · revision 1" }).waitFor();
+  await waitFrame(page, 7);
+  assert.equal(await page.evaluate(() => window.lastFrame.metrics.radio.engine), "native");
+  await openRF(page);
+  await button(page, "Set up RF experiment").press("Enter");
+  await page.getByLabel("Physical receiver", { exact: true }).selectOption("desk");
+  await page.getByLabel("Serving transmitter", { exact: true }).selectOption({ label: "tx-west" });
+
+  if (evidenceArg) await mkdir(evidenceArg, { recursive: true });
+  const failures = [];
+  for (const width of [1280, 900]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const colorScheme of ["dark", "light"]) {
+      await page.emulateMedia({ colorScheme });
+      if (!(await page.locator("#rf-bench-title").isVisible())) await openRF(page);
+      const test = async (name, qualify) => {
+        try {
+          checks.push(name + "-" + width + "-" + colorScheme + "-" + await qualify(page) + ":1");
+        } catch (error) {
+          failures.push(name + "-" + width + "-" + colorScheme + ": " + error.message);
+        }
+      };
+      await test("project-header", qualifyProjectContrast);
+      const west = page.getByRole("group", { name: "tx-west" });
+      await west.getByLabel("Transmit power (dBm)").fill("-1");
+      await button(page, "Measure tick 7").press("Enter");
+      await page.getByRole("alert").filter({ hasText: "Use an integer from 0 to 30 dBm." }).waitFor();
+      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-invalid") === "true");
+      await test("invalid-rf", qualifyInvalidRFContrast);
+      if (evidenceArg) {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: join(evidenceArg, "rf-access-" + width + "-" + colorScheme + ".png") });
+      }
+      await west.getByLabel("Transmit power (dBm)").fill("10");
+      await button(page, "Measure tick 7").press("Enter");
+      await page.locator("#rf-reading-id").filter({ hasText: "receiver desk" }).waitFor();
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
+    }
+  }
+  assert.deepEqual(failures, []);
+  assert.deepEqual(problems, []);
+}
+
+try {
+  await main();
+  console.log(JSON.stringify({ checks, browserErrors: problems }));
+} finally {
+  if (browser) await browser.close();
+  if (app && app.exitCode === null) {
+    const exited = once(app, "exit");
+    app.kill("SIGTERM");
+    await exited;
+  }
+  await rm(scratch, { recursive: true, force: true });
+}

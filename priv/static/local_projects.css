@@ -15,13 +15,13 @@
     color-scheme: light;
     --project-bg: var(--base-white);
     --project-sheet: color-mix(in srgb, var(--base-white), var(--neutral-slate-light) 23%);
-    --project-text: var(--text-ink);
-    --project-muted: color-mix(in srgb, var(--text-ink), var(--border-slate) 77%);
+    --project-text: var(--base-black);
+    --project-muted: color-mix(in srgb, var(--project-text), var(--border-slate) 77%);
     --project-divider: var(--neutral-slate-light);
     --project-edge: var(--border-ui);
-    --project-accent: color-mix(in srgb, var(--accent-primary), var(--text-ink) 61%);
+    --project-accent: color-mix(in srgb, var(--accent-primary), var(--project-text) 61%);
     --project-accent-text: var(--base-white);
-    --project-warning: color-mix(in srgb, var(--accent-warm), var(--text-ink) 66%);
+    --project-warning: color-mix(in srgb, var(--accent-warm), var(--project-text) 66%);
   }
 }
 .project-page {
