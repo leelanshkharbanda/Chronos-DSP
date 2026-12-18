@@ -192,16 +192,40 @@ defmodule Chronos.Desktop do
     ref = Process.monitor(Process.whereis(Chronos.Supervisor))
     IO.puts("Chronos Studio ready on #{origin(port)} (native DSP). Press Ctrl-C to stop.")
 
+    await_shutdown(ref, System.get_env("CHRONOS_DESKTOP_STOP_FILE"))
+  end
+
+  defp await_shutdown(ref, stop_file) do
     receive do
       {:DOWN, ^ref, :process, _, :shutdown} ->
         :ok
 
       {:DOWN, ^ref, :process, _, _} ->
         error("The studio stopped unexpectedly. Launch it again to restart.", 1)
+    after
+      250 ->
+        if is_binary(stop_file) and match?({:win32, _}, :os.type()) and File.regular?(stop_file) do
+          Application.stop(:chronos)
+        else
+          await_shutdown(ref, stop_file)
+        end
     end
   end
 
   defp open_browser(url) do
+    case :os.type() do
+      {:win32, _} ->
+        case Chronos.Desktop.Windows.run("open-browser", [url]) do
+          {:ok, _} -> :ok
+          :error -> :error
+        end
+
+      _ ->
+        open_unix_browser(url)
+    end
+  end
+
+  defp open_unix_browser(url) do
     executable =
       System.get_env("CHRONOS_DESKTOP_BROWSER") ||
         case :os.type() do

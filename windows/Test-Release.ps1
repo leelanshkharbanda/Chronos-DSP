@@ -1,0 +1,39 @@
+param([Parameter(Mandatory=$true)][string] $Release)
+$ErrorActionPreference = 'Stop'
+$Release = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Release)
+$studio = Join-Path $Release 'bin/ChronosStudio.exe'
+$runner = Join-Path $Release 'bin/ChronosRun.exe'
+$project = Join-Path $Release 'examples/open-field-wall.chronos.json'
+
+# Reserve and release a loopback port. If another process wins the race,
+# the existing-instance/failed result is rejected rather than counted.
+$probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$probe.Start()
+$port = $probe.LocalEndpoint.Port
+$probe.Stop()
+$ready = & $studio --check --port $port
+if ($LASTEXITCODE -ne 0 -or ($ready -join "\n") -notmatch 'native DSP ready.*\(new\)') {
+    throw 'Windows native DSP/listener check failed.'
+}
+
+$cases = @{}
+foreach ($variant in @('baseline', 'concrete-wall')) {
+    $raw = & $runner $project --variant $variant --receiver rx1 --tick 7
+    if ($LASTEXITCODE -ne 0) { throw 'Windows native wall-pair replay failed.' }
+    $result = ConvertFrom-Json -InputObject ($raw -join "`n")
+    $obs = $result.observations[0]
+    if ($result.observations.Count -ne 1 -or $obs.tick -ne 7 -or $obs.receiver_id -cne 'rx1' -or
+        $obs.effective_noise_seed -ne 8 -or $obs.engine.engine -cne 'native' -or $obs.samples.Count -eq 0) {
+        throw 'Windows replay did not report the expected native tick-7 result.'
+    }
+    $cases[$variant] = $obs
+}
+$open = @($cases.baseline.frame.metrics.dsp_path_set.paths | ForEach-Object { $_.kind })
+$wall = @($cases.'concrete-wall'.frame.metrics.dsp_path_set.paths | ForEach-Object { $_.kind })
+if ('los' -notin $open -or 'los' -in $wall -or 'diffraction' -notin $wall -or 'transmission' -notin $wall) {
+    throw 'The packaged wall exercise did not produce the expected path changes.'
+}
+
+& $runner $project --not-a-chronos-option 2>$null | Out-Null
+if ($LASTEXITCODE -ne 2) { throw 'The packaged CLI did not preserve invalid-input exit 2.' }
+Write-Output 'Windows x64 native DSP loaded; packaged wall pair replayed at tick 7; invalid input returned exit 2.'

@@ -25,7 +25,8 @@ defmodule Chronos.MixProject do
   defp releases do
     [
       chronos: [
-        include_executables_for: [:unix],
+        include_executables_for:
+          if(match?({:win32, _}, :os.type()), do: [:windows], else: [:unix]),
         applications: [runtime_tools: :permanent]
       ]
     ]
