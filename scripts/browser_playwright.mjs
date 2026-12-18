@@ -37,11 +37,11 @@ async function loadPlaywright() {
   );
 }
 
-export async function launchChromium() {
+export async function launchChromium(options = {}) {
   const { chromium } = await loadPlaywright();
 
   try {
-    return await chromium.launch();
+    return await chromium.launch(options);
   } catch (error) {
     throw new Error(
       `Could not start Chromium. To install the pinned browser, run:\n  ${installBrowser}\n${error.message}`,

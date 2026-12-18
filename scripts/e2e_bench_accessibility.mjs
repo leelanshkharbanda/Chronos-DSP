@@ -335,8 +335,10 @@ async function qualifyAuthoredPair(page, origin) {
   const variantProject = await studioExport(page);
   const variantCase = activeCase(variantProject);
   assert.equal(variantCase.checkpoint.world.walls.length, 1);
-  assert.equal(baselineCase.settings.tick, variantCase.settings.tick);
-  assert.equal(baselineCase.settings.seed, variantCase.settings.seed);
+  assert.deepEqual(baselineCase.settings, variantCase.settings);
+  assert.equal(baselineCase.settings.values.tick, 0);
+  assert.equal(baselineCase.settings.values.seed, 1);
+  assert.equal(variantCase.expected.effective_seed, baselineCase.expected.effective_seed);
   assert.equal(baselineCase.receiver_id, variantCase.receiver_id);
 
   await stage.press("1");
@@ -370,28 +372,40 @@ async function qualifyAuthoredPair(page, origin) {
   }
   assert(pinnedCamera.selectedNode !== variantCamera.selectedNode);
   checks.push("authored-native-studio-json-iq-to-signed-HTML-delta-" + delta.toFixed(2) + "-dB");
-  return { tick: baselineCase.settings.tick, seed: baselineCase.settings.seed, receiver: baselineCase.receiver_id };
+}
+
+
+async function completeKeyboardLab(page, origin, checkStage = async () => {}) {
+  await page.goto(origin + "/studio");
+  await tabTo(page, page.locator("#start-wall-lab"));
+  await page.keyboard.press("Enter");
+  await waitFrame(page, 7);
+  await checkStage();
+  await tabTo(page, page.locator("#wall-lab-pin"));
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement.id === "wall-lab-add");
+  await checkStage();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement.id === "wall-lab-compare");
+  assert.equal(await page.evaluate(() => window.lastFrame.walls.length), 1);
+  await checkStage();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement.id === "bench-comparison-title");
+  await tabTo(page, button(page, "Open active frame"));
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement.id === "wall-lab-compare");
+  await checkStage();
+  await page.keyboard.press("Shift+Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "wall-lab-undo");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => window.lastFrame?.tick === 7 && window.lastFrame.walls.length === 0);
+  await checkStage();
 }
 
 async function qualifyCompactWallLab(page, origin) {
   for (const [width, height] of [[1280, 850], [1600, 960]]) {
     await page.setViewportSize({ width, height });
-    await page.goto(origin + "/studio");
-    await tabTo(page, page.locator("#start-wall-lab"));
-    await page.keyboard.press("Enter");
-    await waitFrame(page, 7);
-    await tabTo(page, page.locator("#wall-lab-pin"));
-    await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.activeElement.id === "wall-lab-add");
-    await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.activeElement.id === "wall-lab-compare");
-    await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.activeElement.id === "bench-comparison-title");
-    await tabTo(page, button(page, "Open active frame"));
-    await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.activeElement.id === "wall-lab-compare");
-    await page.locator("#wall-lab-undo").press("Enter");
-    await page.waitForFunction(() => window.lastFrame?.tick === 7 && window.lastFrame.walls.length === 0);
+    await completeKeyboardLab(page, origin);
     const properties = page.locator("#bench-inspector-toggle");
     if (await properties.getAttribute("aria-expanded") === "true") await properties.press("Enter");
     await properties.press("Enter");
@@ -399,6 +413,39 @@ async function qualifyCompactWallLab(page, origin) {
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.activeElement.id === "bench-inspector-toggle");
     checks.push("keyboard-first-lab-and-drawer-focus-" + width);
+  }
+}
+
+async function qualifyLabWithoutWebGL(originalGrant, startStudio) {
+  const invocation = startStudio();
+  const [exit] = await once(invocation, "exit");
+  assert.equal(exit, 0, "Second native launcher must hand off to the existing instance");
+  const next = (await readFile(grantFile, "utf8")).trim();
+  assert(next && next !== originalGrant.href, "Second launcher must issue a fresh browser grant");
+  const grant = new URL(next);
+  assert(grant.origin === originalGrant.origin && grant.pathname === "/desktop" && grant.hash);
+  const disabled = await launchChromium({ args: ["--disable-webgl"] });
+  try {
+    const page = await disabled.newPage({ viewport: { width: 1280, height: 850 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", (error) => problems.push(error.message));
+    await page.goto(grant.href);
+    await page.waitForURL("**/studio");
+    assert(await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      return !canvas.getContext("webgl2") && !canvas.getContext("webgl");
+    }));
+    await completeKeyboardLab(page, grant.origin, async () => {
+      await page.getByLabel("Top-down view of the simulated scene", { exact: true }).waitFor();
+      assert.equal(await button(page, "Top-down").getAttribute("aria-pressed"), "true");
+      assert.equal(await page.locator("#sim-3d canvas").count(), 0);
+      assert.equal(await page.evaluate(() => window.lastFrame.metrics.radio.engine), "native");
+    });
+    assert.match(await page.locator("#stage-renderer-status").innerText(), /WebGL2 is unavailable.*height-aware top-down/);
+    if (evidenceArg) await page.screenshot({ path: join(evidenceArg, "keyboard-lab-webgl-disabled-1280.png") });
+    checks.push("renderer-disabled-from-launch-native-keyboard-pin-edit-compare-open-undo-at-tick-7");
+  } finally {
+    await disabled.close();
   }
 }
 
@@ -554,7 +601,7 @@ async function qualifyCompactReflow(page, origin) {
 async function main() {
   const port = await freePort();
   await writeFile(opener, '#!/bin/sh\numask 077\nprintf "%s\\n" "$1" > "$CAPTURE_GRANT"\n', { mode: 0o700 });
-  app = spawn(join(release, "bin", "chronos-studio"), ["--port", String(port)], {
+  const startStudio = () => spawn(join(release, "bin", "chronos-studio"), ["--port", String(port)], {
     env: {
       PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
       HOME: scratch,
@@ -566,6 +613,7 @@ async function main() {
     },
     stdio: "ignore",
   });
+  app = startStudio();
   let url;
   for (let attempt = 0; attempt < 180; attempt++) {
     assert.equal(app.exitCode, null, "Native Studio exited during startup");
@@ -648,6 +696,7 @@ async function main() {
   await qualifyCompactWallLab(page, url.origin);
   await qualifySeedMismatch(page, url.origin);
   await qualifyCompactReflow(page, url.origin);
+  await qualifyLabWithoutWebGL(url, startStudio);
   assert.deepEqual(problems, []);
 }
 
