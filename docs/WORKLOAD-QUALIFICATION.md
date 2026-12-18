@@ -180,6 +180,22 @@ single timed click per scene, so report the observation, not a tail.
   switch project and open a second tab, so these are ranges with changing
   workloads, not steady-state plateaus or proof of no leaks.
 
+## Cumulative maintained-runtime recheck
+
+The package built from `b2f808b` passed 1,083 native Elixir checks, then the
+same three-scene authenticated pilot with the live-form synchronization fix.
+It completed all 768 unique sweep rows with no missing frames, incorrect
+simulation times, browser errors or off-origin requests. On this Apple M2
+under concurrent local load, the trial took 31.1 seconds. Native launcher
+readiness was 457 ms; authenticated landing 514 ms; the first received native
+frame 742 ms; and the first confirmed top-down paint 2,724 ms. Dense delivery
+was 99.3/102.8 ms p50/p95 while idle (11 intervals) and 99.5/137.6 ms with the
+sweep active (8 intervals). The deliberate 326 ms preemption showed the
+slower-cadence status; four successive ticks and a following Step were then
+checked. Product-process RSS peaked at 108 MiB (browser measured separately)
+and returned to zero after the launcher stopped. These reproduce the behavior
+on the integrated source, not a stable latency or memory limit.
+
 ## Separate Linux soak
 
 `soak` is a separately scheduled 30-minute profile for the dense interactive
