@@ -35,6 +35,8 @@ def main():
             "CHRONOS_DESKTOP_DATA_DIR": str(home),
             "SECRET_KEY_BASE": "Secret-Must-Not-Appear",
             "CHRONOS_SUPPORT_KEY": "Untrusted-Key-Must-Not-Appear",
+            "ELIXIR_CLI_DRY_RUN": "Do-Not-Dump-Command-Arguments",
+            "ERL_INETRC": str(home / "Do-Not-Read-Private-Network-Settings"),
             "TMPDIR": str(root),
             "LC_ALL": "C",
         }

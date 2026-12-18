@@ -4,7 +4,8 @@
 # preview/check read-only, even when the release is on a read-only volume.
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
-unset ERL_AFLAGS ERL_ZFLAGS ERL_LIBS ELIXIR_ERL_OPTIONS ERL_CRASH_DUMP_SECONDS
+unset ERL_AFLAGS ERL_ZFLAGS ERL_LIBS ERL_INETRC ERL_CRASH_DUMP_SECONDS \
+  ELIXIR_ERL_OPTIONS ELIXIR_CLI_DRY_RUN
 umask 077
 
 failed() {

@@ -1,5 +1,8 @@
 # Local studio launcher (staged Unix release)
 
+For a redacted support report or to check a local update file, see
+[Local support and update verification](DESKTOP-SUPPORT.md).
+
 In a complete Chronos release tree, run:
 
 ```sh
