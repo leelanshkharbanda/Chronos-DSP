@@ -5,9 +5,7 @@ import { lightBenchPalette } from "./bench_theme.js";
 import {
   COLORS,
   clamp,
-  covThresholds,
   formatNumber,
-  heatMetricValue,
   niceStep,
   normalizeCovTier,
   normalizeHeatMetric,
@@ -15,6 +13,8 @@ import {
   readChronosUiState,
   writeChronosUiState
 } from "./shared.js";
+import { COVERAGE_SIZE, coverageGrid, coverageModel, coveragePixelIndex, floorPoint, floorProbeText, formatCoverage } from "./spatial_coverage.js";
+import { clearCoverage, coverageFraction, publishCoverage, stageVisible } from "./spatial_stage.js";
 
 // Drag editing constants matching Chronos.SceneEdit server-side.
 const HIT_RADIUS_PX = 12;
@@ -291,131 +291,12 @@ function placeLabelCoords(placed, x, y, width, height) {
 
 // RF coverage tint for the top-down floor. The grid is cached and only
 // rebuilt when the transmitter, walls, bounds, or radio metrics change.
-const HEATMAP_GRID = 64;
 const HEATMAP_MAX_ALPHA = 95;
 
 function parseColorBytes(color) {
   const value = parseInt(String(color || "").slice(1), 16);
   if (!Number.isFinite(value)) return [0, 0, 0];
   return [(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff];
-}
-
-function cross2(ax, ay, bx, by) {
-  return ax * by - ay * bx;
-}
-
-function segmentsCross(ax, ay, bx, by, cx, cy, dx, dy) {
-  const rx = bx - ax;
-  const ry = by - ay;
-  const sx = dx - cx;
-  const sy = dy - cy;
-  const denom = cross2(rx, ry, sx, sy);
-  if (Math.abs(denom) < 1e-12) return false;
-  const qx = cx - ax;
-  const qy = cy - ay;
-  const t = cross2(qx, qy, sx, sy) / denom;
-  const u = cross2(qx, qy, rx, ry) / denom;
-  return t >= 0 && t <= 1 && u >= 0 && u <= 1;
-}
-
-function wallLossBetween(txX, txY, px, py, walls) {
-  let total = 0;
-  (walls || []).forEach((wall) => {
-    const vertices = wall.vertices || [];
-    if (vertices.length < 2) return;
-    const lossDb = wall.transmission_loss_db ?? wall.loss_db ?? 10;
-    for (let i = 0; i < vertices.length; i += 1) {
-      const a = vertices[i];
-      const b = vertices[(i + 1) % vertices.length];
-      if (
-        segmentsCross(
-          txX,
-          txY,
-          px,
-          py,
-          Number(a[0]),
-          Number(a[1]),
-          Number(b[0]),
-          Number(b[1])
-        )
-      ) {
-        total += Number(lossDb) || 0;
-        break;
-      }
-    }
-  });
-  return total;
-}
-
-function wallLossAndCountBetween(txX, txY, px, py, walls) {
-  let loss = 0;
-  let count = 0;
-  (walls || []).forEach((wall) => {
-    const vertices = wall.vertices || [];
-    if (vertices.length < 2) return;
-    const lossDb = wall.transmission_loss_db ?? wall.loss_db ?? 10;
-    for (let i = 0; i < vertices.length; i += 1) {
-      const a = vertices[i];
-      const b = vertices[(i + 1) % vertices.length];
-      if (
-        segmentsCross(
-          txX,
-          txY,
-          px,
-          py,
-          Number(a[0]),
-          Number(a[1]),
-          Number(b[0]),
-          Number(b[1])
-        )
-      ) {
-        loss += Number(lossDb) || 0;
-        count += 1;
-        break;
-      }
-    }
-  });
-  return { loss, count };
-}
-
-// Best-server floor evaluation (Wave 17): mirrors the 3D floor probe in
-// three_heatmap.js — the strongest transmitter serving a floor point under
-// the active heatmap metric, with its distance and wall-crossing count.
-export function bestServerAt(x, y, txNodes, walls, opts) {
-  const list = txNodes || [];
-  if (list.length === 0) return null;
-  const o = opts || {};
-  const metric = normalizeHeatMetric(o.metric);
-  const noiseDbm = finiteOr(o.noiseDbm, -101);
-  const txPowerDbm = finiteOr(o.txPowerDbm, 10);
-  const carrierHz = finiteOr(o.carrierHz, 2.4e9);
-  const txGainDbi = finiteOr(o.txGainDbi, 0);
-  const rxGainDbi = finiteOr(o.rxGainDbi, 0);
-  const cableLossDb = finiteOr(o.cableLossDb, 2.0);
-  const c = 299792458;
-  let best = metric === "shadow" ? Infinity : -Infinity;
-  let bestTxId = null;
-  let bestDistance = 0;
-  let bestWalls = 0;
-  for (const tx of list) {
-    if (!tx || !tx.pos) continue;
-    const txX = Number(tx.pos[0]);
-    const txY = Number(tx.pos[1]);
-    const txZ = finiteOr(tx.pos[2], 0);
-    const distance = Math.max(Math.hypot(x - txX, y - txY, -txZ), 0.05);
-    const fsplDb = 20 * Math.log10(4 * Math.PI * distance * carrierHz / c);
-    const { loss: wallLossDb, count: wallCount } = wallLossAndCountBetween(txX, txY, x, y, walls);
-    const rssiDbm = txPowerDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb - wallLossDb;
-    const value = heatMetricValue({ rssiDbm, noiseDbm, fsplDb, wallLossDb }, metric);
-    const better = metric === "shadow" ? value < best : value > best;
-    if (better) {
-      best = value;
-      bestTxId = tx.id != null ? String(tx.id) : null;
-      bestDistance = distance;
-      bestWalls = wallCount;
-    }
-  }
-  return { value: best, txId: bestTxId, distance: bestDistance, walls: bestWalls };
 }
 
 function annotateStatisticalPaths(paths) {
@@ -676,60 +557,18 @@ export const SimCanvas = {
   updateFloorProbe(px, py) {
     const el = this.floorProbeEl;
     if (!el) return;
-    if (this.isometric || !this.coverageShown || !this.frame || !this.view) {
-      this.clearFloorProbe();
-      return;
-    }
-    const txNodes = (this.frame.nodes || []).filter((node) => node.type === "tx" && node.pos);
-    if (txNodes.length <= 1) {
+    if (!this.coverageShown || !stageVisible(this) || !this.frame || !this.view || this.drag?.preview) {
       this.clearFloorProbe();
       return;
     }
     const [x, y] = this.view.unproject(px, py);
-    const b = this.view.bounds;
-    if (
-      !Number.isFinite(x) ||
-      !Number.isFinite(y) ||
-      !b ||
-      x < b.min[0] ||
-      x > b.max[0] ||
-      y < b.min[1] ||
-      y > b.max[1]
-    ) {
+    const model = this.heatModel ?? coverageModel(this.frame);
+    const b = model.bounds;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) {
       this.clearFloorProbe();
       return;
     }
-    const metrics = this.frame.metrics || {};
-    const result = bestServerAt(x, y, txNodes, this.frame.walls || [], {
-      metric: this.heatmapMetric(),
-      noiseDbm: this.heatmapNoiseDbm(metrics),
-      txPowerDbm: metrics.tx_power_dbm,
-      carrierHz: metrics.carrier_freq_hz,
-      txGainDbi: metrics.tx_gain_dbi,
-      rxGainDbi: metrics.rx_gain_dbi,
-      cableLossDb: metrics.cable_loss_db
-    });
-    if (!result || !Number.isFinite(result.value) || !result.txId) {
-      this.clearFloorProbe();
-      return;
-    }
-    const metric = this.heatmapMetric();
-    const label = metric === "snr" ? "SNR" : metric === "shadow" ? "Loss" : "RSSI";
-    const unit = metric === "rssi" ? "dBm" : "dB";
-    const text =
-      "Probe " +
-      label +
-      " " +
-      result.value.toFixed(1) +
-      " " +
-      unit +
-      " \u00b7 " +
-      result.txId +
-      " \u00b7 " +
-      result.distance.toFixed(1) +
-      " m \u00b7 " +
-      result.walls +
-      "w";
+    const text = floorProbeText(model, floorPoint(model, [x, y, 0]), this.heatmapMetric());
     if (el.textContent !== text) el.textContent = text;
     el.hidden = false;
   },
@@ -742,8 +581,9 @@ export const SimCanvas = {
     select.setAttribute("aria-label", "Heatmap metric");
     if (!this.benchControls) select.style.cssText = "position:absolute;top:12px;right:12px;z-index:6;";
     [
-      ["rssi", "RSSI dBm"],
+      ["rssi", "RSSI"],
       ["snr", "SNR dB"],
+      ["sinr", "SINR dB"],
       ["shadow", "Loss dB"]
     ].forEach(([value, label]) => {
       const option = document.createElement("option");
@@ -938,7 +778,10 @@ export const SimCanvas = {
 
   draw() {
     const ctx = this.ctx;
-    if (!ctx || !this.canvas || this.canvas.offsetParent === null) return;
+    if (!ctx || !this.canvas || this.canvas.offsetParent === null) {
+      clearCoverage(this);
+      return;
+    }
 
     const { width: w, height: h, dpr } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -974,6 +817,7 @@ export const SimCanvas = {
 
     const rawPaths = frame.paths || [];
     if (!view.isometric && this.coverageShown) this.drawHeatmap(ctx, { nodes, walls, view });
+    else clearCoverage(this);
     this.drawGrid(ctx, { w, h, ...view });
     if (view.isometric) {
       this.drawIsoScene(ctx, { nodes, walls, paths: rawPaths }, view.project);
@@ -1116,274 +960,67 @@ export const SimCanvas = {
     ctx.restore();
   },
 
-  heatmapNoiseDbm(metrics) {
-    const source = metrics || {};
-    if (source.noise_power_dbm != null && Number.isFinite(Number(source.noise_power_dbm))) {
-      return Number(source.noise_power_dbm);
-    }
-    const bw = finiteOr(source.bandwidth_hz, 20e6);
-    return -174 + 10 * Math.log10(Math.max(bw, 1)) + 7;
-  },
-
   heatmapMetric() {
     return normalizeHeatMetric(this.heatMetric);
   },
 
-  heatmapCacheKey(frame, nodes, walls, view) {
-    const metrics = (frame && frame.metrics) || {};
-    const txNodes = (nodes || []).filter((node) => node.type === "tx" && node.pos);
-    const txKey = txNodes.map((tx) => `${tx.pos[0]},${tx.pos[1]},${finiteOr(tx.pos[2], 0)}`).join(";");
-    const wallKey = (walls || [])
-      .map(
-        (wall) =>
-          `${wall.transmission_loss_db ?? wall.loss_db ?? 10}:${(wall.vertices || [])
-            .map((vertex) => `${vertex[0]},${vertex[1]},${vertex[2] ?? 0}`)
-            .join(";")}`
-      )
-      .join("|");
-    const metric = this.heatmapMetric();
-    const noiseDbm = this.heatmapNoiseDbm(metrics);
-    const metricKey = [
-      metrics.tx_power_dbm ?? 10,
-      metrics.carrier_freq_hz ?? 2.4e9,
-      metrics.tx_gain_dbi ?? 0,
-      metrics.rx_gain_dbi ?? 0,
-      metrics.cable_loss_db ?? 2.0,
-      metric,
-      noiseDbm,
-      this.covTier
-    ].join(":");
-    return [txKey, metricKey, wallKey, view.minX, view.minY, view.maxX, view.maxY].join("|");
-  },
-
-  buildHeatmap(frame, nodes, walls, view) {
-    const isCanvasVisible =
-      Boolean(this.el) &&
-      !this.el.hidden &&
-      !(this.el.classList && this.el.classList.contains("hidden")) &&
-      this.active !== false &&
-      (!this.el.offsetParent || this.el.offsetParent !== null) &&
-      (!this.canvas || this.canvas.offsetParent !== null);
-    const setContourCells = (count) => {
-      try {
-        if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
-          document.documentElement.dataset.chronosHeatContourCells = String(count);
-          document.documentElement.dataset.chronosHeatContourCells2d = String(count);
-        }
-      } catch (_error) {}
-    };
-    const setHandoffCells = (count) => {
-      if (!isCanvasVisible) return;
-      try {
-        if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
-          document.documentElement.dataset.chronosHandoffCells = String(count);
-        }
-      } catch (_error) {}
-    };
-    const txNodes = (nodes || []).filter((node) => node.type === "tx" && node.pos);
-    if (txNodes.length === 0) {
-      this.heatCoveragePct = null;
-      this.heatBoundsKey = null;
-      this.heatHandoffCells = 0;
-      setContourCells(0);
-      setHandoffCells(0);
-      return null;
-    }
-    if (typeof document === "undefined" || typeof document.createElement !== "function") {
-      this.heatCoveragePct = null;
-      this.heatBoundsKey = null;
-      this.heatHandoffCells = 0;
-      setContourCells(0);
-      setHandoffCells(0);
-      return null;
-    }
-
-    const metrics = (frame && frame.metrics) || {};
-    const txPowerDbm = finiteOr(metrics.tx_power_dbm, 10);
-    const carrierHz = finiteOr(metrics.carrier_freq_hz, 2.4e9);
-    const txGainDbi = finiteOr(metrics.tx_gain_dbi, 0);
-    const rxGainDbi = finiteOr(metrics.rx_gain_dbi, 0);
-    const cableLossDb = finiteOr(metrics.cable_loss_db, 2.0);
-    const metric = this.heatmapMetric();
-    const noiseDbm = this.heatmapNoiseDbm(metrics);
+  buildHeatmap(grid) {
+    const canvas = document.createElement("canvas");
+    canvas.width = COVERAGE_SIZE;
+    canvas.height = COVERAGE_SIZE;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
 
     const warm = parseColorBytes(COLORS.tx);
     const cool = parseColorBytes(COLORS.rx);
     const background = parseColorBytes(COLORS.bg ?? COLORS.background);
-
-    const canvas = document.createElement("canvas");
-    canvas.width = HEATMAP_GRID;
-    canvas.height = HEATMAP_GRID;
-    const hctx = canvas.getContext("2d");
-    if (!hctx) {
-      this.heatCoveragePct = null;
-      this.heatBoundsKey = null;
-      this.heatHandoffCells = 0;
-      setContourCells(0);
-      setHandoffCells(0);
-      return null;
-    }
-    const image = hctx.createImageData(HEATMAP_GRID, HEATMAP_GRID);
+    const image = ctx.createImageData(COVERAGE_SIZE, COVERAGE_SIZE);
     const data = image.data;
-    const c = 299792458;
-    let covered = 0;
-    const thresholdsCov = covThresholds(this.covTier);
-    const contourThreshold2d = metric === "snr" ? thresholdsCov.snrDb : thresholdsCov.rssiDbm;
-    const contourActive2d = metric !== "shadow" && txNodes.length > 0 && Number.isFinite(contourThreshold2d);
-    const aboveMask = contourActive2d ? new Uint8Array(HEATMAP_GRID * HEATMAP_GRID) : null;
-    const handoffActive2d = txNodes.length > 1;
-    const bestTxIdx = handoffActive2d ? new Uint8Array(HEATMAP_GRID * HEATMAP_GRID) : null;
 
-    const N = 64;
-    for (let row = 0; row < N; row += 1) {
-      const y = view.minY + (row / (N - 1)) * (view.maxY - view.minY);
-      for (let col = 0; col < N; col += 1) {
-        const x = view.minX + (col / (N - 1)) * (view.maxX - view.minX);
-        let best = metric === "shadow" ? Infinity : -Infinity;
-        let bestRssi = -Infinity;
-        let bestWall = 0;
-        let winIdx = 0;
-        for (let txIdx = 0; txIdx < txNodes.length; txIdx += 1) {
-          const tx = txNodes[txIdx];
-          const txX = Number(tx.pos[0]);
-          const txY = Number(tx.pos[1]);
-          const txZ = finiteOr(tx.pos[2], 0);
-          const distance = Math.max(Math.hypot(x - txX, y - txY, -txZ), 0.05);
-          const fsplDb =
-            20 * Math.log10(4 * Math.PI * distance * carrierHz / c);
-          const wallLossDb = wallLossBetween(txX, txY, x, y, walls);
-          const rssiDbm =
-            txPowerDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb - wallLossDb;
-          const v = heatMetricValue({ rssiDbm, noiseDbm, fsplDb, wallLossDb }, metric);
-          const better = metric === "shadow" ? v < best : v > best;
-          if (better) {
-            best = v;
-            bestRssi = rssiDbm;
-            bestWall = wallLossDb;
-            winIdx = txIdx;
-          }
+    for (let i = 0; i < grid.values.length; i += 1) {
+      const p = coveragePixelIndex(i, "canvas") * 4;
+      const normalized = coverageFraction(grid, grid.values[i]) ?? 0;
+      data[p] = Math.round(background[0] + (warm[0] - background[0]) * normalized);
+      data[p + 1] = Math.round(background[1] + (cool[1] - background[1]) * normalized * 0.75 + (warm[1] - background[1]) * normalized * 0.25);
+      data[p + 2] = Math.round(background[2] + (cool[2] - background[2]) * normalized);
+      data[p + 3] = Math.round(normalized * HEATMAP_MAX_ALPHA);
+      if (grid.contour[i]) {
+        data[p] = Math.round(data[p] * 0.22 + 240 * 0.78);
+        data[p + 1] = Math.round(data[p + 1] * 0.22 + 248 * 0.78);
+        data[p + 2] = Math.round(data[p + 2] * 0.22 + 255 * 0.78);
+        data[p + 3] = Math.max(data[p + 3], 235);
+      }
+      if (grid.handoff[i]) {
+        for (let channel = 0; channel < 3; channel += 1) {
+          data[p + channel] = Math.round(data[p + channel] * 0.25 + cool[channel] * 0.75);
         }
-        if (bestTxIdx) bestTxIdx[row * N + col] = winIdx;
-        const value = best;
-        const thresholds = covThresholds(this.covTier);
-        if (metric === "shadow" ? bestWall > 0 : metric === "snr" ? value >= thresholds.snrDb : bestRssi >= thresholds.rssiDbm) covered += 1;
-        if (aboveMask) {
-          const thr = metric === "snr" ? thresholds.snrDb : thresholds.rssiDbm;
-          const val = metric === "snr" ? value : bestRssi;
-          aboveMask[(N - 1 - row) * N + col] = val >= thr ? 1 : 0;
-        }
-        const normalized =
-          metric === "snr"
-            ? clamp((value + 10) / 90, 0, 1)
-            : metric === "shadow"
-              ? clamp(value / 100, 0, 1)
-              : clamp((value + 110) / 80, 0, 1);
-        const offset = ((N - 1 - row) * N + col) * 4;
-        data[offset] = Math.round(background[0] + (warm[0] - background[0]) * normalized);
-        data[offset + 1] = Math.round(background[1] + (cool[1] - background[1]) * normalized * 0.75 + (warm[1] - background[1]) * normalized * 0.25);
-        data[offset + 2] = Math.round(background[2] + (cool[2] - background[2]) * normalized);
-        data[offset + 3] = Math.round(normalized * HEATMAP_MAX_ALPHA);
+        data[p + 3] = Math.max(data[p + 3], 240);
       }
     }
-    this.heatCoveragePct = (covered / (N * N)) * 100;
-    this.heatBoundsKey = `${view.minX.toFixed(2)},${view.minY.toFixed(2)},${view.maxX.toFixed(2)},${view.maxY.toFixed(2)}`;
-    let contourCells = 0;
-    if (contourActive2d && aboveMask) {
-      const W2 = N;
-      const H2 = N;
-      for (let gy = 0; gy < H2; gy += 1) {
-        for (let gx = 0; gx < W2; gx += 1) {
-          const idx = gy * W2 + gx;
-          if (aboveMask[idx] !== 1) continue;
-          const isBoundary =
-            (gx > 0 && aboveMask[idx - 1] === 0) ||
-            (gx + 1 < W2 && aboveMask[idx + 1] === 0) ||
-            (gy > 0 && aboveMask[idx - W2] === 0) ||
-            (gy + 1 < H2 && aboveMask[idx + W2] === 0);
-          if (!isBoundary) continue;
-          const o = idx * 4;
-          data[o] = Math.min(255, Math.round(data[o] * 0.22 + 240 * 0.78));
-          data[o + 1] = Math.min(255, Math.round(data[o + 1] * 0.22 + 248 * 0.78));
-          data[o + 2] = Math.min(255, Math.round(data[o + 2] * 0.22 + 255 * 0.78));
-          data[o + 3] = Math.max(data[o + 3], 235);
-          contourCells += 1;
-        }
-      }
-    }
-    this.heatContourCells = contourCells;
-    setContourCells(contourCells);
-    let handoffCells = 0;
-    if (bestTxIdx) {
-      const handoffHex = String(COLORS.rx || COLORS.reflection || "").slice(1);
-      const hr = parseInt(handoffHex.slice(0, 2), 16) || 0;
-      const hg = parseInt(handoffHex.slice(2, 4), 16) || 0;
-      const hb = parseInt(handoffHex.slice(4, 6), 16) || 0;
-      for (let row = 0; row < N; row += 1) {
-        for (let col = 0; col < N; col += 1) {
-          const idx = row * N + col;
-          if (!((col + 1 < N && bestTxIdx[idx] !== bestTxIdx[idx + 1]) || (row + 1 < N && bestTxIdx[idx] !== bestTxIdx[idx + N]))) continue;
-          const p = ((N - 1 - row) * N + col) * 4;
-          data[p] = Math.round(data[p] * 0.25 + hr * 0.75);
-          data[p + 1] = Math.round(data[p + 1] * 0.25 + hg * 0.75);
-          data[p + 2] = Math.round(data[p + 2] * 0.25 + hb * 0.75);
-          data[p + 3] = Math.max(data[p + 3], 240);
-          handoffCells += 1;
-        }
-      }
-    }
-    this.heatHandoffCells = handoffCells;
-    setHandoffCells(handoffCells);
-    hctx.putImageData(image, 0, 0);
+    ctx.putImageData(image, 0, 0);
     return canvas;
   },
 
   drawHeatmap(ctx, { nodes, walls, view }) {
-    const frame = this.frame;
     this.heatCoverageRevision = null;
-    const txNodes = (nodes || []).filter((node) => node.type === "tx" && node.pos);
-    if (!frame || txNodes.length === 0) {
-      this.heatCoveragePct = null;
-      this.heatBoundsKey = null;
-      this.heatHandoffCells = 0;
-      try {
-        if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
-          document.documentElement.dataset.chronosHeatContourCells = "0";
-          document.documentElement.dataset.chronosHeatContourCells2d = "0";
-        }
-        const canvasVisible =
-          Boolean(this.el) &&
-          !this.el.hidden &&
-          !(this.el.classList && this.el.classList.contains("hidden")) &&
-          this.active !== false &&
-          (!this.el.offsetParent || this.el.offsetParent !== null) &&
-          (!this.canvas || this.canvas.offsetParent !== null);
-        if (canvasVisible && typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
-          document.documentElement.dataset.chronosHandoffCells = "0";
-        }
-      } catch (_error) {}
+    if (!this.frame || !stageVisible(this)) {
+      clearCoverage(this);
       return;
     }
-    const key = this.heatmapCacheKey(frame, nodes, walls, view);
-    if (!this.heatmapCanvas || key !== this.heatmapKey) {
-      const canvas = this.buildHeatmap(frame, nodes, walls, view);
-      if (!canvas) return;
-      this.heatmapCanvas = canvas;
-      this.heatmapKey = key;
-    } else {
-      const canvasVisible =
-        Boolean(this.el) &&
-        !this.el.hidden &&
-        !(this.el.classList && this.el.classList.contains("hidden")) &&
-        this.active !== false &&
-        (!this.el.offsetParent || this.el.offsetParent !== null) &&
-        (!this.canvas || this.canvas.offsetParent !== null);
-      if (canvasVisible && Number.isFinite(this.heatHandoffCells) && typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
-        document.documentElement.dataset.chronosHandoffCells = String(this.heatHandoffCells);
-      }
+    const model = this.heatModel = coverageModel(this.frame, nodes, walls);
+    const grid = this.heatGrid = coverageGrid(model, this.heatmapMetric(), this.covTier);
+    if (grid.key !== this.heatmapKey || !this.heatmapCanvas) {
+      this.heatmapCanvas = this.buildHeatmap(grid);
+      this.heatmapKey = grid.key;
     }
-    if (!this.drag?.preview) this.heatCoverageRevision = frame.frame_revision;
-    const [x0, y0] = view.project([view.minX, view.maxY]);
-    const [x1, y1] = view.project([view.maxX, view.minY]);
+    if (!this.heatmapCanvas) {
+      clearCoverage(this);
+      return;
+    }
+    if (!this.drag?.preview) this.heatCoverageRevision = this.frame.frame_revision;
+    const { minX, maxX, minY, maxY } = grid.bounds;
+    const [x0, y0] = view.project([minX, maxY]);
+    const [x1, y1] = view.project([maxX, minY]);
     ctx.save();
     ctx.globalAlpha = 1;
     ctx.imageSmoothingEnabled = true;
@@ -1392,78 +1029,17 @@ export const SimCanvas = {
   },
 
   drawHeatLegend(ctx, w, h) {
-    const metric = this.heatmapMetric();
-    const label = metric === "snr" ? "SNR dB" : metric === "shadow" ? "Loss dB" : "RSSI dBm";
-    const range =
-      metric === "snr"
-        ? "-10 to 80 dB"
-        : metric === "shadow"
-          ? "0 to 100 dB"
-          : "-110 to -30 dBm";
-    const thresholds = covThresholds(this.covTier);
-    let covText =
-      this.heatCoveragePct != null && Number.isFinite(this.heatCoveragePct)
-        ? metric === "shadow"
-          ? `Shadowed ${this.heatCoveragePct.toFixed(1)}%`
-          : metric === "snr"
-            ? `Cov ${this.heatCoveragePct.toFixed(1)}% ≥ ${thresholds.snrDb} dB`
-            : `Cov ${this.heatCoveragePct.toFixed(1)}% ≥ ${thresholds.rssiDbm} dBm`
-        : "";
-    const visible2d =
-      Boolean(
-        this.el &&
-          !this.el.hidden &&
-          !(this.el.classList && this.el.classList.contains("hidden")) &&
-          this.active !== false &&
-          this.el.offsetParent !== null &&
-          this.canvas &&
-          this.canvas.offsetParent !== null
-      );
-    if (visible2d && typeof window !== "undefined") {
-      const frameNodes = (this.frame && this.frame.nodes) || [];
-      const txNodes = frameNodes.filter((node) => node && node.type === "tx" && node.pos);
-      const hasTx = this.frame ? txNodes.length > 0 : Number.isFinite(this.heatCoveragePct);
-      const boundsKey = this.heatBoundsKey || null;
-      const covPct = this.heatCoveragePct;
-      const threshold = metric === "snr" ? thresholds.snrDb : thresholds.rssiDbm;
-      const coverageState =
-        metric !== "shadow" && hasTx && Number.isFinite(covPct)
-          ? {
-              pct: covPct,
-              metric,
-              tier: normalizeCovTier(this.covTier),
-              boundsKey,
-              frameRevision: this.heatCoverageRevision,
-              frameTick:
-                this.frame && Number.isFinite(Number(this.frame.tick))
-                  ? Math.round(Number(this.frame.tick))
-                  : null,
-              thresholdLabel: metric === "snr" ? `SNR ≥ ${threshold} dB` : `RSSI ≥ ${threshold} dBm`
-            }
-          : null;
-      window.__chronosCoverageState = coverageState;
-      let delta = null;
-      const base = window.__chronosBaselineCov;
-      if (
-        coverageState &&
-        base &&
-        Number.isFinite(base.pct) &&
-        base.metric === coverageState.metric &&
-        base.tier === coverageState.tier &&
-        base.boundsKey === coverageState.boundsKey
-      ) {
-        delta = covPct - base.pct;
-      }
-      try {
-        if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset) {
-          document.documentElement.dataset.chronosCovDelta = delta === null ? "" : delta.toFixed(1);
-        }
-      } catch (_error) {}
-      if (covText && delta !== null) {
-        covText +=
-          delta > 0.05 ? ` (+${delta.toFixed(1)}%)` : delta < -0.05 ? ` (−${Math.abs(delta).toFixed(1)}%)` : " (0.0%)";
-      }
-    }
+    const grid = this.heatGrid;
+    if (!grid) return;
+    const label = `Floor estimate · ${grid.label} ${grid.unit}`;
+    const range = grid.finiteCount
+      ? `${formatCoverage(grid.floor, grid.unit)} to ${formatCoverage(grid.peak, grid.unit)} ${grid.unit}`
+      : grid.reason ?? "Unavailable with current radio inputs";
+    const delta = publishCoverage(this, grid, "canvas");
+    let covText = grid.coverage === null ? "" : grid.metric === "shadow"
+      ? `Shadowed ${grid.coverage.toFixed(1)}%`
+      : `Cov ${grid.coverage.toFixed(1)}% · ${grid.thresholdLabel}`;
+    if (covText && delta !== null) covText += ` (${delta >= 0 ? "+" : ""}${delta.toFixed(1)} pp)`;
     const barW = 96;
     const barH = 8;
     const x = 18;
@@ -2782,6 +2358,7 @@ export const SimCanvas = {
   },
 
   destroyed() {
+    clearCoverage(this);
     if (this.onBaselineCovEvent && typeof window !== "undefined" && window.removeEventListener) {
       window.removeEventListener("chronos:baseline-cov", this.onBaselineCovEvent);
     }

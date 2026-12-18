@@ -2105,7 +2105,7 @@ export const ThreeScene = {
     const heatMetricSelect = document.createElement("select");
     heatMetricSelect.className = "scene-3d-craft-select heat-metric-select";
     heatMetricSelect.setAttribute("aria-label", "Heatmap metric");
-    [["rssi", "RSSI dBm"], ["snr", "SNR dB"], ["shadow", "Loss dB"]].forEach(([value, label]) => {
+    [["rssi", "RSSI"], ["snr", "SNR dB"], ["sinr", "SINR dB"], ["shadow", "Loss dB"]].forEach(([value, label]) => {
       const option = document.createElement("option");
       option.value = value;
       option.textContent = label;
