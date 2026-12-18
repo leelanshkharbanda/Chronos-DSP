@@ -55,7 +55,7 @@ defmodule Chronos.CLI do
   @doc false
   def run(args, opts \\ []) do
     cancelled? = Keyword.get(opts, :cancelled?, fn -> false end)
-    stdout = Keyword.get(opts, :stdout, :stdio)
+    stdout = Keyword.get(opts, :stdout, :standard_io)
 
     case args do
       [help] when help in ["--help", "-h"] ->

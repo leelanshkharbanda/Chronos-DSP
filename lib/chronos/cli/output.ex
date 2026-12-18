@@ -31,7 +31,7 @@ defmodule Chronos.CLI.Output do
 
   def write("-", _input, bytes, cancelled?, stdout) do
     with :ok <- CLI.check_cancelled(cancelled?) do
-      case IO.binwrite(stdout, bytes) do
+      case :file.write(stdout, bytes) do
         :ok -> :ok
         {:error, reason} -> failure("standard output", reason)
       end
@@ -68,7 +68,7 @@ defmodule Chronos.CLI.Output do
   defp stage(temp, device, bytes) do
     result =
       with :ok <- File.chmod(temp, 0o600),
-           :ok <- IO.binwrite(device, bytes) do
+           :ok <- :file.write(device, bytes) do
         :file.sync(device)
       end
 

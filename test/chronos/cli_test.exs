@@ -150,6 +150,13 @@ defmodule Chronos.CLITest do
              CLI.run([@fixture, "--output", @fixture])
 
     assert File.read!(valid) == good
+
+    {:ok, read_only} = File.open(valid, [:read, :binary])
+
+    assert {:error, %{code: :output_failed, status: 4}} =
+             CLI.run([@fixture], stdout: read_only)
+
+    assert :ok = File.close(read_only)
   end
 
   @tag :tmp_dir
