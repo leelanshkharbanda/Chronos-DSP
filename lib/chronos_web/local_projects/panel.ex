@@ -203,7 +203,10 @@ defmodule ChronosWeb.LocalProjects.Panel do
           <div class="project-actions">
             <a :if={@draft.saved} href={Components.project_path(@draft.id)}>Saved versions and export</a>
             <a :if={@draft.pending_recovery or (@write_blocked && @draft.saved)} href={Components.project_path(@draft.id)}>Review saved and recovery copies</a>
-            <a :if={@write_blocked && @draft.saved} href={Components.bench_path(@draft.id)}>Reload saved version (discard this tab’s draft)</a>
+            <a
+              :if={@draft.saved && (@write_blocked || Store.dirty?(@draft))}
+              href={Components.bench_path(@draft.id)}
+            >Reload saved version (discard this tab’s draft)</a>
           </div>
         </details>
       <% end %>
