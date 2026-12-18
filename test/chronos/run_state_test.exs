@@ -324,6 +324,78 @@ defmodule Chronos.RunStateTest do
     assert {:error, _reason} = RunState.from_text(<<255, 254>>)
   end
 
+  test "a versioned config records the selected tick and explicit statistical model" do
+    assert {:ok, state} =
+             RunState.from_text("""
+             settings_version=1
+             scenario=open_field
+             tick=7
+             channel_model=statistical:pedestrian_a
+             carrier_freq_hz=60000000000
+             delay_scale=3.5
+             modulation=qam16
+             seed=95
+             """)
+
+    assert %RunState{
+             tick: 7,
+             seed: 95,
+             channel_model: {:statistical, :pedestrian_a},
+             bandwidth_hz: 100_000_000.0,
+             noise_figure_db: 40.0,
+             carrier_freq_hz: 60_000_000_000,
+             delay_scale: 3.5,
+             modulation: :qam16
+           } = state
+
+    config = RunState.to_text(state)
+    assert config =~ "tick=7
+"
+    assert config =~ "channel_model=statistical:pedestrian_a
+"
+    assert {:ok, ^state} = RunState.from_text(config)
+    assert {:ok, ^state} = RunState.from_query(RunState.to_query(state))
+
+    assert %{
+             settings_version: 1,
+             values: %{tick: 7, seed: 95, channel_model: "statistical:pedestrian_a"},
+             units: %{carrier_freq_hz: "Hz", tx_power: "dBm", delay_scale: "ratio"}
+           } = RunState.effective_settings(state)
+  end
+
+  test "new configs reject unknown fields, invalid values and unsupported model combinations" do
+    for {params, field} <- [
+          {%{"config" => %{"seed" => 95}}, "config"},
+          {%{"tick" => -1}, "tick"},
+          {%{"carrier_freq_hz" => 12}, "carrier_freq_hz"},
+          {%{"carrier_freq_hz" => 2_400_000_000.0}, "carrier_freq_hz"},
+          {%{"channel_model" => "statistical:unknown"}, "channel_model"},
+          {%{"delay_scale" => 2.0}, "delay_scale"},
+          {%{"settings_version" => 2}, "settings_version"}
+        ] do
+      assert {:error, reason} = params |> Jason.encode!() |> RunState.from_text()
+      assert reason =~ field
+    end
+
+    assert {:ok, %RunState{seed: 5}} =
+             RunState.from_query(%{"seed" => "5", "config" => "ignored"})
+  end
+
+  test "JSON, CSV and streaming retain their named absolute-noise compatibility defaults" do
+    params = %{"sample_rate" => 10_000_000, "noise_power" => 0.1}
+
+    assert {:ok, %RunState{noise_figure_db: 5.0, bandwidth_hz: 10_000_000.0}} =
+             RunState.resolve_settings(params, :legacy_json)
+
+    assert {:ok, %RunState{noise_figure_db: 40.0, bandwidth_hz: 10_000_000.0}} =
+             RunState.resolve_settings(params, :legacy_stream)
+
+    for profile <- [:legacy_csv, :studio] do
+      assert {:ok, %RunState{noise_figure_db: 40.0, bandwidth_hz: 100_000_000.0}} =
+               RunState.resolve_settings(params, profile)
+    end
+  end
+
   test "query encoding is deterministic" do
     state = %RunState{seed: 2, scenario: "statistical_tdl", world: edited_world()}
     assert RunState.to_query(state) == RunState.to_query(state)

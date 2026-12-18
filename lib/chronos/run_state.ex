@@ -1,52 +1,23 @@
 defmodule Chronos.RunState do
   @moduledoc """
-  Canonical codec for the complete simulation run state.
+  Resolves effective experiment settings and records them in studio configs.
 
-  A run state is the scenario, the noise seed, every render option the
-  simulator surfaces expose (`tx_power`, `link_budget`, `tx_gain_dbi`,
-  `rx_gain_dbi`, `sample_rate`, `noise_power`, `noise_figure_db`,
-  `bandwidth_hz`, `cable_loss_db`, `modulation`) and, optionally, an edited
-  world geometry.
-  This module is the one place that turns that state into a URL and back, and
-  into a portable plain-text config and back, so the LiveView URL, `push_patch`
-  params and the F3 config import/export can never drift apart.
-
-  ## URL form (`to_query/1` / `from_query/1`)
-
-  `to_query/1` returns a deterministic string-keyed map suitable for Phoenix
-  `push_patch` and `URI.encode_query/1`. Fields equal to their defaults are
-  omitted so the default state has an empty (canonical, short) query. An
-  edited `world` is included only when it differs from the scenario default
-  world; it is serialized as compact JSON (the `Chronos.World.to_scene/2`
-  shape, plus `time_s`) and encoded with base64url (no padding).
-
-  `from_query/1` accepts that map (string values from a query string, or
-  native numbers/atoms from a JSON-style map), validates every field through
-  `ChronosWeb.ApiParams`, and returns `{:ok, %RunState{}}` or
-  `{:error, reason}`. It never raises on malformed or crafted input. Unknown
-  keys are ignored, so unrelated Phoenix params can ride along. A decoded
-  world payload larger than 32 KiB is rejected.
-
-  ## Plain-text form (`to_text/1` / `from_text/1`)
-
-  `to_text/1` emits one `key=value` per line (keys sorted), always spelling
-  out every scalar field so the text is a self-contained portable config,
-  with the same base64url `world` value as the URL form when the world is
-  edited. `from_text/1` shares the exact schema and validation of
-  `from_query/1`: it accepts the `key=value` form (blank lines and `#`/`;`
-  comments allowed, a raw compact-JSON `world` value allowed) and also a
-  canonical JSON object (with the world either base64url or a nested scene
-  object). Empty text decodes to the default state.
+  New configs and reruns use version 1 settings: current illustrative studio
+  defaults, an explicit tick and model, and no silently ignored fields. Older
+  transports keep their documented profiles. Studio share URLs retain their
+  short, tolerant legacy syntax and bounded world decoder.
   """
 
   alias Chronos.{Scenario, World}
-  alias ChronosWeb.ApiParams
+  alias Chronos.RunState.Options
+
+  @settings_version 1
+  @defaults Options.defaults()
+  @render_keys Keyword.keys(@defaults) -- [:scenario]
 
   @max_world_payload_bytes 32 * 1024
   @max_world_encoded_bytes div(@max_world_payload_bytes + 2, 3) * 4
   @world_scene_name "world"
-  @default_noise_power 0.01
-  @noise_power_range {0.0, 1.0}
   @dummy_node_id "__runstate_dummy__"
   @dummy_node %{
     "id" => @dummy_node_id,
@@ -56,23 +27,11 @@ defmodule Chronos.RunState do
   }
   @max_coordinate 1.0e9
 
-  defstruct scenario: "orbit",
-            seed: 1,
-            tx_power: 10,
-            link_budget: :absolute,
-            tx_gain_dbi: 0.0,
-            rx_gain_dbi: 0.0,
-            sample_rate: 48_000.0,
-            carrier_freq_hz: 2_400_000_000,
-            noise_power: 0.01,
-            noise_figure_db: 40.0,
-            bandwidth_hz: 100_000_000.0,
-            cable_loss_db: 2.0,
-            modulation: :qpsk,
-            world: nil
+  defstruct @defaults ++ [world: nil]
 
   @type t :: %__MODULE__{
           scenario: String.t(),
+          tick: non_neg_integer(),
           seed: non_neg_integer(),
           tx_power: integer(),
           link_budget: :normalized | :physical | :absolute,
@@ -85,12 +44,51 @@ defmodule Chronos.RunState do
           bandwidth_hz: float(),
           cable_loss_db: float(),
           modulation: :auto | :bpsk | :qpsk | :qam16 | :qam64,
+          delay_scale: float(),
+          channel_model: :geometric | {:statistical, atom()},
+          diffraction_model: :knife_edge | :utd,
+          max_bounces: pos_integer(),
           world: World.t() | nil
         }
 
   @doc "Returns the default run state."
   @spec new() :: t()
   def new, do: %__MODULE__{}
+
+  @doc "Current version of the effective-settings input and recording."
+  def settings_version, do: @settings_version
+
+  @doc "Largest selected tick supported by the versioned rerun interfaces."
+  def max_tick, do: Options.max_tick()
+
+  @doc "Resolves typed settings for a studio rerun or an explicit legacy profile."
+  def resolve_settings(params, profile \\ :studio) when is_map(params) do
+    with {:ok, normalized} <- normalize_keys(params),
+         {:ok, settings} <- Options.resolve(normalized, profile) do
+      {:ok, struct!(__MODULE__, settings)}
+    end
+  end
+
+  @doc "Returns identical options for session and headless frame rendering."
+  def render_opts(%__MODULE__{} = state) do
+    for key <- @render_keys, do: {key, Map.fetch!(state, key)}
+  end
+
+  @doc "Adds the scenario and optional snapshot world to the resolved render options."
+  def session_opts(%__MODULE__{} = state) do
+    [scenario: state.scenario, world: state.world] ++ render_opts(state)
+  end
+
+  @doc "Records every effective setting, with units for numeric fields."
+  def effective_settings(%__MODULE__{} = state) do
+    values =
+      state
+      |> Map.from_struct()
+      |> Map.drop([:world])
+      |> Map.update!(:channel_model, &Options.channel_model_string/1)
+
+    %{settings_version: @settings_version, values: values, units: Options.units()}
+  end
 
   @doc "The maximum accepted decoded world payload size in bytes (32 KiB)."
   @spec max_world_payload_bytes() :: pos_integer()
@@ -104,27 +102,32 @@ defmodule Chronos.RunState do
   """
   @spec to_query(t()) :: %{String.t() => String.t()}
   def to_query(%__MODULE__{} = state) do
-    defaults = Map.new(scalar_pairs(%__MODULE__{}))
+    {:ok, scenario_defaults} = resolve_settings(%{"scenario" => state.scenario})
+    defaults = scalar_map(scenario_defaults) |> Map.put("scenario", new().scenario)
 
     state
     |> scalar_pairs()
     |> Enum.reject(fn {key, value} -> Map.get(defaults, key) == value end)
     |> Map.new()
+    |> mark_selected_tick(state)
     |> put_world(state)
   end
+
+  defp mark_selected_tick(query, %__MODULE__{tick: 0}), do: query
+  defp mark_selected_tick(query, _state), do: Map.put(query, "settings_version", "1")
 
   @doc """
   Decodes and validates a query map into a run state.
 
   Missing fields take the struct defaults. Present fields are parsed
   (query strings arrive as binaries; native numbers/atoms are also accepted)
-  and validated through `ChronosWeb.ApiParams`. Returns
+  and validated in the domain. Returns
   `{:ok, %RunState{}}` or `{:error, reason}`; never raises on bad input.
   """
   @spec from_query(term()) :: {:ok, t()} | {:error, String.t()}
   def from_query(params) when is_map(params) do
     with {:ok, normalized} <- normalize_keys(params) do
-      build(normalized)
+      decode_config(normalized, :legacy_url)
     end
   rescue
     _error -> {:error, "invalid run state parameters"}
@@ -140,8 +143,8 @@ defmodule Chronos.RunState do
   def to_text(%__MODULE__{} = state) do
     text =
       state
-      |> scalar_pairs()
-      |> Map.new()
+      |> scalar_map()
+      |> Map.put("settings_version", Integer.to_string(@settings_version))
       |> put_world(state)
       |> Enum.sort_by(fn {key, _value} -> key end)
       |> Enum.map_join("\n", fn {key, value} -> "#{key}=#{value}" end)
@@ -150,8 +153,8 @@ defmodule Chronos.RunState do
   end
 
   @doc """
-  Decodes a plain-text config (`key=value` lines or a JSON object) sharing
-  the exact schema and validation of `from_query/1`. Returns
+  Decodes a plain-text config (`key=value` lines or a JSON object), rejecting
+  unknown settings. Returns
   `{:ok, %RunState{}}` or `{:error, reason}`; never raises on bad input.
   """
   @spec from_text(term()) :: {:ok, t()} | {:error, String.t()}
@@ -175,22 +178,14 @@ defmodule Chronos.RunState do
 
   # -- scalar encoding -------------------------------------------------------
 
-  defp scalar_pairs(state) do
-    [
-      {"scenario", string_value(state.scenario)},
-      {"seed", number_value(state.seed)},
-      {"tx_power", number_value(state.tx_power)},
-      {"link_budget", string_value(state.link_budget)},
-      {"tx_gain_dbi", number_value(state.tx_gain_dbi)},
-      {"rx_gain_dbi", number_value(state.rx_gain_dbi)},
-      {"sample_rate", number_value(state.sample_rate)},
-      {"carrier_freq_hz", number_value(state.carrier_freq_hz)},
-      {"noise_power", number_value(state.noise_power)},
-      {"noise_figure_db", number_value(state.noise_figure_db)},
-      {"bandwidth_hz", number_value(state.bandwidth_hz)},
-      {"cable_loss_db", number_value(state.cable_loss_db)},
-      {"modulation", string_value(state.modulation)}
-    ]
+  defp scalar_map(state), do: Map.new(scalar_pairs(state))
+
+  defp scalar_pairs(%__MODULE__{} = state) do
+    state
+    |> Map.from_struct()
+    |> Map.delete(:world)
+    |> Map.update!(:channel_model, &Options.channel_model_string/1)
+    |> Enum.map(fn {key, value} -> {Atom.to_string(key), string_value(value)} end)
   end
 
   defp string_value(value) when is_atom(value), do: Atom.to_string(value)
@@ -202,10 +197,6 @@ defmodule Chronos.RunState do
 
   defp number_value(value) when is_float(value),
     do: expand_scientific(:erlang.float_to_binary(value, [:short]))
-
-  defp number_value(value) when is_atom(value), do: Atom.to_string(value)
-  defp number_value(value) when is_binary(value), do: value
-  defp number_value(_value), do: ""
 
   # `:short` renders large floats scientifically (`2.0e7`); expand the
   # exponent into fixed decimal so the plain-text/query form stays readable
@@ -297,199 +288,23 @@ defmodule Chronos.RunState do
     end)
   end
 
-  defp build(params) do
-    with {:ok, scenario} <- scenario_field(params),
-         {:ok, seed} <- seed_field(params),
-         {:ok, tx_power} <- tx_power_field(params),
-         {:ok, link_budget} <- link_budget_field(params),
-         {:ok, tx_gain_dbi} <- tx_gain_field(params),
-         {:ok, rx_gain_dbi} <- rx_gain_field(params),
-         {:ok, sample_rate} <- sample_rate_field(params),
-         {:ok, carrier_freq_hz} <- carrier_freq_field(params),
-         {:ok, noise_power} <- noise_power_field(params),
-         {:ok, noise_figure_db} <- noise_figure_field(params),
-         {:ok, bandwidth_hz} <- bandwidth_field(params),
-         {:ok, cable_loss_db} <- cable_loss_field(params),
-         {:ok, modulation} <- modulation_field(params),
+  defp decode_config(params, legacy_profile) do
+    with {:ok, profile} <- config_profile(params, legacy_profile),
+         {:ok, state} <-
+           params
+           |> Map.drop(["world", "settings_version"])
+           |> Options.decode_numbers()
+           |> resolve_settings(profile),
          {:ok, world} <- world_field(params) do
-      {:ok,
-       %__MODULE__{
-         scenario: scenario,
-         seed: seed,
-         tx_power: tx_power,
-         link_budget: link_budget,
-         tx_gain_dbi: tx_gain_dbi,
-         rx_gain_dbi: rx_gain_dbi,
-         sample_rate: sample_rate,
-         carrier_freq_hz: carrier_freq_hz,
-         noise_power: noise_power,
-         noise_figure_db: noise_figure_db,
-         bandwidth_hz: bandwidth_hz,
-         cable_loss_db: cable_loss_db,
-         modulation: modulation,
-         world: world
-       }}
+      {:ok, %{state | world: world}}
     end
   end
 
-  defp scenario_field(params) do
-    case Map.fetch(params, "scenario") do
-      :error ->
-        {:ok, Scenario.default_id()}
-
-      {:ok, value} ->
-        ApiParams.validate_scenario(%{"scenario" => scenario_value(value)}, Scenario.default_id())
-    end
-  end
-
-  defp scenario_value(value) when is_atom(value), do: Atom.to_string(value)
-  defp scenario_value(value), do: value
-
-  defp seed_field(params) do
-    int_field(params, "seed", ApiParams.default_seed(), 0, ApiParams.max_seed(), fn value ->
-      ApiParams.validate_seed(%{"seed" => value}, ApiParams.default_seed())
-    end)
-  end
-
-  defp tx_power_field(params) do
-    {minimum, maximum} = ApiParams.tx_power_range()
-
-    int_field(
-      params,
-      "tx_power",
-      ApiParams.default_tx_power(),
-      minimum,
-      maximum,
-      &ApiParams.validate_tx_power/1
-    )
-  end
-
-  defp link_budget_field(params) do
-    case Map.fetch(params, "link_budget") do
-      :error -> {:ok, ApiParams.default_link_budget()}
-      {:ok, value} -> ApiParams.validate_link_budget(value)
-    end
-  end
-
-  defp tx_gain_field(params) do
-    float_field(
-      params,
-      "tx_gain_dbi",
-      ApiParams.default_antenna_gain(),
-      ApiParams.antenna_gain_range(),
-      &ApiParams.validate_tx_gain/1
-    )
-  end
-
-  defp rx_gain_field(params) do
-    float_field(
-      params,
-      "rx_gain_dbi",
-      ApiParams.default_antenna_gain(),
-      ApiParams.antenna_gain_range(),
-      &ApiParams.validate_rx_gain/1
-    )
-  end
-
-  defp sample_rate_field(params) do
-    float_field(
-      params,
-      "sample_rate",
-      ApiParams.default_sample_rate(),
-      ApiParams.sample_rate_range(),
-      &ApiParams.validate_sample_rate/1
-    )
-  end
-
-  defp carrier_freq_field(params) do
-    case Map.fetch(params, "carrier_freq_hz") do
-      :error ->
-        {:ok, ApiParams.default_carrier_freq()}
-
-      {:ok, value} when is_binary(value) ->
-        with {:ok, hz} <-
-               ApiParams.parse_query_integer(
-                 params,
-                 "carrier_freq_hz",
-                 ApiParams.default_carrier_freq(),
-                 915_000_000,
-                 60_000_000_000
-               ),
-             {:ok, hz} <- ApiParams.validate_carrier_freq(hz) do
-          {:ok, hz}
-        end
-
-      {:ok, value} ->
-        ApiParams.validate_carrier_freq(value)
-    end
-  end
-
-  defp noise_power_field(params) do
-    float_field(params, "noise_power", @default_noise_power, @noise_power_range, fn value ->
-      ApiParams.validate_noise_power(%{"noise_power" => value}, @default_noise_power)
-    end)
-  end
-
-  defp noise_figure_field(params) do
-    float_field(
-      params,
-      "noise_figure_db",
-      ApiParams.default_noise_figure_db(),
-      ApiParams.noise_figure_range(),
-      &ApiParams.validate_noise_figure/1
-    )
-  end
-
-  defp bandwidth_field(params) do
-    float_field(
-      params,
-      "bandwidth_hz",
-      ApiParams.default_bandwidth_hz(),
-      ApiParams.bandwidth_range(),
-      &ApiParams.validate_bandwidth/1
-    )
-  end
-
-  defp cable_loss_field(params) do
-    float_field(
-      params,
-      "cable_loss_db",
-      ApiParams.default_cable_loss_db(),
-      ApiParams.cable_loss_range(),
-      &ApiParams.validate_cable_loss/1
-    )
-  end
-
-  defp modulation_field(params) do
-    case Map.fetch(params, "modulation") do
-      :error -> {:ok, ApiParams.default_modulation()}
-      {:ok, value} -> ApiParams.validate_modulation(value)
-    end
-  end
-
-  defp int_field(params, key, default, minimum, maximum, validator) do
-    case Map.fetch(params, key) do
-      :error ->
-        {:ok, default}
-
-      {:ok, value} when is_binary(value) ->
-        ApiParams.parse_query_integer(params, key, default, minimum, maximum)
-
-      {:ok, value} ->
-        validator.(value)
-    end
-  end
-
-  defp float_field(params, key, default, {minimum, maximum}, validator) do
-    case Map.fetch(params, key) do
-      :error ->
-        {:ok, default}
-
-      {:ok, value} when is_binary(value) ->
-        ApiParams.parse_query_float(params, key, default, minimum, maximum)
-
-      {:ok, value} ->
-        validator.(value)
+  defp config_profile(params, legacy_profile) do
+    case Map.fetch(params, "settings_version") do
+      :error -> {:ok, legacy_profile}
+      {:ok, version} when version in [@settings_version, "1"] -> {:ok, :studio}
+      {:ok, _version} -> {:error, "settings_version must be #{@settings_version}"}
     end
   end
 
@@ -658,7 +473,7 @@ defmodule Chronos.RunState do
       {:ok, params} when is_map(params) ->
         params
         |> normalize_raw_world()
-        |> from_query()
+        |> decode_config(:studio)
 
       _other ->
         {:error, "invalid JSON run state config"}
@@ -669,7 +484,7 @@ defmodule Chronos.RunState do
     with {:ok, params} <- parse_kv_lines(text) do
       params
       |> normalize_raw_world()
-      |> from_query()
+      |> decode_config(:studio)
     end
   end
 
