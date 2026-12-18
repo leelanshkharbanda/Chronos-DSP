@@ -1,0 +1,2 @@
+examples/projects/**/*.json text eol=lf
+examples/teaching-labs.json text eol=lf

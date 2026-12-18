@@ -39,7 +39,14 @@ capture = fn id, initial_world, alterations ->
       )
     )
 
-  {:ok, sim} = SimServer.start_link(RunState.session_opts(%{settings | world: initial_world, model_version: "chronos-propagation-2"}))
+  {:ok, sim} =
+    SimServer.start_link(
+      RunState.session_opts(%{
+        settings
+        | world: initial_world,
+          model_version: "chronos-propagation-2"
+      })
+    )
 
   try do
     {:ok, item} = Project.capture(sim, id, "rx")

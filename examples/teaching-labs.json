@@ -1,0 +1,403 @@
+{
+  "format": "chronos-teaching-catalogue",
+  "version": 1,
+  "engines": {
+    "native": "0.1.0",
+    "reference": "reference-dsp-1"
+  },
+  "assets": {
+    "wall": {
+      "path": "projects/open-field-wall.chronos.json",
+      "schema": 1,
+      "sha256": "67e721ccb4eb140ed3c22f520956a3c8fc8010f0af3de76b5b42b2526c6277e9"
+    },
+    "core": {
+      "path": "projects/teaching/fundamentals.chronos.json",
+      "schema": 1,
+      "sha256": "2bc59386aecd1c840f2cc9a672e1709a0999e3a8687e504492931d96b921da7d"
+    },
+    "cochannel": {
+      "path": "projects/cochannel/cochannel.chronos.json",
+      "schema": 1,
+      "sha256": "206a35cbe011896884d18933eb255b779b677bfe7682b781b59a5e7e2ec3f2ec"
+    },
+    "independent": {
+      "path": "projects/cochannel/independent.experiment.json",
+      "schema": 1,
+      "sha256": "0bcee106c536855b85aab144971011f8e9b78794f27ddd51d31776c3b4c1638d"
+    },
+    "synchronized": {
+      "path": "projects/cochannel/synchronized.experiment.json",
+      "schema": 1,
+      "sha256": "aa9b384837bd55b056556977b1d369ae7cdddcce8675061aaf13fceb4414f442"
+    },
+    "aligned-mixed": {
+      "path": "projects/cochannel/independent-timing.experiment.json",
+      "schema": 1,
+      "sha256": "9c95fc19bc1c0a43175ddce3a813405545caeb82983e4737f43e4ec7a8632e4b"
+    },
+    "opposite-phase": {
+      "path": "projects/teaching/cancellation.experiment.json",
+      "schema": 1,
+      "sha256": "a67f0eb09194d8161abf8e22743fa311d7ffc8b3a2054183b801f51a579173e2"
+    },
+    "aligned": {
+      "path": "projects/teaching/timing.experiment.json",
+      "schema": 1,
+      "sha256": "fe76bf1d135ab3ea01bd132104e3c0280fad3519b58bf5c388989687b2555dbf"
+    }
+  },
+  "labs": [
+    {
+      "id": "free-space",
+      "title": "How power falls with distance",
+      "project": "core",
+      "model": "chronos-propagation-2",
+      "power_unit": "relative_linear",
+      "assumptions": "Static single LOS path, 2.4 GHz carrier, normalized gain, 1 ksample/s, no wall or noise.",
+      "change": "Double receiver distance from 2 m to 4 m. Keep the selected tick, carrier and seed fixed.",
+      "expected": "The path-power ratio is 4:1 (−6.0206 dB at 4 m). Delay doubles. Raw block power also includes delay interpolation and zero padding.",
+      "control": "No noise does not give finite SNR; read the state instead of interpreting a blank as 0 dB.",
+      "question": "Which power reading follows the inverse-square rule exactly, and which power reading includes sample-window effects?",
+      "runs": [
+        {
+          "id": "near",
+          "label": "2 m",
+          "case": "open-2m",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "far",
+          "label": "4 m",
+          "case": "open-4m",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        }
+      ]
+    },
+    {
+      "id": "wall-replay",
+      "title": "One wall, same tick: saved replay",
+      "project": "wall",
+      "model": "chronos-propagation-1",
+      "power_unit": "dBm",
+      "assumptions": "Immutable v1 worked example. Absolute mode with illustrative cable loss and thermal noise. Same tick, node positions, radio settings and seed.",
+      "change": "Compare the stored Open field and the stored concrete wall crossing at x = 0.7 m.",
+      "expected": "LOS is replaced by diffraction and transmission. The incoherent path-power sum falls; the noisy block does not have to fall by the same dB amount.",
+      "control": "The Open field is the no-wall control. Power-path and noisy-block columns are not interchangeable.",
+      "question": "Which two paths replace LOS, and why do the two power deltas disagree?",
+      "runs": [
+        {
+          "id": "open",
+          "label": "Open field",
+          "case": "baseline",
+          "receiver": "rx1",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "concrete",
+          "label": "Concrete wall",
+          "case": "concrete-wall",
+          "receiver": "rx1",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        }
+      ]
+    },
+    {
+      "id": "materials",
+      "title": "Glass or concrete?",
+      "project": "core",
+      "model": "chronos-propagation-2",
+      "power_unit": "relative_linear",
+      "assumptions": "A static 4 m link crosses the midpoint of one wall. The fixture uses illustrative material constants at 2.4 GHz, not measured building materials.",
+      "change": "Change only the wall material: concrete to glass. Also inspect the no-wall reading.",
+      "expected": "Transmission-path power is 15 dB higher in glass (3 dB vs 18 dB transmission loss). This is a per-path prediction, not a 15 dB claim about the entire noisy or coherent block.",
+      "control": "With no wall the transmission path is absent. Diffraction changes too, so total block power is not the transmission coefficient.",
+      "question": "Can you recover the catalogue’s 15 dB difference from the packed linear path gains?",
+      "runs": [
+        {
+          "id": "concrete",
+          "label": "Concrete at 4 m",
+          "case": "wall-low",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "glass",
+          "label": "Glass at 4 m",
+          "case": "glass-low",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "open",
+          "label": "No wall",
+          "case": "open-4m",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        }
+      ]
+    },
+    {
+      "id": "interference",
+      "title": "One carrier, two transmitters",
+      "project": "cochannel",
+      "model": "chronos-propagation-2",
+      "power_unit": "relative_linear",
+      "assumptions": "Common 2.4 GHz; same selected world and noise-free checkpoint. West is deliberately serving, not dynamically selected. Independent BPSK streams use separate physical keys.",
+      "change": "Compare center (2 m from each) with desk (1 m from west, 5 m from east), then switch the source policy at center.",
+      "expected": "Independent center has exactly 0 dB SINR; desk is approximately +13.98 dB. At center, in-phase shared signals multiply one transmitter’s expected power by four.",
+      "control": "A π phase change cancels the equal shared paths. Undefined SNR/SINR are not 0 dB; this is not a handoff or interference-avoidance algorithm.",
+      "question": "How can equal received path strengths give either 0 dB SINR or a coherent null?",
+      "runs": [
+        {
+          "id": "center",
+          "label": "Independent · center",
+          "case": "quiet",
+          "receiver": "center",
+          "experiment": "independent",
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "desk",
+          "label": "Independent · desk",
+          "case": "quiet",
+          "receiver": "desk",
+          "experiment": "independent",
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "in-phase",
+          "label": "Shared · in phase",
+          "case": "quiet",
+          "receiver": "center",
+          "experiment": "synchronized",
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "opposite",
+          "label": "Shared · opposite phase",
+          "case": "quiet",
+          "receiver": "center",
+          "experiment": "opposite-phase",
+          "tick": 7,
+          "result_schema": 1
+        }
+      ]
+    },
+    {
+      "id": "motion",
+      "title": "The sign of Doppler",
+      "project": "core",
+      "model": "chronos-propagation-2",
+      "power_unit": "relative_linear",
+      "assumptions": "Same position, noise-free LOS and 2.4 GHz at tick 7. Geometric v2 uses frequency shift = −(carrier/c) × path-length rate.",
+      "change": "Change just the receiver velocity: +1 m/s away, −1 m/s toward, or 1 m/s perpendicular to the path.",
+      "expected": "Away is about −8.006 Hz and toward is +8.006 Hz. The selected path delay and gain stay fixed at this instant.",
+      "control": "Perpendicular velocity gives 0 Hz at this instant despite nonzero speed. The stored v1 wall example has older signed-Doppler behavior and is not silently migrated.",
+      "question": "Why does the receiver moving across the path have no instantaneous shift?",
+      "runs": [
+        {
+          "id": "away",
+          "label": "Moving away",
+          "case": "receding",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "toward",
+          "label": "Moving toward",
+          "case": "approaching",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "sideways",
+          "label": "Moving across",
+          "case": "transverse",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "still",
+          "label": "Stationary",
+          "case": "open-4m",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        }
+      ]
+    },
+    {
+      "id": "timing",
+      "title": "When a packet is too late",
+      "project": "core",
+      "model": "chronos-propagation-2",
+      "power_unit": "relative_linear",
+      "assumptions": "Uncoded, stationary one-path QPSK and no noise. Same 512 m world. The offline trained receiver searches lags 0–16 samples.",
+      "change": "Compare the untrained block with a trained capture at 1 ksample/s. Raise only the sample rate to 100 Msamples/s for the failure control.",
+      "expected": "A 512 m flight is approximately 1.708 μs: well below one sample at 1 ksample/s but about 171 samples at 100 Msamples/s. Low rate can acquire; the late capture cannot score BER. Raw I/Q remains available.",
+      "control": "The raw-block slicer does not attempt acquisition; an unscored late capture is not zero BER. The trained packet and untrained block are distinct waveforms.",
+      "question": "If distance did not change, why did increasing the sample rate make the fixed search window inadequate?",
+      "runs": [
+        {
+          "id": "raw",
+          "label": "Raw block · 1 ksample/s",
+          "case": "timing-low-rate",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "trained",
+          "label": "Trained · 1 ksample/s",
+          "case": "timing-low-rate",
+          "receiver": "rx",
+          "experiment": "aligned",
+          "tick": 7,
+          "result_schema": 2
+        },
+        {
+          "id": "late",
+          "label": "Trained · 100 Msamples/s",
+          "case": "timing-high-rate",
+          "receiver": "rx",
+          "experiment": "aligned",
+          "tick": 7,
+          "result_schema": 2
+        }
+      ]
+    },
+    {
+      "id": "noise",
+      "title": "Noise and a finite sample window",
+      "project": "core",
+      "model": "chronos-propagation-2",
+      "power_unit": "relative_linear",
+      "assumptions": "Normalized complex AWGN; a fixed 4 m static LOS path, QPSK, 128 samples per block. Noise power is a relative variance setting, not a thermal floor.",
+      "change": "Keep the world/seed fixed and change noise power from 0 to 0.125. Compare raw I/Q differences across ticks 7–14.",
+      "expected": "The ensemble mean square of noisy-minus-quiet samples is 0.125. The power of an individual finite block need not hit that value or rise by exactly 0.125.",
+      "control": "Subtract the quiet I/Q first. Subtracting the two power readings also includes finite-block signal–noise cross terms.",
+      "question": "Why do repeated ticks reduce the noise estimate’s variation without changing the noise setting?",
+      "runs": [
+        {
+          "id": "quiet",
+          "label": "Noise off",
+          "case": "open-4m",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "noisy",
+          "label": "Noise on",
+          "case": "noise",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        }
+      ]
+    },
+    {
+      "id": "coverage",
+      "title": "Above the same wall",
+      "project": "core",
+      "model": "chronos-propagation-2",
+      "power_unit": "relative_linear",
+      "assumptions": "One transmitter and a concrete rectangle at x = 0 m, top z = 0.5 m. The map is a z = 0, direct-only estimate, not a sweep of measured 3D propagation.",
+      "change": "At fixed x/y, compare receiver heights 0 m and 1.5 m. In Scene → Spatial probe, enter x = 2 m, y = 0 m and the chosen height, then calculate the full receiver at that point.",
+      "expected": "At the wall plane the straight segment is at half the receiver’s height: 0 m crosses the wall, 0.75 m clears it. The selected probe includes diffraction/transmission below the wall; above it the path is LOS.",
+      "control": "The direct-only floor grid remains at z = 0 when the receiver is raised. Its below-wall reading excludes diffraction; do not treat it as the selected probe result.",
+      "question": "Which result changes with receiver height, and why does the floor estimate still show a shadow?",
+      "runs": [
+        {
+          "id": "low",
+          "label": "Probe at z = 0 m",
+          "case": "wall-low",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "high",
+          "label": "Probe at z = 1.5 m",
+          "case": "wall-high",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "open",
+          "label": "No-wall control",
+          "case": "open-4m",
+          "receiver": "rx",
+          "experiment": null,
+          "tick": 7,
+          "result_schema": 1
+        }
+      ]
+    },
+    {
+      "id": "mixed-packet",
+      "title": "Train on the serving packet only",
+      "project": "cochannel",
+      "model": "chronos-propagation-2",
+      "power_unit": "relative_linear",
+      "assumptions": "Two independent streams at one carrier. Only west carries the preamble; east remains on during the guard. Noise is off.",
+      "change": "Choose the desk, where the interferer is 5 m away and the serving source is 1 m away. Compare to the plain independent block from that receiver.",
+      "expected": "The trained export retains all 336 raw complex samples including early interferer energy. BER is counted on the serving payload only.",
+      "control": "The plain independent export has no trained BER. Any zero bit errors in one acquired packet is not a zero error probability.",
+      "question": "How can the receiver still see energy before the desired preamble, and what does that tell you about the raw capture?",
+      "runs": [
+        {
+          "id": "mixed",
+          "label": "Trained with interferer",
+          "case": "quiet",
+          "receiver": "desk",
+          "experiment": "aligned-mixed",
+          "tick": 7,
+          "result_schema": 1
+        },
+        {
+          "id": "block",
+          "label": "Independent block",
+          "case": "quiet",
+          "receiver": "desk",
+          "experiment": "independent",
+          "tick": 7,
+          "result_schema": 1
+        }
+      ]
+    }
+  ]
+}

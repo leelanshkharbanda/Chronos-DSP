@@ -12,8 +12,11 @@ defmodule Chronos.CLI.Experiment do
   def open(nil, _selected), do: {:ok, nil}
 
   def open(path, selected) do
-    with {:ok, bytes} <- read(path),
-         {:ok, doc} <- decode(bytes),
+    with {:ok, bytes} <- read(path), do: from_bytes(bytes, selected)
+  end
+
+  def from_bytes(bytes, selected) when is_binary(bytes) and byte_size(bytes) <= @max_bytes do
+    with {:ok, doc} <- decode(bytes),
          :ok <- validate_header(doc),
          {:ok, experiment} <- policy(doc, selected) do
       digest = :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
