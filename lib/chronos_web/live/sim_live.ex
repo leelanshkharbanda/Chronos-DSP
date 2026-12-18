@@ -135,7 +135,6 @@ defmodule ChronosWeb.SimLive do
         scene_dirty: false,
         baseline: nil,
         undo_stack: [],
-        saved_snapshot: nil,
         run_state: initial_run_state,
         share_url: share_url_for(initial_run_state),
         config_text: RunState.to_text(initial_run_state),
@@ -152,7 +151,7 @@ defmodule ChronosWeb.SimLive do
            socket
            |> assign(sim: pid, sim_ref: ref, running: true)
            |> set_scene_baseline()
-           |> push_event("sim_frame", frame)}
+           |> push_start_frame(frame)}
 
         {:error, reason} ->
           {:ok,
@@ -289,8 +288,8 @@ defmodule ChronosWeb.SimLive do
 
   def handle_event("revert_to_saved", _params, socket) do
     case socket.assigns do
-      %{sim: pid, scene_dirty: true, saved_snapshot: snapshot} when is_pid(pid) ->
-        revert_to_saved(socket, pid, snapshot)
+      %{sim: pid, scene_dirty: true} when is_pid(pid) ->
+        revert_to_saved(socket, pid)
 
       _ ->
         {:noreply, socket}
@@ -349,7 +348,7 @@ defmodule ChronosWeb.SimLive do
                 socket
                 |> assign(scenario: id)
                 |> put_frame(frame)
-                |> push_event("sim_frame", frame)
+                |> push_start_frame(frame)
                 |> set_scene_baseline()
                 |> sync_run_state(nil)
 
@@ -1087,7 +1086,7 @@ defmodule ChronosWeb.SimLive do
     socket
     |> assign(scenario: scenario_id)
     |> put_frame(frame)
-    |> push_event("sim_frame", frame)
+    |> push_start_frame(frame)
     |> set_scene_baseline()
     |> sync_run_state(nil)
   end
@@ -1270,18 +1269,17 @@ defmodule ChronosWeb.SimLive do
       {:error, "process unavailable"}
   end
 
-  defp set_scene_baseline(socket) do
-    snapshot =
-      case safe_snapshot(socket.assigns.sim) do
-        {:ok, snapshot} -> snapshot
-        {:error, _reason} -> nil
-      end
+  defp set_scene_baseline(socket), do: assign(socket, scene_dirty: false, undo_stack: [])
 
-    assign(socket, saved_snapshot: snapshot, scene_dirty: false, undo_stack: [])
+  defp push_start_frame(socket, frame) do
+    socket
+    |> push_event("sim_history_reset", %{})
+    |> push_event("sim_frame", frame)
   end
 
-  defp revert_to_saved(socket, pid, snapshot) do
-    with {:ok, _world} <- SimServer.restore_snapshot(pid, snapshot),
+  defp revert_to_saved(socket, pid) do
+    with {:ok, snapshot} <- SimServer.scene_baseline(pid),
+         {:ok, _world} <- SimServer.restore_snapshot(pid, snapshot),
          {:ok, frame} <- safe_current_frame(pid) do
       {:noreply,
        socket
@@ -1297,8 +1295,8 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp refresh_scene_dirty(socket, world) do
-    case SimServer.project_snapshot(socket.assigns.sim, socket.assigns.saved_snapshot) do
-      {:ok, saved_world} ->
+    case SimServer.scene_baseline(socket.assigns.sim) do
+      {:ok, %{world: saved_world}} ->
         assign(socket,
           scene_dirty: SceneSnapshot.from_world(world) != SceneSnapshot.from_world(saved_world)
         )
@@ -1320,7 +1318,7 @@ defmodule ChronosWeb.SimLive do
           {:ok, frame} ->
             socket
             |> put_frame(frame)
-            |> push_event("sim_frame", frame)
+            |> push_start_frame(frame)
             |> set_scene_baseline()
             |> sync_selected_run_state()
 
@@ -1494,7 +1492,7 @@ defmodule ChronosWeb.SimLive do
 
         socket
         |> put_frame(frame)
-        |> push_event("sim_frame", frame)
+        |> push_start_frame(frame)
         |> set_scene_baseline()
 
       pid ->
@@ -1510,7 +1508,7 @@ defmodule ChronosWeb.SimLive do
               {:ok, frame} ->
                 socket
                 |> put_frame(frame)
-                |> push_event("sim_frame", frame)
+                |> push_start_frame(frame)
                 |> set_scene_baseline()
 
               {:error, reason} ->
@@ -1551,7 +1549,7 @@ defmodule ChronosWeb.SimLive do
             socket
             |> assign(sim: pid, sim_ref: ref, running: running?)
             |> put_frame(frame)
-            |> push_event("sim_frame", frame)
+            |> push_start_frame(frame)
             |> set_scene_baseline()
             |> sync_run_state(nil)
 

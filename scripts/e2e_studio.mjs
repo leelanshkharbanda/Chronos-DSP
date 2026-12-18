@@ -557,6 +557,90 @@ async function checkTopDown(page) {
   }
 }
 
+async function checkSelectedTickCharts(browser) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  attachErrorCapture(page);
+  page.setDefaultTimeout(8000);
+  const click = (selector) => page.locator(selector).first().click();
+
+  async function drawn(tick, walls = null) {
+    await page.waitForFunction(([n, count]) => {
+      const frame = window.lastFrame;
+      if (frame?.tick !== n || (count !== null && frame.walls.length !== count)) return false;
+      const el = document.querySelector("#chart-ber");
+      const data = window.echarts?.getInstanceByDom(el)?.getOption()?.series?.[0]?.data;
+      return data?.at(-1)?.[0] === n && data.at(-1)[1] === frame.metrics.ber;
+    }, [tick, walls]);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+
+  async function read() {
+    return page.evaluate(() => {
+      const chart = window.echarts.getInstanceByDom(document.querySelector("#chart-ber"));
+      const canvas = document.querySelector("#chart-spectrum-waterfall");
+      const { width, height } = canvas;
+      const pixels = canvas.getContext("2d").getImageData(0, 0, width, height).data;
+      const rows = [];
+      for (let y = 0; y < height; y++) {
+        const offset = y * width * 4;
+        if (pixels[offset + 3]) rows.push(pixels.slice(offset, offset + width * 4).join(","));
+      }
+      return { ber: chart.getOption().series[0].data, rows, walls: window.lastFrame.walls.length };
+    });
+  }
+
+  try {
+    await page.goto(URL_ARG);
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await click('[data-telemetry-tab="all"]');
+    await click("[data-waterfall-toggle]");
+    await click('button[phx-click="reset"]');
+    await drawn(0);
+    for (let n = 1; n <= 4; n++) {
+      await click('button[phx-click="step"]');
+      await drawn(n);
+    }
+    const before = await read();
+
+    await click('[data-rail-tab="scene"]');
+    await click('button[phx-click="add_wall"]');
+    await drawn(4, before.walls + 1);
+    const edited = await read();
+
+    await click('[data-rail-tab="controls"]');
+    await click('button[phx-click="undo"]');
+    await drawn(4, before.walls);
+    const undone = await read();
+
+    await click('button[phx-click="reset"]');
+    await drawn(0);
+    const reset = await read();
+
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const ticks = (snapshot) => snapshot.ber.map(([tick]) => tick);
+    const olderRows = (snapshot) => snapshot.rows.slice(reset.rows.length);
+    const berOk =
+      same(ticks(before), [0, 1, 2, 3, 4]) &&
+      same(ticks(edited), ticks(before)) &&
+      same(edited.ber.slice(0, -1), before.ber.slice(0, -1)) &&
+      same(undone.ber, before.ber) &&
+      same(ticks(reset), [0]);
+    const waterfallOk =
+      reset.rows.length > 0 &&
+      reset.rows.length < before.rows.length &&
+      edited.rows.length === before.rows.length &&
+      same(olderRows(edited), olderRows(before)) &&
+      !same(edited.rows, before.rows) &&
+      same(undone.rows, before.rows);
+    check("dsp.selected-tick-history", berOk && waterfallOk,
+      `BER ticks ${ticks(before)} → ${ticks(edited)} → ${ticks(undone)} → ${ticks(reset)}; waterfall rows ${[before, edited, undone, reset].map((x) => x.rows.length)}`);
+  } catch (error) {
+    check("dsp.selected-tick-history", false, String(error));
+  } finally {
+    await page.close();
+  }
+}
+
 async function main() {
   const { chromium } = await loadPlaywright();
   if (OUT_DIR) mkdirSync(OUT_DIR, { recursive: true });
@@ -581,6 +665,8 @@ async function main() {
     // Let the first sim frame + charts settle.
     await page.waitForSelector("#chart-constellation canvas", { timeout: 45000 });
     await sleep(1500);
+
+    await checkSelectedTickCharts(browser);
 
     await assertNoHorizontalOverflow(page, "desktop.no-overflow", "desktop 1440x900");
 

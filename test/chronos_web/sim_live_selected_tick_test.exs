@@ -99,6 +99,34 @@ defmodule ChronosWeb.SimLiveSelectedTickTest do
     refute assigns(view).scene_dirty
   end
 
+  test "paused edits and Revert do not replay the saved world's earlier ticks", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+    render_click(view, "scenario", %{"id" => "open_field"})
+    for _ <- 1..7, do: render_click(view, "step")
+
+    pid = assigns(view).sim
+    transition = {Chronos.Scenario, :advance_tick, 2}
+    :erlang.trace_pattern(transition, true, [:local])
+    :erlang.trace(pid, true, [:call])
+
+    try do
+      render_click(view, "add_wall")
+      render_click(view, "add_wall")
+      render_click(view, "undo")
+      render_click(view, "revert_to_saved")
+
+      ref = :erlang.trace_delivered(pid)
+      assert_receive {:trace_delivered, ^pid, ^ref}
+      refute_received {:trace, ^pid, :call, {Chronos.Scenario, :advance_tick, _args}}
+      assert assigns(view).frame.tick == 7
+      assert assigns(view).frame.walls == []
+    after
+      :erlang.trace(pid, false, [:call])
+      :erlang.trace_pattern(transition, false, [:local])
+    end
+  end
+
   test "a paused radio change keeps the frame's tick, motion and seed", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/?seed=1")
     pause_and_drain(view)

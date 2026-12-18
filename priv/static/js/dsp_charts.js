@@ -354,6 +354,7 @@ export const DspCharts = {
     this.charts = {};
     this.history = [];
     this.lastTick = -1;
+    this.lastWaterfallTick = -1;
     this.pendingFrame = null;
     this.currentSampleRate = this.resolveSampleRate(null);
     this.raf = null;
@@ -610,6 +611,7 @@ export const DspCharts = {
       this._pdpMouseout = () => {};
     }
 
+    this.handleEvent("sim_history_reset", () => this.clearHistory());
     this.handleEvent("sim_frame", (frame) => this.onFrame(frame));
 
     if (typeof ResizeObserver !== "undefined") {
@@ -695,21 +697,30 @@ export const DspCharts = {
     }
   },
 
+  clearHistory() {
+    this.history = [];
+    this.lastTick = -1;
+    this.lastWaterfallTick = -1;
+    this.pendingFrame = null;
+    this._pendingWaterfallPush = false;
+    if (this.waterfall) this.waterfall.clear();
+  },
+
   onFrame(frame) {
     if (!this.charts || !window.echarts) return;
-    this._pendingWaterfallPush = true;
-
-    if (typeof frame.tick === "number" && frame.tick <= this.lastTick) {
-      this.history = [];
-      if (this.waterfall) this.waterfall.clear();
-    }
-    if (typeof frame.tick === "number") {
-      this.lastTick = frame.tick;
-    }
+    const tick = Number.isFinite(frame.tick) ? frame.tick : 0;
+    if (tick < this.lastTick) this.clearHistory();
 
     const ber =
       frame.metrics && Number.isFinite(Number(frame.metrics.ber)) ? Number(frame.metrics.ber) : 0;
-    this.history.push({ tick: frame.tick || 0, ber });
+    const sample = { tick, ber };
+    if (tick === this.lastTick) {
+      this.history[this.history.length - 1] = sample;
+    } else {
+      this.history.push(sample);
+    }
+    this.lastTick = tick;
+    this._pendingWaterfallPush = true;
     // Keep full history; decimation happens at render time (see decimateHistory)
     // so the trace stays complete without unbounded setOption payloads.
     if (this.history.length > 5000) this.history.splice(0, this.history.length - 5000);
@@ -892,13 +903,16 @@ export const DspCharts = {
       peakDb = spectrum[bestIdx][1];
       peak = [peakHz, peakDb];
     }
-    if (this.waterfallOn && this._pendingWaterfallPush) {
+    if (this.waterfallOn && this._pendingWaterfallPush && this.pendingFrame === frame) {
       // Waterfall mode: stream the half-spectrum dB row straight into the
       // spectrogram only on newly arrived frames (never on resize/tab redraws)
       // and keep live updates running even when a comparison trace is pinned.
       this._pendingWaterfallPush = false;
       if (!this.waterfall) this.ensureWaterfall();
-      if (this.waterfall) this.waterfall.push(spectrum.map((pt) => pt[1]));
+      if (this.waterfall && spectrum.length) {
+        this.waterfall.push(spectrum.map((pt) => pt[1]), frame.tick === this.lastWaterfallTick);
+        this.lastWaterfallTick = frame.tick;
+      }
     }
     const spectrumEl = document.getElementById("chart-spectrum");
     if (!this.waterfallOn && this.charts.spectrum && spectrumEl && spectrumEl.clientWidth >= 8) {

@@ -61,10 +61,9 @@ defmodule Chronos.SimServer do
   def restore_snapshot(pid, snapshot),
     do: GenServer.call(pid, {:restore_snapshot, snapshot}, @call_timeout)
 
-  @doc "Projects a captured world to the selected tick without changing the session."
-  @spec project_snapshot(pid(), snapshot()) :: {:ok, World.t()} | {:error, :invalid_snapshot}
-  def project_snapshot(pid, snapshot),
-    do: GenServer.call(pid, {:project_snapshot, snapshot}, @call_timeout)
+  @doc "Returns the unedited baseline projected to the selected tick."
+  @spec scene_baseline(pid()) :: {:ok, snapshot()}
+  def scene_baseline(pid), do: GenServer.call(pid, :scene_baseline, @call_timeout)
 
   @doc "Resets the world and tick counter."
   @spec reset(pid()) :: :ok
@@ -316,7 +315,7 @@ defmodule Chronos.SimServer do
       %{scenario: state.scenario, session: self(), custom_world: state.custom_world}
     )
 
-    {:ok, state}
+    {:ok, put_scene_baseline(state)}
   end
 
   @impl true
@@ -357,38 +356,31 @@ defmodule Chronos.SimServer do
     end
   end
 
-  def handle_call(:snapshot, _from, state) do
-    snapshot = Map.take(state, [:world, :bounds, :tick, :held_nodes, :custom_world])
-    {:reply, {:ok, snapshot}, state}
-  end
+  def handle_call(:snapshot, _from, state), do: {:reply, {:ok, capture(state)}, state}
+
+  def handle_call(:scene_baseline, _from, state),
+    do: {:reply, {:ok, state.scene_baseline}, state}
 
   def handle_call(
-        {action,
+        {:restore_snapshot,
          %{
            tick: tick,
            world: %World{},
            bounds: %{},
            held_nodes: held_nodes,
            custom_world: custom?
-         } =
-           snapshot},
+         } = snapshot},
         _from,
         state
       )
-      when action in [:project_snapshot, :restore_snapshot] and is_integer(tick) and tick >= 0 and
-             tick <= state.tick and is_list(held_nodes) and is_boolean(custom?) do
-    projected =
-      state
-      |> Map.merge(Map.take(snapshot, [:world, :bounds, :tick, :held_nodes, :custom_world]))
-      |> advance_to(state.tick)
-
-    {:reply, {:ok, projected.world}, if(action == :restore_snapshot, do: projected, else: state)}
+      when is_integer(tick) and tick >= 0 and tick <= state.tick and is_list(held_nodes) and
+             is_boolean(custom?) do
+    projected = advance_to(capture(snapshot), motion_scenario(state), state.tick)
+    {:reply, {:ok, projected.world}, Map.merge(state, projected)}
   end
 
-  def handle_call({action, _snapshot}, _from, state)
-      when action in [:project_snapshot, :restore_snapshot] do
-    {:reply, {:error, :invalid_snapshot}, state}
-  end
+  def handle_call({:restore_snapshot, _snapshot}, _from, state),
+    do: {:reply, {:error, :invalid_snapshot}, state}
 
   def handle_call(:reset, _from, state) do
     world =
@@ -396,15 +388,16 @@ defmodule Chronos.SimServer do
         do: state.initial_world,
         else: Scenario.world(state.scenario)
 
-    {:reply, :ok,
-     %{
-       state
-       | tick: state.initial_tick,
-         world: world,
-         bounds: state.initial_bounds,
-         custom_world: state.baseline_custom_world,
-         held_nodes: []
-     }}
+    reset = %{
+      state
+      | tick: state.initial_tick,
+        world: world,
+        bounds: state.initial_bounds,
+        custom_world: state.baseline_custom_world,
+        held_nodes: []
+    }
+
+    {:reply, :ok, put_scene_baseline(reset)}
   end
 
   def handle_call({:update_world, %World{} = world, opts}, _from, state) do
@@ -575,20 +568,21 @@ defmodule Chronos.SimServer do
     world = Scenario.world(scenario)
     bounds = Scenario.bounds(scenario)
 
-    {:reply, :ok,
-     %{
-       state
-       | scenario: scenario,
-         custom_world: false,
-         baseline_custom_world: false,
-         held_nodes: [],
-         tick: 0,
-         initial_tick: 0,
-         world: world,
-         initial_world: world,
-         bounds: bounds,
-         initial_bounds: bounds
-     }}
+    reset = %{
+      state
+      | scenario: scenario,
+        custom_world: false,
+        baseline_custom_world: false,
+        held_nodes: [],
+        tick: 0,
+        initial_tick: 0,
+        world: world,
+        initial_world: world,
+        bounds: bounds,
+        initial_bounds: bounds
+    }
+
+    {:reply, :ok, put_scene_baseline(reset)}
   end
 
   @impl true
@@ -644,24 +638,41 @@ defmodule Chronos.SimServer do
       {:error, Exception.message(exception)}
   end
 
-  defp advance(state) do
-    scenario = if state.baseline_custom_world, do: nil, else: state.scenario
+  defp capture(snapshot),
+    do: Map.take(snapshot, [:world, :bounds, :tick, :held_nodes, :custom_world])
 
-    moved = Scenario.advance_tick(state.world, scenario)
+  defp put_scene_baseline(state), do: Map.put(state, :scene_baseline, capture(state))
+
+  defp motion_scenario(state), do: if(state.baseline_custom_world, do: nil, else: state.scenario)
+
+  defp advance(state) do
+    scenario = motion_scenario(state)
+    selected = advance_snapshot(capture(state), scenario)
+    baseline = advance_snapshot(state.scene_baseline, scenario)
+
+    state
+    |> Map.merge(selected)
+    |> Map.put(:scene_baseline, baseline)
+  end
+
+  defp advance_snapshot(snapshot, scenario) do
+    moved = Scenario.advance_tick(snapshot.world, scenario)
 
     world =
-      Enum.reduce(state.held_nodes, moved, fn id, world ->
-        case World.node(state.world, id) do
+      Enum.reduce(snapshot.held_nodes, moved, fn id, world ->
+        case World.node(snapshot.world, id) do
           %World.Node{} = node -> World.add_node(world, node)
           nil -> world
         end
       end)
 
-    %{state | tick: state.tick + 1, world: world}
+    %{snapshot | tick: snapshot.tick + 1, world: world}
   end
 
-  defp advance_to(%{tick: tick} = state, tick), do: state
-  defp advance_to(state, tick), do: state |> advance() |> advance_to(tick)
+  defp advance_to(%{tick: tick} = snapshot, _scenario, tick), do: snapshot
+
+  defp advance_to(snapshot, scenario, tick),
+    do: snapshot |> advance_snapshot(scenario) |> advance_to(scenario, tick)
 
   @doc false
   # The single node an edit dropped: its position changed and it was left with

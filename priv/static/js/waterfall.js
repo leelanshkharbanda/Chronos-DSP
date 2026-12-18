@@ -4,7 +4,8 @@
 //
 // History lives on an offscreen canvas one pixel column per frequency bin
 // and 96 rows tall. Each push scrolls the history down by a single row and
-// paints the newest spectrum at the top, then blits the offscreen canvas
+// paints the newest spectrum at the top. A same-tick edit repaints that row.
+// The renderer then blits the offscreen canvas
 // onto the visible one with smoothing off so bins stay crisp rectangles.
 //
 // Color comes from a pure numeric heat ramp: stops are plain
@@ -76,7 +77,7 @@ function pixelRatio() {
 }
 
 // Mount a scrolling waterfall on a visible canvas element. Returns
-// { push(dbBins), resize(), clear(), destroy() }.
+// { push(dbBins, replaceTop), resize(), clear(), destroy() }.
 export function mountWaterfall(canvas) {
   let target = canvas || null;
   let visibleCtx = null;
@@ -138,7 +139,7 @@ export function mountWaterfall(canvas) {
     } catch (e) {}
   }
 
-  function push(dbBins) {
+  function push(dbBins, replaceTop = false) {
     if (destroyed || !target || !dbBins || typeof dbBins.length !== "number" || dbBins.length === 0) return;
     if (!ensureOffscreen(dbBins.length)) return;
 
@@ -152,7 +153,7 @@ export function mountWaterfall(canvas) {
     if (!Number.isFinite(peakDb)) peakDb = 0;
     const floorDb = peakDb - 60;
 
-    if (typeof offCtx.drawImage === "function") {
+    if (!replaceTop && typeof offCtx.drawImage === "function") {
       offCtx.drawImage(off, 0, 0, W, H - 1, 0, 1, W, H - 1);
     }
     if (!rowImg) rowImg = makeRowImage(W);
