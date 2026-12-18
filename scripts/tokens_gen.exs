@@ -14,7 +14,7 @@ defmodule Chronos.Tokens do
   that region is rewritten and the rest of the file stays hand-maintained.
 
   * `mix tokens` regenerates every surface.
-  * `mix run scripts/gen_tokens.exs --check` fails when a surface has drifted;
+  * `mix tokens.check` fails when a surface has drifted;
     `test/format/token_sync_test.exs` runs the same check in CI.
   """
 

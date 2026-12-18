@@ -81,9 +81,11 @@ try {
     Run-Native cargo @('test', '--locked', '--target', $env:CARGO_BUILD_TARGET, '--manifest-path', 'native/chronos_dsp/Cargo.toml')
     Start-BuildPhase 'locked production dependency resolution'
     Run-Native mix @('deps.get', '--only', 'prod', '--check-locked')
-    Start-BuildPhase 'pinned design token check'
+    Start-BuildPhase 'locked production dependency compilation'
+    Run-Native mix @('deps.compile')
+    Start-BuildPhase 'pinned design token check without runtime configuration'
     Run-Native mix @('tokens.check')
-    Start-BuildPhase 'production compilation'
+    Start-BuildPhase 'production application and Rustler compilation'
     Run-Native mix @('compile', '--force', '--warnings-as-errors')
     Start-BuildPhase 'Mix release assembly and Windows ERTS layout'
     Run-Native mix @('release', 'chronos', '--path', $stage)

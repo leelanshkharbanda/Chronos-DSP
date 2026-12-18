@@ -35,6 +35,27 @@ defmodule Chronos.TokensSyncTest do
            """
   end
 
+  @tag :tmp_dir
+  test "changed token values are rejected across all four generated surfaces", %{tmp_dir: tmp} do
+    surfaces = Enum.map(Chronos.Tokens.render_all(@root), &elem(&1, 0))
+
+    for path <- surfaces do
+      copy = Path.join(tmp, path)
+      File.mkdir_p!(Path.dirname(copy))
+      File.cp!(Path.join(@root, path), copy)
+    end
+
+    tokens_path = Path.join(tmp, "scripts/tokens.json")
+    File.mkdir_p!(Path.dirname(tokens_path))
+    tokens = Chronos.Tokens.load_tokens(@root)
+    File.write!(tokens_path, Jason.encode!(tokens))
+    assert [] == Chronos.Tokens.drift(tmp)
+
+    changed = update_in(tokens, ["colors", "accent.primary"], fn _ -> "#432abc" end)
+    File.write!(tokens_path, Jason.encode!(changed))
+    assert Enum.map(Chronos.Tokens.drift(tmp), &elem(&1, 0)) == surfaces
+  end
+
   test "no palette literals are hand-authored outside a generated region" do
     strays = Chronos.Tokens.stray_literals(@root)
 

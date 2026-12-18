@@ -60,10 +60,14 @@ defmodule Chronos.MixProject do
     ]
   end
 
-  defp tokens(_args), do: Mix.Task.run("run", ["--no-start", "scripts/gen_tokens.exs"])
+  defp tokens(_args), do: run_tokens([])
+  defp tokens_check(_args), do: run_tokens(["--check"])
 
-  defp tokens_check(_args),
-    do: Mix.Task.run("run", ["--no-start", "scripts/gen_tokens.exs", "--check"])
+  defp run_tokens(args) do
+    Mix.Task.run("deps.loadpaths")
+    Code.require_file("scripts/tokens_gen.exs", __DIR__)
+    apply(Chronos.Tokens, :main, [args])
+  end
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]
   defp elixirc_paths(_), do: ["lib"]
