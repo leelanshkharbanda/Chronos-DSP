@@ -99,7 +99,7 @@ defmodule ChronosWeb.Endpoint do
     from: :chronos,
     gzip: true,
     # `:only` matches the first path segment, so serve the whole vendor dir.
-    only: ~w(app.js app.css js vendor)
+    only: ~w(app.js app.css local_projects.css js vendor)
   )
 
   plug(Plug.Static,
@@ -122,13 +122,15 @@ defmodule ChronosWeb.Endpoint do
   plug(ChronosWeb.ClientIp)
   plug(ChronosWeb.RateLimitPlug)
 
-  plug(Plug.Parsers,
+  @parsers [
     parsers: [:urlencoded, :multipart, ChronosWeb.ApiParams.JSONParser],
     pass: ["*/*"],
-    length: 1_000_000,
     query_string_length: 8_192,
     json_decoder: Phoenix.json_library()
-  )
+  ]
+  @default_parser Plug.Parsers.init([length: 1_000_000] ++ @parsers)
+  @project_parser Plug.Parsers.init([length: Chronos.Project.max_bytes() + 65_536] ++ @parsers)
+  plug(:request_parsers)
 
   # This must run before method override and the router's format negotiation.
   plug(ChronosWeb.ApiParams.RequestPlug)
@@ -168,6 +170,20 @@ defmodule ChronosWeb.Endpoint do
 
   defp apply_force_ssl(conn, nil), do: conn
   defp apply_force_ssl(conn, state), do: Plug.SSL.call(conn, state)
+
+  defp request_parsers(
+         %{method: "POST", path_info: ["studio", "projects", "import"]} = conn,
+         _opts
+       ) do
+    conn = Plug.Conn.fetch_session(conn)
+
+    opts =
+      if ChronosWeb.LocalProjects.local_request?(conn), do: @project_parser, else: @default_parser
+
+    Plug.Parsers.call(conn, opts)
+  end
+
+  defp request_parsers(conn, _opts), do: Plug.Parsers.call(conn, @default_parser)
 
   defp runtime_session(conn, _opts) do
     opts = runtime_session_options()

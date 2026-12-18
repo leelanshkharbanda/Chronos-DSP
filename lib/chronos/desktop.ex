@@ -124,6 +124,7 @@ defmodule Chronos.Desktop do
       port: port,
       project_root: projects
     })
+
     Application.put_env(:chronos, :require_nif, true)
     Application.put_env(:chronos, :scene_dir, scenes)
     Application.put_env(:chronos, :client_ip, [])

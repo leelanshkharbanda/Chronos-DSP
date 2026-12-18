@@ -12,7 +12,7 @@
       });
 
       if (result.status === 204) {
-        location.replace("/");
+        location.replace("/studio/projects");
         return;
       }
     } catch {

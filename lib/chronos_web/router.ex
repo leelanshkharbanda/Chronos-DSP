@@ -9,6 +9,10 @@ defmodule ChronosWeb.Router do
     plug(:put_secure_browser_headers)
   end
 
+  pipeline :local_projects do
+    plug(ChronosWeb.LocalProjects)
+  end
+
   pipeline :api do
     plug(:accepts, ["json"])
   end
@@ -34,6 +38,17 @@ defmodule ChronosWeb.Router do
     get("/export/metrics", ExportController, :metrics)
     get("/export/history", ExportController, :history)
     get("/export/samples", ExportController, :samples)
+  end
+
+  scope "/studio/projects", ChronosWeb do
+    pipe_through([:local_projects, :browser])
+    get("/", LocalProjectsController, :index)
+    live("/new", SimLive, :local_project_new)
+    post("/import", LocalProjectsController, :import)
+    get("/:project_id/export", LocalProjectsController, :export)
+    post("/:project_id/recover", LocalProjectsController, :recover)
+    live("/:project_id/bench", SimLive, :local_project)
+    get("/:project_id", LocalProjectsController, :open)
   end
 
   scope "/", ChronosWeb do

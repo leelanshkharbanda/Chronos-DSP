@@ -19,6 +19,7 @@ defmodule Chronos.Project.Store do
                   generation: 0,
                   owner: nil,
                   saved: nil,
+                  saved_revision: nil,
                   autosaved_revision: nil,
                   pending_recovery: false
                 ]
@@ -83,6 +84,7 @@ defmodule Chronos.Project.Store do
            id: id,
            snapshot: snapshot,
            saved: snapshot,
+           saved_revision: state.saved.revision,
            revision: state.revision,
            generation: generation,
            owner: store.root,
@@ -193,6 +195,7 @@ defmodule Chronos.Project.Store do
                | generation: next,
                  owner: store.root,
                  saved: draft.snapshot,
+                 saved_revision: draft.revision,
                  autosaved_revision: nil
              }}
           end
