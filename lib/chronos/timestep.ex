@@ -3,9 +3,8 @@ defmodule Chronos.Timestep do
   The one simulation timestep.
 
   Chronos advances simulation time in fixed 0.1 s ticks (see `GLOSSARY.md`,
-  "Tick"). The wall-clock interval between ticks is the same 100 ms: there is
-  no multi-rate speed control, so a tick always advances 0.1 s of simulation
-  time and always costs 100 ms of wall clock.
+  "Tick"). Interactive playback targets 100 ms of wall time between ticks.
+  A delayed render can slow playback but never changes a tick's simulated time.
 
   This module is the single source of truth: `SimServer` steps worlds by
   `dt_seconds/0`, `SimLive` schedules ticks every `tick_ms/0`, and the export
@@ -19,7 +18,7 @@ defmodule Chronos.Timestep do
   @spec dt_seconds() :: float()
   def dt_seconds, do: @dt_seconds
 
-  @doc "The wall-clock interval between ticks, in milliseconds (100)."
+  @doc "The target wall-clock interval between ticks, in milliseconds (100)."
   @spec tick_ms() :: pos_integer()
   def tick_ms, do: @tick_ms
 
