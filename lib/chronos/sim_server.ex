@@ -52,6 +52,10 @@ defmodule Chronos.SimServer do
           custom_world: boolean()
         }
 
+  @doc "Reads one exact selected world and its effective render settings without advancing time."
+  def spatial_selection(pid, expected_tick),
+    do: GenServer.call(pid, {:spatial_selection, expected_tick}, @call_timeout)
+
   @doc "Captures the selected geometry, bounds and motion for session-local undo."
   @spec snapshot(pid()) :: {:ok, snapshot()}
   def snapshot(pid), do: GenServer.call(pid, :snapshot, @call_timeout)
@@ -402,6 +406,14 @@ defmodule Chronos.SimServer do
     case render_selected_frame(next) do
       {:ok, frame} -> {:reply, {:ok, frame}, next}
       {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  def handle_call({:spatial_selection, tick}, _from, state) do
+    if tick == state.tick do
+      {:reply, {:ok, {state.world, observation_opts(state, nil)}}, state}
+    else
+      {:reply, {:error, :stale_spatial_selection}, state}
     end
   end
 
