@@ -104,6 +104,8 @@ the raw stage preview in `expected`.
   keys, physical node IDs, serving transmitter, seeds, source gains/power,
   phase, modulation, and receiver mode. Every scene radio ID must be bound
   once. Reordering does not change the selected radio or random stream.
+  Source policy version 2 opts into the [synchronized training packet](COCHANNEL_LAB.md#optional-timing-receiver-with-the-common-waveform).
+  It does not change the enclosing experiment or project version.
 - `experiment_evidence` records the accepted Studio observation where present:
   sample tick and world time, observed renderer, receiver and serving IDs,
   seeds, calibrated reference quantities or relative units, path counts and

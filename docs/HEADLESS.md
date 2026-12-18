@@ -47,7 +47,8 @@ via `--experiment PATH` is accepted only when the selected case has no
 embedded policy, so an override cannot silently change a saved experiment.
 
 For cochannel JSON results, `samples` contains raw I/Q. A saved trained
-experiment adds `aligned_samples`, which contains corrected payload I/Q.
+experiment or a [synchronized timing sidecar](COCHANNEL_LAB.md#optional-timing-receiver-with-the-common-waveform)
+adds `aligned_samples`, which contains corrected payload I/Q.
 Failed training leaves `aligned_samples` empty and BER unavailable.
 The samples CSV continues to contain raw I/Q only. The cochannel JSON
 `experiment.digest_basis` identifies embedded canonical JSON; existing

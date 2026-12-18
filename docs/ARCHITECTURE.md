@@ -41,6 +41,7 @@ illustrative studio and legacy profiles.
 | `Chronos.DSP.Native` | Rustler declarations: `nif_loaded/0`, `render_rx_block/5`. |
 | `Chronos.DSP.Reference` | Pure-Elixir renderer with the same tick order and xorshift64* RNG as the NIF. |
 | `Chronos.Sim` | Renders one complex block per receiver, packing that receiver's paths. |
+| `Chronos.SourcePolicy` / `SourceExperiment` | Validate explicit source and receiver choices. Render each independent waveform separately or render one synchronized waveform over all retained paths, then add noise once for the receiver. Source policy v2 pairs a common training packet with the existing timing receiver. |
 | `Chronos.Modem` | QPSK modulation/demodulation and BER. |
 | `Chronos.Metrics` | Mean complex power and bounded history. |
 | `Chronos.LinkMeasurement` | Finite-block expected clean signal and Auto selection, separate from the noisy block and legacy path-power sum. `Channel.Physics` supplies calibration and noise; `DSP` identifies the renderer that produced the observation. |

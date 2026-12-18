@@ -121,9 +121,61 @@ async function main() {
   await west.getByLabel("Antenna gain (dBi)").fill("1.25");
   await west.getByLabel("Phase offset (rad)").fill("0.125");
   await waveform.selectOption("synchronized_shared");
-  await page.getByLabel("Common waveform seed").fill("11");
-  assert(await processing.locator('option[value="trained"]').isDisabled());
+  await page.getByLabel("Common waveform seed").fill("64");
+  await receiver.selectOption("center");
+  await west.getByLabel("Phase offset (rad)").fill("0");
+  await processing.selectOption("trained");
+  await button(page, "Measure tick 7").click();
+
+  const iqFromTable = (id) => page.locator(id + " tbody tr").evaluateAll(rows =>
+    rows.map(row => [...row.querySelectorAll("td")].map(cell => Number(cell.textContent)))
+  );
+  for (const [suffix, phase, lock, evaluated] of [
+    ["", "0", "acquired", 128],
+    ["-null", String(Math.PI), "failed", 0],
+  ]) {
+    if (phase !== "0") {
+      await east.getByLabel("Phase offset (rad)").fill(phase);
+      await button(page, "Measure tick 7").click();
+    }
+    await measurement(page, "center").filter({ hasText: /Tick 7 .*serving tx-west.*native/s }).waitFor();
+    await page.locator("#rf-source-model").filter({ hasText: "cochannel_v2_shared_training" }).waitFor();
+    await page.locator("#rf-receiver-model").filter({ hasText: "timing-aligned-1" }).waitFor();
+    await page.locator("#rf-sync").filter({ hasText: lock }).waitFor();
+    await page.locator("#rf-evaluated").filter({ hasText: new RegExp("^" + evaluated + "$") }).waitFor();
+    if (evaluated === 0) {
+      await page.locator("#rf-ber").filter({ hasText: "Unavailable: no evaluated bits" }).waitFor();
+    }
+
+    const aligned = page.locator("#rf-aligned > summary");
+    await aligned.filter({ hasText: new RegExp("· " + evaluated + " samples$") }).waitFor();
+    const sidecar = resolve("examples/projects/cochannel/synchronized-timing" + suffix + ".experiment.json");
+    const run = await exec(join(release, "bin", "chronos-run"), [control, "--experiment", sidecar, "--receiver", "center"], {
+      env: { ...process.env, ERL_FLAGS: "+S 2:2 +A 2 +SDcpu 1 +SDio 1" },
+    });
+    const result = JSON.parse(run.stdout);
+    assert.equal(result.experiment.source_policy.version, 2);
+    const [trial] = result.observations;
+    assert.equal(trial.receiver_report.sync_status, lock);
+    assert.equal(trial.receiver_report.ber, evaluated === 0 ? null : 0);
+    assert.deepEqual(await iqFromTable("#rf-raw"), trial.samples);
+    assert.deepEqual(await iqFromTable("#rf-aligned"), trial.aligned_samples);
+    await waitFrame(page, 7);
+    if (evidenceArg) {
+      await mkdir(evidenceArg, { recursive: true });
+      await page.locator("#rf-reading-title").evaluate(el => el.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: join(evidenceArg, "rf-shared-timing-" + lock + ".png") });
+    }
+    checks.push("shared-timing-" + lock + "-native-browser-exact-cli-iq");
+  }
+
+  await east.getByLabel("Phase offset (rad)").fill("0");
+  await west.getByLabel("Phase offset (rad)").fill("0.125");
   await waveform.selectOption("independent");
+  await west.getByLabel("Waveform seed").fill("11");
+  await east.getByLabel("Waveform seed").fill("11");
+  await processing.selectOption("raw");
+  await receiver.selectOption("desk");
   await button(page, "Measure tick 7").click();
   await measurement(page, "desk").waitFor();
   assert.match(await measurement(page, "desk").textContent(), /Tick 7 .*serving tx-west.*native/s);

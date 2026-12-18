@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Opt-in timing alignment for synchronized transmitters. One common training
+  packet adds coherently over the retained paths. The RF bench and offline
+  replay retain raw I/Q when cancellation prevents a lock, without reporting
+  BER or corrected payload samples.
+
 - Versioned run settings record the selected tick, models, radio values and
   units. JSON, CSV and WebSocket reruns can opt into the same illustrative
   defaults as the studio without changing the results of older requests.

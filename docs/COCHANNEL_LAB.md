@@ -48,8 +48,59 @@ chronos-run "$lab/cochannel.chronos.json" --experiment "$lab/independent-timing.
 
 Only west sends the known training packet. East has its own independent stream, including during the desired transmitter's initial guard. One AWGN block is added at the receiver. The capture contains 336 raw samples and the nominal 128-symbol payload starts at sample index 192. The JSON and samples CSV retain the entire raw capture. Metrics CSV and Markdown also include the training result and counts. On the checked Mac, the quiet desk receiver acquired the desired stream with **0 errors in 128 evaluated bits** in this capture. That is not a zero-error probability. With ambiguous training the receiver can fail to acquire and will not claim BER.
 
-The SNR and SINR in a combined report remain independent-symbol reference estimates over the capture length. They are not measured training quality, packet-specific power, or post-equalization SINR. The illustrative receiver uses a locally static channel and a lag window of 0–16 samples. Synchronized shared sources plus timing alignment are not supported by this revision. Split source sample-CSV ranges or use JSON if repeating policy metadata would make a CSV too large.
+The SNR and SINR in a combined report remain independent-symbol reference estimates over the capture length. They are not measured training quality, packet-specific power, or post-equalization SINR. The illustrative receiver uses a locally static channel and a lag window of 0–16 samples. Split source sample-CSV ranges or use JSON if repeating policy metadata would make a CSV too large.
 
-## Current authoring
+## Optional timing receiver with the common waveform
 
-The project can be opened as a legacy geometry case. Use `--experiment` and edit a copy of the example file to author source settings. The Studio does not yet edit the experiment policy or show its source-mode SNR/SINR, and the project file itself does not embed the policy. To reproduce the exercise, send both input files, not just the project.
+From the same project and quiet checkpoint, run the two versioned inputs:
+
+```sh
+chronos-run "$lab/cochannel.chronos.json" --experiment "$lab/synchronized-timing.experiment.json" --receiver center --format json
+chronos-run "$lab/cochannel.chronos.json" --experiment "$lab/synchronized-timing-null.experiment.json" --receiver center --format json
+```
+
+Both use source policy version 2 and the existing `timing-aligned-1` receiver.
+Source policy version 1 continues to support the raw shared waveform and the
+independent modes. It still rejects shared timing; version 2 is an explicit
+choice and requires synchronized shared sources and the timing receiver.
+
+All sources transmit one fixed preamble and the same seeded payload. Their
+retained path contributions add coherently, with one noise stream at the
+selected receiver. The common seed, run seed and tick determine the payload;
+receiver identity and the serving choice do not. The serving ID identifies
+one transmitter, but all synchronized transmitters carry the desired waveform
+and none counts as independent interference.
+
+At the center receiver, the two equal in-phase paths double the amplitude
+and add 6.0206 dB of expected power relative to one path with the same packet.
+The receiver acquires and evaluates 128 BPSK bits in the quiet fixture.
+The π-shifted case cancels at center and keeps 336 raw samples, but evaluates
+no bits, returns no corrected samples and reports BER as null. This does not
+mean the transmitters cancel at the desk receiver, which has different paths.
+In JSON, `samples` holds uncorrected I/Q and `aligned_samples` holds only
+corrected payload I/Q. The samples CSV remains raw I/Q only.
+
+The receiver fits the combined baseband channel from the known training
+samples, without using the simulated path delays or payload bits. Its equalizer
+assumes a locally static channel with usable taps within lags 0–16 and a
+dominant tap. It may fail under noise, cancellation or ambiguous echoes,
+and does not identify individual synchronized transmitters. A successful
+decision scores only this capture. Omitted paths can change both the ratios
+and whether the receiver acquires; this is an offline model, not a field test.
+
+The analytic tests compare the +6.0206 dB gain, fitted timing and phase,
+corrected symbols and failed locks on Rust DSP and the explicit Elixir
+reference engine at 48 kHz and 100 MHz. On an Apple silicon Mac, the private
+desktop browser and the bundled native CLI agreed on every raw and corrected
+sample for the center cases above. These are fixture checks, not cross-machine
+or field validation.
+
+## Author and share
+
+For a terminal run, use `--experiment` and edit a copy of the sidecar. Share
+both files: the example project alone still replays the legacy geometry case.
+In the private desktop [RF Experiment bench](LOCAL_PROJECTS.md#capture-a-portable-rf-experiment),
+choose **Synchronized common waveform** and **Timing-aligned** to record the
+version 2 policy. Measure the paused tick, then save or pin the experiment.
+Export that saved project to share both the inputs and accepted evidence in
+one file; no sidecar is needed.

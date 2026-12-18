@@ -184,6 +184,11 @@ delays and Doppler. Auto uses this estimate, not the observed block.
 Mean squared magnitude of the actual rendered samples. It includes the
 particular noise draw and is measured before receiver correction.
 
+**Synchronized common waveform**:
+Multiple transmitters send the same symbols at the same source timing. Their
+retained paths add coherently at a selected receiver. The serving transmitter
+identifies a source and does not exclude the other desired contributions.
+
 ### Engine
 
 **Reference fallback**:

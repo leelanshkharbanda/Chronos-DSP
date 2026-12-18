@@ -97,8 +97,10 @@ offered manual revision only and leaves local names and notes on this computer.
 
 1. Pause the clock. Open **Properties → RF Experiment → Set up RF experiment**.
 2. Choose the physical receiver and serving transmitter. Set the waveform
-   policy and the transmitter values. Trained timing is available only with
-   independent sources.
+   policy and the transmitter values. For synchronized sources, choose the
+   same modulation for every transmitter. Selecting **Timing-aligned** with
+   the common waveform records source policy version 2; all other source
+   choices retain version 1.
 3. Select **Measure tick** to sample without stepping. The result identifies
    the receiver, serving transmitter, sample tick, and renderer. Open the
    raw and corrected I/Q tables to inspect the samples. Failed timing keeps

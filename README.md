@@ -559,8 +559,8 @@ example, formats and exit statuses.
 The [local project store](docs/LOCAL_PROJECTS.md) provides named manual saves,
 private autosaves, and recovery as a copy in the authenticated desktop Studio.
 The [RF Experiment bench](docs/LOCAL_PROJECTS.md#capture-a-portable-rf-experiment)
-captures independent or synchronized sources and trained timing without
-changing the raw stage preview.
+captures raw or timing-aligned reception with independent or synchronized
+sources without changing the raw stage preview.
 
 ## Named scenes
 
