@@ -1294,6 +1294,7 @@ export const SimCanvas = {
 
   drawHeatmap(ctx, { nodes, walls, view }) {
     const frame = this.frame;
+    this.heatCoverageRevision = null;
     const txNodes = (nodes || []).filter((node) => node.type === "tx" && node.pos);
     if (!frame || txNodes.length === 0) {
       this.heatCoveragePct = null;
@@ -1335,6 +1336,7 @@ export const SimCanvas = {
         document.documentElement.dataset.chronosHandoffCells = String(this.heatHandoffCells);
       }
     }
+    if (!this.drag?.preview) this.heatCoverageRevision = frame.frame_revision;
     const [x0, y0] = view.project([view.minX, view.maxY]);
     const [x1, y1] = view.project([view.maxX, view.minY]);
     ctx.save();
@@ -1386,6 +1388,7 @@ export const SimCanvas = {
               metric,
               tier: normalizeCovTier(this.covTier),
               boundsKey,
+              frameRevision: this.heatCoverageRevision,
               frameTick:
                 this.frame && Number.isFinite(Number(this.frame.tick))
                   ? Math.round(Number(this.frame.tick))

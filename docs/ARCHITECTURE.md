@@ -107,6 +107,26 @@ tick are UI-local state.
    view, `DspCharts` updates ECharts and keeps a 120-point BER history, and
    `UndoKeys` maps Ctrl/Cmd+Z to the undo event.
 
+## Studio frame consumers
+
+- Elapsed simulation time is not render identity. Play and Step advance the
+  tick and record one walk observation. Paused wall, position and radio edits
+  refresh the selected sample on the stage and BER/waterfall without adding a
+  walk observation. Geometry changes re-anchor the walk; a mode change starts
+  a new segment on its next observation.
+- Reset, scenario selection and reopening a configuration start a new plot
+  timeline. BER and waterfall history clear; an active walk keeps its recorded
+  observations and starts a new segment without counting a position jump.
+  Freeze keeps the captured chart trace, regardless of new frames.
+- The studio's `frame_revision` identifies a pushed render, even when its tick
+  and bounds match an older render. The stages reuse or rebuild their coverage
+  grids according to their inputs and publish the revision they actually
+  rendered. The RF report omits the coverage comparison until the grid matches
+  the selected revision. A drag preview is not a committed coverage result.
+  The WebSocket and export formats do not carry the studio revision.
+- Scene drawing, path hover and ray tables present the latest geometry, not a
+  sample history. Stage pulses are a wall-clock visualization, not observations.
+
 ## Channel model
 
 `Chronos.Channel` composes four path models that share the conventions in

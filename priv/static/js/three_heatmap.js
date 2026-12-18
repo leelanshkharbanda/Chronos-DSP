@@ -175,6 +175,7 @@ function syncCoverageState(host, metric) {
         bounds && [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY].every((v) => Number.isFinite(v))
           ? `${bounds.minX.toFixed(2)},${bounds.minY.toFixed(2)},${bounds.maxX.toFixed(2)},${bounds.maxY.toFixed(2)}`
           : null,
+      frameRevision: host.heatCoverageRevision,
       frameTick: frame && Number.isFinite(Number(frame.tick)) ? Math.round(Number(frame.tick)) : null,
       thresholdLabel: activeMetric === "snr" ? `SNR ≥ ${threshold} dB` : `RSSI ≥ ${threshold} dBm`
     };
@@ -289,6 +290,7 @@ export function updateHeatmapIfDirty(host) {
     return;
   }
   host.heatmapDirty = false;
+  host.heatCoverageRevision = null;
   if (!host.frame) {
     host.heatCoveragePct = null;
     syncCoverageState(host, normalizeHeatMetric(host.heatMetric));
@@ -508,6 +510,7 @@ export function updateHeatmapIfDirty(host) {
   host.heatPeak = Number.isFinite(peak) ? peak : null;
   host.heatFloor = Number.isFinite(floor) ? floor : null;
   host.heatMetricActive = metric;
+  host.heatCoverageRevision = frame.frame_revision;
   paintHeatLegend(host, host.heatPeak, host.heatFloor, metric);
 }
 export function updateFloorProbe(host, raycaster) {

@@ -13,6 +13,11 @@ const UndoKeys = {
       window.dispatchEvent(new CustomEvent("chronos:frame", { detail: frame }));
     };
     this.handleEvent("sim_frame", this.onFrame);
+    this.handleEvent("sim_history_reset", () => {
+      window.lastFrame = null;
+      window.__chronosCoverageState = null;
+      window.dispatchEvent(new Event("chronos:timeline-reset"));
+    });
     this.onKeyDown = (event) => {
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
       if (event.key !== "z" && event.key !== "Z") return;
@@ -1174,6 +1179,11 @@ function openShortcuts() {
 
 let baselinePinnedAt = 0;
 
+function currentCoverage(frame) {
+  const coverage = window.__chronosCoverageState;
+  return frame?.frame_revision != null && coverage?.frameRevision === frame.frame_revision ? coverage : null;
+}
+
 function reconcileBaselineCov() {
   if (!window.__chronosBaselineCov) return;
   if (Date.now() - baselinePinnedAt <= 1500) return;
@@ -1233,7 +1243,8 @@ document.addEventListener("click", (event) => {
   if (phxEl && !isDisabledEl(phxEl)) {
     const value = phxEl.getAttribute("phx-click");
     if (value === "pin_baseline") {
-      const snap = window.__chronosCoverageState ? { ...window.__chronosCoverageState } : null;
+      const current = currentCoverage(window.lastFrame);
+      const snap = current ? { ...current } : null;
       window.__chronosBaselineCov = snap;
       baselinePinnedAt = Date.now();
       window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: snap }));
@@ -1690,9 +1701,8 @@ function initLayoutSplitters() {
 window.initLayoutSplitters = initLayoutSplitters;
 
 // --- Live RX walk-test recorder -------------------------------------------
-// Records coherent RSSI/SNR per frame while the receiver walks. Frames
-// arrive on window "chronos:frame" (bridged from the SimCanvas hook's
-// sim_frame); lastFrame is stored globally for snapshot filenames.
+// Record walk samples only when the selected simulation time advances.
+// The UndoKeys hook relays selected frames, including replacement renders.
 
 let lastFrame = null;
 let walkRecording = false;
@@ -1700,6 +1710,7 @@ let walkBuffer = [];
 let walkSegmentId = 0;
 let walkDistance = 0;
 let walkPrevRx = null;
+let walkSegmentPending = false;
 let walkWired = false;
 let walkMetric = "rssi";
 const WALK_CAPACITY = 6000;
@@ -1952,6 +1963,7 @@ function clearWalkTest() {
   walkSegmentId = 0;
   walkDistance = 0;
   walkPrevRx = null;
+  walkSegmentPending = false;
   updateWalkHud();
   syncWalkExportButton();
   drawWalkSparkline();
@@ -2035,7 +2047,10 @@ function exportWalkJson() {
 function setWalkRecording(next) {
   const wasRecording = walkRecording;
   walkRecording = Boolean(next);
-  if (walkRecording && !wasRecording) walkSegmentId += 1;
+  if (walkRecording && !wasRecording) {
+    walkSegmentId += 1;
+    walkSegmentPending = false;
+  }
   const toggle = document.querySelector('#walk-test [data-walk-action="toggle"]');
   if (toggle) {
     toggle.setAttribute("aria-pressed", walkRecording ? "true" : "false");
@@ -2049,22 +2064,42 @@ function setWalkRecording(next) {
 function initWalkTest() {
   if (walkWired) return;
   walkWired = true;
+  window.addEventListener("chronos:timeline-reset", () => {
+    lastFrame = null;
+    if (walkRecording) walkSegmentPending = true;
+  });
   window.addEventListener("chronos:frame", (event) => {
     const frame = event.detail;
+    const previous = lastFrame;
     lastFrame = frame;
     window.lastFrame = frame;
     reconcileBaselineCov();
     updateLinkBudgetBreakdown(frame);
     if (!walkRecording || !frame) return;
-    const sample = coherentWalkSample(frame);
     const pos = frameRxPos(frame);
+    const advanced = previous && frame.tick > previous.tick && frame.time_s > previous.time_s;
+    const changedMode = previous?.metrics?.link_budget_mode !== frame.metrics?.link_budget_mode;
+    if (!advanced) {
+      const moved = pos?.x !== walkPrevRx?.x || pos?.y !== walkPrevRx?.y || pos?.z !== walkPrevRx?.z;
+      if (!previous || frame.tick < previous.tick || frame.time_s < previous.time_s || changedMode || moved) {
+        walkSegmentPending = true;
+      }
+      walkPrevRx = pos;
+      return;
+    }
+    if (walkSegmentPending || changedMode) {
+      walkSegmentId += 1;
+      walkSegmentPending = false;
+    }
+
+    const sample = coherentWalkSample(frame);
     if (pos && walkPrevRx) {
       const dx = pos.x - walkPrevRx.x;
       const dy = pos.y - walkPrevRx.y;
       const dz = pos.z - walkPrevRx.z;
       walkDistance += Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
-    if (pos) walkPrevRx = pos;
+    walkPrevRx = pos;
     sample.dist_m = walkDistance;
     walkBuffer.push(sample);
     if (walkBuffer.length > WALK_CAPACITY) {
@@ -2495,7 +2530,7 @@ function buildRfReportMarkdown() {
     "",
     ...(() => {
       const base = window.__chronosBaselineCov;
-      const cur = window.__chronosCoverageState;
+      const cur = currentCoverage(frame);
       if (
         !base ||
         !cur ||
@@ -2504,8 +2539,7 @@ function buildRfReportMarkdown() {
         base.metric !== cur.metric ||
         base.tier !== cur.tier ||
         base.boundsKey !== cur.boundsKey ||
-        cur.metric === "shadow" ||
-        cur.frameTick !== tick
+        cur.metric === "shadow"
       ) {
         return [];
       }

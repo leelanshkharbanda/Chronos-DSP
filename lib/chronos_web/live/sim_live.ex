@@ -172,7 +172,7 @@ defmodule ChronosWeb.SimLive do
           {:ok, frame} ->
             socket
             |> put_frame(frame)
-            |> push_event("sim_frame", frame)
+            |> push_studio_frame(frame)
 
           {:error, reason} ->
             socket
@@ -231,7 +231,7 @@ defmodule ChronosWeb.SimLive do
           {:noreply,
            socket
            |> put_frame(frame)
-           |> push_event("sim_frame", frame)
+           |> push_studio_frame(frame)
            |> sync_selected_run_state()}
 
         {:error, reason} ->
@@ -273,7 +273,7 @@ defmodule ChronosWeb.SimLive do
            socket
            |> assign(undo_stack: rest)
            |> put_frame(frame)
-           |> push_event("sim_frame", frame)
+           |> push_studio_frame(frame)
            |> sync_selected_run_state()
            |> refresh_scene_dirty(world)}
         else
@@ -1135,7 +1135,7 @@ defmodule ChronosWeb.SimLive do
             {:noreply,
              socket
              |> put_frame(frame)
-             |> push_event("sim_frame", frame)
+             |> push_studio_frame(frame)
              |> sync_selected_run_state()}
 
           {:error, reason} ->
@@ -1246,7 +1246,7 @@ defmodule ChronosWeb.SimLive do
        |> push_undo(snapshot)
        |> assign(show_first_run_cue: false)
        |> put_frame(frame)
-       |> push_event("sim_frame", frame)
+       |> push_studio_frame(frame)
        |> sync_selected_run_state()
        |> refresh_scene_dirty(updated)}
     else
@@ -1271,10 +1271,18 @@ defmodule ChronosWeb.SimLive do
 
   defp set_scene_baseline(socket), do: assign(socket, scene_dirty: false, undo_stack: [])
 
+  defp push_studio_frame(socket, frame) do
+    push_event(
+      socket,
+      "sim_frame",
+      Map.put(frame, :frame_revision, System.unique_integer([:positive]))
+    )
+  end
+
   defp push_start_frame(socket, frame) do
     socket
     |> push_event("sim_history_reset", %{})
-    |> push_event("sim_frame", frame)
+    |> push_studio_frame(frame)
   end
 
   defp revert_to_saved(socket, pid) do
@@ -1284,7 +1292,7 @@ defmodule ChronosWeb.SimLive do
       {:noreply,
        socket
        |> put_frame(frame)
-       |> push_event("sim_frame", frame)
+       |> push_studio_frame(frame)
        |> set_scene_baseline()
        |> assign(show_first_run_cue: false)
        |> sync_selected_run_state()}
