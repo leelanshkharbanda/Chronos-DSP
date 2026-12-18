@@ -112,6 +112,13 @@ has no distributor pin and rejects candidates with `no_trusted_update_key`.
 The support call cannot activate an update and its native Windows behavior
 still needs target verification.
 
+Source-only verification on Debian used PowerShell 7.4.13 to parse the four
+changed PowerShell scripts and Roslyn to compile the launcher C#. The ZIP
+fixture accepted the expected package and rejected invalid digest, payload,
+architecture and path records. Neither this check nor the built-in parsing
+gate ran the Windows executable, P/Invoke calls, or native installer.
+
+
 ## Acceptance and release blockers
 
 | Target | Evidence | Missing evidence |
