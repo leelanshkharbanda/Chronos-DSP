@@ -28,7 +28,8 @@ The experiment sidecar accompanies the project; it does not rewrite or
 upgrade the v1 project file. Keep both files to reproduce the opt-in. The
 aligned result has schema 2 and independently records the receiver version
 `timing-aligned-1`, the propagation model and the actual renderer. An explicit
-source policy cannot be combined with this receiver yet.
+synchronized shared source policy cannot be combined with this receiver.
+An [independent cochannel experiment](../COCHANNEL_LAB.md#optional-timing-receiver-with-an-independent-interferer) can train the selected serving source in the genuinely mixed capture.
 
 ## What the receiver estimates
 
