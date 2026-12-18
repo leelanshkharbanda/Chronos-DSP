@@ -37,6 +37,15 @@ defmodule Chronos.Sweep do
     end
   end
 
+  @doc "Reads durable rows and summaries without running or modifying any case."
+  def inspect_checkpoint(%Plan{} = plan, %Checkpoint{mode: :resume} = store) do
+    engine = Project.engine_provenance()
+
+    with {:ok, saved} <- Checkpoint.open(store, plan, engine) do
+      build_result(plan, engine, counts(plan, saved), saved, :partial)
+    end
+  end
+
   defp execute(plan, opts) do
     cancelled? = Keyword.get(opts, :cancelled?, fn -> false end)
     report = Keyword.get(opts, :on_progress, fn _, _ -> :ok end)
@@ -46,12 +55,7 @@ defmodule Chronos.Sweep do
          :ok <- check_required_engine(),
          engine = Project.engine_provenance(),
          {:ok, saved} <- Checkpoint.open(store, plan, engine) do
-      progress =
-        Enum.reduce(
-          Map.values(saved),
-          %{total: length(plan.runs), completed: 0, succeeded: 0, failed: 0},
-          &count_row/2
-        )
+      progress = counts(plan, saved)
 
       report.(progress, nil)
       run_cases(plan, engine, store, cancelled?, report, progress, saved)
@@ -90,16 +94,28 @@ defmodule Chronos.Sweep do
         failure
 
       {counts, rows} ->
-        status =
-          cond do
-            counts.completed < counts.total -> :cancelled
-            counts.failed > 0 -> :completed_with_errors
-            true -> :completed
-          end
-
-        ordered = for run <- plan.runs, row = rows[run.id], do: row
-        {:ok, Results.new(plan, engine, status, counts, ordered)}
+        build_result(plan, engine, counts, rows, :cancelled)
     end
+  end
+
+  defp build_result(plan, engine, counts, rows, incomplete_status) do
+    status =
+      cond do
+        counts.completed < counts.total -> incomplete_status
+        counts.failed > 0 -> :completed_with_errors
+        true -> :completed
+      end
+
+    ordered = for run <- plan.runs, row = rows[run.id], do: row
+    {:ok, Results.new(plan, engine, status, counts, ordered)}
+  end
+
+  defp counts(plan, saved) do
+    Enum.reduce(
+      Map.values(saved),
+      %{total: length(plan.runs), completed: 0, succeeded: 0, failed: 0},
+      &count_row/2
+    )
   end
 
   defp count_row(row, progress) do

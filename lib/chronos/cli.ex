@@ -2,7 +2,7 @@ defmodule Chronos.CLI do
   @moduledoc "Offline project replay entry point for the bundled Chronos runtime."
 
   alias Chronos.{DSP, Project, RunState}
-  alias Chronos.CLI.{Output, Result}
+  alias Chronos.CLI.{Output, Result, SweepCommand}
 
   @max_range_ticks 64
   @advance_batch 1_000
@@ -20,6 +20,7 @@ defmodule Chronos.CLI do
   @help """
   Usage: chronos-run PROJECT [--variant ID] [--receiver ID] [--tick N | --range FIRST:LAST]
          [--format json|metrics-csv|samples-csv|markdown] [--output PATH|-]
+         chronos-run sweep --help
          chronos-run --help
 
   Replays a saved Chronos project without starting the Studio or a web server.
@@ -59,6 +60,12 @@ defmodule Chronos.CLI do
     stdout = Keyword.get(opts, :stdout, :standard_io)
 
     case args do
+      ["sweep" | rest] ->
+        case SweepCommand.run(rest, cancelled?, stdout) do
+          {:error, error} -> {:error, normalize_error(error)}
+          :ok -> :ok
+        end
+
       [help] when help in ["--help", "-h"] ->
         Output.write("-", nil, @help, cancelled?, stdout)
 

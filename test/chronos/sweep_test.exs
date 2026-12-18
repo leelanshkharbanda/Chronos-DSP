@@ -58,6 +58,16 @@ defmodule Chronos.SweepTest do
       assert result.engine["engine"] == to_string(engine)
       assert Enum.map(result.rows, & &1["id"]) == Enum.map(plan.runs, & &1.id)
 
+      at_checkpoint =
+        result.rows
+        |> Enum.filter(&(&1["receiver_id"] == "rx1" and &1["tick"] == 7 and &1["seed"] == 1))
+        |> Map.new(&{{&1["material"], &1["carrier_hz"]}, &1["samples"]})
+
+      assert at_checkpoint[{"concrete", 2_400_000_000}] != at_checkpoint[{"glass", 2_400_000_000}]
+
+      assert at_checkpoint[{"concrete", 2_400_000_000}] !=
+               at_checkpoint[{"concrete", 5_800_000_000}]
+
       for row <- result.rows do
         source = hd(project.variants)
 

@@ -1,0 +1,132 @@
+# Run a local parameter sweep
+
+A sweep reruns one saved project case for each combination of wall material,
+carrier frequency, receiver, tick and base seed. It does not edit or advance
+the open Studio experiment. Use the bundled offline command-line runner; no web
+server is needed.
+
+## Compare concrete and glass at two carrier frequencies
+
+From a checkout with an unpacked Mix release, use the existing wall exercise
+and the [example plan](../examples/sweeps/wall-material-carrier.json):
+
+```sh
+runner=_build/prod/rel/chronos/bin/chronos-run
+project=examples/projects/open-field-wall.chronos.json
+plan=examples/sweeps/wall-material-carrier.json
+
+"$runner" sweep "$project" --plan "$plan" --dry-run
+"$runner" sweep "$project" --plan "$plan" --checkpoint wall-study --output wall-study.json
+"$runner" sweep "$project" --plan "$plan" --checkpoint wall-study --inspect \
+  --format rows-csv --output wall-rows.csv
+"$runner" sweep "$project" --plan "$plan" --checkpoint wall-study --inspect \
+  --format summary-csv --output wall-summary.csv
+```
+
+The preview lists 24 receiver blocks, 3,072 complex samples and 12 world tick
+steps. It also reports a relative geometry workload based on the wall polygons
+and reflection depth. It is a screening estimate, not predicted seconds.
+The results compare the same wall geometry before and after changing a single
+material. If the saved wall has an explicit reflection-loss override, it
+remains fixed; material-based transmission still uses the selected material
+in a geometric channel. Matching output is possible when a changed input does
+not affect the selected path at that tick or receiver.
+
+## Plan schema 1
+
+Only `version` is mandatory. Omit an axis to keep its saved value. Axes are
+ordered lists of distinct values; the nested order is material, then carrier,
+receiver, tick and base seed. An omitted material axis and wall ID preserve the
+checkpoint walls. There is no implicit random seed generation.
+
+| Field | Accepted values |
+|---|---|
+| `version` | Integer `1` |
+| `case_id` | Exact project case ID. Defaults to the active case. |
+| `wall_id` | Exact checkpoint wall ID. Required with `materials`; geometric channel only. |
+| `materials` | Illustrative catalogue IDs, e.g. `concrete`, `glass`, `brick`. |
+| `carrier_hz` | Integer hertz: 915000000, 2400000000, 5800000000, 28000000000 or 60000000000. |
+| `receiver_ids` | Exact receiver IDs. |
+| `ticks` | Integer ticks from the saved tick through 100,000; each is a 0.1 s step. An edited checkpoint cannot replay an earlier tick. |
+| `seeds` | Integer base seeds from 0 through 4294967295. Effective noise seed is base seed plus selected tick. |
+
+The runner caps the UTF-8 plan at 16 KiB, each axis at 32 values, the product
+at 256 cases and the sum of replayed world ticks at 10,000. Sweeps require
+a scene with at most 16 nodes, 12 walls and 96 total wall vertices. The
+relative geometry-work budget can further reduce the accepted case count for
+scenes with many walls or reflections. These safety limits are not claims
+about every laptop's performance.
+
+The same base seeds are reused across the alternatives to support like-for-like
+comparisons. For a repeat across seeds, compare the same material, frequency,
+receiver and tick. Seed-plus-tick can repeat across different groups, so do
+not count every sweep row as an independent draw.
+
+## Read the results
+
+- **JSON** contains the complete preview, inputs and differences from the
+  source case, engine and model versions, ordered rows (including failures),
+  uncorrected I/Q samples and summaries. The project SHA-256 represents the
+  validated project as compact JSON with recursively sorted object keys,
+  not the original file's whitespace or object-key order. The plan ID binds
+  that digest to the case, wall and ordered axes.
+- **Rows CSV** lists one row per completed case including errors, the applied
+  inputs, BER, sample and bit counts, observed sample power and its unit, and
+  JSON input differences. Use JSON when you need the uncorrected I/Q samples.
+- **Summary CSV** is a numerical table by material, carrier, receiver and
+  tick. It lists which requested seeds succeeded or failed, complex sample
+  count, the mean and sample standard deviation of linear sample power, and
+  descriptive block BER. A blank spread means fewer than two successful
+  seeds. It is not a confidence interval or a guarantee about future errors.
+
+A row's raw sample power is separate from modeled dBm fields. Summary power
+stays linear; the runner does not average dBm. Blank values and JSON
+`null` mean unavailable, not zero. Open CSV tables directly or import them
+in a spreadsheet to plot any comparable series. A plot does not replace the
+raw rows when comparing cases.
+
+## Stop, inspect or resume a run
+
+Use Ctrl+C or TERM. Run with `--checkpoint NEW_DIRECTORY` if you need to recover
+work, then repeat the same command with `--resume`:
+
+```sh
+"$runner" sweep "$project" --plan "$plan" --checkpoint wall-study --resume --output wall-study.json
+```
+
+The checkpoint records each finished row and its checksum before starting another
+case. A case already committed is never rerendered on a normal serial resume.
+A noncommitted case can be repeated after an unexpected stop; temporary records
+are ignored. Use one process per checkpoint. Rows are published atomically
+and cannot overwrite an already completed row. Checkpoints require a local
+filesystem with hard-link support. Keep the whole directory, not just the
+manifest. If the project, plan or DSP engine changes or a row is damaged, the
+runner refuses to join the two runs. Start in a new directory or recover the
+original checkpoint; the runner never deletes it.
+
+`--inspect` reads the results already saved without running another case. A
+cancelled sweep exits 130 and leaves the export destination unchanged. A
+completed sweep with failed cases writes its rows and exits 5. A failed
+export exits 4 but leaves a checkpoint available for another export. Errors
+and progress go to standard error. See the [headless replay errors](HEADLESS.md#errors)
+for other statuses.
+
+One sweep at a time is admitted within each application process. The runner
+uses one low-priority case worker and lets other processes run between cases.
+Cancellation is checked at case boundaries; it does not force-stop an ongoing
+native render. Do not infer interactive cadence, cancellation latency or
+system throughput from the case limits alone.
+
+## Repeat the release check
+
+Build the Unix release as described in [the headless guide](HEADLESS.md#verify-a-local-build),
+then run:
+
+```sh
+python3 scripts/verify_sweep_release.py _build/prod/rel/chronos/bin/chronos-run
+```
+
+The check uses separate packaged processes: it interrupts a native 256-case
+sweep, inspects the checkpoint, finishes it with a deliberately failed export,
+and compares a fresh export with an uninterrupted run. This tests result
+identity and recovery, not sustained desktop performance.

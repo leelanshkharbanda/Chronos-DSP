@@ -4,7 +4,7 @@ defmodule Chronos.Sweep.Results do
   is summarized in linear units; no dBm values are averaged.
   """
 
-  alias Chronos.{Modem, Project}
+  alias Chronos.{Export, Modem, Project}
   alias Chronos.Sweep.Plan
 
   @axes [:material, :carrier_hz, :receiver_id, :tick]
@@ -72,6 +72,79 @@ defmodule Chronos.Sweep.Results do
       }
     })
   end
+
+  def encode(result, :json), do: [Jason.encode!(result), "\n"]
+
+  def encode(result, :rows_csv) do
+    fields =
+      ~w(index id material carrier_hz receiver_id tick seed effective_noise_seed time_s status)
+
+    measures =
+      ~w(sample_power_linear observed_block_power power_unit ber modulation complex_sample_count bits_evaluated bit_errors)
+
+    prefix = [
+      result.plan.plan_id,
+      Jason.encode!(result.plan.source_case_id),
+      result.status,
+      result.engine["engine"]
+    ]
+
+    [
+      csv(
+        ~w(plan_id source_case_id_json sweep_status engine) ++
+          List.replace_at(fields, 4, "receiver_id_json") ++
+          measures ++ ~w(differences_json error_json)
+      ),
+      for row <- result.rows do
+        values =
+          Enum.map(fields, fn
+            "receiver_id" -> Jason.encode!(row["receiver_id"])
+            field -> row[field]
+          end)
+
+        csv(
+          prefix ++
+            values ++
+            Enum.map(measures, &get_in(row, ["measurement", &1])) ++
+            [
+              Jason.encode!(row["differences_from_source"]),
+              if(row["error"], do: Jason.encode!(row["error"]))
+            ]
+        )
+      end
+    ]
+  end
+
+  def encode(result, :summary_csv) do
+    [
+      csv(
+        ~w(plan_id sweep_status engine material carrier_hz receiver_id_json tick requested_seeds_json
+        successful_seeds_json failed_seeds_json complex_sample_count sample_power_linear_mean
+        sample_power_linear_sample_sd block_ber_mean block_ber_sample_sd)
+      ),
+      for row <- result.summaries do
+        csv([
+          result.plan.plan_id,
+          result.status,
+          result.engine["engine"],
+          row.material,
+          row.carrier_hz,
+          Jason.encode!(row.receiver_id),
+          row.tick,
+          Jason.encode!(row.requested_seeds),
+          Jason.encode!(row.successful_seeds),
+          Jason.encode!(row.failed_seeds),
+          row.complex_sample_count,
+          row.sample_power_linear.mean,
+          row.sample_power_linear.sample_sd,
+          row.block_ber.mean,
+          row.block_ber.sample_sd
+        ])
+      end
+    ]
+  end
+
+  defp csv(fields), do: [Enum.map_intersperse(fields, ",", &Export.escape_field/1), "\r\n"]
 
   defp row_header(plan, input) do
     plan_inputs = %{

@@ -33,6 +33,11 @@ session in order, rather than reopening the project for every row. An edited
 checkpoint cannot answer questions about earlier ticks. Open a case saved at
 the earlier tick instead.
 
+## Repeat a study across several inputs
+
+Use [local sweeps](SWEEPS.md) to preview, compare, interrupt and resume multiple
+materials, carrier frequencies, receivers, ticks and base seeds.
+
 ## Result schema 1
 
 - **JSON** is the complete result. It records the source file's SHA-256 and
