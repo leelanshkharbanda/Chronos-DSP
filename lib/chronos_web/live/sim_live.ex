@@ -1286,10 +1286,12 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp frame_bounds(opts, scenario) do
-    case Keyword.get(opts, :world) do
-      %World{} = world -> Chronos.Scene.bounds(world)
-      _other -> Scenario.bounds(scenario)
-    end
+    Keyword.get_lazy(opts, :bounds, fn ->
+      case Keyword.get(opts, :world) do
+        %World{} = world -> Chronos.Scene.bounds(world)
+        _other -> Scenario.bounds(scenario)
+      end
+    end)
   end
 
   # -- RunState (URL F2 + plain-text config F3) --------------------------------
@@ -1299,7 +1301,7 @@ defmodule ChronosWeb.SimLive do
   # the share field and the export textarea can never drift apart.
 
   defp canonical_run_state(%RunState{} = state) do
-    if state.world && state.world == Scenario.world(state.scenario) do
+    if is_nil(state.bounds) && state.world && state.world == Scenario.world(state.scenario) do
       %{state | world: nil}
     else
       state
@@ -1313,24 +1315,30 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
-  defp build_run_state(socket, world) do
+  defp build_run_state(socket, world, bounds \\ nil) do
     state = state_from_assigns(socket.assigns)
-    canonical_run_state(%{state | tick: socket.assigns.frame.tick, world: world})
+    canonical_run_state(%{state | tick: socket.assigns.frame.tick, world: world, bounds: bounds})
   end
 
   defp state_from_assigns(assigns) do
-    keys = Map.keys(Map.from_struct(RunState.new())) -- [:tick, :world]
+    keys = Map.keys(Map.from_struct(RunState.new())) -- [:tick, :world, :bounds]
     struct!(RunState, Map.take(assigns, keys))
   end
 
   defp assign_run_settings(socket, %RunState{} = state) do
-    assigns = state |> Map.from_struct() |> Map.drop([:tick, :world])
+    assigns = state |> Map.from_struct() |> Map.drop([:tick, :world, :bounds])
     assign(socket, assigns)
   end
 
   defp selected_run_state(socket, snapshot) do
-    world = if snapshot.custom_world, do: snapshot.world
-    build_run_state(socket, world)
+    if snapshot.custom_world do
+      bounds =
+        if snapshot.bounds != Chronos.Scene.bounds(snapshot.world), do: snapshot.bounds
+
+      build_run_state(socket, snapshot.world, bounds)
+    else
+      build_run_state(socket, nil)
+    end
   end
 
   defp sync_selected_run_state(socket) do
@@ -1341,13 +1349,8 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp sync_run_state(socket) do
-    world =
-      case Map.get(socket.assigns, :run_state) do
-        %RunState{world: world} -> world
-        _other -> nil
-      end
-
-    sync_run_state(socket, world)
+    %{world: world, bounds: bounds} = socket.assigns.run_state
+    put_run_state(socket, build_run_state(socket, world, bounds))
   end
 
   defp sync_run_state(socket, world) do
@@ -1398,7 +1401,7 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp run_state_opts(%RunState{} = state) do
-    [world: state.world] ++ RunState.render_opts(state)
+    RunState.session_opts(state)
   end
 
   # Compare an import or URL against the selected frame, not the last export:
@@ -1410,8 +1413,12 @@ defmodule ChronosWeb.SimLive do
 
     current =
       case safe_snapshot(socket.assigns.sim) do
-        {:ok, snapshot} -> selected_run_state(socket, snapshot)
-        {:error, _reason} -> build_run_state(socket, socket.assigns.run_state.world)
+        {:ok, snapshot} ->
+          selected_run_state(socket, snapshot)
+
+        {:error, _reason} ->
+          %{world: world, bounds: bounds} = socket.assigns.run_state
+          build_run_state(socket, world, bounds)
       end
 
     changed? =

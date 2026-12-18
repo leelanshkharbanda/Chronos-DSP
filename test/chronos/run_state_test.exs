@@ -71,6 +71,49 @@ defmodule Chronos.RunStateTest do
     assert RunState.to_query(state) == %{}
   end
 
+  test "a world snapshot records fixed survey bounds in its versioned link and config" do
+    world = edited_world()
+    bounds = %{min: {-3.0, -3.0}, max: {4.4, 3.0}}
+    state = %RunState{world: world, bounds: bounds}
+    query = RunState.to_query(state)
+
+    assert query["settings_version"] == "1"
+    assert {:ok, linked} = RunState.from_query(query)
+    assert {:ok, ^linked} = RunState.from_text(RunState.to_text(state))
+    assert linked.bounds == bounds
+    assert RunState.session_opts(linked)[:bounds] == bounds
+
+    assert {:ok, legacy} = RunState.from_query(RunState.to_query(%{state | bounds: nil}))
+    assert legacy.bounds == nil
+    refute Keyword.has_key?(RunState.session_opts(legacy), :bounds)
+  end
+
+  test "malformed, degenerate or unbounded world.bounds are rejected" do
+    query = RunState.to_query(%RunState{world: edited_world()})
+    world = query["world"] |> Base.url_decode64!(padding: false) |> Jason.decode!()
+
+    for invalid <- [
+          nil,
+          %{"min" => [0, 0], "max" => [0, 2]},
+          %{"min" => [0, 0], "max" => [2, -1]},
+          %{"min" => [0, 0], "max" => [2, 1.0e-9]},
+          %{"min" => [0, 0], "max" => [2, "3"]},
+          %{"min" => [0, 0], "max" => [2, 1.0e10]},
+          %{"min" => [0, 0], "max" => [2, 3], "extra" => 1}
+        ] do
+      encoded =
+        world
+        |> Map.put("bounds", invalid)
+        |> Jason.encode!()
+        |> Base.url_encode64(padding: false)
+
+      assert {:error, "world.bounds" <> _} = RunState.from_query(%{query | "world" => encoded})
+
+      assert {:error, "world.bounds" <> _} =
+               RunState.from_text("settings_version=1\nworld=#{encoded}")
+    end
+  end
+
   test "custom render options round-trip through the query map" do
     state = custom_state()
     query = RunState.to_query(state)

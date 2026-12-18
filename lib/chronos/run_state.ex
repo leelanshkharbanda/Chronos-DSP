@@ -5,10 +5,12 @@ defmodule Chronos.RunState do
   New configs and reruns use version 1 settings: current illustrative studio
   defaults, an explicit tick and model, and no silently ignored fields. Older
   transports keep their documented profiles. Studio share URLs retain their
-  short, tolerant legacy syntax and bounded world decoder.
+  short, tolerant legacy syntax and bounded world decoder. An edited world
+  can carry fixed XY survey bounds in its payload. When absent, the studio
+  derives bounds from the geometry as it did for older configurations.
   """
 
-  alias Chronos.{Scenario, World}
+  alias Chronos.{Scenario, Scene, World}
   alias Chronos.RunState.Options
 
   @settings_version 1
@@ -27,8 +29,10 @@ defmodule Chronos.RunState do
     "vel" => [0.0, 0.0, 0.0]
   }
   @max_coordinate 1.0e9
+  @max_bounds_coordinate @max_coordinate + 1.0
+  @min_bounds_span 1.0e-6
 
-  defstruct @defaults ++ [world: nil]
+  defstruct @defaults ++ [world: nil, bounds: nil]
 
   @type t :: %__MODULE__{
           scenario: String.t(),
@@ -49,7 +53,8 @@ defmodule Chronos.RunState do
           channel_model: :geometric | {:statistical, atom()},
           diffraction_model: :knife_edge | :utd,
           max_bounces: pos_integer(),
-          world: World.t() | nil
+          world: World.t() | nil,
+          bounds: Scene.bounds() | nil
         }
 
   @doc "Returns the default run state."
@@ -88,9 +93,10 @@ defmodule Chronos.RunState do
     for key <- @render_keys, do: {key, Map.fetch!(state, key)}
   end
 
-  @doc "Adds the scenario and optional snapshot world to the resolved render options."
+  @doc "Adds the scenario, snapshot world and optional fixed bounds to the render options."
   def session_opts(%__MODULE__{} = state) do
-    [scenario: state.scenario, world: state.world] ++ render_opts(state)
+    opts = [scenario: state.scenario, world: state.world] ++ render_opts(state)
+    if state.bounds, do: Keyword.put(opts, :bounds, state.bounds), else: opts
   end
 
   @doc "Records every effective setting, with units for numeric fields."
@@ -98,7 +104,7 @@ defmodule Chronos.RunState do
     values =
       state
       |> Map.from_struct()
-      |> Map.drop([:world])
+      |> Map.drop([:world, :bounds])
       |> Map.update!(:channel_model, &Options.channel_model_string/1)
 
     %{
@@ -132,7 +138,7 @@ defmodule Chronos.RunState do
     |> put_world(state)
   end
 
-  defp mark_selected_tick(query, %__MODULE__{tick: 0}), do: query
+  defp mark_selected_tick(query, %__MODULE__{tick: 0, bounds: nil}), do: query
 
   defp mark_selected_tick(query, _state),
     do: Map.put(query, "settings_version", @settings_version_text)
@@ -204,7 +210,7 @@ defmodule Chronos.RunState do
   defp scalar_pairs(%__MODULE__{} = state) do
     state
     |> Map.from_struct()
-    |> Map.delete(:world)
+    |> Map.drop([:world, :bounds])
     |> Map.update!(:channel_model, &Options.channel_model_string/1)
     |> Enum.map(fn {key, value} -> {Atom.to_string(key), string_value(value)} end)
   end
@@ -264,11 +270,11 @@ defmodule Chronos.RunState do
 
   defp put_world(map, %__MODULE__{world: nil}), do: map
 
-  defp put_world(map, %__MODULE__{world: %World{} = world, scenario: scenario}) do
-    if world == Scenario.world(string_value(scenario)) do
+  defp put_world(map, %__MODULE__{world: %World{} = world, scenario: scenario, bounds: bounds}) do
+    if is_nil(bounds) and world == Scenario.world(string_value(scenario)) do
       map
     else
-      case encode_world(world) do
+      case encode_world(world, bounds) do
         {:ok, encoded} -> Map.put(map, "world", encoded)
         {:error, _reason} -> map
       end
@@ -277,11 +283,13 @@ defmodule Chronos.RunState do
 
   defp put_world(map, _state), do: map
 
-  defp encode_world(%World{} = world) do
+  defp encode_world(%World{} = world, bounds) do
     scene =
       world
       |> World.to_scene(@world_scene_name)
       |> Map.put("time_s", time_value(world.time_s))
+
+    scene = if bounds, do: Map.put(scene, "bounds", Scene.to_map(bounds)), else: scene
 
     case Jason.encode(scene) do
       {:ok, json} -> {:ok, Base.url_encode64(json, padding: false)}
@@ -316,8 +324,8 @@ defmodule Chronos.RunState do
            |> Map.drop(["world", "settings_version"])
            |> Options.decode_numbers()
            |> resolve_settings(profile),
-         {:ok, world} <- world_field(params) do
-      {:ok, %{state | world: world}}
+         {:ok, {world, bounds}} <- world_field(params) do
+      {:ok, %{state | world: world, bounds: bounds}}
     end
   end
 
@@ -331,7 +339,7 @@ defmodule Chronos.RunState do
 
   defp world_field(params) do
     case Map.fetch(params, "world") do
-      :error -> {:ok, nil}
+      :error -> {:ok, {nil, nil}}
       {:ok, encoded} when is_binary(encoded) -> decode_world(encoded)
       {:ok, _other} -> {:error, "world must be a base64url-encoded JSON string"}
     end
@@ -344,8 +352,9 @@ defmodule Chronos.RunState do
       with {:ok, json} <- decode_base64world(encoded),
            :ok <- check_world_size(json),
            {:ok, scene} <- decode_world_json(json),
+           {:ok, bounds} <- world_bounds(scene),
            {:ok, world} <- scene_to_world_checked(scene) do
-        {:ok, world}
+        {:ok, {world, bounds}}
       end
     end
   end
@@ -357,6 +366,25 @@ defmodule Chronos.RunState do
     if byte_size(json) <= @max_world_payload_bytes,
       do: :ok,
       else: {:error, too_large_message()}
+  end
+
+  defp world_bounds(scene) do
+    case Map.fetch(scene, "bounds") do
+      :error ->
+        {:ok, nil}
+
+      {:ok, %{"min" => [min_x, min_y], "max" => [max_x, max_y]} = bounds}
+      when map_size(bounds) == 2 and
+             is_number(min_x) and is_number(min_y) and is_number(max_x) and is_number(max_y) and
+             abs(min_x) <= @max_bounds_coordinate and abs(min_y) <= @max_bounds_coordinate and
+             abs(max_x) <= @max_bounds_coordinate and abs(max_y) <= @max_bounds_coordinate and
+             max_x - min_x >= @min_bounds_span and max_y - min_y >= @min_bounds_span ->
+        {:ok, %{min: {min_x * 1.0, min_y * 1.0}, max: {max_x * 1.0, max_y * 1.0}}}
+
+      {:ok, _other} ->
+        {:error,
+         "world.bounds must contain ordered, finite XY min and max within the coordinate limit"}
+    end
   end
 
   defp decode_base64world(encoded) do
