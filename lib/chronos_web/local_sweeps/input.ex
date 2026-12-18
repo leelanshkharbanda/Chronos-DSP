@@ -63,9 +63,7 @@ defmodule ChronosWeb.LocalSweeps.Input do
 
   def walls(_), do: []
 
-  def receivers(%{checkpoint: %{world: world}}) do
-    Enum.sort(for {id, %{type: :rx}} <- world.nodes, do: to_string(id))
-  end
+  def receivers(item), do: item |> Plan.receiver_ids() |> Enum.sort()
 
   def materials, do: Material.list()
 

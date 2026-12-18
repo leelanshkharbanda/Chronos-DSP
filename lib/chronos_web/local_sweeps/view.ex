@@ -33,6 +33,10 @@ defmodule ChronosWeb.LocalSweeps.View do
             </option>
           </select>
         </form>
+        <p :if={@item.experiment} id="sweep-saved-policy" class="project-muted">
+          This case keeps its saved RF policy: <strong><%= rf_mode(@item.experiment) %></strong>.
+          The study changes only the axes below.
+        </p>
         <form id="sweep-form" phx-submit="preview" phx-change="edit" class="sweep-fields">
           <div class="sweep-field">
             <label for="sweep-wall">Wall</label>
@@ -123,17 +127,22 @@ defmodule ChronosWeb.LocalSweeps.View do
     <dl class="sweep-facts">
       <div><dt>Case</dt><dd><%= @details.source_case_id %></dd></div>
       <div><dt>Propagation model</dt><dd><%= @details.model_version %></dd></div>
+      <div :if={@details[:experiment]}><dt>Saved RF policy</dt><dd><%= rf_mode(@details.experiment.document) %></dd></div>
+      <div :if={@details[:experiment]}><dt>Policy SHA-256</dt><dd><code><%= @details.experiment.sha256 %></code></dd></div>
+      <div :if={get_in(@details, [:experiment, :document, "source_policy", "serving_source_key"])}><dt>Serving key</dt><dd><%= get_in(@details, [:experiment, :document, "source_policy", "serving_source_key"]) %> (fixed)</dd></div>
       <div><dt>Wall</dt><dd><%= @details.wall_id || "Unchanged" %></dd></div>
       <div><dt>Materials</dt><dd><%= axis(@details.axes.materials) %></dd></div>
       <div><dt>Carrier (Hz)</dt><dd><%= axis(@details.axes.carrier_hz) %></dd></div>
       <div><dt>Receivers</dt><dd><%= axis(@details.axes.receiver_ids) %></dd></div>
       <div><dt>Ticks (0.1 s)</dt><dd><%= axis(@details.axes.ticks) %></dd></div>
       <div><dt>Base seeds</dt><dd><%= axis(@details.axes.seeds) %></dd></div>
-      <div><dt>Samples</dt><dd><%= @details.estimate.complex_samples %> complex samples</dd></div>
+      <div><dt><%= if @details[:experiment], do: "Raw capture", else: "Samples" %></dt><dd id="sweep-capture-cost"><%= @details.estimate.complex_samples %> complex samples<%= if @details[:experiment], do: " (#{@details.estimate.capture_samples_per_case} per case)" %></dd></div>
+      <div :if={@details[:experiment]}><dt>DSP render upper bound</dt><dd><%= @details.estimate.dsp_render_sample_bound %> / <%= @details.estimate.limits.dsp_render_samples %> sample operations (<%= @details.estimate.dsp_calls_per_case_bound %> blocks per case)</dd></div>
       <div><dt>World steps</dt><dd><%= @details.estimate.world_tick_steps %> / <%= @details.estimate.limits.world_tick_steps %></dd></div>
       <div><dt>Geometry work</dt><dd><%= @details.estimate.relative_geometry_work %> / <%= @details.estimate.limits.relative_geometry_work %> relative units</dd></div>
     </dl>
     <p class="project-muted"><%= @details.seed_policy %></p>
+    <p :if={@details[:studio_setting_overrides] not in [nil, []]} class="project-muted">Fixed per-source power, gain, phase, modulation and waveform seeds come from the saved RF policy. A carrier sweep changes the common carrier, not individual sources.</p>
     <p :if={is_number(@details.wall_reflection_override_db)} class="project-muted">
       This case overrides reflection loss at <%= @details.wall_reflection_override_db %> dB. The material still controls transmission and diffraction.
     </p>
@@ -202,12 +211,13 @@ defmodule ChronosWeb.LocalSweeps.View do
                 <td><%= run.seed %></td>
                 <td><%= row_label(outcome(run, @view)) %></td>
                 <td><%= power(@view.rows[run.id]) %></td>
-                <td><%= measure(@view.rows[run.id], "ber") %></td>
+                <td><%= ber(@view.rows[run.id]) %></td>
               </tr>
             </tbody>
           </table>
         </div>
         <p class="project-muted">BER is a fraction for a finite block. Power carries the unit produced by that case.</p>
+      <p :if={@details[:experiment]} class="project-muted">A recorded capture can have failed synchronization. It contributes to capture power, but not to the BER average.</p>
       </section>
       <aside class="sweep-sheet sweep-detail" aria-labelledby="sweep-detail-heading">
         <.detail input={@selected_input} row={@selected_row} reference={@reference} plan={@job.plan} />
@@ -216,10 +226,11 @@ defmodule ChronosWeb.LocalSweeps.View do
     <section class="sweep-sheet" aria-labelledby="sweep-summary-heading">
       <h2 id="sweep-summary-heading">Across-seed comparison</h2>
       <p class="project-muted">Grouped by material, carrier, receiver and tick. Power is averaged only in linear renderer units, never dBm. Spread is a descriptive sample standard deviation, not a confidence interval. It needs two or more successful seeds.</p>
+      <p :if={@details[:experiment]} class="project-muted">Only scored seeds contribute to BER. Capture count includes failed locks; it does not count evaluated payload symbols.</p>
       <div class="sweep-scroll" tabindex="0" role="region" aria-label="Scrollable summary">
         <table id="sweep-summary">
           <caption class="project-screen-reader">Across-seed summary with block BER bars</caption>
-          <thead><tr><th scope="col">Material</th><th scope="col">Carrier (Hz)</th><th scope="col">Receiver</th><th scope="col">Tick</th><th scope="col">Seeds used / planned</th><th scope="col">Samples</th><th scope="col">Linear sample power mean / SD</th><th scope="col">Block BER mean / SD</th></tr></thead>
+          <thead><tr><th scope="col">Material</th><th scope="col">Carrier (Hz)</th><th scope="col">Receiver</th><th scope="col">Tick</th><th scope="col">Seeds used / planned</th><th scope="col">Samples</th><th scope="col">Linear sample power mean / SD</th><th scope="col">Block BER mean / SD</th><th :if={@details[:experiment]} scope="col">Scored / failed sync</th></tr></thead>
           <tbody>
             <tr :for={summary <- @summaries}>
               <th scope="row"><%= summary.material || "Unchanged" %></th><td><%= summary.carrier_hz %></td><td><%= summary.receiver_id || "None" %></td><td><%= summary.tick %></td>
@@ -227,6 +238,7 @@ defmodule ChronosWeb.LocalSweeps.View do
               <td><%= summary.complex_sample_count %></td>
               <td><%= number(summary.sample_power_linear.mean) %> / <%= number(summary.sample_power_linear.sample_sd) %></td>
               <td><meter :if={is_number(summary.block_ber.mean)} min="0" max="1" value={summary.block_ber.mean} aria-label="Mean block BER"></meter> <%= number(summary.block_ber.mean) %> / <%= number(summary.block_ber.sample_sd) %></td>
+              <td :if={@details[:experiment]}><%= summary.block_ber.n %> / <%= length(summary.failed_sync_seeds) %></td>
             </tr>
           </tbody>
         </table>
@@ -273,17 +285,77 @@ defmodule ChronosWeb.LocalSweeps.View do
     </p>
     <dl :if={@row && @row["status"] == "ok"} class="sweep-facts">
       <div><dt>Observed power</dt><dd id="sweep-selected-power" data-unit={unit(@row)} data-value={value(@row, "observed_block_power")}><%= power(@row) %></dd></div>
-      <div><dt>Block BER</dt><dd><%= measure(@row, "ber") %> fraction</dd></div>
+      <div><dt>Block BER</dt><dd id="sweep-selected-ber"><%= ber(@row) %><%= if is_number(value(@row, "ber")), do: " fraction" %></dd></div>
+      <div :if={@plan.experiment}><dt>Receiver model</dt><dd><%= measure(@row, "receiver_model") %></dd></div>
+      <div :if={@row["receiver_key"]}><dt>Receiver key</dt><dd><%= @row["receiver_key"] %></dd></div>
+      <div :if={@row["serving_source_key"]}><dt>Serving source</dt><dd><%= @row["serving_source_key"] %> (<%= @row["serving_transmitter_id"] %>; fixed)</dd></div>
+      <div :if={@plan.experiment}><dt>Synchronization</dt><dd id="sweep-selected-sync"><%= sync(@row) %></dd></div>
+      <div :if={@plan.experiment}><dt>Expected SNR</dt><dd><%= ratio(@row, "snr") %></dd></div>
+      <div :if={@plan.experiment}><dt>Expected SINR</dt><dd><%= ratio(@row, "sinr") %></dd></div>
+      <div :if={@plan.experiment}><dt>Power window</dt><dd><%= power_window(@row) %></dd></div>
       <div><dt>Errors / bits</dt><dd><%= measure(@row, "bit_errors") %> / <%= measure(@row, "bits_evaluated") %></dd></div>
-      <div><dt>Complex samples</dt><dd><%= measure(@row, "complex_sample_count") %></dd></div>
+      <div :if={@plan.experiment}><dt>Discarded payload bits</dt><dd><%= measure(@row, "bits_discarded") %></dd></div>
+      <div><dt><%= if @plan.experiment, do: "Raw I/Q samples", else: "Complex samples" %></dt><dd id="sweep-selected-samples"><%= measure(@row, "complex_sample_count") %></dd></div>
       <div><dt>Noise seed</dt><dd><%= @row["effective_noise_seed"] %></dd></div>
-      <div><dt>Engine</dt><dd><%= @row["engine"]["engine"] %> <%= @row["engine"]["engine_version"] %></dd></div>
+      <div><dt>Engine</dt><dd><%= if @row["engine_state"] == "not_exercised", do: "Not exercised (zero capture)", else: "#{@row["engine"]["engine"]} #{@row["engine"]["engine_version"]}" %></dd></div>
       <div :if={@reference && @row["id"] != @reference["id"]}>
         <dt>Power vs case <%= @reference["index"] %></dt>
         <dd><%= comparable_power(@row, @reference) %></dd>
       </div>
     </dl>
     """
+  end
+
+  defp rf_mode(doc) do
+    source =
+      case get_in(doc, ["source_policy", "mode"]) do
+        "independent" -> "Independent cochannel"
+        "synchronized_shared" -> "Synchronized common waveform"
+        nil -> nil
+      end
+
+    receiver = if doc["receiver_policy"], do: "Trained timing receiver", else: "Raw block"
+    [source, receiver] |> Enum.reject(&is_nil/1) |> Enum.join(" · ")
+  end
+
+  defp ber(row) do
+    case value(row, "ber_status") do
+      "unsupported" -> "Unsupported"
+      "unavailable" -> "Unavailable"
+      _ -> measure(row, "ber")
+    end
+  end
+
+  defp sync(row) do
+    case value(row, "sync_status") do
+      "failed" -> "Failed (#{value(row, "sync_failure")})"
+      "acquired" -> "Acquired"
+      "not_supported" -> "Not supported"
+      "not_attempted" -> "Not attempted"
+    end
+  end
+
+  defp ratio(row, field) do
+    if is_number(value(row, "#{field}_db")),
+      do: "#{measure(row, "#{field}_db")} dB",
+      else: ratio_state(value(row, "#{field}_state"))
+  end
+
+  defp ratio_state("no_noise"), do: "Unavailable (no noise)"
+  defp ratio_state("no_interference_or_noise"), do: "Unavailable (no interference or noise)"
+  defp ratio_state("no_signal"), do: "Unavailable (no signal)"
+
+  defp ratio_state("no_desired_signal_in_retained_paths"),
+    do: "Unavailable (no desired signal in retained paths)"
+
+  defp ratio_state("unsupported"), do: "Unsupported"
+  defp ratio_state(_), do: "Unavailable"
+
+  defp power_window(row) do
+    case value(row, "observed_power_window") do
+      "nominal_payload_before_correction" -> "Nominal payload, before correction"
+      "full_capture_before_correction" -> "Full capture, before correction"
+    end
   end
 
   defp successful(%{"status" => "ok"} = row), do: row
