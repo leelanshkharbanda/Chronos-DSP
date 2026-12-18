@@ -60,24 +60,19 @@ defmodule Chronos.Receiver.FrameTest do
     world = static_world(4.0)
     opts = Keyword.put(@opts, :sample_rate, 48_000.0)
 
-    for {scheme, rule} <- [
-          qpsk: "raw_slicer",
-          qam16: "payload_aided_one_tap",
-          qam64: "payload_aided_one_tap"
-        ] do
+    for scheme <- [:bpsk, :qpsk, :qam16, :qam64] do
       settings = Keyword.put(opts, :modulation, scheme)
       {frame, raw} = SimFrame.frame_and_samples(world, settings)
       {bits, tx} = SimFrame.default_tx_block(@payload * Modem.bits_per_symbol(scheme), scheme)
       assert %{rx1: independent} = Sim.render(world, tx, Keyword.put(settings, :seed, 27))
       assert raw == Packing.unpack_complex!(independent)
-      assert frame.metrics.receiver.receiver_version == "legacy-block-1"
-      assert frame.metrics.receiver.decision_rule == rule
+      refute Map.has_key?(frame.metrics, :receiver)
       refute Map.has_key?(frame.dsp, :raw_receiver_capture)
 
       raw_ber = Modem.ber(bits, Modem.demodulate(raw, scheme))
 
       case scheme do
-        :qpsk ->
+        scheme when scheme in [:bpsk, :qpsk] ->
           assert frame.metrics.ber == raw_ber
 
         _ ->
@@ -87,6 +82,20 @@ defmodule Chronos.Receiver.FrameTest do
           assert frame.metrics.ber == Modem.ber(bits, expected)
       end
     end
+  end
+
+  test "absent receiver keeps historical zero BER; opt-in reports no trial" do
+    world = World.new()
+
+    {legacy, []} = SimFrame.frame_and_samples(world, @opts)
+    {aligned, []} = SimFrame.frame_and_samples(world, @opts ++ [receiver_mode: :timing_aligned])
+
+    assert legacy.metrics.ber == 0.0
+    refute Map.has_key?(legacy.metrics, :receiver)
+    assert aligned.metrics.ber == nil
+
+    assert %{sync_status: "not_attempted", sync_failure: "no_receiver", trials: 0} =
+             aligned.metrics.receiver
   end
 
   test "headless formats label failed acquisition and round-trip complete pre-correction I/Q" do

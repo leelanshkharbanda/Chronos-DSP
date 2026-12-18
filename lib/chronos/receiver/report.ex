@@ -20,25 +20,8 @@ defmodule Chronos.Receiver.Report do
     |> aligned_trial(symbols, scheme, seed)
   end
 
-  def no_receiver(:timing_aligned, scheme, seed),
+  def no_receiver(scheme, seed),
     do: aligned_trial({:error, :no_receiver}, 0, scheme, seed) |> Map.put(:trials, 0)
-
-  def no_receiver(:legacy, scheme, seed) do
-    legacy([], [], scheme, seed)
-    |> Map.merge(%{trials: 0, sync_failure: "no_receiver", bit_errors: nil})
-  end
-
-  def legacy(truth, sliced, scheme, seed) do
-    readings = count(truth, sliced, scheme)
-
-    base("legacy-block-1", scheme, seed, readings.symbols_evaluated)
-    |> Map.merge(readings)
-    |> Map.put(:sync_status, "not_attempted")
-    |> Map.put(
-      :decision_rule,
-      if(scheme in [:qam16, :qam64], do: "payload_aided_one_tap", else: "raw_slicer")
-    )
-  end
 
   defp aligned_trial({:ok, readings}, symbols, scheme, seed) do
     base(Aligned.version(), scheme, seed, symbols)

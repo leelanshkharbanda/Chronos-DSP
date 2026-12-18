@@ -323,7 +323,7 @@ defmodule Chronos.SimFrame do
         {rx_block, engine, dsp_path_set} = Sim.render_selected(rx.id, tx_block, opts, selection)
         raw = Packing.unpack_complex!(rx_block)
 
-        {report, samples, capture} =
+        {ber, report, samples, capture} =
           receive_block(receiver_mode, tx_block, raw, bits, effective_mod, seed)
 
         observed_power = Metrics.received_power(samples)
@@ -331,8 +331,7 @@ defmodule Chronos.SimFrame do
         metrics =
           link
           |> Map.merge(%{
-            ber: report.ber,
-            receiver: report,
+            ber: ber,
             path_count: dsp_path_set.count,
             dsp_path_set: dsp_path_set,
             received_power: observed_power,
@@ -340,6 +339,7 @@ defmodule Chronos.SimFrame do
           })
           |> Map.merge(absolute_metrics(paths, opts))
           |> Map.merge(modulation_metrics(requested, effective_mod))
+          |> put_receiver_report(report)
           |> Map.put(
             :radio,
             LinkMeasurement.describe(estimate, observed_power, engine, requested, opts)
@@ -349,10 +349,14 @@ defmodule Chronos.SimFrame do
     end
   end
 
-  defp put_empty_receiver(metrics, mode, scheme, seed) do
-    report = Report.no_receiver(mode, scheme, seed)
-    metrics |> Map.put(:receiver, report) |> Map.put(:ber, if(mode == :legacy, do: 0.0))
+  defp put_empty_receiver(metrics, :legacy, _scheme, _seed), do: Map.put(metrics, :ber, 0.0)
+
+  defp put_empty_receiver(metrics, :timing_aligned, scheme, seed) do
+    metrics |> Map.put(:ber, nil) |> put_receiver_report(Report.no_receiver(scheme, seed))
   end
+
+  defp put_receiver_report(metrics, nil), do: metrics
+  defp put_receiver_report(metrics, report), do: Map.put(metrics, :receiver, report)
 
   defp tx_block(:legacy, scheme, _seed),
     do: default_tx_block(@constellation_points * Modem.bits_per_symbol(scheme), scheme)
@@ -360,8 +364,8 @@ defmodule Chronos.SimFrame do
   defp tx_block(:timing_aligned, scheme, seed),
     do: Packet.encode(scheme, @constellation_points, seed)
 
-  defp receive_block(:legacy, tx_block, raw, bits, scheme, seed),
-    do: {Report.legacy(bits, legacy_decisions(tx_block, raw, scheme), scheme, seed), raw, nil}
+  defp receive_block(:legacy, tx_block, raw, bits, scheme, _seed),
+    do: {Modem.ber(bits, legacy_decisions(tx_block, raw, scheme)), nil, raw, nil}
 
   defp receive_block(:timing_aligned, _tx_block, raw, bits, scheme, seed) do
     report = Report.aligned(raw, scheme, bits, seed)
@@ -373,7 +377,7 @@ defmodule Chronos.SimFrame do
       samples: Enum.map(raw, &Tuple.to_list/1)
     }
 
-    {report, Packet.payload_window(raw, @constellation_points), capture}
+    {report.ber, report, Packet.payload_window(raw, @constellation_points), capture}
   end
 
   # This existing QAM demo uses payload circularly for its one-tap estimate.
