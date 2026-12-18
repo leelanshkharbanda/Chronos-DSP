@@ -135,25 +135,28 @@ defmodule Chronos.ProjectTest do
 
   test "keeps a custom world's initial time and velocity, statistical settings and exact receiver IDs" do
     {:ok, run} =
-      RunState.resolve_settings(%{
-        "scenario" => "statistical_tdl",
-        "tick" => 5,
-        "seed" => 4_294_967_295,
-        "carrier_freq_hz" => 5_800_000_000,
-        "channel_model" => "statistical:indoor_a",
-        "tx_power" => 14,
-        "tx_gain_dbi" => 3.0,
-        "rx_gain_dbi" => 6.0,
-        "modulation" => "qam16",
-        "diffraction_model" => "utd",
-        "max_bounces" => 4,
-        "noise_power" => 0.23,
-        "noise_figure_db" => 12.0,
-        "cable_loss_db" => 7.0,
-        "bandwidth_hz" => 3.0e6,
-        "sample_rate" => 1.0e7,
-        "delay_scale" => 2.5
-      })
+      RunState.resolve_settings(
+        %{
+          "scenario" => "statistical_tdl",
+          "tick" => 5,
+          "seed" => 4_294_967_295,
+          "carrier_freq_hz" => 5_800_000_000,
+          "channel_model" => "statistical:indoor_a",
+          "tx_power" => 14,
+          "tx_gain_dbi" => 3.0,
+          "rx_gain_dbi" => 6.0,
+          "modulation" => "qam16",
+          "diffraction_model" => "utd",
+          "max_bounces" => 4,
+          "noise_power" => 0.23,
+          "noise_figure_db" => 12.0,
+          "cable_loss_db" => 7.0,
+          "bandwidth_hz" => 3.0e6,
+          "sample_rate" => 1.0e7,
+          "delay_scale" => 2.5
+        },
+        :portable
+      )
 
     world =
       %{World.new() | time_s: 2.75}

@@ -81,7 +81,7 @@ defmodule Chronos.RunState.Options do
     allowed = allowed_fields(profile)
     unknown = Map.keys(params) -- allowed
 
-    if profile == :studio and unknown != [] do
+    if profile in [:studio, :portable] and unknown != [] do
       fields =
         unknown |> Enum.sort() |> Enum.take(5) |> Enum.map_join(", ", &String.slice(&1, 0, 80))
 
@@ -138,7 +138,7 @@ defmodule Chronos.RunState.Options do
 
   defp apply_model_constraints(settings, _defaults, _profile), do: {:ok, settings}
 
-  def allowed_fields(:studio), do: @all_fields
+  def allowed_fields(profile) when profile in [:studio, :portable], do: @all_fields
   def allowed_fields(:legacy_json), do: @common_fields ++ ["modulation"]
   def allowed_fields(:legacy_csv), do: @common_fields
 
@@ -169,6 +169,9 @@ defmodule Chronos.RunState.Options do
       {:ok, value} ->
         with {:ok, scale} <- validate_delay_scale(value) do
           case profile do
+            :portable ->
+              {:ok, scale}
+
             p when p in [:legacy_json, :legacy_csv, :legacy_stream] ->
               if scenario == "statistical_tdl",
                 do: {:ok, scale},

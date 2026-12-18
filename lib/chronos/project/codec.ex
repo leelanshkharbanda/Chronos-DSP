@@ -184,7 +184,10 @@ defmodule Chronos.Project.Codec do
   defp encode_case(%Case{} = item) do
     %{
       "id" => item.id,
-      "settings" => RunState.effective_settings(item.settings),
+      "settings" =>
+        item.settings
+        |> RunState.effective_settings()
+        |> Map.take([:settings_version, :units, :values]),
       "receiver_id" => item.receiver_id,
       "checkpoint" => encode_checkpoint(item.checkpoint),
       "provenance" => item.provenance,
@@ -288,7 +291,7 @@ defmodule Chronos.Project.Codec do
       field <> ".values"
     )
 
-    case RunState.resolve_settings(doc["values"]) do
+    case RunState.resolve_settings(doc["values"], :portable) do
       {:ok, settings} ->
         # Resolve validates the actual domain ranges; its legacy query parser
         # may accept broader syntax, but a portable record is fully typed.
