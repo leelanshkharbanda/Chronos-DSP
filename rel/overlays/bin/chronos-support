@@ -1,0 +1,33 @@
+#!/bin/sh
+
+# Use the package's clean boot without the runtime config provider. That keeps
+# preview/check read-only, even when the release is on a read-only volume.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+unset ERL_AFLAGS ERL_ZFLAGS ERL_LIBS ERL_INETRC ERL_CRASH_DUMP_SECONDS \
+  ELIXIR_ERL_OPTIONS ELIXIR_CLI_DRY_RUN
+umask 077
+
+failed() {
+  printf '%s\n' '{"status":"rejected","code":"support_runtime_unavailable"}'
+  exit 5
+}
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P) 2>/dev/null || failed
+[ -r "$root/releases/start_erl.data" ] || failed
+read -r erts version < "$root/releases/start_erl.data" || [ -n "$version" ] || failed
+case "$version" in
+  ""|*[!0-9A-Za-z.+-]*|.*) failed ;;
+esac
+boot="$root/releases/$version"
+
+ERL_FLAGS='+S 2:2 -start_epmd false' ERL_CRASH_DUMP=/dev/null \
+  "$boot/elixir" --boot "$boot/start_clean" --boot-var RELEASE_LIB "$root/lib" \
+  --eval 'Chronos.DesktopSupport.main(System.argv())' -- "$@" 2>/dev/null
+case $? in
+  0) exit 0 ;;
+  2) exit 2 ;;
+  3) exit 3 ;;
+  4) exit 4 ;;
+  *) failed ;;
+esac

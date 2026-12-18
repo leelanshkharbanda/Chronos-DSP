@@ -1,8 +1,7 @@
 defmodule Chronos.Project.StoreDisk do
   @moduledoc false
 
-  import Bitwise
-  alias Chronos.Project
+  alias Chronos.{PrivateFS, Project}
   alias Chronos.Project.Error
 
   @manifest_version 1
@@ -338,7 +337,7 @@ defmodule Chronos.Project.StoreDisk do
   end
 
   defp commit(source, target) do
-    case File.ln(source, target) do
+    case PrivateFS.publish_file(source, target) do
       {:error, :eexist} -> conflict()
       other -> checked_write(other, "publish")
     end
@@ -349,7 +348,7 @@ defmodule Chronos.Project.StoreDisk do
       {:ok, file} ->
         result =
           try do
-            with :ok <- private_mode(path, 0o600),
+            with :ok <- PrivateFS.secure_created(path),
                  :ok <- before_write.(stage),
                  :ok <- :file.write(file, data),
                  :ok <- :file.sync(file) do
@@ -369,7 +368,7 @@ defmodule Chronos.Project.StoreDisk do
 
   defp read_regular(path, fun) do
     with {:ok, %File.Stat{type: :regular} = stat} <- checked_read(File.lstat(path)),
-         :ok <- check_private(stat),
+         :ok <- check_private(path, stat, :file),
          {:ok, file} <- checked_read(:file.open(path, [:read, :binary, :raw])) do
       try do
         fun.(file)
@@ -390,8 +389,8 @@ defmodule Chronos.Project.StoreDisk do
   end
 
   defp private_directory(dir) do
-    case File.mkdir(dir) do
-      :ok -> checked_write(private_mode(dir, 0o700), "create directory")
+    case PrivateFS.mkdir(dir) do
+      :ok -> :ok
       {:error, :eexist} -> existing_directory(dir)
       other -> checked_write(other, "create directory")
     end
@@ -399,41 +398,24 @@ defmodule Chronos.Project.StoreDisk do
 
   defp existing_directory(dir) do
     with {:ok, %File.Stat{type: :directory} = stat} <- checked_read(File.lstat(dir)) do
-      check_private(stat)
+      check_private(dir, stat, :directory)
     else
       {:ok, _} -> error(:invalid_input, "store", "Project storage must be a private directory.")
       other -> other
     end
   end
 
-  defp private_mode(path, mode) do
-    if match?({:unix, _}, :os.type()), do: File.chmod(path, mode), else: :ok
-  end
+  defp check_private(path, stat, kind) do
+    case PrivateFS.check(path, stat, kind) do
+      :ok ->
+        :ok
 
-  defp check_private(stat) do
-    if match?({:unix, _}, :os.type()) and (stat.mode &&& 0o077) != 0 do
-      error(:invalid_input, "store", "Project storage must not be accessible to other users.")
-    else
-      :ok
+      {:error, _} ->
+        error(:invalid_input, "store", "Project storage must be accessible only to your user.")
     end
   end
 
-  defp sync_directory(path) do
-    if match?({:unix, _}, :os.type()) do
-      result =
-        with {:ok, dir} <- :file.open(path, [:directory, :read, :raw]) do
-          try do
-            :file.sync(dir)
-          after
-            :file.close(dir)
-          end
-        end
-
-      checked_write(result, "sync directory")
-    else
-      :ok
-    end
-  end
+  defp sync_directory(path), do: checked_write(PrivateFS.sync_dir(path), "sync directory")
 
   defp project_dir(root, id) do
     with :ok <- existing_directory(root) do

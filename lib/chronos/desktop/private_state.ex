@@ -4,6 +4,26 @@ defmodule Chronos.Desktop.PrivateState do
   import Bitwise, only: [band: 2]
 
   def open do
+    case :os.type() do
+      {:win32, _} -> windows_open()
+      _ -> unix_open()
+    end
+  end
+
+  defp windows_open do
+    with {:ok, encoded_root} <- Chronos.Desktop.Windows.run("desktop-data"),
+         {:ok, root} <- encoded_root |> String.trim() |> Base.decode64(),
+         :absolute <- Path.type(root),
+         {:ok, <<_::binary-size(64)>> = secret} <- File.read(Path.join(root, "launch.key")) do
+      {:ok, secret, Path.join(root, "scenes"), Path.join(root, "projects")}
+    else
+      _ -> {:error, :private_state}
+    end
+  rescue
+    _ -> {:error, :private_state}
+  end
+
+  defp unix_open do
     with {uid, 0} <- System.cmd("/usr/bin/id", ["-u"]),
          {uid, ""} <- Integer.parse(String.trim(uid)),
          root when is_binary(root) <- data_dir(),
