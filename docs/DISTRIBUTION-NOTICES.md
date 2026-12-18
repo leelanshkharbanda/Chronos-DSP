@@ -100,10 +100,57 @@ Cowboy 2.14.2 and LiveView 0.20.17; the maintained gate rejected it. Keep any
 old recovery package's own notices with its own lock. Do not redistribute the
 older package under the new manifest.
 
-Linux and Windows must run this gate on their **own** staged bundles. Linux
-system libc and OpenSSL prerequisites differ from the Mac static linkage.
-For Windows, separately document the exact Microsoft VC runtime DLL versions,
-Authenticode identity and redistribution terms if they are copied into
-ERTS; a valid signature alone is not a notice or permission. Its package and
-support shim still need a native target trial. No collection result certifies
-a platform, compliance, install signature, or publication.
+### Debian x86-64, maintained installed trial
+
+The collector passed against the exact fresh installed unsigned Linux
+trial, source `7b7417091fda885320f862085ea0a56a1fe8e979`, archive SHA-256
+`b106a1aa870cb8412a8e1d58d7efa36d359edd4bf4bb1e091fd59f1a80945669`.
+It verified **66 component records, 103 notice files and 24 x86-64 ELF
+objects**, with no unresolved notices or imports on Debian 13.7. The Mix
+and Cargo lock digests match the maintained values above. The previous
+cross-copied trial directory was correctly rejected for extra AppleDouble
+files with JavaScript extensions; the fresh installed trial contains only
+the six expected vendored JavaScript assets.
+
+| Evidence | Receipt |
+| --- | --- |
+| Notice inventory SHA-256 | `6bef827baae16bfe0f1df3fa1348fb97fa76e8b0ac2a1e4121e894ea0c205467` |
+| Independent ELF dependency and digest inventory SHA-256 | `ef789b2c77b5d28328c47e2f9f02e6e587d75af95c1ca6ac9f974f80ca2584b4` |
+| Host-library resolution fingerprints SHA-256 | `1e6f380b46e4dfa95d181cc3a8060e108f47dabf6c64fc2cb675f7e01b375b1d` |
+
+The release bundles OTP 28.3.1 / ERTS 16.2, Elixir 1.19.5 and a native DSP
+library built with Rust 1.89.0. The 24 ELF objects are 16 files under
+`erts-16.2/bin/`, the ASN.1 NIF, the Chronos Rust NIF, three OTP
+`crypto-5.8/priv/lib/` files (including the shipped optional test engine),
+and three `runtime_tools-2.3/priv/lib/` files. The cached OTP runtime
+archive lacked source notice texts. The collection used the exact
+[OTP 28.3.1 source license](https://github.com/erlang/otp/blob/OTP-28.3.1/LICENSE.txt)
+and the 12 matching tagged supplemental notices. Elixir and Rust notices
+came from the exact cached toolchains.
+
+The checked ELF dependencies resolved to **host** libraries. The host
+families were glibc/loader/libm (glibc 2.41), OpenSSL, GCC support
+(`libgcc_s` SONAME 1), GNU C++ (`libstdc++` file suffix 6.0.33), ncurses
+(`libtinfo` 6.5), zlib (1.3.1) and zstd (1.5.7). Suffixes are observed
+library filenames, not Debian package revisions. The collector retained
+the locally installed Debian notice for each as external. Two OTP crypto
+objects contain system-search runpaths. Re-run the loader check on every
+target used for qualification; the largest observed GLIBC symbol
+requirement in this package was 2.38, which is not a certified minimum OS.
+
+A separate non-root loopback-only clean boot from the installed release
+queried OTP `:crypto.info_lib()` and checked the actual process mappings.
+It loaded **OpenSSL 3.5.10** from the host
+`/usr/lib/x86_64-linux-gnu/libcrypto.so.3`. The exact crypto file was not a
+bundled or statically linked copy, unlike the tested Mac candidate. Do not
+substitute the version of an `openssl` command from PATH for this check.
+
+### Other packages
+
+Run the gate for each new Linux and Mac candidate and separately on an
+actual staged Windows bundle. For Windows, document the exact Microsoft VC
+runtime DLL versions, Authenticode identity and redistribution terms if they
+are copied into ERTS; a valid signature alone is not a notice or permission.
+Its package and support shim still need a native target trial. None of these
+collection results certifies compliance, a physical clean-device minimum,
+signed upgrades, or publication.
