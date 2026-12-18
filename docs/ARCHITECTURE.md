@@ -11,6 +11,16 @@ dashboard renders a top-down XY view.
 - `native/chronos_dsp/`: Rust NIF data plane, compiled by Rustler into
   `priv/native/chronos_dsp.so` during `mix compile`.
 
+## Experiment settings
+
+Studio and transport adapters translate inputs into `Chronos.RunState`.
+`SimServer` owns the selected world and clock, then hands the resolved
+inputs to `SimFrame` and `Sim`. The native and reference DSP renderers
+consume the same packed paths and scalar values. Channel math and its
+low-level defaults stay in the physics modules; they do not override a
+resolved run. See the [settings matrix](design/run-settings.md) for the
+illustrative studio and legacy profiles.
+
 ## Module map
 
 | Module | Responsibility |
@@ -24,6 +34,7 @@ dashboard renders a top-down XY view.
 | `Chronos.Channel.Diffraction` | ITU-R P.526 knife-edge paths (default) and opt-in UTD paths around blocking-wall edges. |
 | `Chronos.Channel.Transmission` | One transmission path per blocked segment, summing crossed-wall transmission losses. |
 | `Chronos.Material` | Illustrative 11-material catalogue: reflection, transmission, and diffraction losses in dB. |
+| `Chronos.RunState` | Owns effective run settings, studio defaults, field validation, legacy default profiles and versioned settings recordings. |
 | `Chronos.Scenario` | Built-in `orbit` / `open_field` / `statistical_tdl` worlds, viewport bounds, per-tick kinematics, and the channel options a scenario implies. |
 | `Chronos.Packing` | Little-endian binary format for complex blocks (8 bytes/sample) and paths (24 bytes/path). |
 | `Chronos.DSP` | NIF entry point, artifact presence/magic validation, one-time fallback warning, and fail-fast in production. |
@@ -51,7 +62,7 @@ dashboard renders a top-down XY view.
 | `ChronosWeb.SimulationController` | `POST /api/simulate`: stateless JSON metrics + DSP snapshot. |
 | `ChronosWeb.ExportController` | `GET /api/export/{metrics,history,samples}`: CSV-only export. |
 | `ChronosWeb.SceneController` | `GET/POST/DELETE /api/scenes`: named-scene CRUD with uniform JSON errors. |
-| `ChronosWeb.ApiParams` | Endpoint-wide `/api/*` request rules (query/reserved-field rejection), JSON parser, shared seed ceiling + tx-power bounds/validation + link-budget validation + query-integer validation. |
+| `ChronosWeb.ApiParams` | Endpoint-wide `/api/*` request rules, JSON parsing and transport translation; run settings resolve in `Chronos.RunState`. |
 | `ChronosWeb.TelemetryPlug` | Emits `[:chronos, :api, :request]` start/stop events (duration, method, path, status) for `/api/*` requests; halt-safe. |
 | `ChronosWeb.ClientIp` | `RemoteIp` wrapper: rewrites `conn.remote_ip` from trusted proxy headers when `CLIENT_IP_SOURCE` is configured; also parses socket `connect_info` headers. |
 | `ChronosWeb.RateLimitPlug` | Per-IP endpoint-class and global Hammer budgets for `/api/*`, plus the WebSocket connect brake; JSON 429 with `Retry-After`. |
@@ -78,7 +89,7 @@ tick are UI-local state.
 
 ## Data flow
 
-1. `SimLive` starts a `SimServer` with a scenario id, seed `7`, tick interval,
+1. `SimLive` starts a `SimServer` with a scenario id, seed `1`, tick interval,
    and noise power.
 2. `SimServer` owns the selected world and tick. Play and Step advance
    once before the studio renders. Wall and radio edits render that selection

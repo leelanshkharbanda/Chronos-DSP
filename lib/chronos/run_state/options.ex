@@ -82,7 +82,11 @@ defmodule Chronos.RunState.Options do
     unknown = Map.keys(params) -- allowed
 
     if profile == :studio and unknown != [] do
-      {:error, "unknown settings: #{unknown |> Enum.sort() |> Enum.join(", ")}"}
+      fields =
+        unknown |> Enum.sort() |> Enum.take(5) |> Enum.map_join(", ", &String.slice(&1, 0, 80))
+
+      suffix = if length(unknown) > 5, do: ", ...", else: ""
+      {:error, "unknown settings: #{fields}#{suffix}"}
     else
       params = Map.take(params, allowed)
 

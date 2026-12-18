@@ -1,7 +1,9 @@
 defmodule ChronosWeb.RunSettingsTest do
   use ChronosWeb.ConnCase, async: false
 
-  alias Chronos.DSP
+  import ChronosWeb.LiveViewHelpers
+
+  alias Chronos.{DSP, RunState}
   alias ChronosWeb.ApiSocket
 
   test "new HTTP and streaming runs share studio defaults at the same selected tick" do
@@ -47,6 +49,82 @@ defmodule ChronosWeb.RunSettingsTest do
 
     history = csv("history", %{settings_version: 1, scenario: "open_field", from: 7, to: 7})
     assert csv_rows(history) == csv_rows(metrics)
+  end
+
+  test "a paused studio config reopens the same built-in frame headlessly", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    input = """
+    settings_version=1
+    scenario=statistical_tdl
+    tick=7
+    seed=17
+    sample_rate=100000000
+    carrier_freq_hz=60000000000
+    modulation=qam16
+    delay_scale=5.5
+    link_budget=normalized
+    """
+
+    view
+    |> form("#config-import-form", %{"config" => input})
+    |> render_submit()
+
+    studio = assigns(view)
+    assert studio.frame.tick == 7
+    assert studio.frame.effective_seed == 24
+    assert {:ok, state} = RunState.from_text(studio.config_text)
+    assert state.tick == 7
+    assert state.delay_scale == 5.5
+    assert state.channel_model == {:statistical, :indoor_a}
+
+    json_input =
+      state
+      |> RunState.effective_settings()
+      |> Map.fetch!(:values)
+      |> Map.put(:settings_version, 1)
+
+    headless = simulate(json_input)
+    assert headless["dsp"] == studio.frame.dsp |> Jason.encode!() |> Jason.decode!()
+    assert headless["metrics"] == studio.frame.metrics |> Jason.encode!() |> Jason.decode!()
+
+    render_click(view, "scenario", %{"id" => "open_field"})
+    assert {:ok, other_scenario} = RunState.from_text(assigns(view).config_text)
+    assert other_scenario.channel_model == :geometric
+    assert other_scenario.delay_scale == 1.0
+  end
+
+  test "each non-default radio and model option round-trips independently" do
+    for {field, value, scenario} <- [
+          {"seed", 23, "warehouse"},
+          {"tx_power", 17, "warehouse"},
+          {"link_budget", "physical", "warehouse"},
+          {"tx_gain_dbi", 3.5, "warehouse"},
+          {"rx_gain_dbi", -2.0, "warehouse"},
+          {"sample_rate", 10_000_000, "warehouse"},
+          {"carrier_freq_hz", 60_000_000_000, "warehouse"},
+          {"noise_power", 0.15, "warehouse"},
+          {"noise_figure_db", 10, "warehouse"},
+          {"bandwidth_hz", 5_000_000, "warehouse"},
+          {"cable_loss_db", 5.0, "warehouse"},
+          {"modulation", "qam16", "warehouse"},
+          {"channel_model", "statistical:pedestrian_a", "warehouse"},
+          {"delay_scale", 9.0, "statistical_tdl"},
+          {"diffraction_model", "utd", "warehouse"},
+          {"max_bounces", 4, "warehouse"}
+        ] do
+      params = %{"settings_version" => 1, "scenario" => scenario, field => value}
+      result = simulate(params)
+      assert result["settings"]["values"][field] == value
+      {ack, frame} = stream(params)
+      assert ack["settings"] == result["settings"]
+      assert frame["dsp"] == result["dsp"]
+      response = csv("metrics", params)
+      assert response.status == 200
+      assert [header] = get_resp_header(response, "x-chronos-settings")
+      assert Jason.decode!(header) == result["settings"]
+    end
   end
 
   test "a carrier-only change reaches the same headless and streaming render" do

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Versioned run settings record the selected tick, models, radio values and
+  units. JSON, CSV and WebSocket reruns can opt into the same illustrative
+  defaults as the studio without changing the results of older requests.
+
 ### Fixed
 
 - Paused wall and radio edits now keep the displayed tick and noise realization.

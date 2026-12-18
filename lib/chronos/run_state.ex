@@ -12,6 +12,7 @@ defmodule Chronos.RunState do
   alias Chronos.RunState.Options
 
   @settings_version 1
+  @settings_version_text Integer.to_string(@settings_version)
   @defaults Options.defaults()
   @render_keys Keyword.keys(@defaults) -- [:scenario]
 
@@ -57,6 +58,9 @@ defmodule Chronos.RunState do
 
   @doc "Current version of the effective-settings input and recording."
   def settings_version, do: @settings_version
+
+  @doc "Option keys supported by a settings or compatibility profile."
+  def option_fields(profile), do: Options.allowed_fields(profile)
 
   @doc "Largest selected tick supported by the versioned rerun interfaces."
   def max_tick, do: Options.max_tick()
@@ -114,7 +118,9 @@ defmodule Chronos.RunState do
   end
 
   defp mark_selected_tick(query, %__MODULE__{tick: 0}), do: query
-  defp mark_selected_tick(query, _state), do: Map.put(query, "settings_version", "1")
+
+  defp mark_selected_tick(query, _state),
+    do: Map.put(query, "settings_version", @settings_version_text)
 
   @doc """
   Decodes and validates a query map into a run state.
@@ -144,7 +150,7 @@ defmodule Chronos.RunState do
     text =
       state
       |> scalar_map()
-      |> Map.put("settings_version", Integer.to_string(@settings_version))
+      |> Map.put("settings_version", @settings_version_text)
       |> put_world(state)
       |> Enum.sort_by(fn {key, _value} -> key end)
       |> Enum.map_join("\n", fn {key, value} -> "#{key}=#{value}" end)
@@ -303,7 +309,7 @@ defmodule Chronos.RunState do
   defp config_profile(params, legacy_profile) do
     case Map.fetch(params, "settings_version") do
       :error -> {:ok, legacy_profile}
-      {:ok, version} when version in [@settings_version, "1"] -> {:ok, :studio}
+      {:ok, version} when version in [@settings_version, @settings_version_text] -> {:ok, :studio}
       {:ok, _version} -> {:error, "settings_version must be #{@settings_version}"}
     end
   end

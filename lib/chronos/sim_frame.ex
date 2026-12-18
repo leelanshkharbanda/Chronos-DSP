@@ -155,6 +155,10 @@ defmodule Chronos.SimFrame do
     end
   end
 
+  @doc "Number of complex samples in a selected receiver block."
+  @spec sample_count() :: pos_integer()
+  def sample_count, do: @constellation_points
+
   @doc "Returns the same uncorrected first-receiver block used for frame metrics."
   @spec samples(World.t(), keyword()) :: [{float(), float()}]
   def samples(%World{} = world, opts) do

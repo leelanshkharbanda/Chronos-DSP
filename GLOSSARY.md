@@ -95,6 +95,12 @@ One browser connection's supervised simulation process, discarded on
 disconnect.
 _Avoid_: user, connection (in domain prose)
 
+**Effective run settings**:
+The resolved inputs for a selected frame, including omitted defaults, model
+choices, units, base seed and tick. They are distinct from measured results
+and from the older transport-specific defaults.
+_Avoid_: raw request params, profile (when the values are already resolved)
+
 **Tick**:
 One simulation step advancing 0.1 s of simulation time; the dashboard's
 wall-clock interval between ticks is fixed at 100 ms (there is no speed

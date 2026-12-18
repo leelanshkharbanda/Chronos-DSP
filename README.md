@@ -40,7 +40,7 @@ a deterministic pure-Elixir reference implementation otherwise.
 - **Controls**: play/pause, single step, reset, noise
   (off/low/medium/high), scenario switching (`orbit`, `open_field`,
   `statistical_tdl`), a sample-rate select (48 kHz default, 10 MHz, 100 MHz),
-  a link-budget select (`normalized` default, `physical`, `absolute`), TX/RX
+  a link-budget select (`absolute` studio default, `normalized`, `physical`), TX/RX
   antenna-gain sliders (-10..30 dBi, step 0.5, disabled in `normalized` mode
   where the gains have no effect), and (on the statistical scenario) an
   illustrative delay-scale input with a read-only profile/rms-delay-spread
@@ -307,11 +307,12 @@ overrides). The body must be `application/json` and at most 1 MB.
 | `cable_loss_db` | number | 0–1000 dB | `2` |
 | `delay_scale` | number | 0.1–1000 | `1.0` |
 
-The dashboard, the WebSocket subscribe and this JSON endpoint share one seed
-default, `1`, defined once in `ChronosWeb.ApiParams.default_seed/0`. It matches
-the engine's documented default (`Chronos.Sim.render/3`, `Chronos.SimFrame`,
-`Chronos.Channel.StatisticalTDL`), so the browser and the CLI/JSON contract see
-the same noisy channel realization.
+The table shows the unversioned contract. For new reruns, include
+`"settings_version": 1` to match the studio's illustrative settings and get
+the effective inputs with units. See [run settings and compatibility](docs/design/run-settings.md)
+for defaults, carrier presets, modulation, models, and the CSV and streaming forms.
+`Chronos.RunState` owns the default seed; versioned renders derive the same
+noise realization from the base seed and selected tick.
 
 `delay_scale` applies only to `statistical_tdl` (it is rejected for the
 geometric scenarios). It multiplies the M.1225 profile's excess tap delays and
@@ -458,9 +459,8 @@ above also apply to these export endpoints.
 0–4294967295; `tx_power` is an integer 0–30 dBm (default 10) that scales the
 rendered signal power while the noise floor stays unchanged; `sample_rate` is
 1000–100000000 Hz (default 48000), so high-rate exports resolve tap delays.
-`statistical_tdl`
-uses the default delay scale (`1.0`) on export: `delay_scale` is not an export
-query parameter in this slice. Each tick advances the scenario by 0.1 s.
+The optional `delay_scale` applies to statistical models. Each tick advances
+the scenario by 0.1 s.
 History steps the world incrementally from `from`, so its cost is bounded by
 `to` rather than re-simulating from zero per row.
 
@@ -488,10 +488,10 @@ curl -s 'localhost:4000/api/export/history?from=0&to=50&step=5&scenario=orbit' \
   -H 'accept: text/csv'
 ```
 
-The dashboard Export menu links to these endpoints with the active
-`link_budget`, `tx_gain_dbi`, `rx_gain_dbi`, and `sample_rate` (version 3 is
-the default). Scene-snapshot
-export for custom-edited worlds remains a planned follow-up.
+Add `settings_version=1` for new CSV reruns using the same resolved inputs
+and samples as the studio and JSON. Keep `X-Chronos-Settings` with the CSV if
+you need the effective settings. Unversioned requests keep their historical
+behavior. Edited-world portable replay remains a follow-up.
 
 ## Named scenes
 

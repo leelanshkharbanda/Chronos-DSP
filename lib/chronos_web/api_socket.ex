@@ -16,13 +16,13 @@ defmodule ChronosWeb.ApiSocket do
 
   `scenario` (default `orbit`), `tick_ms` (20..2000, default 100), `seed`
   (0..4_294_967_295, default `1` - shared with the dashboard and the JSON API
-  via `ChronosWeb.ApiParams.default_seed/0`), `sample_rate`, `noise_power`,
+  via `Chronos.RunState`), `sample_rate`, `noise_power`,
   `tx_power`, `link_budget`, `tx_gain_dbi`, `rx_gain_dbi`, `noise_figure_db`,
   `bandwidth_hz`, `cable_loss_db`, `delay_scale`, `max_bounces`,
   `diffraction_model`, and `channel_model` are optional. Every option is
-  validated by `ChronosWeb.ApiParams` - the same rules `POST /api/simulate`
-  applies - and forwarded to the session. `delay_scale` is only accepted with
-  the `statistical_tdl` scenario. Unknown fields are rejected so typos fail
+  resolved by `Chronos.RunState` before forwarding to the session. Unversioned
+  `delay_scale` requests require the `statistical_tdl` scenario. Version 1
+  inputs share the studio's effective settings and include them in the ack. Unknown fields are rejected so typos fail
   loudly. A second `subscribe` on a live session is an error; send `stop`
   first.
 
@@ -66,11 +66,6 @@ defmodule ChronosWeb.ApiSocket do
   @min_tick_ms 20
   @max_tick_ms 2_000
   @max_frame_bytes 262_144
-  # The subscribe option set mirrors POST /api/simulate's channel opts (minus
-  # the HTTP-only `tick`, plus the streaming-only `tick_ms`), validated wholly
-  # through ChronosWeb.ApiParams so the two surfaces cannot drift apart.
-  @subscribe_fields ~w(op scenario tick_ms seed sample_rate noise_power tx_power link_budget tx_gain_dbi rx_gain_dbi noise_figure_db bandwidth_hz cable_loss_db delay_scale max_bounces diffraction_model channel_model)
-
   @impl true
   def child_spec(_opts), do: :ignore
 
@@ -299,7 +294,9 @@ defmodule ChronosWeb.ApiSocket do
   defp validate_legacy_fields(%{"settings_version" => _version}), do: :ok
 
   defp validate_legacy_fields(params) do
-    case Map.keys(params) -- @subscribe_fields do
+    fields = ["op", "tick_ms" | RunState.option_fields(:legacy_stream)]
+
+    case Map.keys(params) -- fields do
       [] -> :ok
       fields -> {:error, "unknown fields: #{fields |> Enum.sort() |> Enum.join(", ")}"}
     end

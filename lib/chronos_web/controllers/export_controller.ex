@@ -123,8 +123,10 @@ defmodule ChronosWeb.ExportController do
     end
   end
 
-  defp parse_limit(params, :studio),
-    do: ApiParams.parse_query_integer(params, "limit", 128, 1, 128)
+  defp parse_limit(params, :studio) do
+    count = SimFrame.sample_count()
+    ApiParams.parse_query_integer(params, "limit", count, 1, count)
+  end
 
   defp parse_limit(params, :legacy_csv),
     do: ApiParams.parse_query_integer(params, "limit", 128, 1, 512)
