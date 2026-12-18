@@ -195,9 +195,7 @@ defmodule Chronos.CLI.Result do
       "- Receiver: ",
       inline(first.receiver_id),
       "\n",
-      "- Receiver model: ",
-      inline(first.frame.metrics.receiver.receiver_version),
-      "\n",
+      receiver_model_line(first),
       "- Transmitters: ",
       Enum.map_intersperse(first.source_ids, ", ", &inline/1),
       "\n",
@@ -240,6 +238,11 @@ defmodule Chronos.CLI.Result do
       "\nUse the JSON or samples CSV export for exact I/Q values. Blank cells are unavailable.\n"
     ]
   end
+
+  defp receiver_model_line(%{frame: %{metrics: %{receiver: %{receiver_version: version}}}}),
+    do: ["- Receiver model: ", inline(version), "\n"]
+
+  defp receiver_model_line(_run), do: []
 
   defp aligned_result?(result), do: result.schema_version == @aligned_schema_version
 
