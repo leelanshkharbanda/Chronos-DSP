@@ -16,20 +16,7 @@ defmodule ChronosWeb.LocalSweeps.Store do
   @job_pattern ~r/\A[0-9a-f]{64}\z/
 
   def source(%Projects{} = store, id) do
-    with {:ok, id} <- LocalProjects.id(id),
-         {:ok, draft} <- Projects.open_project(store, id),
-         {:ok, bytes} <- Projects.portable(draft) do
-      {:ok,
-       %{
-         project_id: id,
-         revision: draft.saved_revision,
-         generation: draft.generation,
-         snapshot_sha256: digest(bytes),
-         bytes: bytes,
-         project: draft.snapshot.project,
-         name: draft.snapshot.name
-       }}
-    end
+    with {:ok, id} <- LocalProjects.id(id), do: Projects.saved_source(store, id)
   end
 
   def create(%Projects{} = store, displayed, spec, %Plan{} = plan) do
@@ -143,7 +130,9 @@ defmodule ChronosWeb.LocalSweeps.Store do
     temp = Path.join(job.directory, ".state-" <> nonce())
 
     try do
-      with :ok <- write_new(temp, Jason.encode!(data)), do: File.rename(temp, path)
+      with :ok <- write_new(temp, Jason.encode!(data)),
+           :ok <- File.rename(temp, path),
+           do: sync_dir(job.directory)
     after
       File.rm(temp)
     end
@@ -210,7 +199,9 @@ defmodule ChronosWeb.LocalSweeps.Store do
       with :ok <- ensure_dir(temp),
            :ok <- write_new(Path.join(temp, @source), bytes),
            :ok <- write_new(Path.join(temp, @ledger), Jason.encode!(metadata)),
-           :ok <- File.rename(temp, directory) do
+           :ok <- sync_dir(temp),
+           :ok <- File.rename(temp, directory),
+           :ok <- sync_dir(root) do
         :ok
       else
         {:error, reason} when reason in [:eexist, :enotempty] -> existing_dir(directory)
@@ -241,8 +232,16 @@ defmodule ChronosWeb.LocalSweeps.Store do
     case File.mkdir(path) do
       :ok ->
         case File.chmod(path, 0o700) do
-          :ok -> existing_dir(path)
-          _ -> failure("The local sweep folder could not be made private.")
+          :ok ->
+            with :ok <- existing_dir(path),
+                 :ok <- sync_dir(Path.dirname(path)) do
+              :ok
+            else
+              _ -> failure("The local sweep folder could not be verified or synced.")
+            end
+
+          _ ->
+            failure("The local sweep folder could not be made private.")
         end
 
       {:error, :eexist} ->
@@ -282,6 +281,16 @@ defmodule ChronosWeb.LocalSweeps.Store do
     |> case do
       {:ok, result} -> result
       {:error, _} = error -> error
+    end
+  end
+
+  defp sync_dir(path) do
+    with {:ok, dir} <- :file.open(path, [:directory, :read, :raw]) do
+      try do
+        :file.sync(dir)
+      after
+        :file.close(dir)
+      end
     end
   end
 

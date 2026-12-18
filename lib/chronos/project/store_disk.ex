@@ -81,15 +81,19 @@ defmodule Chronos.Project.StoreDisk do
     end
   end
 
-  def load(_dir, nil), do: error(:not_found, "project", "No saved copy is available.")
-
   def load(dir, ref) do
+    with {:ok, snapshot, _bytes, _sha256} <- load_with_bytes(dir, ref), do: {:ok, snapshot}
+  end
+
+  def load_with_bytes(_dir, nil), do: error(:not_found, "project", "No saved copy is available.")
+
+  def load_with_bytes(dir, ref) do
     max_body = Project.max_bytes()
 
     with {:ok, {header, body}} <- read_snapshot(dir, ref, max_body),
          true <- digest(body) == header.sha256,
          {:ok, project} <- Project.decode(body) do
-      {:ok, %{name: header.name, notes: header.notes, project: project}}
+      {:ok, %{name: header.name, notes: header.notes, project: project}, body, header.sha256}
     else
       false -> damaged()
       {:error, _} = failure -> failure

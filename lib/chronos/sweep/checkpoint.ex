@@ -81,15 +81,22 @@ defmodule Chronos.Sweep.Checkpoint do
   def save_retry(%__MODULE__{} = store, run, row, engine) do
     with {:ok, %{"status" => "error"}} <- read_row(store, run, engine),
          {:ok, bytes} <- record(row),
-         :ok <- publish(store, retry_filename(run), bytes, &File.rename/2) do
-      {:ok, row}
+         :ok <- publish_retry(store, run, row, bytes) do
+      read_row(store, run, engine)
     else
       {:ok, row} -> {:ok, row}
       :missing -> failure("Cannot retry a case without a recorded failure.")
+      {:error, :eexist} -> read_row(store, run, engine)
       {:error, issue} when is_map(issue) -> {:error, issue}
       {:error, reason} -> write_error(reason)
     end
   end
+
+  defp publish_retry(store, run, %{"status" => "ok"}, bytes),
+    do: publish(store, retry_filename(run), bytes)
+
+  defp publish_retry(store, run, _failure, bytes),
+    do: publish(store, retry_error_filename(run), bytes, &File.rename/2)
 
   defp record(row) do
     payload = Jason.encode!(row)
@@ -133,8 +140,14 @@ defmodule Chronos.Sweep.Checkpoint do
     case read_record(store, row_filename(run), run, engine) do
       {:ok, %{"status" => "error"} = original} ->
         case read_record(store, retry_filename(run), run, engine) do
-          :missing -> {:ok, original}
-          outcome -> outcome
+          :missing ->
+            case read_record(store, retry_error_filename(run), run, engine) do
+              :missing -> {:ok, original}
+              outcome -> outcome
+            end
+
+          outcome ->
+            outcome
         end
 
       outcome ->
@@ -218,7 +231,7 @@ defmodule Chronos.Sweep.Checkpoint do
              :ok <- :file.write(device, bytes),
              :ok <- :file.sync(device),
              :ok <- File.close(device) do
-          commit.(temp, final)
+          with :ok <- commit.(temp, final), do: sync_dir(store.directory)
         end
       after
         File.close(device)
@@ -227,9 +240,24 @@ defmodule Chronos.Sweep.Checkpoint do
     end
   end
 
+  defp sync_dir(path) do
+    if match?({:unix, _}, :os.type()) do
+      with {:ok, dir} <- :file.open(path, [:directory, :read, :raw]) do
+        try do
+          :file.sync(dir)
+        after
+          :file.close(dir)
+        end
+      end
+    else
+      :ok
+    end
+  end
+
   defp sha256(bytes), do: Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
   defp row_filename(run), do: "case-#{run.index}.json"
   defp retry_filename(run), do: "retry-#{run.index}.json"
+  defp retry_error_filename(run), do: "retry-error-#{run.index}.json"
 
   defp write_error(reason),
     do: failure("Cannot write the checkpoint: #{:file.format_error(reason)}.")

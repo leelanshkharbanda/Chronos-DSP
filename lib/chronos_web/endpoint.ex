@@ -99,7 +99,7 @@ defmodule ChronosWeb.Endpoint do
     from: :chronos,
     gzip: true,
     # `:only` matches the first path segment, so serve the whole vendor dir.
-    only: ~w(app.js app.css local_projects.css js vendor)
+    only: ~w(app.js app.css local_projects.css local_sweeps.css js vendor)
   )
 
   plug(Plug.Static,

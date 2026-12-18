@@ -91,9 +91,9 @@ defmodule Chronos.Sweep do
           else: not Map.has_key?(saved, run.id)
       end)
 
-    Enum.reduce_while(pending, {progress, saved}, fn run, {progress, rows} ->
+    Enum.reduce_while(pending, {progress, saved, false}, fn run, {progress, rows, false} ->
       if tools.cancelled?.() do
-        {:halt, {progress, rows}}
+        {:halt, {progress, rows, true}}
       else
         tools.on_case.(run.id)
         row = run_case(plan, run, engine)
@@ -108,7 +108,7 @@ defmodule Chronos.Sweep do
             progress = replace_count(progress, rows[run.id], row)
             tools.report.(progress, row)
             Process.sleep(@pause_ms)
-            {:cont, {progress, Map.put(rows, run.id, row)}}
+            {:cont, {progress, Map.put(rows, run.id, row), false}}
 
           error ->
             {:halt, error}
@@ -119,9 +119,9 @@ defmodule Chronos.Sweep do
       {:error, _} = failure ->
         failure
 
-      {progress, rows} ->
-        status = if tools.cancelled?.(), do: :cancelled, else: :partial
-        build_result(plan, engine, progress, rows, status, tools.cancelled?.())
+      {progress, rows, stopped?} ->
+        status = if stopped?, do: :cancelled, else: :partial
+        build_result(plan, engine, progress, rows, status, stopped?)
     end
   end
 
@@ -130,13 +130,9 @@ defmodule Chronos.Sweep do
   defp replace_count(progress, previous, row) do
     metrics = if previous["status"] == "ok", do: :succeeded, else: :failed
 
-    progress
-    |> Map.update!(:completed, &(&1 - 1))
-    |> Map.update!(metrics, &(&1 - 1))
-    |> count_replaced(row)
+    prior = progress |> Map.update!(:completed, &(&1 - 1)) |> Map.update!(metrics, &(&1 - 1))
+    count_row(row, prior)
   end
-
-  defp count_replaced(progress, row), do: count_row(row, progress)
 
   defp build_result(plan, engine, counts, rows, incomplete_status, cancelled? \\ false) do
     status =

@@ -94,6 +94,24 @@ defmodule Chronos.Project.Store do
     end)
   end
 
+  @doc "Reads the exact saved portable bytes and their verified SHA from one CAS generation."
+  def saved_source(%__MODULE__{} = store, id) do
+    StoreDisk.read(store.root, id, fn dir, generation, state ->
+      with {:ok, snapshot, bytes, sha256} <- StoreDisk.load_with_bytes(dir, state.saved) do
+        {:ok,
+         %{
+           project_id: id,
+           revision: state.saved.revision,
+           generation: generation,
+           snapshot_sha256: sha256,
+           bytes: bytes,
+           project: snapshot.project,
+           name: snapshot.name
+         }}
+      end
+    end)
+  end
+
   @doc "Reads the saved and recovery copies of a project from the same committed generation."
   def versions(%__MODULE__{} = store, id) do
     StoreDisk.read(store.root, id, fn dir, _generation, state ->

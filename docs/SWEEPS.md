@@ -2,8 +2,44 @@
 
 A sweep reruns one saved project case for each combination of wall material,
 carrier frequency, receiver, tick and base seed. It does not edit or advance
-the open Studio experiment. Use the bundled offline command-line runner; no web
-server is needed.
+the open Studio experiment. Run a study in the private desktop Studio or use
+the bundled offline command-line runner without opening a browser.
+
+## Run a study in Studio
+
+Open a manually saved project and choose **Project tools → Sweep saved
+case** from its measurement bench. Choose the source case, wall, materials,
+carriers in Hz, receivers, ticks and seeds. To try one case first, leave the
+numeric axes blank. Use **Preview study** to check the exact count, estimated
+work and selected inputs. The preview does not start rendering. **Start
+study** freezes the exact portable bytes from the manual save, including its
+saved revision, CAS generation, SHA-256 digest, selected case and propagation
+model. If the project changed after preview, reload before starting. A later
+edit or save never changes an existing sweep.
+
+**Stop after current case** waits for the in-flight case to record its
+outcome. Open a study again from **Saved studies** after closing the page or
+restarting Studio. **Resume remaining cases** runs only unrecorded cases.
+**Retry failed cases only** runs recorded failures at their existing IDs;
+successful attempts are retained. If checkpoint output fails, download the
+other verified rows before repairing the disk issue. A damaged row must be
+recovered before resuming the same checkpoint, so it is never silently
+overwritten.
+
+Use the case ledger to inspect which inputs changed and view selected power,
+BER, bit and sample counts, exact seeds and engine. Each power measurement
+carries its own unit. The comparison refuses a power difference if units
+differ. Across-seed summaries group like settings and average only linear
+renderer power. Use **Downloads and replay** for raw rows CSV, summary CSV,
+JSON with I/Q, and the source project and sweep specification for CLI
+replay. Desktop exports also identify the frozen saved revision, generation
+and exact portable-file digest, distinct from the canonical plan digest.
+
+Sweeps, snapshots and downloads are private to the authorized desktop session
+and are stored locally outside named scenes. They are not available in the
+hosted demo. The Studio uses the bounded runner below rather than a browser
+simulation. An interaction during a sweep does not establish the 100 ms
+cadence or laptop capacity; those need separate release measurements.
 
 ## Compare concrete and glass at two carrier frequencies
 
@@ -134,3 +170,21 @@ The check uses separate packaged processes: it interrupts a native 256-case
 sweep, inspects the checkpoint, finishes it with a deliberately failed export,
 and compares a fresh export with an uninterrupted run. This tests result
 identity and recovery, not sustained desktop performance.
+
+### Verify the Studio workflow
+
+```sh
+MIX_ENV=prod mix release --overwrite
+npm --prefix qa/browser ci --include=dev --ignore-scripts --no-audit --no-fund
+npm --prefix qa/browser run install:chromium
+node scripts/e2e_local_sweeps.mjs _build/prod/rel/chronos
+```
+
+Pass an optional second path to capture scratch screenshots at 640 and 1280
+pixels in both themes. The browser test uses the bundled macOS/Unix launcher,
+native DSP, a private temporary data directory, and a separate packaged CLI
+process. It imports the wall project, previews a multi-axis plan, stops and
+reopens it in a fresh process, and compares the selected case to the actual
+CLI down to the I/Q samples and units. The test adds a failed row and blocks
+a checkpoint write in its own scratch copy to verify the error and recovery
+paths. It does not claim a human usability pass or certify a platform.
