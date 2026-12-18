@@ -313,6 +313,7 @@ defmodule ChronosWeb.SimComponents do
   end
 
   attr(:bench, :boolean, default: false)
+  attr(:allow_revert, :boolean, default: true)
   attr(:tick, :integer, default: 0)
   attr(:running, :boolean, required: true)
   attr(:frame_revision, :integer, default: nil)
@@ -346,6 +347,7 @@ defmodule ChronosWeb.SimComponents do
           <.undo_icon />Undo
         </button>
         <button
+          :if={@allow_revert}
           class="button ghost"
           phx-click="revert_to_saved"
           disabled={not @scene_dirty}

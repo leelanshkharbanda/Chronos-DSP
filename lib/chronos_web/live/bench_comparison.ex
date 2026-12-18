@@ -6,6 +6,7 @@ defmodule ChronosWeb.BenchComparison do
   alias Chronos.{RunState, Timestep}
 
   attr(:comparison, :map, required: true)
+  attr(:returnable, :boolean, default: true)
 
   def panel(assigns) do
     comparison = assigns.comparison
@@ -106,7 +107,7 @@ defmodule ChronosWeb.BenchComparison do
             <div><dt>B / V noise seeds</dt><dd><%= @baseline.frame.effective_seed %> / <%= @variant.frame.effective_seed %></dd></div>
           </dl>
           <p class="muted">Illustrative propagation and noise settings. These are simulations, not field measurements.</p>
-          <div class="bench-case-returns">
+          <div :if={@returnable} class="bench-case-returns">
             <button type="button" class="button small" phx-click="bench_open_case" phx-value-side="baseline">Open pinned frame</button>
             <button type="button" class="button small" phx-click="bench_open_case" phx-value-side="variant">Open active frame</button>
           </div>

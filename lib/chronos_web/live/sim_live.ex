@@ -359,7 +359,7 @@ defmodule ChronosWeb.SimLive do
                frame_revision: revision,
                tick: tick,
                case_name:
-                 if(socket.assigns.live_action == :wall_lab,
+                 if(socket.assigns.bench_workspace,
                    do: bench_case_name(socket.assigns.frame, socket.assigns.scenario)
                  )
              })}
@@ -423,6 +423,14 @@ defmodule ChronosWeb.SimLive do
 
   def handle_event(
         "bench_open_case",
+        _params,
+        %{assigns: %{local_project_session: session}} = socket
+      )
+      when is_map(session),
+      do: {:noreply, socket}
+
+  def handle_event(
+        "bench_open_case",
         %{"side" => side},
         %{assigns: %{bench_comparing: true, bench_comparison: %{} = comparison}} = socket
       )
@@ -483,6 +491,16 @@ defmodule ChronosWeb.SimLive do
         {:noreply, socket}
     end
   end
+
+  def handle_event(
+        "revert_to_saved",
+        _params,
+        %{assigns: %{local_project_session: session}} = socket
+      )
+      when is_map(session),
+      do:
+        {:noreply,
+         put_error(socket, "Reload the saved version from Projects to discard this draft.")}
 
   def handle_event("revert_to_saved", _params, socket) do
     case socket.assigns do
@@ -1017,12 +1035,12 @@ defmodule ChronosWeb.SimLive do
             </svg>
           </span>
           <div>
-            <h1><%= if @live_action == :wall_lab, do: "Chronos Studio", else: "Chronos-DSP" %></h1>
-            <p><%= if @live_action == :wall_lab, do: "Measurement bench", else: "Real-time wireless propagation lab" %></p>
+            <h1><%= if @bench_workspace, do: "Chronos Studio", else: "Chronos-DSP" %></h1>
+            <p><%= if @bench_workspace, do: "Measurement bench", else: "Real-time wireless propagation lab" %></p>
           </div>
         </div>
         <div class="topbar-right">
-          <a :if={@live_action != :wall_lab || @bench_comparing} class="button ghost small" href="/studio">Start</a>
+          <a :if={!@bench_workspace || @bench_comparing} class="button ghost small" href="/studio">Start</a>
           <span class={["status", @running && "is-live"]}>
             <span class="status-dot" aria-hidden="true"></span>
             <%= if @running, do: "Live", else: "Paused" %>
@@ -1032,14 +1050,14 @@ defmodule ChronosWeb.SimLive do
             title={if @nif_loaded, do: "Native Rust signal renderer", else: "Elixir reference renderer"}
           >
             <%= cond do %>
-              <% !@nif_loaded && @live_action == :wall_lab -> %>Reference engine
+              <% !@nif_loaded && @bench_workspace -> %>Reference engine
               <% !@nif_loaded -> %>Reference fallback
-              <% @live_action == :wall_lab -> %>Native engine
+              <% @bench_workspace -> %>Native engine
               <% true -> %>Native NIF
             <% end %>
           </span>
           <button type="button" class="button ghost small topbar-cmd-btn" data-lab-menu aria-expanded="false" title="Guided RF lab experiments">RF Labs</button>
-          <details :if={@live_action == :wall_lab} class="bench-exports">
+          <details :if={@bench_workspace} class="bench-exports">
             <summary class="button ghost small">Export</summary>
             <div>
               <button type="button" class="button ghost small" data-action="snapshot-png">Stage PNG</button>
@@ -1047,9 +1065,9 @@ defmodule ChronosWeb.SimLive do
               <button type="button" class="button ghost small" data-action="export-report">RF report</button>
             </div>
           </details>
-          <button :if={@live_action != :wall_lab} type="button" class="button ghost small topbar-cmd-btn" data-action="snapshot-png" title="Save stage PNG snapshot">PNG</button>
-          <button :if={@live_action != :wall_lab} type="button" class="button ghost small topbar-cmd-btn" data-action="copy-scene-json" title="Copy scene JSON to clipboard">JSON</button>
-          <button :if={@live_action != :wall_lab} type="button" class="button ghost small topbar-cmd-btn" data-action="export-report" title="Download Markdown RF engineering report">Report</button>
+          <button :if={!@bench_workspace} type="button" class="button ghost small topbar-cmd-btn" data-action="snapshot-png" title="Save stage PNG snapshot">PNG</button>
+          <button :if={!@bench_workspace} type="button" class="button ghost small topbar-cmd-btn" data-action="copy-scene-json" title="Copy scene JSON to clipboard">JSON</button>
+          <button :if={!@bench_workspace} type="button" class="button ghost small topbar-cmd-btn" data-action="export-report" title="Download Markdown RF engineering report">Report</button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="command-palette" title="Command palette (Cmd/Ctrl+K)">Commands <kbd>⌘K</kbd></button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="shortcuts" title="Keyboard shortcuts (?)">?</button>
         </div>
@@ -1068,6 +1086,7 @@ defmodule ChronosWeb.SimLive do
       <.transport_controls
         :if={@bench_workspace && !@bench_comparing}
         bench
+        allow_revert={!@local_project_session}
         tick={@frame.tick}
         running={@running}
         frame_revision={@frame_revision}
@@ -1102,7 +1121,11 @@ defmodule ChronosWeb.SimLive do
         </:actions>
       </.transport_controls>
 
-      <BenchComparison.panel :if={@bench_comparing} comparison={@bench_comparison} />
+      <BenchComparison.panel
+        :if={@bench_comparing}
+        comparison={@bench_comparison}
+        returnable={!@local_project_session}
+      />
 
       <section class="workspace" hidden={@bench_comparing}>
         <nav :if={@bench_workspace} class="bench-spine" aria-label="Workbench cases">
@@ -1164,7 +1187,7 @@ defmodule ChronosWeb.SimLive do
               </section>
             </:caption>
           </.scene_stage>
-          <.stats_strip frame={@frame} baseline={@baseline} compact={@live_action == :wall_lab} />
+          <.stats_strip frame={@frame} baseline={@baseline} compact={@bench_workspace} />
           <div
             id="bench-dock-splitter"
             class="dock-splitter"

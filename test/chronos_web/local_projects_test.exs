@@ -201,11 +201,18 @@ defmodule ChronosWeb.LocalProjectsTest do
 
     assert has_element?(view, "#local-project .project-panel-head")
     refute has_element?(view, "#share-url")
+    refute has_element?(view, ~s(button[phx-click="revert_to_saved"]))
     assert assigns(view).frame == expected.frame
     assert assigns(view).run_state.model_version == Chronos.Channel.Version.legacy()
     refute assigns(view).running
 
+    render_click(view, "pin_baseline")
     render_click(view, "add_wall")
+    assert length(assigns(view).frame.walls) == 2
+    render_click(view, "bench_compare")
+    assert has_element?(view, "#bench-comparison-title")
+    refute has_element?(view, ~s(button[phx-click="bench_open_case"]))
+    render_click(view, "bench_close_compare")
     assert length(assigns(view).frame.walls) == 2
     assert assigns(view).frame.model_version == Chronos.Channel.Version.legacy()
     render_click(view, "undo")
@@ -216,6 +223,11 @@ defmodule ChronosWeb.LocalProjectsTest do
 
     assert settings.model_version == Chronos.Channel.Version.legacy()
     assert observed.samples == expected.samples
+
+    render_change(view, "set_tx_power", %{"value" => "14"})
+    assert assigns(view).run_state.model_version == Chronos.Channel.Version.legacy()
+    render_change(view, "set_tx_power", %{"value" => "10"})
+    assert assigns(view).frame == expected.frame
 
     render_submit(element(view, "#local-project form[phx-submit=save]"), %{
       name: "Typed wall experiment",
