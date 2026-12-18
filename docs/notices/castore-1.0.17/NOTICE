@@ -1,0 +1,13 @@
+CAStore 1.0.17 declares Apache-2.0 for the Elixir application in its Hex
+metadata. The package and upstream v1.0.17 tree do not include a separate
+application license file. LICENSE-Apache-2.0 is the Apache standard text,
+not a replacement component copyright statement.
+
+The packaged priv/cacerts.pem header attributes the certificate data to
+Mozilla and its conversion to curl's mk-ca-bundle.pl 1.30. curl publishes
+that converted certificate bundle under MPL 2.0 (see LICENSE-MPL-2.0).
+
+Published source: https://github.com/elixir-mint/castore/tree/v1.0.17
+Certificate source and license: https://curl.se/docs/caextract.html
+Exact packaged certificate bundle SHA-256:
+c71612d7a5bf1c975b45d3f432384a7e5c1abfadb1c755dbd752fcabe01c39c4
