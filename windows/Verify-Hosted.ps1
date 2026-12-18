@@ -1,0 +1,139 @@
+# This driver refuses to build anywhere other than the disposable public Windows job.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+    $env:GITHUB_REPOSITORY -cne 'leelanshkharbanda/Chronos-DSP' -or
+    $env:GITHUB_REF -cne 'refs/heads/wayfinder/implementation' -or $env:GITHUB_EVENT_NAME -cne 'push' -or
+    $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1 -or
+    -not [Environment]::Is64BitProcess) { throw 'Requires the disposable public Windows x64 verification job.' }
+$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'The disposable Windows VM could not provision a separate standard-user fixture.'
+}
+
+$repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+. (Join-Path $repo 'priv/windows/Security.ps1')
+. (Join-Path $PSScriptRoot 'Package.ps1')
+$system = [Environment]::SystemDirectory
+$psExe = Join-Path $system 'WindowsPowerShell/v1.0/powershell.exe'
+$fixture = Join-Path ([IO.Path]::GetPathRoot($system)) ('Chronos CI ' + [Guid]::NewGuid().ToString('N'))
+$signIn = 'ChronosCI' + [Guid]::NewGuid().ToString('N').Substring(0, 10)
+$password = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N') + 'A2!') -AsPlainText -Force
+$credential = [Management.Automation.PSCredential]::new(('.\' + $signIn), $password)
+$account = $null
+$tools = $null
+$phase = 'isolated Windows fixture'
+
+function Receive-Pinned([string] $Url, [string] $File, [string] $Digest) {
+    Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $File -TimeoutSec 90
+    $actual = (Get-FileHash -LiteralPath $File -Algorithm ('SHA' + (4 * $Digest.Length))).Hash
+    if ($actual -ine $Digest) { throw 'Official distribution checksum mismatch.' }
+}
+
+function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) {
+    # Never mirror unfiltered compiler, child-process or application output to public logs.
+    $out = Join-Path $tools ('capture-' + $Mode + '.out')
+    $err = Join-Path $tools ('capture-' + $Mode + '.err')
+    $params = @{
+        FilePath = $psExe
+        ArgumentList = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "' + $Script + '" -Mode ' + $Mode
+        WorkingDirectory = $tools
+        RedirectStandardOutput = $out
+        RedirectStandardError = $err
+        Wait = $true
+        PassThru = $true
+    }
+    if ($StandardUser) {
+        $params.WorkingDirectory = $fixture
+        $params.Credential = $credential
+        $params.LoadUserProfile = $true
+    }
+    if (-not $StandardUser) {
+        $params.ArgumentList += ' -BuildRoot "' + $tools + '"'
+    }
+    $process = Start-Process @params
+    try {
+        Get-Content -LiteralPath $out | Where-Object {
+            $_ -cmatch '\APASS: [A-Za-z0-9 ,.+:()/-]+\z'
+        } | Write-Output
+        if ($process.ExitCode -ne 0) {
+            $reason = @(Get-Content -LiteralPath $err | Where-Object { $_ -cmatch '\ABLOCKED: [A-Za-z0-9 ,.+:()/-]+\z' })
+            throw ("Windows proof failed at " + $Mode + '. ' + ($reason -join ' '))
+        }
+    } finally {
+        $process.Dispose()
+        [IO.File]::Delete($out)
+        [IO.File]::Delete($err)
+    }
+}
+
+try {
+    $tools = Join-Path $env:RUNNER_TEMP ('chronos-tools-' + [Guid]::NewGuid().ToString('N'))
+    Initialize-PrivateDirectory $tools
+    $account = New-LocalUser -Name $signIn -Password $password
+    $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+    if ($account.SID.Value -notin @(Get-LocalGroupMember -SID $users | ForEach-Object { $_.SID.Value })) {
+        Add-LocalGroupMember -SID $users -Member $account
+    }
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in @($account.SID, (Get-UserSid), [Security.Principal.SecurityIdentifier]::new('S-1-5-18'))) {
+        $rights = if ($sid.Value -eq $account.SID.Value) { 'ReadAndExecute' } else { 'FullControl' }
+        $rule = [Security.AccessControl.FileSystemAccessRule]::new($sid, $rights,
+            'ContainerInherit, ObjectInherit', 'None', 'Allow')
+        $acl.AddAccessRule($rule)
+    }
+    [void] [IO.Directory]::CreateDirectory($fixture, $acl)
+    Copy-Item -LiteralPath $PSScriptRoot -Destination (Join-Path $fixture 'windows') -Recurse
+    [void] [IO.Directory]::CreateDirectory((Join-Path $fixture 'priv'))
+    Copy-Item -LiteralPath (Join-Path $repo 'priv/windows') -Destination (Join-Path $fixture 'priv/windows') -Recurse
+    Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $fixture
+    $proof = Join-Path $fixture 'windows/Test-Hosted.ps1'
+    Invoke-Proof $proof Host -StandardUser
+    $phase = 'pinned build prerequisites'
+
+    $versions = @(Get-Content -LiteralPath (Join-Path $repo '.tool-versions'))
+    if (($versions -join ';') -cne 'erlang 28.3.1;elixir 1.19.5-otp-28;rust 1.89.0') {
+        throw 'The tool pin manifest must be reviewed when .tool-versions changes.'
+    }
+    $otpZip = Join-Path $tools 'otp.zip'
+    $elixirZip = Join-Path $tools 'elixir.zip'
+    $otpDir = Join-Path $tools 'otp'
+    $elixirDir = Join-Path $tools 'elixir'
+    Receive-Pinned 'https://github.com/erlang/otp/releases/download/OTP-28.3.1/otp_win64_28.3.1.zip' $otpZip 'dc01617f3b076aeab6e64eb2738ec82399f7716957337b6c8317aa5f74e18df4'
+    Receive-Pinned 'https://github.com/elixir-lang/elixir/releases/download/v1.19.5/elixir-otp-28.zip' $elixirZip 'ca481510feb6dabc875bba43e44b25c7abafa53bd7a103639851b7aeace8a022'
+    Expand-Archive -LiteralPath $otpZip -DestinationPath $otpDir
+    Expand-Archive -LiteralPath $elixirZip -DestinationPath $elixirDir
+    $erl = @(Get-ChildItem -LiteralPath $otpDir -Recurse -File -Filter 'erl.exe' | Where-Object {
+        $_.Directory.Name -eq 'bin' -and $_.Directory.Parent.Name -notlike 'erts-*'
+    })
+    $mix = @(Get-ChildItem -LiteralPath $elixirDir -Recurse -File -Filter 'mix.bat')
+    if ($erl.Count -ne 1 -or $mix.Count -ne 1) { throw 'Unexpected pinned OTP or Elixir archive layout.' }
+    $env:PATH = $erl[0].Directory.FullName + ';' + $mix[0].Directory.FullName + ';' + $env:PATH
+
+    $hex = Join-Path $tools 'hex-2.8.0.ez'
+    $rebar = Join-Path $tools 'rebar3-3.22.0'
+    Receive-Pinned 'https://builds.hex.pm/installs/1.16.0/hex-2.8.0.ez' $hex 'eebc19185a25541c5c6e99130a023d393ae3b414fad3f72ee49b86ac260c4c6f618c5271c6a0ac2a58dc315c78350958acb735c3bc53476c3099a2aef19d7ec8'
+    Receive-Pinned 'https://builds.hex.pm/installs/1.15.0-rc.0/rebar3-3.22.0' $rebar '7e000ef1ba7f827e6dbae120aa3a19cf25d277d00fc280a142ff19e9b11f378423122cba475a2b6735ffbf80d011e9b5dbccb720afb0dc07c5ad5cd5d20cdb8b'
+    $env:CHRONOS_VERIFY_HEX = $hex
+    $env:CHRONOS_VERIFY_REBAR = $rebar
+    $env:CHRONOS_VERIFY_REPO = $repo
+    $env:MIX_HOME = Join-Path $tools 'mix'
+    $env:HEX_HOME = Join-Path $tools 'hex'
+    $env:RUSTUP_TOOLCHAIN = '1.89.0-x86_64-pc-windows-msvc'
+    # The isolated user has read-only access to the fixture, no access to build tools.
+    Invoke-Proof (Join-Path $PSScriptRoot 'Test-Hosted.ps1') Build
+    Copy-Item -LiteralPath (Join-Path $tools 'trial-a.zip') -Destination $fixture
+
+    $phase = 'standard-user package lifecycle'
+    Invoke-Proof $proof Lifecycle -StandardUser
+} catch {
+    if ($_.Exception.Message -cmatch '\AWindows proof failed at [A-Za-z0-9 .:/()-]+\z') { throw $_.Exception.Message }
+    throw ('Windows verification failed during ' + $phase + '. No artifacts were published.')
+} finally {
+    if ($null -ne $account) {
+        # The entire VM, including this account's generated user profile, is discarded by GitHub.
+        Remove-LocalUser -SID $account.SID -ErrorAction SilentlyContinue
+    }
+    if ([IO.Directory]::Exists($fixture)) { [IO.Directory]::Delete($fixture, $true) }
+    if ($tools -and [IO.Directory]::Exists($tools)) { [IO.Directory]::Delete($tools, $true) }
+}

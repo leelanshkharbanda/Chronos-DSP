@@ -69,7 +69,7 @@ function Read-Manifest($Meta) {
                             'examples/open-field-wall.chronos.json', 'notices/Chronos-LICENSE.txt')) {
         if (-not $files.ContainsKey($required)) { throw 'A required release component is missing.' }
     }
-    foreach ($pattern in @('\Aerts-[^/]+/bin/erl\.exe\z', '\Aerts-[^/]+/bin/beam\.dll\z',
+    foreach ($pattern in @('\Aerts-[^/]+/bin/erl\.exe\z', '\Aerts-[^/]+/bin/beam\.smp\.dll\z',
             '\Aerts-[^/]+/bin/erlexec\.dll\z', '\Alib/chronos-[^/]+/priv/native/chronos_dsp\.dll\z',
             '\Alib/chronos-[^/]+/priv/static/app\.js\z', '\Alib/chronos-[^/]+/priv/windows/ChronosStorage\.exe\z', '\Alib/chronos-[^/]+/priv/windows/Platform\.ps1\z')) {
         if (@($files.Keys | Where-Object { $_ -cmatch $pattern }).Count -ne 1) {

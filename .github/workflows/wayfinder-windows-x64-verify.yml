@@ -1,0 +1,49 @@
+name: Wayfinder Windows x64 verification
+
+on:
+  push:
+    branches: [wayfinder/implementation]
+    paths:
+      - .github/workflows/wayfinder-windows-x64-verify.yml
+      - windows/**
+      - priv/windows/**
+      - lib/chronos/desktop.ex
+      - lib/chronos/desktop/**
+      - lib/chronos/platform/**
+      - .tool-versions
+      - mix.lock
+      - native/chronos_dsp/Cargo.lock
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wayfinder-windows-x64-verification
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.repository == 'leelanshkharbanda/Chronos-DSP' && github.event.repository.private == false && github.ref == 'refs/heads/wayfinder/implementation'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Fetch only the public event commit without credentials
+        env:
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: NUL
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_LFS_SKIP_SMUDGE: '1'
+        run: |
+          $sha = $env:GITHUB_SHA
+          if ($sha -cnotmatch '\A[0-9a-f]{40}\z') { throw 'Invalid event commit.' }
+          git init --quiet
+          if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the working tree.' }
+          git -c credential.helper= fetch --quiet --depth 1 https://github.com/leelanshkharbanda/Chronos-DSP.git $sha
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the public event commit.' }
+          git -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -cne $sha) { throw 'Event commit was not checked out.' }
+      - name: Verify an unsigned package and local NTFS lifecycle without publishing
+        run: .\windows\Verify-Hosted.ps1
