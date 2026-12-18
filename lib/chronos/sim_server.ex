@@ -26,6 +26,7 @@ defmodule Chronos.SimServer do
   @diffraction_models [:knife_edge, :utd]
   @channel_model_profiles Chronos.Channel.StatisticalTDL.profiles()
   @call_timeout 10_000
+  @project_checkpoint_keys ~w(world bounds custom_world held_nodes initial_world initial_bounds initial_tick baseline_custom_world)a
 
   @doc "Starts a simulation process."
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
@@ -235,7 +236,35 @@ defmodule Chronos.SimServer do
   @spec get_world(pid()) :: {:ok, World.t(), Scene.bounds()}
   def get_world(pid), do: GenServer.call(pid, :get_world, @call_timeout)
 
+  @doc false
+  def capture_project(pid, receiver_id),
+    do: GenServer.call(pid, {:capture_project, receiver_id}, @call_timeout)
+
+  @doc false
+  def start_project(%RunState{} = settings, checkpoint, receiver_id),
+    do: GenServer.start_link(__MODULE__, {:project, settings, checkpoint, receiver_id, self()})
+
+  @doc false
+  def observe_project(pid, tick, receiver_id),
+    do: GenServer.call(pid, {:observe_project, tick, receiver_id}, @call_timeout)
+
   @impl true
+  def init({:project, settings, checkpoint, receiver_id, owner}) do
+    opts =
+      RunState.session_opts(%{settings | world: checkpoint.world}) ++
+        [bounds: checkpoint.bounds, owner: owner]
+
+    {:ok, state} = init(opts)
+
+    selected =
+      Map.merge(
+        %{state | project_receiver: receiver_id},
+        Map.take(checkpoint, @project_checkpoint_keys)
+      )
+
+    {:ok, put_scene_baseline(selected)}
+  end
+
   def init(opts) do
     scenario = opts |> Keyword.get(:scenario, Scenario.default_id()) |> normalize_scenario()
     world_opt = Keyword.get(opts, :world)
@@ -262,6 +291,7 @@ defmodule Chronos.SimServer do
       custom_world: custom_world?,
       baseline_custom_world: custom_world?,
       held_nodes: [],
+      project_receiver: nil,
       world: world,
       initial_world: initial_world,
       bounds: bounds,
@@ -380,19 +410,43 @@ defmodule Chronos.SimServer do
   def handle_call({:restore_snapshot, _snapshot}, _from, state),
     do: {:reply, {:error, :invalid_snapshot}, state}
 
-  def handle_call(:reset, _from, state) do
-    world =
-      if state.custom_world,
-        do: state.initial_world,
-        else: Scenario.world(state.scenario)
+  def handle_call({:capture_project, requested}, _from, state) do
+    reply =
+      with {:ok, receiver} <- project_receiver(state, requested),
+           {:ok, observation} <- render_observation(state, receiver) do
+        opts = state |> effective_render_settings() |> RunState.render_opts()
+        settings = struct!(RunState, [scenario: state.scenario] ++ opts)
+        checkpoint = Map.take(state, @project_checkpoint_keys)
+        {:ok, {settings, checkpoint, receiver, observation}}
+      end
 
+    {:reply, reply, state}
+  end
+
+  def handle_call({:observe_project, tick, requested}, _from, state) do
+    if is_integer(tick) and tick >= state.tick and tick <= RunState.max_tick() do
+      target = advance_session_to(state, tick)
+
+      with {:ok, receiver} <- project_receiver(target, requested),
+           {:ok, observation} <- render_observation(target, receiver) do
+        {:reply, {:ok, observation}, target}
+      else
+        error -> {:reply, error, state}
+      end
+    else
+      {:reply, {:error, :invalid_tick}, state}
+    end
+  end
+
+  def handle_call(:reset, _from, state) do
     reset = %{
       state
       | tick: state.initial_tick,
-        world: world,
+        world: state.initial_world,
         bounds: state.initial_bounds,
         custom_world: state.baseline_custom_world,
-        held_nodes: []
+        held_nodes: [],
+        project_receiver: receiver_if_present(state.initial_world, state.project_receiver)
     }
 
     {:reply, :ok, put_scene_baseline(reset)}
@@ -579,6 +633,7 @@ defmodule Chronos.SimServer do
       | scenario: scenario,
         custom_world: false,
         baseline_custom_world: false,
+        project_receiver: nil,
         held_nodes: [],
         tick: 0,
         initial_tick: 0,
@@ -605,17 +660,26 @@ defmodule Chronos.SimServer do
   end
 
   defp render_frame(state) do
-    render_settings = Map.merge(state, Map.new(channel_opts(state)))
+    receiver = receiver_if_present(state.world, state.project_receiver)
 
-    frame =
-      state.world
-      |> SimFrame.from_world([bounds: state.bounds] ++ RunState.render_opts(render_settings))
-      # The live rate the frame was rendered at: the dashboard's PDP bins taps
-      # to the receiver's sample grid from this, and the pushed frame carries
-      # the rate end-to-end (set_sample_rate/2 -> renderer/NIF -> client).
+    with {:ok, observation} <- render_observation(state, receiver) do
+      {:ok, Map.delete(observation.frame, :effective_seed)}
+    end
+  end
+
+  defp render_observation(state, receiver) do
+    opts =
+      [bounds: state.bounds, receiver_id: receiver] ++
+        RunState.render_opts(effective_render_settings(state))
+
+    {frame, samples} = SimFrame.frame_and_samples(state.world, opts)
+
+    selected =
+      frame
       |> Map.put(:sample_rate, state.sample_rate)
+      |> Map.put(:effective_seed, SimFrame.effective_seed(state.seed, state.tick))
 
-    {:ok, frame}
+    {:ok, %{frame: selected, samples: samples}}
   rescue
     exception ->
       Logger.error(
@@ -624,6 +688,25 @@ defmodule Chronos.SimServer do
       )
 
       {:error, Exception.message(exception)}
+  end
+
+  defp effective_render_settings(state), do: Map.merge(state, Map.new(channel_opts(state)))
+
+  defp project_receiver(state, requested) do
+    requested = requested || state.project_receiver
+    receivers = World.nodes_by_type(state.world, :rx) |> Enum.sort_by(&to_string(&1.id))
+
+    case Enum.find(receivers, &(is_nil(requested) or to_string(&1.id) == to_string(requested))) do
+      %World.Node{id: id} -> {:ok, id}
+      nil -> {:error, :unknown_receiver}
+    end
+  end
+
+  defp receiver_if_present(world, id) do
+    case World.node(world, id) do
+      %World.Node{type: :rx} -> id
+      _ -> nil
+    end
   end
 
   defp capture(snapshot),
@@ -656,6 +739,10 @@ defmodule Chronos.SimServer do
 
     %{snapshot | tick: snapshot.tick + 1, world: world}
   end
+
+  defp advance_session_to(%{tick: tick} = state, tick), do: state
+
+  defp advance_session_to(state, tick), do: state |> advance() |> advance_session_to(tick)
 
   defp advance_to(%{tick: tick} = snapshot, _scenario, tick), do: snapshot
 

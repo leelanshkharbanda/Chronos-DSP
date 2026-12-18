@@ -93,17 +93,24 @@ defmodule Chronos.SimFrame do
   """
   @spec from_world(World.t(), keyword()) :: frame()
   def from_world(%World{} = world, opts) do
+    {frame, _samples} = frame_and_samples(world, opts)
+    frame
+  end
+
+  @doc "Builds a frame and returns the exact uncorrected complex block used by its metrics."
+  def frame_and_samples(%World{} = world, opts) do
     tick = Keyword.fetch!(opts, :tick)
     bounds = Keyword.get_lazy(opts, :bounds, fn -> Scene.bounds(world) end)
 
     # One path cache per frame: the metrics/DSP pass and the display-path pass
     # share every computation whose (receiver, options) pair matches.
     cache = %{}
-    {metrics, dsp, render_opts, cache} = do_metrics_and_dsp(world, opts, cache)
+    render_world = select_receiver(world, Keyword.get(opts, :receiver_id))
+    {metrics, dsp, samples, render_opts, cache} = do_metrics_and_dsp(render_world, opts, cache)
     carrier_freq_hz = Physics.carrier_freq_hz(opts)
-    paths = build_paths(world, render_opts, cache)
+    paths = build_paths(render_world, render_opts, cache)
 
-    %{
+    frame = %{
       tick: tick,
       time_s: world.time_s,
       bounds: Scene.to_map(bounds),
@@ -118,6 +125,15 @@ defmodule Chronos.SimFrame do
       metrics: metrics,
       dsp: dsp
     }
+
+    {frame, samples}
+  end
+
+  defp select_receiver(world, nil), do: world
+
+  defp select_receiver(world, receiver_id) do
+    nodes = Map.reject(world.nodes, fn {id, node} -> node.type == :rx and id != receiver_id end)
+    %{world | nodes: nodes}
   end
 
   @doc """
@@ -131,17 +147,17 @@ defmodule Chronos.SimFrame do
   """
   @spec metrics_and_dsp(World.t(), keyword()) :: {map(), map()}
   def metrics_and_dsp(%World{} = world, opts) do
-    {metrics, dsp, _render_opts, _cache} = do_metrics_and_dsp(world, opts, %{})
+    {metrics, dsp, _samples, _render_opts, _cache} = do_metrics_and_dsp(world, opts, %{})
     {metrics, dsp}
   end
 
   defp do_metrics_and_dsp(world, opts, cache) do
     case render_metrics(world, opts, cache) do
       {:empty, metrics, render_opts, cache} ->
-        {metrics, empty_dsp(), render_opts, cache}
+        {metrics, empty_dsp(), [], render_opts, cache}
 
       {:ok, metrics, samples, render_opts, cache} ->
-        {metrics, build_dsp(samples), render_opts, cache}
+        {metrics, build_dsp(samples), samples, render_opts, cache}
     end
   end
 

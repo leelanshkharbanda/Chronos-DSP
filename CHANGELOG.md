@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Versioned run settings record the selected tick, models, radio values and
   units. JSON, CSV and WebSocket reruns can opt into the same illustrative
   defaults as the studio without changing the results of older requests.
+- Versioned local experiment files with a baseline, variants, exact motion
+  checkpoints, and observed results. Includes an Open field wall example and
+  a project API for replay without the named-scene store.
 
 ### Changed
 

@@ -106,6 +106,15 @@ One simulation step advancing 0.1 s of simulation time; the dashboard's
 wall-clock interval between ticks is fixed at 100 ms (there is no speed
 control). `Chronos.Timestep` is the single source of truth for both values.
 
+**Portable project**:
+A versioned experiment file containing a baseline and ordered variants, each
+with its own checkpoint, effective settings and observed results. Unlike a
+named scene, it does not depend on the scene store.
+
+**Checkpoint**:
+The world, bounds, clock and motion state needed to reopen a selected tick
+and advance as an uninterrupted session would.
+
 **Frame**:
 One rendered snapshot at a tick: paths, DSP samples, and metrics.
 
