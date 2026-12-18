@@ -175,6 +175,9 @@ defmodule ChronosWeb.LocalProjects.Components do
         </tr>
       </tbody>
     </table>
+    <p :if={@diff.changes != []} class="project-muted">
+      Values are shown to six decimal places at most. Portable JSON keeps full precision.
+    </p>
     <p :if={@diff.different_ticks} class="project-muted">
       The checkpoints are at different ticks. Position differences may reflect motion between observations.
     </p>

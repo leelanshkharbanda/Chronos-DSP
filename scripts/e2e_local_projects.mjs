@@ -27,6 +27,12 @@ const tools = (tab) => tab.locator("#local-project-tools > summary");
 const notes = (tab) => tab.locator("#local-project-notes > summary");
 const save = async (tab) => tab.getByRole("button", { name: "Save", exact: true }).click();
 const awaitText = (node, text) => node.filter({ hasText: text }).waitFor();
+const revisionFrom = async (tab) => Number((await status(tab).textContent()).match(/\b(?:Draft|revision) (\d+)(?:\D|$)/)[1]);
+const waitForNewAutosave = (tab, priorRevision) => tab.waitForFunction((prior) => {
+  const value = document.querySelector("#local-project .project-save-status")?.textContent;
+  const after = value?.match(/Draft (\d+) · recovery saved/);
+  return !!after && Number(after[1]) > prior;
+}, priorRevision);
 const name = (tab) => tab.getByRole("textbox", { name: "Project name", exact: true });
 const note = (tab) => tab.getByRole("textbox", { name: "Project notes", exact: true });
 const checks = [];
@@ -61,7 +67,7 @@ try {
   await awaitText(status(page), /Saved · revision/);
   const savedUrl = page.url();
   const id = savedUrl.match(benchRoute)[1];
-  const initialRevision = Number((await status(page).textContent()).match(/revision (\d+)/)[1]);
+  const initialRevision = await revisionFrom(page);
   const detail = open("/studio/projects/" + id);
   const jsonUrl = (revision) => detail + "/export?revision=" + revision;
   const initial = await (await context.request.get(jsonUrl(initialRevision))).json();
@@ -72,17 +78,19 @@ try {
   }
   await scene().click();
   await page.locator('[data-rail-page="scene"] button[phx-click="add_wall"]').click();
-  await awaitText(status(page), /recovery saved/);
+  await waitForNewAutosave(page, initialRevision);
+  const changedGeometry = await revisionFrom(page);
   await page.locator("#tx-power").fill("24");
-  await awaitText(status(page), /recovery saved/);
+  await waitForNewAutosave(page, changedGeometry);
+  const changedConfig = await revisionFrom(page);
   await tools(page).click();
   await page.getByRole("button", { name: "Capture frame as new case", exact: true }).click();
-  await awaitText(status(page), /recovery saved/);
+  await waitForNewAutosave(page, changedConfig);
   const beforeSave = await context.request.get(jsonUrl(initialRevision));
-  assert.equal((await beforeSave.json()).active_variant, initial.active_variant);
+  assert.deepEqual(await beforeSave.json(), initial);
   await save(page);
   await awaitText(status(page), /Saved · revision/);
-  const revision = Number((await status(page).textContent()).match(/revision (\d+)/)[1]);
+  const revision = await revisionFrom(page);
   assert(revision > initialRevision);
   const portable = await (await context.request.get(jsonUrl(revision))).json();
   const originalCase = initial.variants.find((item) => item.id === initial.active_variant);
@@ -103,8 +111,10 @@ try {
     await second.getByRole("button", { name: selected.id + " · tick " + selected.settings.values.tick, exact: true }).getAttribute("aria-pressed"),
     "true",
   );
+  await second.waitForFunction((tick) => window.lastFrame?.tick === tick, selected.settings.values.tick);
   const step = second.getByRole("button", { name: "Step", exact: true }).first();
   await step.click();
+  await second.waitForFunction((tick) => window.lastFrame?.tick === tick + 1, selected.settings.values.tick);
   // One full debounce interval without edits must not create a new recovery.
   await second.waitForTimeout(1100);
   await awaitText(status(second), new RegExp("Saved · revision " + revision + "$"));

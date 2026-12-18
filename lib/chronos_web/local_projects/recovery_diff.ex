@@ -145,8 +145,12 @@ defmodule ChronosWeb.LocalProjects.RecoveryDiff do
 
   defp change(_label, same, same, _unit), do: []
 
-  defp change(label, before, after_edit, unit),
-    do: [{label, format(before, unit), format(after_edit, unit)}]
+  defp change(label, before, after_edit, unit) do
+    saved = format(before, unit)
+    draft = format(after_edit, unit)
+    draft = if saved == draft, do: draft <> " (changed below display precision)", else: draft
+    [{label, saved, draft}]
+  end
 
   defp describe_wall(nil), do: "Not present"
 
@@ -176,5 +180,5 @@ defmodule ChronosWeb.LocalProjects.RecoveryDiff do
   defp suffix(unit), do: " " <> unit
 
   defp number(value) when is_integer(value), do: Integer.to_string(value)
-  defp number(value), do: :erlang.float_to_binary(value, [:short])
+  defp number(value), do: value |> Float.round(6) |> :erlang.float_to_binary([:short])
 end
