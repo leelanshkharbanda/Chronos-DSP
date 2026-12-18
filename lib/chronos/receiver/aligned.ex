@@ -69,7 +69,11 @@ defmodule Chronos.Receiver.Aligned do
 
     # Weak candidates at the noise floor are not equalized. The cutoff is a
     # heuristic, not a per-tap confidence interval. Holdout is never fitted.
-    cutoff = max(@minimum_energy, 16.0 * residual / (length(holdout) * split))
+    peak = Enum.max(for {_lag, h} <- coefficients, do: power(h))
+
+    cutoff =
+      max(max(@minimum_energy, peak * 1.0e-12), 16.0 * residual / (length(holdout) * split))
+
     taps = Enum.filter(coefficients, fn {_lag, h} -> power(h) > cutoff end)
     {energy, unexplained} = validation(holdout, taps)
     noise = Enum.sum(for n <- 0..(delay - 1), do: power(elem(received, n))) / delay
