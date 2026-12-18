@@ -155,3 +155,20 @@ opening those files is denied, not merely hidden. Keep only a redacted
 support record: OS build, CPU architecture, app ID, whether the native
 check passed, exact exit code and a minimal sanitized error. Do not include
 local paths, browser grant URLs, keys, project content, or crash dumps.
+
+## Do not distribute the stock-OTP trial
+
+Read-only inspection of the checksum-pinned Windows OTP zip found
+`OpenSSL 3.1.0 14 Mar 2023` in its x64 `crypto.dll`. The PE imports do
+not include an external OpenSSL DLL, consistent with a statically linked
+copy. This identifies a bundled-runtime concern, not an exploit or a
+confirmed runtime binding; confirm the loaded version separately with
+`crypto:info_lib()` on the actual Windows package. The
+[OpenSSL support roadmap](https://www.openssl-library.org/roadmap/)
+lists 3.1 as end-of-life since March 2025.
+
+Keep the hosted fixture an isolated, unsigned engineering trial. Do
+not distribute a Windows package until a maintained crypto dependency
+is verified in the loaded runtime, the shipped notices/hash/dependency
+inventory matches that package, and the normal Windows signing and
+clean-install gates pass.
