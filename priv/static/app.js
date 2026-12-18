@@ -2364,6 +2364,7 @@ function buildRfReportMarkdown() {
       : config.link_budget || "—";
 
   const { radio, excessDb, health } = linkBudgetBreakdownValues(metrics);
+  const bandwidthHz = rfReportFinite(metrics.bandwidth_hz);
   const requiredSnrDb = metrics.required_snr_db ?? 10;
   const modulationLabel = health.modulation_label;
   const ber = rfReportFinite(metrics.ber);

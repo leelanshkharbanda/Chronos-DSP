@@ -1351,6 +1351,10 @@ async function main() {
             fileName: suggested,
             hasTitle: !!content && content.includes("# Chronos-DSP RF Link Report"),
             hasBudget: !!content && content.includes("## Link Budget"),
+            hasMeasurementDetails:
+              !!content &&
+              ["Observed RX block", "Expected clean signal", "Path power sum", "Auto selection SNR"]
+                .every((label) => content.includes(`| ${label} |`)),
             hasDelaySpread: !!content && content.includes("RMS Delay Spread"),
             hasCoherenceBw: !!content && content.includes("Coherence Bandwidth"),
             hasChannelBw: !!content && content.includes("Channel Bandwidth")
@@ -1361,9 +1365,9 @@ async function main() {
       } catch {}
       check(
         "topbar.report",
-        Boolean(report && report.visible && report.hasTitle && report.hasBudget),
+        Boolean(report && report.visible && report.hasTitle && report.hasBudget && report.hasMeasurementDetails),
         report
-          ? `visible=${report.visible} file="${report.fileName || ""}" hasTitle=${report.hasTitle} hasBudget=${report.hasBudget}`
+          ? `visible=${report.visible} file="${report.fileName || ""}" hasTitle=${report.hasTitle} hasBudget=${report.hasBudget} measurements=${report.hasMeasurementDetails}`
           : '[data-action="export-report"] download check failed'
       );
       const hasDelaySpread = Boolean(report && report.hasDelaySpread);
