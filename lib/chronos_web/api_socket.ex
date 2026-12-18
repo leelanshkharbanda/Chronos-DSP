@@ -56,6 +56,7 @@ defmodule ChronosWeb.ApiSocket do
   @behaviour Phoenix.Socket.Transport
 
   alias Chronos.RunState
+  alias Chronos.SimFrame
   alias Chronos.SimServer
   alias Chronos.SimSupervisor
   alias ChronosWeb.ApiParams
@@ -108,6 +109,7 @@ defmodule ChronosWeb.ApiSocket do
        monitor: nil,
        scenario: nil,
        tick_ms: nil,
+       versioned_seed: nil,
        timer: nil,
        closing: false
      })}
@@ -150,7 +152,7 @@ defmodule ChronosWeb.ApiSocket do
   def handle_info(:tick, state) do
     case next_frame(state.session) do
       {:ok, frame} ->
-        case encode_frame(frame) do
+        case encode_frame(with_effective_seed(frame, state.versioned_seed)) do
           {:ok, payload} ->
             timer = Process.send_after(self(), :tick, state.tick_ms)
             {:push, {:text, payload}, %{state | timer: timer}}
@@ -233,7 +235,8 @@ defmodule ChronosWeb.ApiSocket do
          | session: pid,
            monitor: monitor,
            scenario: opts[:scenario],
-           tick_ms: opts[:tick_ms]
+           tick_ms: opts[:tick_ms],
+           versioned_seed: if(settings, do: opts[:seed])
        }}
     else
       {:error, :rate_limited} ->
@@ -262,7 +265,15 @@ defmodule ChronosWeb.ApiSocket do
     if state.monitor, do: Process.demonitor(state.monitor, [:flush])
     if is_pid(state.session), do: SimSupervisor.stop_sim(state.session)
 
-    %{state | session: nil, monitor: nil, timer: nil, scenario: nil, tick_ms: nil}
+    %{
+      state
+      | session: nil,
+        monitor: nil,
+        timer: nil,
+        scenario: nil,
+        tick_ms: nil,
+        versioned_seed: nil
+    }
   end
 
   defp cancel_timer(nil), do: :ok
@@ -310,6 +321,12 @@ defmodule ChronosWeb.ApiSocket do
       _other ->
         {:error, "tick_ms must be an integer between #{@min_tick_ms} and #{@max_tick_ms}"}
     end
+  end
+
+  defp with_effective_seed(frame, nil), do: frame
+
+  defp with_effective_seed(frame, seed) do
+    Map.put(frame, :effective_seed, SimFrame.effective_seed(seed, frame.tick))
   end
 
   defp encode_frame(frame) do

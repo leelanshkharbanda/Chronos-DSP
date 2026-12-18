@@ -39,7 +39,8 @@ a config are errors rather than silently discarded. Pause before saving a
 selected frame; Play does not rewrite the config every 100 ms.
 
 The JSON result and WebSocket subscription acknowledgment report `settings`
-with `settings_version`, `values` and numeric-field `units`. CSV reports the
+with `settings_version`, `values` and numeric-field `units`. Each versioned
+JSON result and streamed frame also reports its derived `effective_seed`. CSV reports the
 same JSON object in the `X-Chronos-Settings` response header with the
 effective input selection. Capture the header as well as the body if you need a
 rerun record. CSV `version=1|2|3` controls columns independently. Versioned

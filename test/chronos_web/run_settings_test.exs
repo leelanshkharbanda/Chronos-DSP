@@ -3,8 +3,8 @@ defmodule ChronosWeb.RunSettingsTest do
 
   import ChronosWeb.LiveViewHelpers
 
-  alias Chronos.{DSP, RunState}
-  alias ChronosWeb.ApiSocket
+  alias Chronos.{DSP, HttpTestClient, RunState}
+  alias ChronosWeb.{ApiSocket, Endpoint, WebSocketClient}
 
   test "new HTTP and streaming runs share studio defaults at the same selected tick" do
     params = %{settings_version: 1, scenario: "open_field", tick: 7}
@@ -49,6 +49,29 @@ defmodule ChronosWeb.RunSettingsTest do
 
     history = csv("history", %{settings_version: 1, scenario: "open_field", from: 7, to: 7})
     assert csv_rows(history) == csv_rows(metrics)
+  end
+
+  test "real HTTP and WebSocket clients replay the same versioned selected frame" do
+    port = Application.fetch_env!(:chronos, Endpoint) |> get_in([:http, :port])
+    request = %{settings_version: 1, scenario: "open_field", tick: 7}
+
+    {200, _headers, body} =
+      HttpTestClient.post_json(port, "/api/simulate", Jason.encode!(request))
+
+    json = Jason.decode!(body)
+
+    {:ok, client} = WebSocketClient.connect(port, "/api/socket/websocket")
+    client = WebSocketClient.send_json(client, Map.put(request, :op, "subscribe"))
+    {ack, client} = WebSocketClient.recv_json(client)
+    {frame, client} = WebSocketClient.recv_json(client)
+    WebSocketClient.close(client)
+
+    assert ack["settings"] == json["settings"]
+    assert frame["tick"] == 7
+    assert json["tick"] == frame["tick"]
+    assert frame["effective_seed"] == 8
+    assert json["effective_seed"] == frame["effective_seed"]
+    assert frame["dsp"] == json["dsp"]
   end
 
   test "a paused studio config reopens the same built-in frame headlessly", %{conn: conn} do
@@ -191,6 +214,7 @@ defmodule ChronosWeb.RunSettingsTest do
 
     {ack, frame} = stream(%{})
     refute Map.has_key?(ack, "settings")
+    refute Map.has_key?(frame, "effective_seed")
     assert_in_delta frame["metrics"]["noise_power_dbm"], -87.18758762624412, 1.0e-9
 
     metrics = csv("metrics", %{ticks: 0})

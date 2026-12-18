@@ -51,9 +51,14 @@ defmodule ChronosWeb.SimulationController do
     payload = %{tick: state.tick, time_s: world.time_s, metrics: metrics, dsp: dsp}
 
     payload =
-      if profile == :studio,
-        do: Map.put(payload, :settings, RunState.effective_settings(state)),
-        else: payload
+      if profile == :studio do
+        Map.merge(payload, %{
+          settings: RunState.effective_settings(state),
+          effective_seed: SimFrame.effective_seed(state.seed, state.tick)
+        })
+      else
+        payload
+      end
 
     json(conn, payload)
   end
