@@ -1,7 +1,7 @@
 defmodule Chronos.Sweep.Plan do
   @moduledoc """
   Validates a sweep against one frozen portable checkpoint before rendering.
-  Axes are ordered: material, carrier in Hz, receiver ID, tick, then base seed.
+  Axes run in material, carrier, power (if supplied), receiver, tick and base-seed order.
   """
 
   alias Chronos.{Experiment, Material, Project, RunState, SimFrame}
@@ -16,7 +16,7 @@ defmodule Chronos.Sweep.Plan do
   @max_cases 256
   @max_world_ticks 10_000
   @max_geometry_work 1_000_000
-  @fields ~w(version case_id wall_id materials carrier_hz receiver_ids ticks seeds)
+  @fields ~w(version case_id wall_id materials carrier_hz tx_power_dbm tx_source_key receiver_ids ticks seeds)
   @seed_policy "Explicit base seeds reused across every combination; the renderer adds the selected tick for noise. Compare like ticks and seeds. No independence is assumed across ticks or receivers."
 
   @enforce_keys [
@@ -29,7 +29,7 @@ defmodule Chronos.Sweep.Plan do
     :estimate,
     :runs
   ]
-  defstruct @enforce_keys ++ [:experiment]
+  defstruct @enforce_keys ++ [:experiment, :power_target]
 
   @doc "Maximum size of an encoded sweep specification."
   def max_spec_bytes, do: @max_spec_bytes
@@ -56,7 +56,9 @@ defmodule Chronos.Sweep.Plan do
          {:ok, experiment} <- parse_experiment(source),
          {:ok, project_bytes} <- Project.encode(project),
          {:ok, wall} <- selected_wall(source, spec),
+         {:ok, {power_target, power_axis}} <- power_axis(source, spec),
          {:ok, axes} <- axes(source, wall, spec),
+         axes = if(power_target, do: Map.put(axes, :tx_power_dbm, power_axis), else: axes),
          {:ok, estimate} <- estimate(source, axes, experiment) do
       project_sha256 =
         project_bytes
@@ -67,22 +69,31 @@ defmodule Chronos.Sweep.Plan do
 
       id =
         sha256(
-          Jason.encode!([
-            schema_version(experiment),
-            project_sha256,
-            source.id,
-            wall && to_string(wall.id),
-            axes.materials,
-            axes.carrier_hz,
-            axes.receiver_ids,
-            axes.ticks,
-            axes.seeds
-          ])
+          Jason.encode!(
+            [
+              schema_version(experiment),
+              project_sha256,
+              source.id,
+              wall && to_string(wall.id),
+              axes.materials,
+              axes.carrier_hz,
+              axes.receiver_ids,
+              axes.ticks,
+              axes.seeds
+            ] ++ power_plan_identity(power_target, power_axis)
+          )
         )
+
+      power_digests =
+        for power <- power_axis, power_target && power_target.source_key, into: %{} do
+          document = source_power_document(experiment.document, power_target.source_key, power)
+          {power, Experiment.digest(Jason.encode!(document))}
+        end
 
       runs =
         for material <- axes.materials,
             carrier_hz <- axes.carrier_hz,
+            power <- power_axis,
             receiver_id <- axes.receiver_ids,
             tick <- axes.ticks,
             seed <- axes.seeds do
@@ -93,15 +104,13 @@ defmodule Chronos.Sweep.Plan do
             tick: tick,
             seed: seed
           }
+          |> Map.merge(run_identity(experiment, receiver_id))
+          |> put_power_identity(power_target, power, power_digests[power])
         end
 
       runs =
         Enum.with_index(runs, 1)
-        |> Enum.map(fn {run, index} ->
-          run
-          |> Map.merge(%{index: index, id: "#{id}:#{index}"})
-          |> Map.merge(run_identity(experiment, run.receiver_id))
-        end)
+        |> Enum.map(fn {run, index} -> Map.merge(run, %{index: index, id: "#{id}:#{index}"}) end)
 
       {:ok,
        %__MODULE__{
@@ -110,6 +119,7 @@ defmodule Chronos.Sweep.Plan do
          project_schema_version: Project.schema_version(project),
          source: source,
          experiment: experiment,
+         power_target: power_target,
          wall: wall,
          axes: axes,
          estimate: estimate,
@@ -138,6 +148,81 @@ defmodule Chronos.Sweep.Plan do
 
   def receiver_ids(source) do
     for {id, %{type: :rx}} <- source.checkpoint.world.nodes, do: to_string(id)
+  end
+
+  @doc "Transmitter choices for a per-source policy; the ordinary case uses shared power."
+  def power_sources(%{experiment: %{"source_policy" => %{"sources" => sources}}}) do
+    Enum.map(
+      sources,
+      &%{source_key: &1["key"], transmitter_id: &1["node_id"], saved_dbm: &1["tx_power_dbm"]}
+    )
+  end
+
+  def power_sources(_), do: []
+
+  defp power_axis(source, spec) do
+    case Map.fetch(spec, "tx_power_dbm") do
+      :error ->
+        if Map.has_key?(spec, "tx_source_key"),
+          do: invalid("tx_source_key", "Choose power values when selecting a transmitter."),
+          else: {:ok, {nil, [nil]}}
+
+      {:ok, _} ->
+        {minimum, maximum} = Options.tx_power_range()
+        message = "Use whole dBm values from #{minimum} to #{maximum}."
+
+        with {:ok, target} <- power_target(source, spec, power_sources(source)),
+             {:ok, values} <-
+               axis(
+                 spec,
+                 "tx_power_dbm",
+                 nil,
+                 &match?({:ok, _}, Options.validate_tx_power(&1)),
+                 message
+               ) do
+          {:ok, {target, values}}
+        end
+    end
+  end
+
+  defp power_target(source, spec, []) do
+    cond do
+      Map.has_key?(spec, "tx_source_key") ->
+        invalid("tx_source_key", "This case uses one power setting for all transmitters.")
+
+      Enum.any?(source.checkpoint.world.nodes, fn {_id, node} -> node.type == :tx end) ->
+        {:ok, %{source_key: nil, transmitter_id: nil, saved_dbm: source.settings.tx_power}}
+
+      true ->
+        invalid("tx_power_dbm", "This case has no transmitter to vary.")
+    end
+  end
+
+  defp power_target(_source, spec, targets) do
+    case Enum.find(targets, &(&1.source_key == spec["tx_source_key"])) do
+      nil -> invalid("tx_source_key", "Choose one stable source key from this saved RF policy.")
+      target -> {:ok, target}
+    end
+  end
+
+  defp power_plan_identity(nil, _powers), do: []
+  defp power_plan_identity(target, powers), do: [["tx_power_dbm", target.source_key, powers]]
+
+  defp put_power_identity(run, nil, _power, _digest), do: run
+
+  defp put_power_identity(run, target, power, digest) do
+    run = Map.merge(run, %{tx_power_dbm: power, tx_source_key: target.source_key})
+    if digest, do: Map.put(run, :experiment_sha256, digest), else: run
+  end
+
+  @doc false
+  def source_power_document(document, source_key, power) do
+    update_in(document, ["source_policy", "sources"], fn sources ->
+      Enum.map(sources, fn
+        %{"key" => ^source_key} = source -> Map.put(source, "tx_power_dbm", power)
+        other -> other
+      end)
+    end)
   end
 
   defp run_identity(nil, _receiver), do: %{}
@@ -179,7 +264,13 @@ defmodule Chronos.Sweep.Plan do
       seed_policy: seed_policy(plan.experiment)
     }
     |> add_experiment(plan)
+    |> add_power_target(plan.power_target)
   end
+
+  defp add_power_target(preview, nil), do: preview
+
+  defp add_power_target(preview, target),
+    do: preview |> Map.put(:power_target, target) |> put_in([:units, :tx_power_dbm], "dBm")
 
   defp add_experiment(preview, %{experiment: nil}), do: preview
 

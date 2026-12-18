@@ -186,7 +186,7 @@ defmodule Chronos.Sweep do
   end
 
   defp apply_inputs(plan, input) do
-    source = plan.source
+    source = apply_power(plan, input)
     settings = %{source.settings | carrier_freq_hz: input.carrier_hz, seed: input.seed}
     world = source.checkpoint.world
 
@@ -201,6 +201,18 @@ defmodule Chronos.Sweep do
       {:ok, %{source | settings: settings}}
     end
   end
+
+  defp apply_power(%{source: source, power_target: nil}, _input), do: source
+
+  defp apply_power(%{source: source, power_target: %{source_key: nil}}, input),
+    do: %{source | settings: %{source.settings | tx_power: input.tx_power_dbm}}
+
+  defp apply_power(%{source: source, experiment: experiment}, input),
+    do: %{
+      source
+      | experiment:
+          Plan.source_power_document(experiment.document, input.tx_source_key, input.tx_power_dbm)
+    }
 
   @doc false
   def error(code, field, message), do: {:error, %{code: code, field: field, message: message}}

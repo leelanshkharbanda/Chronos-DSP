@@ -7,7 +7,7 @@ defmodule Chronos.Sweep.Results do
   alias Chronos.{Export, Modem, Project}
   alias Chronos.Sweep.{Plan, RFResult}
 
-  @axes [:material, :carrier_hz, :receiver_id, :tick]
+  @axes [:material, :carrier_hz, :tx_power_dbm, :receiver_id, :tick]
   @radio_fields ~w(power_unit path_power_sum expected_clean_signal_power observed_block_power
                    expected_noise_power estimated_snr_db selection_snr_db snr_state path_count
                    sample_rate_hz interval_s estimator)a
@@ -218,6 +218,11 @@ defmodule Chronos.Sweep.Results do
       seed: plan.source.settings.seed,
       material: plan.wall && to_string(plan.wall.material)
     }
+
+    plan_inputs =
+      if plan.power_target,
+        do: Map.put(plan_inputs, :tx_power_dbm, plan.power_target.saved_dbm),
+        else: plan_inputs
 
     differences =
       for {key, source_value} <- plan_inputs,
