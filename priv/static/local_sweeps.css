@@ -49,10 +49,11 @@
 .sweep-facts dt { color: var(--project-muted); }
 .sweep-facts dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .sweep-count { font-weight: 650; font-variant-numeric: tabular-nums; }
-.sweep-scroll { max-width: 100%; overflow: auto; margin-top: 8px; }
+.sweep-scroll { max-width: 100%; max-height: 27rem; overflow: auto; margin-top: 8px; }
+.sweep-scroll:has(#sweep-summary) { max-height: 19rem; }
 .sweep-scroll table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.sweep-scroll th, .sweep-scroll td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--project-divider); }
-.sweep-scroll thead th { font-weight: 650; color: var(--project-muted); }
+.sweep-scroll table :is(th, td) { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--project-divider); color: var(--project-text); }
+.sweep-scroll thead th { position: sticky; top: 0; z-index: 1; font-weight: 650; color: var(--project-muted); background: var(--project-sheet); }
 .sweep-scroll .project-button { min-height: 30px; }
 .sweep-scroll tr.is-selected { background: color-mix(in srgb, var(--project-accent) 10%, var(--project-sheet)); }
 .sweep-scroll meter { inline-size: 48px; }

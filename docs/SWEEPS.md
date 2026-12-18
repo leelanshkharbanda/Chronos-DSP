@@ -188,3 +188,31 @@ reopens it in a fresh process, and compares the selected case to the actual
 CLI down to the I/Q samples and units. The test adds a failed row and blocks
 a checkpoint write in its own scratch copy to verify the error and recovery
 paths. It does not claim a human usability pass or certify a platform.
+
+#### Native Studio verification record
+
+On arm64 macOS 27.2.1, the packaged launcher and Chromium ran the saved legacy
+propagation-v1 wall case with 3 materials, 2 carriers, 1 receiver, 2 ticks and
+16 seeds per setting. Preview reported 192 cases and 24,576 complex samples.
+A separate bench advanced from tick 7 to 8 while the sweep was running.
+Stop retained 19 rows in this run. A new packaged process and fresh browser
+context reopened exactly those rows. A deliberately persisted failure could
+be selected from the keyboard and retried at the same ID without running
+missing cases. A blocked checkpoint write afterwards left 190 readable rows;
+resume finished with 192 unique IDs in plan order.
+
+The first brick row at 2,400,000,000 Hz, rx1, tick 7 and base seed 1 reported
+−53.08173393729074 dBm, 78 errors over 256 bits, 128 complex samples and
+effective noise seed 8. An independent packaged CLI process reproduced the
+row's exact serialized I/Q samples and metrics from the downloaded frozen
+project. Both CSV links produced files. An incompatible saved model was
+refused, and an unauthenticated browser could not open the study or download
+its results. A separate one-case default study finished through the same UI.
+
+Preview, stopped and completed pages were captured at 640 and 1280 pixels in
+both themes. Automated checks covered keyboard preview focus, row inspection,
+text contrast in both tables and the absence of page-wide overflow. The
+viewport can scroll wide tables without widening the page. These checks do
+not establish the 100 ms cadence, large-scene throughput, screen-reader
+usability, clean-install behavior on other operating systems or release
+qualification.

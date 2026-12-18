@@ -2,6 +2,8 @@ defmodule ChronosWeb.LocalSweeps.View do
   @moduledoc false
   use Phoenix.Component
 
+  alias Phoenix.LiveView.JS
+
   alias Chronos.Sweep.Plan
   alias ChronosWeb.LocalSweeps.{Input, Store}
 
@@ -88,7 +90,7 @@ defmodule ChronosWeb.LocalSweeps.View do
         <section class="sweep-sheet" aria-labelledby="sweep-preview-heading">
           <h2 id="sweep-preview-heading">Run preview</h2>
           <p :if={!@preview} class="project-muted">Preview to check the number of runs and the cost before starting.</p>
-          <div :if={@preview} id="sweep-preview" aria-live="polite">
+          <div :if={@preview} id="sweep-preview" tabindex="-1" role="region" aria-labelledby="sweep-preview-heading" phx-mounted={JS.focus(to: "#sweep-preview")}>
             <.preview details={@preview.details} />
             <dl class="sweep-facts">
               <div><dt>Saved revision</dt><dd><%= @source.revision %></dd></div>
@@ -270,7 +272,7 @@ defmodule ChronosWeb.LocalSweeps.View do
       <strong><%= @row["error"]["field"] %>:</strong> <%= @row["error"]["message"] %>
     </p>
     <dl :if={@row && @row["status"] == "ok"} class="sweep-facts">
-      <div><dt>Observed power</dt><dd id="sweep-selected-power" data-unit={unit(@row)}><%= power(@row) %></dd></div>
+      <div><dt>Observed power</dt><dd id="sweep-selected-power" data-unit={unit(@row)} data-value={value(@row, "observed_block_power")}><%= power(@row) %></dd></div>
       <div><dt>Block BER</dt><dd><%= measure(@row, "ber") %> fraction</dd></div>
       <div><dt>Errors / bits</dt><dd><%= measure(@row, "bit_errors") %> / <%= measure(@row, "bits_evaluated") %></dd></div>
       <div><dt>Complex samples</dt><dd><%= measure(@row, "complex_sample_count") %></dd></div>
@@ -319,7 +321,8 @@ defmodule ChronosWeb.LocalSweeps.View do
   end
 
   defp unit(row), do: get_in(row, ["measurement", "power_unit"])
-  defp measure(row, key), do: number(get_in(row, ["measurement", key]))
+  defp measure(row, key), do: number(value(row, key))
+  defp value(row, key), do: get_in(row, ["measurement", key])
 
   defp comparable_power(row, reference) do
     unit = unit(row)
@@ -336,7 +339,10 @@ defmodule ChronosWeb.LocalSweeps.View do
 
   defp number(nil), do: "Not recorded"
   defp number(value) when is_integer(value), do: to_string(value)
-  defp number(value) when is_float(value), do: :erlang.float_to_binary(value, [:short])
+
+  defp number(value) when is_float(value),
+    do: :io_lib.format("~.6g", [value]) |> IO.iodata_to_binary()
+
   defp number(value), do: to_string(value)
 
   defp differences(plan, run) do

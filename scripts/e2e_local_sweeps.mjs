@@ -93,10 +93,38 @@ async function capture(page, name) {
     for (const colorScheme of ["dark", "light"]) {
       await page.emulateMedia({ colorScheme });
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.evaluate(() => { window.scrollTo(0, 0); document.querySelector("#local-sweeps").scrollTop = 0; });
       await page.screenshot({ path: join(evidence, [name, colorScheme, width].join("-") + ".png") });
     }
   }
   await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ colorScheme: "dark" });
+}
+
+async function assertTableContrast(page) {
+  for (const colorScheme of ["dark", "light"]) {
+    await page.emulateMedia({ colorScheme });
+    for (const name of ["ledger", "summary"]) {
+      const result = await page.locator(`#sweep-${name} tbody td`).first().evaluate((cell) => {
+        const rgb = (style) => style.match(/^rgb\((\d+), (\d+), (\d+)\)$/)?.slice(1).map(Number);
+        const surface = cell.closest(".sweep-sheet");
+        const luminance = (channels) => channels
+          .map((channel) => channel / 255)
+          .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+          .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+        const foreground = getComputedStyle(cell).color;
+        // Normalize color-mix()/srgb style values before measuring.
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = getComputedStyle(surface).backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+        const light = [luminance(rgb(foreground)), luminance([...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3))].sort((a, b) => b - a);
+        return (light[0] + 0.05) / (light[1] + 0.05);
+      });
+      assert(result >= 4.5, `${colorScheme} ${name} contrast: ${result}`);
+    }
+  }
   await page.emulateMedia({ colorScheme: "dark" });
 }
 
@@ -153,6 +181,7 @@ try {
   await previewButton.focus();
   await page.keyboard.press("Enter");
   await page.locator("#sweep-case-count").filter({ hasText: "192 / 256" }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), "sweep-preview");
   await capture(page, "preview");
   await button(page, "Start study").click();
   await liveReady(page);
@@ -256,6 +285,7 @@ try {
   await button(page, "Inspect case 1").click();
   assert.equal(await text(page, "#sweep-selected-id"), picked.id);
   assert.equal(await page.locator("#sweep-selected-power").getAttribute("data-unit"), picked.measurement.power_unit);
+  assert.equal(Number(await page.locator("#sweep-selected-power").getAttribute("data-value")), picked.measurement.observed_block_power);
   const oneSpec = {
     version: 1, case_id: complete.plan.source_case_id, wall_id: complete.plan.wall_id,
     materials: [picked.material], carrier_hz: [picked.carrier_hz],
@@ -281,6 +311,7 @@ try {
     assert(csv.split("\r\n")[0].includes(field));
     assert(csv.split("\r\n")[0].includes("model_version"));
   }
+  await assertTableContrast(page);
   await capture(page, "completed");
   checks.push(`selected case matches packaged single-row CLI across ${picked.samples.length} I/Q samples, units and noise seed; both CSV files downloaded`);
 
@@ -293,7 +324,18 @@ try {
   await page.getByRole("heading", { name: "Sweep unavailable" }).waitFor();
   await writeFile(ledger, original);
   assert.deepEqual((await results(context, server, localPath)).rows, complete.rows);
-  checks.push("wrong-model frozen identity refused with prior results intact");
+  checks.push("wrong-model frozen identity refused; light and dark ledger/summary text contrast tested");
+
+  await page.goto(new URL(`/studio/projects/${project}/sweeps`, server.grant).href);
+  await liveReady(page);
+  await button(page, "Preview study").click();
+  await page.locator("#sweep-case-count").filter({ hasText: "1 / 256" }).waitFor();
+  await button(page, "Start study").click();
+  await state(page, "completed");
+  const single = await results(context, server, new URL(page.url()).pathname);
+  assert.equal(single.rows.length, 1);
+  assert.equal(single.rows[0].measurement.complex_sample_count, 128);
+  checks.push("default one-case trial completes end-to-end from the Studio");
   assert.deepEqual(errors, []);
   await context.close();
   await stop(server);
