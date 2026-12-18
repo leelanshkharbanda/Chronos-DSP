@@ -8,16 +8,22 @@ defmodule Chronos.Receiver.Report do
   alias Chronos.Receiver.{Aligned, Packet}
 
   def aligned(samples, scheme, truth, seed) do
+    {report, _decisions} = aligned_with_symbols(samples, scheme, truth, seed)
+    report
+  end
+
+  @doc "Return the report and actually corrected payload, or no symbols if training failed."
+  def aligned_with_symbols(samples, scheme, truth, seed) do
     symbols = div(length(truth), Modem.bits_per_symbol(scheme))
 
     case Aligned.decode(samples, symbols) do
       {:ok, decisions, estimate} ->
-        {:ok, Map.merge(count(truth, Modem.demodulate(decisions, scheme), scheme), estimate)}
+        readings = Map.merge(count(truth, Modem.demodulate(decisions, scheme), scheme), estimate)
+        {aligned_trial({:ok, readings}, symbols, scheme, seed), decisions}
 
       {:error, _} = failure ->
-        failure
+        {aligned_trial(failure, symbols, scheme, seed), []}
     end
-    |> aligned_trial(symbols, scheme, seed)
   end
 
   def no_receiver(scheme, seed),

@@ -1,7 +1,7 @@
 defmodule Chronos.Experiment do
   @moduledoc "Validates an explicit RF experiment for both portable projects and sidecars."
 
-  alias Chronos.{SimFrame, SourceExperiment, SourcePolicy}
+  alias Chronos.{DSP, SimFrame, SourceExperiment, SourcePolicy}
   alias Chronos.Project.Error
   alias Chronos.Receiver.Policy, as: ReceiverPolicy
 
@@ -121,7 +121,52 @@ defmodule Chronos.Experiment do
   defp source_field("source_policy"), do: "experiment.source_policy"
   defp source_field(field), do: "experiment.source_policy." <> field
 
-  def render(%{kind: :sources, canonical: canonical, mode: mode}, world, receiver, opts) do
+  @doc "Portable checkpoint evidence, separate from the legacy geometry preview."
+  def evidence(%{kind: :sources} = experiment, observation) do
+    engine =
+      case observation.engine do
+        "mixed" -> %{"engine" => "mixed"}
+        name -> DSP.provenance(name)
+      end
+
+    %{
+      "sha256" => experiment.sha256,
+      "tick" => observation.tick,
+      "time_s" => observation.time_s,
+      "receiver_id" => observation.receiver_id,
+      "receiver_key" => observation.receiver_key,
+      "serving_transmitter_id" => observation.serving_transmitter_id,
+      "run_seed" => observation.run_seed,
+      "noise_seed" => observation.noise_seed,
+      "sample_rate_hz" => observation.sample_rate_hz,
+      "sample_count" => observation.sample_count,
+      "raw_samples" => Enum.map(observation.samples, &Tuple.to_list/1),
+      "aligned_samples" => Enum.map(observation.aligned_samples, &Tuple.to_list/1),
+      "engine" => engine,
+      "metrics" => observation.metrics,
+      "receiver_report" => observation.receiver_report,
+      "dsp_paths" =>
+        Map.take(observation.dsp_path_set, [:count, :cap, :truncation, :omitted_count]),
+      "display_paths" =>
+        Map.take(observation.display.path_set, [:count, :cap, :truncation, :omitted_count])
+    }
+    |> Jason.encode!()
+    |> Jason.decode!()
+  end
+
+  def evidence(%{kind: :receiver}, _observation), do: nil
+
+  def render(
+        %{kind: :sources, canonical: canonical, mode: mode} = experiment,
+        world,
+        receiver,
+        opts
+      ) do
+    opts =
+      if experiment[:embedded],
+        do: Keyword.put(opts, :include_aligned_symbols, true),
+        else: opts
+
     case SourceExperiment.render(
            world,
            receiver,

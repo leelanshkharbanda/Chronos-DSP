@@ -79,7 +79,11 @@ defmodule Chronos.CLI.SourceResult do
     data =
       update_in(result.observations, fn observations ->
         Enum.map(observations, fn observation ->
-          Map.update!(observation, :samples, &Enum.map(&1, fn {re, im} -> [re, im] end))
+          observation = Map.update!(observation, :samples, &json_samples/1)
+
+          if Map.has_key?(observation, :aligned_samples),
+            do: Map.update!(observation, :aligned_samples, &json_samples/1),
+            else: observation
         end)
       end)
 
@@ -198,6 +202,8 @@ defmodule Chronos.CLI.SourceResult do
       Enum.map(result.limitations, &["- ", &1, "\n"])
     ]
   end
+
+  defp json_samples(samples), do: Enum.map(samples, &Tuple.to_list/1)
 
   defp path_summary(set) do
     omitted = if is_nil(set.omitted_count), do: "unknown", else: to_string(set.omitted_count)

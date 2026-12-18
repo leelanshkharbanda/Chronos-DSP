@@ -117,7 +117,7 @@ defmodule Chronos.SourceExperiment do
       end
 
     observed_power = Metrics.received_power(samples)
-    receiver_report = SourceTraining.report(training, samples, noise_seed)
+    {receiver_report, aligned_symbols} = SourceTraining.readings(training, samples, noise_seed)
     {signal, interference} = totals(policy, source_powers)
 
     %{
@@ -155,6 +155,13 @@ defmodule Chronos.SourceExperiment do
       display: display(world, receiver, policy.sources, opts),
       samples: samples
     }
+    |> maybe_aligned_symbols(opts, aligned_symbols)
+  end
+
+  defp maybe_aligned_symbols(reading, opts, symbols) do
+    if Keyword.get(opts, :include_aligned_symbols, false),
+      do: Map.put(reading, :aligned_samples, symbols),
+      else: reading
   end
 
   defp waveform_groups(%{mode: :synchronized_shared} = policy, entries) do

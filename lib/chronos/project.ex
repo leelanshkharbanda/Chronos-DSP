@@ -13,7 +13,7 @@ defmodule Chronos.Project do
   defmodule Case do
     @moduledoc "One checkpoint and its observed output for a selected receiver."
     @enforce_keys [:id, :settings, :receiver_id, :checkpoint, :provenance, :expected]
-    defstruct @enforce_keys ++ [:experiment]
+    defstruct @enforce_keys ++ [:experiment, :experiment_evidence]
   end
 
   defmodule Error do
@@ -63,7 +63,10 @@ defmodule Chronos.Project do
   end
 
   @doc "Captures one case atomically, including the effective settings and raw receive block."
-  def capture(pid, id, receiver_id \\ nil) do
+  def capture(pid, id, receiver_id \\ nil), do: capture(pid, id, receiver_id, nil)
+
+  @doc "Captures raw stage preview and, when provided, an explicit RF observation at the same tick."
+  def capture(pid, id, receiver_id, experiment) do
     with {:ok, {settings, checkpoint, receiver, observation}} <-
            SimServer.capture_project(pid, receiver_id) do
       item = %Case{
@@ -75,9 +78,27 @@ defmodule Chronos.Project do
         expected: expected(observation)
       }
 
-      Codec.validate_case(item)
+      with {:ok, item} <- capture_experiment(item, experiment), do: Codec.validate_case(item)
     else
       {:error, why} -> runtime_error(why)
+    end
+  end
+
+  defp capture_experiment(item, nil), do: {:ok, item}
+
+  defp capture_experiment(item, doc) do
+    world = item.checkpoint.world
+    opts = RunState.render_opts(item.settings)
+
+    with {:ok, parsed} <- Experiment.parse(doc, world, item.settings.channel_model),
+         {:ok, observation} <-
+           Experiment.render(Map.put(parsed, :embedded, true), world, item.receiver_id, opts) do
+      {:ok,
+       %{
+         item
+         | experiment: parsed.document,
+           experiment_evidence: Experiment.evidence(parsed, observation)
+       }}
     end
   end
 
@@ -111,7 +132,8 @@ defmodule Chronos.Project do
   end
 
   @doc """
-  Opens a fresh process at a case's checkpoint with the saved receiver selected.
+  Opens a raw-preview simulation process at a case's checkpoint with the saved
+  receiver selected. Use render/3 for a saved RF policy.
   Call close_session/1 when done. The caller's other sessions are unaffected.
   """
   def open_session(project, id \\ nil) do
@@ -168,7 +190,12 @@ defmodule Chronos.Project do
            Experiment.parse(item.experiment, item.checkpoint.world, item.settings.channel_model),
          {:ok, {world, selected_receiver, render_opts}} <-
            SimServer.observe_world_project(pid, tick, receiver) do
-      Experiment.render(experiment, world, selected_receiver, render_opts)
+      Experiment.render(
+        Map.put(experiment, :embedded, true),
+        world,
+        selected_receiver,
+        render_opts
+      )
     else
       {:error, %Error{}} = error -> error
       {:error, reason} -> runtime_error(reason)
@@ -176,6 +203,10 @@ defmodule Chronos.Project do
   end
 
   @doc false
+  def render_batch_case(%Case{experiment: %{}}, _tick, _receiver_id),
+    do:
+      error(:invalid_input, "case_id", "Batch sweeps do not run explicit RF experiment policies.")
+
   def render_batch_case(%Case{} = item, tick, receiver_id) do
     case SimServer.start_batch_project(item.settings, item.checkpoint, receiver_id) do
       {:ok, pid} ->

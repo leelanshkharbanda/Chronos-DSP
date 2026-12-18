@@ -58,7 +58,7 @@ defmodule Chronos.Project.Codec do
   def schema_version, do: @legacy_version
 
   def schema_version(%Project{} = project) do
-    if Enum.any?([project.baseline | project.variants], & &1.experiment),
+    if Enum.any?([project.baseline | project.variants], &(not is_nil(&1.experiment))),
       do: @version,
       else: @legacy_version
   end
@@ -113,7 +113,7 @@ defmodule Chronos.Project.Codec do
     |> parse_case!(
       "case",
       model_version,
-      if(item.experiment, do: @version, else: @legacy_version)
+      if(is_nil(item.experiment), do: @legacy_version, else: @version)
     )
 
     {:ok, item}
@@ -252,7 +252,11 @@ defmodule Chronos.Project.Codec do
       "expected" => item.expected
     }
 
-    if item.experiment, do: Map.put(doc, "experiment", item.experiment), else: doc
+    doc = if is_nil(item.experiment), do: doc, else: Map.put(doc, "experiment", item.experiment)
+
+    if is_nil(item.experiment_evidence),
+      do: doc,
+      else: Map.put(doc, "experiment_evidence", item.experiment_evidence)
   end
 
   defp encode_checkpoint(checkpoint) do
@@ -322,7 +326,12 @@ defmodule Chronos.Project.Codec do
 
   defp parse_case!(item, field, model_version, version) do
     fields = ~w(id settings receiver_id checkpoint provenance expected)
-    fields = if version == @version, do: fields ++ optional(item, "experiment"), else: fields
+
+    fields =
+      if version == @version,
+        do: fields ++ optional(item, "experiment") ++ optional(item, "experiment_evidence"),
+        else: fields
+
     object!(item, fields, field)
     settings = parse_settings!(item["settings"], field <> ".settings")
     settings = %{settings | model_version: model_version}
@@ -339,6 +348,19 @@ defmodule Chronos.Project.Codec do
 
     provenance = parse_provenance!(item["provenance"], field <> ".provenance")
     expected = parse_expected!(item["expected"], settings, checkpoint.world, field <> ".expected")
+    experiment = parse_experiment!(item, checkpoint.world, settings.channel_model, field)
+
+    evidence =
+      if Map.has_key?(item, "experiment_evidence") do
+        parse_evidence!(
+          item["experiment_evidence"],
+          experiment,
+          settings,
+          checkpoint.world,
+          receiver_id,
+          field <> ".experiment_evidence"
+        )
+      end
 
     %Case{
       id: id!(item["id"], field <> ".id"),
@@ -347,18 +369,178 @@ defmodule Chronos.Project.Codec do
       receiver_id: receiver_id,
       expected: expected,
       provenance: provenance,
-      experiment: parse_experiment!(item, checkpoint.world, settings.channel_model, field)
+      experiment: experiment && experiment.document,
+      experiment_evidence: evidence
     }
   end
 
   defp parse_experiment!(item, world, channel_model, field) do
     if Map.has_key?(item, "experiment") do
       case Experiment.parse(item["experiment"], world, channel_model) do
-        {:ok, parsed} -> parsed.document
+        {:ok, parsed} -> parsed
         {:error, error} -> invalid!(field <> "." <> error.field, error.message)
       end
     end
   end
+
+  defp parse_evidence!(doc, %{kind: :sources} = experiment, settings, world, receiver, field) do
+    object!(
+      doc,
+      ~w(sha256 tick time_s receiver_id receiver_key serving_transmitter_id run_seed noise_seed sample_rate_hz sample_count raw_samples aligned_samples engine metrics receiver_report dsp_paths display_paths),
+      field
+    )
+
+    policy = experiment.canonical
+    serving = Enum.find(policy["sources"], &(&1["key"] == policy["serving_source_key"]))
+    binding = Enum.find(policy["receivers"], &(&1["node_id"] == receiver))
+    seed = Chronos.SourceWaveform.noise_seed(binding["key"], settings.seed, settings.tick)
+    trained? = experiment.mode == :timing_aligned
+    size = if trained?, do: Chronos.Receiver.Packet.capture_length(128), else: 128
+
+    for {key, expected} <- [
+          {"sha256", experiment.sha256},
+          {"tick", settings.tick},
+          {"time_s", world.time_s},
+          {"receiver_id", receiver},
+          {"receiver_key", binding["key"]},
+          {"serving_transmitter_id", serving["node_id"]},
+          {"noise_seed", seed},
+          {"run_seed", settings.seed},
+          {"sample_rate_hz", settings.sample_rate},
+          {"sample_count", size}
+        ] do
+      require!(
+        doc[key] == expected,
+        field <> "." <> key,
+        "Must match this case's selected RF input."
+      )
+    end
+
+    collect!(doc["raw_samples"], size, size, field <> ".raw_samples", &complex!/2)
+    validate_rf_readings!(doc, trained?, field)
+    doc
+  end
+
+  defp parse_evidence!(_doc, _experiment, _settings, _world, _receiver, field),
+    do: invalid!(field, "RF evidence requires an explicit source policy.")
+
+  defp validate_rf_readings!(doc, trained?, field) do
+    report = doc["receiver_report"]
+    decisions = doc["aligned_samples"]
+    metrics = doc["metrics"]
+
+    if trained? do
+      require!(
+        is_map(report),
+        field <> ".receiver_report",
+        "A trained capture must include a receiver report."
+      )
+
+      member!(report["sync_status"], ~w(acquired failed), field <> ".receiver_report.sync_status")
+      status = report["sync_status"]
+      failure = report["sync_failure"]
+
+      require!(
+        (status == "acquired" and is_nil(failure)) or
+          (status == "failed" and is_binary(failure) and byte_size(failure) in 1..128),
+        field <> ".receiver_report.sync_failure",
+        "Only failed synchronization may carry a failure reason."
+      )
+
+      integer!(report["trials"], 1, 1, field <> ".receiver_report.trials")
+
+      total =
+        integer!(
+          report["symbols_discarded"],
+          0,
+          128,
+          field <> ".receiver_report.symbols_discarded"
+        )
+
+      evaluated =
+        integer!(
+          report["symbols_evaluated"],
+          0,
+          128,
+          field <> ".receiver_report.symbols_evaluated"
+        )
+
+      available = if report["sync_status"] == "acquired", do: 128, else: 0
+
+      require!(
+        evaluated == available and total + evaluated == 128,
+        field <> ".receiver_report",
+        "Evaluated and discarded symbols must match synchronization status."
+      )
+
+      collect!(decisions, available, available, field <> ".aligned_samples", &complex!/2)
+
+      bits =
+        integer!(report["bits_evaluated"], 0, 768, field <> ".receiver_report.bits_evaluated")
+
+      discarded =
+        integer!(report["bits_discarded"], 0, 768, field <> ".receiver_report.bits_discarded")
+
+      require!(
+        (evaluated == 0 and bits == 0 and discarded > 0 and is_nil(report["ber"]) and
+           is_nil(report["bit_errors"])) or
+          (evaluated == 128 and bits > 0 and discarded == 0 and is_integer(report["bit_errors"]) and
+             report["bit_errors"] in 0..bits and report["ber"] == report["bit_errors"] / bits),
+        field <> ".receiver_report",
+        "Invalid evaluated/discarded bits or observed BER."
+      )
+    else
+      require!(
+        report == nil and decisions == [],
+        field,
+        "Raw mode cannot claim training results."
+      )
+    end
+
+    require!(is_map(metrics), field <> ".metrics", "Expected an RF metrics object.")
+    member!(metrics["power_unit"], ~w(dBm relative_linear), field <> ".metrics.power_unit")
+
+    for key <-
+          ~w(expected_signal_power expected_interference_power expected_noise_power observed_block_power snr_db sinr_db) do
+      nullable_number!(metrics[key], -1.0e308, 1.0e308, field <> ".metrics." <> key)
+    end
+
+    for key <- ~w(snr sinr) do
+      state = metrics[key <> "_state"]
+
+      require!(
+        is_binary(state) and state == "finite" == is_number(metrics[key <> "_db"]),
+        field <> ".metrics." <> key,
+        "Ratio state and value disagree."
+      )
+    end
+
+    case doc["engine"] do
+      nil -> :ok
+      %{"engine" => "mixed"} = mixed -> object!(mixed, ["engine"], field <> ".engine")
+      provenance -> parse_provenance!(provenance, field <> ".engine")
+    end
+
+    for key <- ~w(dsp_paths display_paths) do
+      set = doc[key]
+      object!(set, ~w(count cap truncation omitted_count), field <> "." <> key)
+      cap = if key == "dsp_paths", do: 32, else: 64
+      require!(set["cap"] === cap, field <> "." <> key <> ".cap", "Unexpected path cap.")
+      integer!(set["count"], 0, cap, field <> "." <> key <> ".count")
+
+      require!(
+        is_binary(set["truncation"]),
+        field <> "." <> key <> ".truncation",
+        "Expected path truncation state."
+      )
+
+      if set["omitted_count"],
+        do: integer!(set["omitted_count"], 0, 1_000_000, field <> "." <> key <> ".omitted_count")
+    end
+  end
+
+  defp complex!(value, field),
+    do: collect!(value, 2, 2, field, &number!(&1, -1.0e308, 1.0e308, &2))
 
   defp parse_settings!(doc, field) do
     object!(doc, ~w(settings_version units values), field)

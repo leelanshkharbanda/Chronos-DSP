@@ -31,18 +31,21 @@ defmodule Chronos.SourceTraining do
      }}
   end
 
-  def report(%{bits: bits} = training, samples, noise_seed) do
-    # Truth is used by Report to count errors after decoding. The estimator
-    # only sees the mixed capture and the fixed known training layout.
-    samples
-    |> Report.aligned(training.modulation, bits, noise_seed)
-    |> Map.merge(%{
-      payload_seed: training.payload_seed,
-      payload_offset_samples: Packet.payload_offset(),
-      capture_samples: training.count,
-      seed_policy: "cochannel_v1_source_receiver_keys_run_seed_tick"
-    })
+  def readings(%{bits: bits} = training, samples, noise_seed) do
+    # Payload truth scores the decisions but does not participate in acquisition.
+    {report, symbols} =
+      Report.aligned_with_symbols(samples, training.modulation, bits, noise_seed)
+
+    {
+      Map.merge(report, %{
+        payload_seed: training.payload_seed,
+        payload_offset_samples: Packet.payload_offset(),
+        capture_samples: training.count,
+        seed_policy: "cochannel_v1_source_receiver_keys_run_seed_tick"
+      }),
+      symbols
+    }
   end
 
-  def report(_training, _samples, _noise_seed), do: nil
+  def readings(_training, _samples, _noise_seed), do: {nil, []}
 end
