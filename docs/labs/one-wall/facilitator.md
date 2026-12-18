@@ -33,6 +33,21 @@ replay frames and all 2,816 raw I/Q pairs, and verified the final UI waveform
 for both cases. This is **one host and zero participants**; it does not score
 either physical-device or independent human acceptance.
 
+An independent non-egress Debian x86-64 native replay then ingested that
+same Mac-authored file (70,240 bytes; SHA-256
+`d91543d4c4e4b911bd70eca8e274fa987bc6e7493cca044ae85d44aa2bdb4a12`).
+The two installations agreed exactly on both 1,408-pair streams. These
+streams use model `chronos-propagation-2`; do not conflate them with the
+supplied golden project's model 1. Bytes are little-endian binary32, in
+increasing tick 7–17 and sample-index order, real before imaginary, receiver
+`rx1`. No project file or launcher state was published.
+
+| Case ID | I/Q sequence SHA-256 on both native runtimes | Tick-7 path sum / observed block (dBm) |
+| --- | --- | --- |
+| `variant-1` | `5f30be825815b925a39f7fe6ef14732d392465dd947d191bb659b0f9830d67d2` | −44.0930397650 / −43.7484485482 |
+| `variant-2` | `d09c6c8ae981f259f7126a117de0b0b861a825417fe4236ed8efe233cc33fc11` | −57.3792084077 / −53.7856146451 |
+
+
 ## Pin the separate golden control
 
 | Item | Pin |
