@@ -52,9 +52,10 @@ const UndoKeys = {
       }
       benchCompareTrigger = pendingBenchCompare?.view?.focusId || "bench-open-compare";
       pendingBenchCompare = null;
-      focusBench("bench-comparison-title");
+      focusBench("bench-comparison-title", { reveal: true });
     });
-    this.handleEvent("bench_comparison_closed", () => focusBench(benchCompareTrigger, "bench-open-compare"));
+    this.handleEvent("bench_comparison_closed", () =>
+      focusBench(benchCompareTrigger, { fallback: "bench-open-compare", reveal: true }));
     this.handleEvent("bench_case_opened", ({ side }) => restoreBenchView(benchViews[side]));
     this.handleEvent("spatial_probe_result", (payload) => renderSpatialProbe(payload, window.lastFrame));
     this.onWalkRecording = (event) => this.pushEvent("spatial_walk_recording", { recording: event.detail === true });
@@ -1258,13 +1259,23 @@ let pendingBenchCompare = null;
 let benchCompareTrigger = "bench-open-compare";
 const benchViews = { baseline: null, variant: null };
 
-function focusBench(id, fallback) {
+function focusBench(id, { fallback, reveal = false } = {}) {
   requestAnimationFrame(() => {
     const target = [id, fallback].filter(Boolean)
       .map((key) => document.getElementById(key))
       .find((el) => el && !el.disabled && el.getClientRects().length > 0);
-    if (id === "rf-reading-title") target?.scrollIntoView({ block: "nearest" });
-    target?.focus({ preventScroll: true });
+    if (!target) return;
+    if (id === "rf-reading-title") target.scrollIntoView({ block: "nearest" });
+    target.focus({ preventScroll: true });
+    if (reveal) {
+      const bounds = target.getBoundingClientRect();
+      const toolbar = target.closest(".measurement-shell")?.querySelector(".topbar");
+      const visibleTop = Math.max(0, toolbar?.getBoundingClientRect().bottom ?? 0);
+      // Scrolling to the closest edge can leave the focus behind the sticky toolbar.
+      if (bounds.top < visibleTop + 4 || bounds.bottom > window.innerHeight - 4) {
+        target.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      }
+    }
   });
 }
 
@@ -1291,7 +1302,7 @@ function restoreBenchView(view) {
       }));
       document.getElementById("sim-3d")?.dispatchEvent(new CustomEvent("chronos:bench-view-restore", { detail: view }));
     }
-    focusBench(view?.focusId, "bench-open-compare");
+    focusBench(view?.focusId, { fallback: "bench-open-compare", reveal: true });
   });
 }
 
