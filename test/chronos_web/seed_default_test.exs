@@ -3,15 +3,16 @@ defmodule ChronosWeb.SeedDefaultTest do
   One documented seed default shared by the dashboard, the WebSocket
   subscribe, and the JSON API.
 
-  `ChronosWeb.ApiParams.default_seed/0` is the single definition; each surface
-  must resolve an absent `seed` to that value, so the browser and the
-  CLI/JSON contract cannot drift apart.
+  `Chronos.RunState.Options.default_seed/0` is the single definition. Web
+  adapters resolve an absent `seed` to that value without owning the policy.
   """
 
   use ChronosWeb.ConnCase, async: false
 
   import ChronosWeb.LiveViewHelpers, only: [assigns: 1]
 
+  alias Chronos.RunState
+  alias Chronos.RunState.Options
   alias ChronosWeb.ApiParams
   alias ChronosWeb.ApiSocket
 
@@ -20,7 +21,9 @@ defmodule ChronosWeb.SeedDefaultTest do
   end
 
   test "is 1, matching the engine's documented default" do
-    assert ApiParams.default_seed() == 1
+    assert 1 == Options.default_seed()
+    assert 1 == RunState.new().seed
+    assert 1 == ApiParams.default_seed()
     assert ApiParams.validate_seed(%{}, ApiParams.default_seed()) == {:ok, 1}
   end
 
@@ -51,21 +54,20 @@ defmodule ChronosWeb.SeedDefaultTest do
     assert omitted == explicit
   end
 
-  test "the seed default literal is defined once in lib/" do
-    params = File.read!("lib/chronos_web/controllers/params.ex")
+  test "only RunState.Options owns the seed default and RunState does not depend on the web" do
+    owner = "lib/chronos/run_state/options.ex"
 
-    surfaces = %{
-      "dashboard" => File.read!("lib/chronos_web/live/sim_live.ex"),
-      "socket" => File.read!("lib/chronos_web/api_socket.ex"),
-      "json api" => File.read!("lib/chronos_web/controllers/simulation_controller.ex")
-    }
+    owners =
+      for file <- Path.wildcard("lib/**/*.ex"),
+          Regex.match?(~r/^\s*@(default_)?seed\s+\d+/m, File.read!(file)),
+          do: file
 
-    for {surface, source} <- surfaces do
-      refute source =~ ~r/@(default_)?seed\s+\d/,
-             "the #{surface} defines its own seed default; use ApiParams.default_seed/0"
+    assert owners == [owner]
+
+    for file <- ["lib/chronos/run_state.ex" | Path.wildcard("lib/chronos/run_state/**/*.ex")] do
+      refute File.read!(file) =~ ~r/\bChronosWeb\b/,
+             "#{file} must not depend on a web adapter for run settings"
     end
-
-    assert length(Regex.scan(~r/@default_seed\s+1/, params)) == 1
   end
 
   defp connected_state do
