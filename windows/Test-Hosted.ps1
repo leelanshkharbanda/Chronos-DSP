@@ -119,15 +119,50 @@ try {
                     [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2])
                 }
             }
-            $phase = 'Microsoft staged CRT PE and Authenticode'
-            $crt = Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC143.CRT'
+            $phase = 'supported Visual Studio x64 CRT directory'
+            Require (-not [string]::IsNullOrWhiteSpace($env:VCToolsInstallDir) -and
+                -not [string]::IsNullOrWhiteSpace($env:VCToolsRedistDir)) 'MSVC compiler and redist location required.'
+            $kit = [IO.Path]::GetFullPath($env:VCToolsInstallDir).TrimEnd('\')
+            $redist = [IO.Path]::GetFullPath($env:VCToolsRedistDir).TrimEnd('\')
+            $kitRoot = [IO.Path]::GetFullPath((Join-Path $vs 'VC/Tools/MSVC')).TrimEnd('\') + '\'
+            $redistRoot = [IO.Path]::GetFullPath((Join-Path $vs 'VC/Redist/MSVC')).TrimEnd('\') + '\'
+            Require ($kit.StartsWith($kitRoot, [StringComparison]::OrdinalIgnoreCase) -and
+                $redist.StartsWith($redistRoot, [StringComparison]::OrdinalIgnoreCase)) 'Use the selected Visual Studio installation.'
+            Assert-NormalPath $kit
+            Assert-NormalPath $redist
+            $kitName = $kit.Substring($kitRoot.Length)
+            Require ($kitName -cmatch '\A14\.[0-9]{2}\.[0-9]{4,6}\z' -and
+                $redist.Substring($redistRoot.Length) -cmatch '\A14\.[0-9]{2}\.[0-9]{4,6}\z') 'Unsupported MSVC layout.'
+            $compilerVersion = [version] $kitName
+            $family = if ($compilerVersion.Minor -ge 30 -and $compilerVersion.Minor -lt 50) { 'VC143' }
+                elseif ($compilerVersion.Minor -ge 50 -and $compilerVersion.Minor -lt 60) { 'VC145' }
+                else { throw 'Review the new MSVC toolset family before packaging.' }
+            $phase = 'selected x64 Microsoft ' + $family + ' redist path'
+            $crt = Join-Path $redist ('x64/Microsoft.' + $family + '.CRT')
+            Assert-NormalPath $crt
+            Require ([IO.Directory]::Exists($crt)) 'The selected toolset has no matching x64 CRT directory.'
+            Pass ('Visual Studio active x64 toolset ' + $kitName + ' uses ' + $family)
             foreach ($name in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')) {
                 $dll = Join-Path $crt $name
+                $phase = $name + ' staged PE x64'
+                Assert-NormalPath $dll
                 Assert-PeX64 $dll
+                $phase = $name + ' Authenticode'
                 $signed = Get-AuthenticodeSignature -LiteralPath $dll
-                Require ($signed.Status -eq 'Valid' -and $signed.SignerCertificate.Subject -match '(^|, *)O=Microsoft Corporation(,|$)') 'CRT signature failed.'
+                if ($signed.Status -ne 'Valid') {
+                    $status = [string] $signed.Status
+                    if ($status -cmatch '\A(?:UnknownError|NotSigned|HashMismatch|NotTrusted|NotSupportedFileFormat|Incompatible)\z') {
+                        $phase += ' ' + $status
+                    }
+                    throw 'Valid Microsoft Authenticode is required.'
+                }
+                $phase = $name + ' Microsoft publisher'
+                Require ($signed.SignerCertificate.Subject -match '(^|, *)O=Microsoft Corporation(,|$)') 'CRT publisher does not match.'
+                $phase = $name + ' staged CRT version'
+                $meta = [Diagnostics.FileVersionInfo]::GetVersionInfo($dll)
+                Require ($meta.FileMajorPart -eq 14 -and $meta.FileMinorPart -ge $compilerVersion.Minor) 'The CRT predates the active toolset.'
+                Pass ($name + ' version ' + $meta.FileMajorPart + '.' + $meta.FileMinorPart + '.' + $meta.FileBuildPart + '.' + $meta.FilePrivatePart + ' Microsoft Authenticode Valid')
             }
-            Pass 'Microsoft-signed staged x64 VC143 CRT verified'
             $phase = 'pinned Rust 1.89.0 install'
             Invoke-Native rustup @('toolchain','install',$env:RUSTUP_TOOLCHAIN,'--profile','minimal','--no-self-update')
             $phase = 'pinned Hex and Rebar setup'

@@ -58,10 +58,10 @@ function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) 
     $process = Start-Process @params
     try {
         Get-Content -LiteralPath $out | Where-Object {
-            $_ -cmatch '\APASS: [A-Za-z0-9 ,.+:()/-]+\z'
+            $_ -cmatch '\APASS: [A-Za-z0-9_ ,.+:()/-]+\z'
         } | Write-Output
         if ($process.ExitCode -ne 0) {
-            $reason = @(Get-Content -LiteralPath $err | Where-Object { $_ -cmatch '\ABLOCKED: [A-Za-z0-9 ,.+:()/-]+\z' })
+            $reason = @(Get-Content -LiteralPath $err | Where-Object { $_ -cmatch '\ABLOCKED: [A-Za-z0-9_ ,.+:()/-]+\z' })
             throw ("Windows proof failed at " + $Mode + '. ' + ($reason -join ' '))
         }
     } finally {
@@ -143,7 +143,7 @@ try {
     Invoke-Proof $proof Lifecycle -StandardUser
 } catch {
     $reason = $_.Exception.Message
-    if ($reason -cmatch '\AWindows proof failed at (Host|Build|Lifecycle)\. ([A-Za-z0-9 ,.+:()/-]*)\z') { throw $reason }
+    if ($reason -cmatch '\AWindows proof failed at (Host|Build|Lifecycle)\. ([A-Za-z0-9_ ,.+:()/-]*)\z') { throw $reason }
     $safe = if ($reason -cmatch '\APinned download exit code [0-9]{1,3}\.\z' -or
         $reason -in @('Official distribution checksum mismatch.', 'Unexpected pinned OTP or Elixir archive layout.',
             'The tool pin manifest must be reviewed when .tool-versions changes.')) { ' ' + $reason } else { '' }
