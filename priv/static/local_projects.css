@@ -135,3 +135,23 @@
   .project-spine aside { border-inline-start: 0; padding-inline-start: 0; }
   .project-recovery-form { grid-template-columns: minmax(0, 1fr); }
 }
+
+.project-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  border-bottom: 1px solid var(--project-divider);
+  margin: -3px 0 14px;
+}
+.project-filter a {
+  color: var(--project-muted);
+  text-decoration: none;
+  padding: 4px 0;
+  border-bottom: 2px solid transparent;
+}
+.project-filter [aria-current="page"] {
+  color: var(--project-text);
+  border-bottom-color: var(--project-accent);
+  font-weight: 650;
+}

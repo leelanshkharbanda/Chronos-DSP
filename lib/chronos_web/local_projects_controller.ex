@@ -16,9 +16,9 @@ defmodule ChronosWeb.LocalProjectsController do
   alias ChronosWeb.LocalProjects
   alias ChronosWeb.LocalProjects.Components
 
-  def index(conn, _) do
+  def index(conn, params) do
     case LocalProjects.store(get_session(conn)) do
-      {:ok, store} -> index(conn, store, nil)
+      {:ok, store} -> index(conn, store, nil, safe_view(params))
       {:error, error} -> page(conn, :service_unavailable, %{kind: :error, error: error})
     end
   end
@@ -61,7 +61,7 @@ defmodule ChronosWeb.LocalProjectsController do
 
       case result do
         {:ok, copied} -> finish(conn, copied, "Imported as a new local project.")
-        {:error, error} -> index(conn, store, error)
+        {:error, error} -> index(conn, store, error, "recent")
       end
     else
       {:error, error} -> failure(conn, error)
@@ -160,13 +160,14 @@ defmodule ChronosWeb.LocalProjectsController do
     LocalProjects.error(:invalid_input, "project", "Choose a portable project file first.")
   end
 
-  defp index(conn, store, error) do
+  defp index(conn, store, error, view) do
     case Store.list(store) do
       {:ok, items} ->
         items = Enum.sort_by(items, &{-Map.get(&1, :updated_at, 0), &1.id})
 
         page(conn, if(error, do: status(error), else: :ok), %{
           kind: :index,
+          view: view,
           items: items,
           error: error
         })
@@ -175,6 +176,9 @@ defmodule ChronosWeb.LocalProjectsController do
         failure(conn, error)
     end
   end
+
+  defp safe_view(%{"view" => view}) when view in ["all", "recover"], do: view
+  defp safe_view(_), do: "recent"
 
   defp failure(conn, error), do: page(conn, status(error), %{kind: :error, error: error})
 

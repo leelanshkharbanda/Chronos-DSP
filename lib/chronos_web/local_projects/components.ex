@@ -32,7 +32,7 @@ defmodule ChronosWeb.LocalProjects.Components do
         <main id="local-projects" class="project-main">
           <p :if={@notice} class="project-notice" role="status"><%= @notice %></p>
           <p :if={@error} class="project-warning" role="alert"><%= @error.message %></p>
-          <.index :if={@kind == :index} items={@items} csrf={@csrf} />
+          <.index :if={@kind == :index} items={@items} csrf={@csrf} view={@view} />
           <.project :if={@kind == :project} id={@id} versions={@versions} csrf={@csrf} />
           <a :if={@kind == :error} href="/studio/projects">Back to projects</a>
         </main>
@@ -42,38 +42,40 @@ defmodule ChronosWeb.LocalProjects.Components do
   end
 
   defp index(assigns) do
-    assigns =
-      assigns
-      |> assign(:recent, Enum.filter(assigns.items, & &1[:saved_revision]) |> Enum.take(5))
-      |> assign(:interrupted, Enum.filter(assigns.items, & &1[:autosave_revision]))
+    %{view: view, items: items} = assigns
+
+    {heading, rows, empty} =
+      case view do
+        "all" ->
+          {"All projects", items, "No local projects yet."}
+
+        "recover" ->
+          {"Interrupted drafts", Enum.filter(items, & &1[:autosave_revision]),
+           "No interrupted drafts to review."}
+
+        _ ->
+          {"Recent saves", Enum.filter(items, & &1[:saved_revision]) |> Enum.take(5),
+           "No local projects yet."}
+      end
+
+    assigns = assign(assigns, heading: heading, rows: rows, empty: empty)
 
     ~H"""
     <div class="project-heading">
       <h1>Projects</h1>
-      <div class="project-actions">
-        <a class="project-button is-primary" id="project-new" href="/studio/projects/new">New project</a>
-        <a class="project-button" href="#project-open">Open</a>
-        <a class="project-button" href="#project-recover">Recover</a>
-      </div>
+      <a class="project-button is-primary" id="project-new" href="/studio/projects/new">New project</a>
     </div>
     <div class="project-spine">
-      <div>
-        <section aria-labelledby="project-recent">
-          <h2 id="project-recent">Recent saves</h2>
-          <p :if={@recent == []} class="project-muted">Your latest manual saves will appear here.</p>
-          <.project_list :if={@recent != []} items={@recent} recent={true} />
-        </section>
-        <section aria-labelledby="project-open">
-          <h2 id="project-open">All projects</h2>
-          <p :if={@items == []} class="project-muted">No local projects yet.</p>
-          <.project_list :if={@items != []} items={@items} recent={false} />
-        </section>
-        <section aria-labelledby="project-recover">
-          <h2 id="project-recover">Recover</h2>
-          <p :if={@interrupted == []} class="project-muted">No interrupted drafts to review.</p>
-          <.project_list :if={@interrupted != []} items={@interrupted} recent={false} />
-        </section>
-      </div>
+      <section aria-labelledby="project-list-heading">
+        <nav class="project-filter" aria-label="Project lists">
+          <a href="/studio/projects" aria-current={if(@view == "recent", do: "page")}>Recent</a>
+          <a href="/studio/projects?view=all" aria-current={if(@view == "all", do: "page")}>Open</a>
+          <a href="/studio/projects?view=recover" aria-current={if(@view == "recover", do: "page")}>Recover</a>
+        </nav>
+        <h2 id="project-list-heading"><%= @heading %></h2>
+        <p :if={@rows == []} class="project-muted"><%= @empty %></p>
+        <.project_list :if={@rows != []} items={@rows} recent={@view == "recent"} />
+      </section>
       <aside aria-label="Project tools">
         <section aria-labelledby="project-guide">
           <p class="project-muted">Guided lab 01</p>
