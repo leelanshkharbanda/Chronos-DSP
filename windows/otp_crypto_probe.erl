@@ -1,24 +1,33 @@
-#!/usr/bin/env escript
-%%! -noinput -noshell +S 2:2 -start_epmd false
--mode(compile).
+-module(otp_crypto_probe).
+-export([standalone/0, packaged/0]).
 
-main([ExpectedRoot]) ->
+standalone() ->
+    Root = root(),
+    {ok, Patch} = file:read_file(filename:join(Root, "releases/28/OTP_VERSION")),
+    "28.3.1" = string:trim(binary_to_list(Patch)),
+    check_crypto(Root).
+
+packaged() ->
+    %% The native caller checks the bundled BEAM and crypto DLL hashes
+    %% against the verified OTP 28.3.1 staging receipt before boot.
+    check_crypto(root()).
+
+root() ->
     {win32, _} = os:type(),
     8 = erlang:system_info(wordsize),
     "28" = erlang:system_info(otp_release),
     "16.2" = erlang:system_info(version),
     nonode@nohost = node(),
-    Root = filename:absname(ExpectedRoot),
+    Root = filename:absname(os:getenv("CHRONOS_CRYPTO_PROBE_ROOT")),
     true = same_path(Root, code:root_dir()),
-    {ok, OtpPatch} = file:read_file(filename:join(Root, "releases/28/OTP_VERSION")),
-    "28.3.1" = string:trim(binary_to_list(OtpPatch)),
+    Root.
+
+check_crypto(Root) ->
     {ok, _} = application:ensure_all_started(crypto),
     true = same_path(filename:join(Root, "lib/crypto-5.8/priv"), code:priv_dir(crypto)),
     [{<<"OpenSSL">>, _, <<"OpenSSL 3.5.10 ", _/binary>>}] = crypto:info_lib(),
     verify_public_vectors(),
-    io:format("PASS: pinned Windows crypto 5.8 with OpenSSL 3.5.10, native SHA-256/HMAC, RNG and Ed25519~n");
-main(_) ->
-    erlang:error(expected_pinned_otp_staging_directory).
+    io:format("PASS: started pinned Windows OpenSSL 3.5.10 and checked public crypto vectors~n").
 
 same_path(A, B) ->
     string:casefold(filename:absname(A)) =:= string:casefold(filename:absname(B)).

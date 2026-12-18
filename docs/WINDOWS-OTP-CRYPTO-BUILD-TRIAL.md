@@ -2,7 +2,7 @@
 
 This is a **review-only, unexecuted Windows recipe**, not a CI change,
 install procedure, signed package or permission to distribute. The
-[stock Windows crypto gate](WINDOWS-CRYPTO-AUDIT.md) stays blocked until
+[stock Windows trial](WINDOWS-TRIAL-INSTALL.md) stays blocked until
 a Windows-native build, verification and clean target qualify it. Do not
 replace a system OTP installation or a previously approved package.
 
@@ -36,20 +36,22 @@ The original Windows OTP make rules produce both `crypto.dll` and
 loads the sibling callback DLL. It exports `nif_init`, which receives
 the callback table declared in the pinned Windows `erl_nif.h`. It
 does not require a BEAM import library. Keep the matching callback DLL
-and its `get_crypto_callbacks` export. Drop the optional
-`otp_test_engine.dll`; the stock copy embeds old OpenSSL too. Do not
+and its `get_crypto_callbacks` and `nif_init` exports. Omit the
+stale optional `otp_test_engine.dll`; no version claim for that DLL is
+needed. Do not
 replace just one of the two live DLLs or build against different OTP
 headers.
 
 ## Preflight, then build the libraries only
 
 On the already approved standard Windows runner image, preflight the
-preinstalled x64 Visual Studio 2022 developer environment
+active x64 Visual Studio 2026 developer environment
 (`vcvars64.bat`), Windows SDK, `cl.exe`, `link.exe`, `dumpbin.exe`,
 `nmake.exe`, native Perl and NASM. The
-[image inventory][image] lists Visual Studio, Perl and MSYS2. That
-listing alone does not prove NASM, native Perl module compatibility,
-GNU make, or usable wrappers on the job. Check for Bash, `cygpath`,
+[image inventory][image] for `windows-2025-vs2026` image
+`20261213.340.1` lists VS Enterprise 2026 (with v143 available), Perl
+and MSYS2. It does not establish the selected CRT family, NASM, native
+Perl module compatibility, GNU make, or usable wrappers. Check for Bash, `cygpath`,
 GNU make and the OTP MSYS wrapper commands. OTP's
 [`otp_build env_msys64`][env] uses its MSVC/MSYS wrappers when the x64
 developer command environment is already initialized.
@@ -112,6 +114,24 @@ the ZIP's `erts-16.2/include` (including `erl_int_sizes_config.h` and
 a different OTP patch or a full bootstrap, keep the existing block and
 return to an explicitly reviewed native build plan.
 
+## Protected hosted harness
+
+After initializing its active VS2026 x64 environment and verifying the
+matching app-local CRT, the existing protected build driver may invoke
+`windows/Build-MaintainedOtpCrypto.ps1`. Pass `-OtpRoot`,
+`-OtpSourceArchive`, `-OpenSslSourceArchive`, `-WorkRoot`,
+`-OutputRoot` and `-VcRedist`. Run `-PreflightOnly` first (using a
+separate empty work child), before downloading the two additional
+archives. The builder has no download capability. The caller may fetch
+only the HTTPS and SHA-256-verified archives named above.
+
+After hashes are checked again, the supervised worker has at most 15
+minutes including compile, binary audits and runtime proof. A deadline
+kills the worker's process tree. It does not write to the stock OTP tree.
+Only a complete native proof moves the rebuilt copy into the new
+`OutputRoot`; it leaves a private QA receipt there with hashes. The
+approved driver is responsible for removing its scratch paths.
+
 ## Reject on any disagreement before staging
 
 1. Require exactly the two x64 PE32+ DLLs under
@@ -128,17 +148,21 @@ return to an explicitly reviewed native build plan.
    copy's optional old test engine. Verify no stale crypto/test engine
    binaries remain. Preserve OTP source, patch and output hashes, and
    the OpenSSL license and tooling receipt.
-3. Execute the native staged `bin/escript.exe` by absolute path, with
-   a system-only PATH and isolated temp/home. Clear inherited
-   `ERL_FLAGS`, `ERL_AFLAGS`, `ERL_ZFLAGS` and `ERL_LIBS` first. Supply
-   `windows/Probe-MaintainedOtpCrypto.escript` and the absolute staged
-   root. It rejects the wrong OS/word size, Erlang tree, OTP/ERTS version
-   and loaded OpenSSL version. It verifies public SHA-256, HMAC and
-   Ed25519 vectors, altered-message rejection and RNG availability.
-   It does not ask for a signing key or inspect one. Repeat after a
-   fresh process restart; apply the same check to the actual packaged
-   runtime before running the approved private Windows lifecycle tests.
-4. A maintainer still needs Windows-native private launch, wall replay
+3. The harness compiles `windows/otp_crypto_probe.erl` with staged
+   OTP and runs it twice in fresh Erlang processes with system-only
+   PATH, isolated temp/home, no distribution and no inherited Erlang
+   or OpenSSL options. It verifies public SHA-256, HMAC and Ed25519
+   vectors, altered-message rejection and RNG availability. No keys
+   are requested or read.
+4. Before testing the lifecycle, independently call
+   `windows/Test-PackagedOtpCrypto.ps1` with the actual unpacked Mix
+   release, the rebuilt OTP root and a new private probe directory.
+   It checks the bundled OTP objects against the QA receipt and boots
+   the packaged `erts-16.2/bin/erl.exe` using its own
+   `start_clean.boot` and `RELEASE_LIB`. A Mix release need not ship
+   `escript.exe` or `releases/28/OTP_VERSION`; the stock OTP proof and
+   staged binary hashes establish the patch instead.
+5. A maintainer still needs Windows-native private launch, wall replay
    and rollback evidence, exact dependency notices, unrelated clean
    laptop and signed installer verification. A working smoke test or
    embedded version string is not enough to remove the distribution
@@ -153,7 +177,7 @@ crypto vectors also passed against the independently rebuilt macOS
 [otp]: https://github.com/erlang/otp/releases/tag/OTP-28.3.1
 [openssl]: https://github.com/openssl/openssl/releases/tag/openssl-3.5.10
 [fix]: https://github.com/erlang/otp/pull/10732
-[image]: https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md
+[image]: https://github.com/actions/runner-images/blob/win25-vs2026/20261213.340/images/windows/Windows2025-VS2026-Readme.md
 [env]: https://github.com/erlang/otp/blob/OTP-28.3.1/otp_build
 [win]: https://github.com/erlang/otp/blob/OTP-28.3.1/HOWTO/INSTALL-WIN32.md
 [vc]: https://github.com/openssl/openssl/blob/openssl-3.5.10/NOTES-WINDOWS.md
