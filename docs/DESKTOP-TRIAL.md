@@ -52,9 +52,36 @@ unreadable subtree. This test uses synthetic release files.
 
 | Target | Evidence | What remains |
 | --- | --- | --- |
-| Apple silicon macOS | A Homebrew OTP 29.0.2 / Elixir 1.20.1 / Rust 1.89.0 build on macOS 27.2.1 passed the relocated smoke. The 23-binary audit failed on two OTP loads. | Repeat with the supported toolchain and establish the minimum OS, developer-free launch, no-network native wall trial, clean install, signed upgrade and rollback. |
+| Apple silicon macOS | A Homebrew OTP 29.0.2 / Elixir 1.20.1 / Rust 1.89.0 build on macOS 27.2.1 passed the relocated smoke. The 23-binary audit failed on two OTP loads. | Repeat with the supported toolchain and establish the minimum OS, developer-free launch, clean install, signed upgrade and rollback. The unpacked developer-host CLI completed the native wall trial with networking denied. |
 | Windows x64 | The current Mix release only generates Unix launch scripts. The Rust artifact name check recognizes Windows; no Windows native release was executed. | Build ERTS, the NIF and a Windows launcher on x64, audit DLL dependencies and qualify on a clean Windows target. |
-| Linux x64 | The Docker build makes a Linux release and supplies system libraries in the runtime image. No installer or native Linux desktop test was run for this trial. | Choose a supported glibc baseline, audit the runtime and NIF ELF dependencies, and qualify the artifact without Docker on that target. |
+| Linux x64 | A pinned source-built release at `45dc2a2` passed native, relocated, offline replay and loopback startup on a Debian 13.7 x86-64 VM (glibc 2.41). All 25 ELF entries resolved on that host. | Choose a supported minimum OS and glibc, qualify the real launcher and signed installer, then verify clean-user install, upgrade, and rollback. |
+
+### Second-host native replay
+
+The Linux VM used OTP 28.3.1 / ERTS 16.2, Elixir 1.19.5 and Rust
+1.89.0. The unpacked unsigned archive ran from a fresh path with spaces
+and a system-only `PATH`. Its network namespace had only loopback:
+local TCP worked, non-loopback TCP was unreachable, and the browserless
+runner needed no server. A separate runtime probe returned `nif_loaded`
+with the NIF required, served the root and four staged assets, listened
+only at `127.0.0.1`, and stopped on SIGTERM.
+
+The Mac arm64 and Linux x64 native exports matched **all 2,816 complex
+samples** bit for bit. The SHA-256 of 22,528 bytes was
+`b3523cf6127111d805eced503ee3119e5b79af34ae7ed5ff1adb2d07ca43408d`.
+Order: `baseline` then `concrete-wall`, receiver `rx1`, ticks 7–17,
+ascending sample index, real then imaginary, each IEEE-754 binary32 little
+endian packed from unrounded JSON. Both original stored tick-7 blocks had
+zero maximum component error. The Linux runner's four formats agreed,
+and packaged SIGINT and SIGTERM both returned 130 without replacing the
+previous export. The pinned Linux suite passed 941 tests, 46 properties and
+8 Rust tests. Dependency compiler and advisory warnings remain visible.
+
+This specific Linux bundle requires a `GLIBC_2.38` symbol and host
+`libcrypto.so.3`, plus the standard glibc loader and supporting libraries.
+It is not usable on stock Debian 12's glibc 2.36 and does not establish a
+minimum supported Linux baseline. One VM does not qualify a second physical
+laptop, signed installer, desktop browser handoff or Windows.
 
 The two failing imports on this Mac are `crypto.so` and
 `otp_test_engine.so` loading Homebrew's
