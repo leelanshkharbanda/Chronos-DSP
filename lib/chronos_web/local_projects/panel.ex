@@ -17,7 +17,6 @@ defmodule ChronosWeb.LocalProjects.Panel do
        error: nil,
        case_pending: nil,
        timer: nil,
-       feedback: nil,
        write_blocked: false
      )}
   end
@@ -36,7 +35,7 @@ defmodule ChronosWeb.LocalProjects.Panel do
     socket = assign(socket, timer: nil)
 
     if writable?(socket) do
-      {:ok, write(socket, &Store.autosave/2, nil)}
+      {:ok, write(socket, &Store.autosave/2)}
     else
       {:ok, socket}
     end
@@ -90,7 +89,7 @@ defmodule ChronosWeb.LocalProjects.Panel do
     socket = metadata(socket, params)
 
     if writable?(socket) && is_nil(socket.assigns.error) do
-      {:noreply, socket |> clear_timer() |> write(&Store.save/2, "Manual save complete.")}
+      {:noreply, socket |> clear_timer() |> write(&Store.save/2)}
     else
       {:noreply, socket}
     end
@@ -162,7 +161,7 @@ defmodule ChronosWeb.LocalProjects.Panel do
               <input type="text" name="name" value={@draft.snapshot.name} maxlength="160" required />
             </label>
             <span class="project-current-case"><%= @draft.snapshot.project.active_variant %></span>
-            <span class="project-save-status" role="status"><%= save_status(@draft, @write_blocked, @feedback) %></span>
+            <span class="project-save-status" role="status"><%= save_status(@draft, @write_blocked) %></span>
             <button
               type="submit"
               class="project-button is-primary"
@@ -187,7 +186,7 @@ defmodule ChronosWeb.LocalProjects.Panel do
               phx-click="open_case"
               phx-target={@myself}
               phx-value-id={item.id}
-              aria-pressed={item.id == @draft.snapshot.project.active_variant}
+              aria-pressed={to_string(item.id == @draft.snapshot.project.active_variant)}
               disabled={@case_pending != nil}
             ><%= item.id %> · tick <%= item.settings.tick %></button>
             <button
@@ -252,13 +251,9 @@ defmodule ChronosWeb.LocalProjects.Panel do
   defp set_draft(%{assigns: %{draft: original}} = socket, {:ok, draft}) do
     socket = assign(socket, draft: draft, error: nil)
 
-    if draft.revision != original.revision do
-      socket = assign(socket, feedback: nil)
-
-      if writable?(socket), do: schedule(socket), else: socket
-    else
-      socket
-    end
+    if draft.revision != original.revision and writable?(socket),
+      do: schedule(socket),
+      else: socket
   end
 
   defp set_draft(socket, {:error, error}), do: failed(socket, error)
@@ -277,7 +272,7 @@ defmodule ChronosWeb.LocalProjects.Panel do
 
   defp clear_timer(socket), do: socket
 
-  defp write(socket, operation, feedback) do
+  defp write(socket, operation) do
     original = socket.assigns.draft
 
     result =
@@ -286,7 +281,7 @@ defmodule ChronosWeb.LocalProjects.Panel do
 
     case result do
       {:ok, draft} ->
-        updated = assign(socket, draft: draft, error: nil, feedback: feedback)
+        updated = assign(socket, draft: draft, error: nil)
 
         if is_nil(original.saved) && !is_nil(draft.saved) do
           push_navigate(updated, to: Components.bench_path(draft.id))
@@ -312,17 +307,17 @@ defmodule ChronosWeb.LocalProjects.Panel do
   defp cases(%Store.Draft{snapshot: %{project: project}}),
     do: [project.baseline | project.variants]
 
-  defp save_status(_, true, _), do: "Write blocked · reopen or save a copy"
+  defp save_status(_, true), do: "Write blocked · reopen or save a copy"
 
-  defp save_status(%Store.Draft{pending_recovery: true}, _, _),
+  defp save_status(%Store.Draft{pending_recovery: true}, _),
     do: "Recovery available · manual save protected"
 
-  defp save_status(%Store.Draft{} = draft, _, feedback) do
-    case {Store.dirty?(draft), draft.saved, draft.autosaved_revision, feedback} do
-      {true, nil, nil, _} -> "New · not saved"
-      {true, _, rev, _} when rev == draft.revision -> "Draft #{rev} · recovery saved"
-      {true, _, _, _} -> "Draft #{draft.revision} · unsaved changes"
-      {false, _, _, _} -> "Saved · revision #{draft.revision}"
+  defp save_status(%Store.Draft{} = draft, _) do
+    case {Store.dirty?(draft), draft.saved, draft.autosaved_revision} do
+      {true, nil, nil} -> "New · not saved"
+      {true, _, rev} when rev == draft.revision -> "Draft #{rev} · recovery saved"
+      {true, _, _} -> "Draft #{draft.revision} · unsaved changes"
+      {false, _, _} -> "Saved · revision #{draft.revision}"
     end
   end
 end

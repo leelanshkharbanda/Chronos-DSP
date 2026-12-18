@@ -128,7 +128,7 @@ defmodule ChronosWeb.LocalProjects.Components do
     <p class="project-muted"><a href="/studio/projects">Projects</a> / <%= display_name(@versions) %></p>
     <div class="project-heading">
       <h1><%= display_name(@versions) %></h1>
-      <div :if={@versions.saved} class="project-actions">
+      <div :if={readable?(@versions.saved)} class="project-actions">
         <a class="project-button is-primary" href={bench_path(@id)}>Open saved project</a>
         <a class="project-button" href={export_path(@id, @versions.saved.revision)}>Export saved JSON</a>
       </div>
@@ -141,12 +141,12 @@ defmodule ChronosWeb.LocalProjects.Components do
         <.preview label="Manual save" version={@versions.saved} />
         <.preview :if={@versions.autosave} label="Newest autosave" version={@versions.autosave} />
       </div>
-      <.recover_form :if={@versions.autosave} id={@id} source="autosave" label="Recover as copy" version={@versions.autosave} csrf={@csrf} />
+      <.recover_form :if={readable?(@versions.autosave)} id={@id} source="autosave" label="Recover as copy" version={@versions.autosave} csrf={@csrf} />
     </section>
     <section :if={@versions.backup} aria-labelledby="project-backup">
       <h2 id="project-backup">Previous manual save</h2>
       <.preview label="Backup" version={@versions.backup} />
-      <.recover_form id={@id} source="backup" label="Restore backup as copy" version={@versions.backup} csrf={@csrf} />
+      <.recover_form :if={readable?(@versions.backup)} id={@id} source="backup" label="Restore backup as copy" version={@versions.backup} csrf={@csrf} />
     </section>
     """
   end
@@ -160,6 +160,15 @@ defmodule ChronosWeb.LocalProjects.Components do
     <div class="project-version">
       <h3><%= @label %></h3>
       <p class="project-muted">No manual save was made.</p>
+    </div>
+    """
+  end
+
+  defp preview(%{version: %{error: _error}} = assigns) do
+    ~H"""
+    <div class="project-version">
+      <h3><%= @label %> · revision <%= @version.revision %></h3>
+      <p class="project-warning" role="alert"><%= @version.error.message %></p>
     </div>
     """
   end
@@ -182,6 +191,9 @@ defmodule ChronosWeb.LocalProjects.Components do
     </div>
     """
   end
+
+  defp readable?(%{snapshot: _}), do: true
+  defp readable?(_), do: false
 
   defp empty_notes(""), do: "No notes"
   defp empty_notes(notes), do: notes

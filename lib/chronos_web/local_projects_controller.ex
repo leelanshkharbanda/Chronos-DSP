@@ -25,9 +25,26 @@ defmodule ChronosWeb.LocalProjectsController do
 
   def open(conn, %{"project_id" => raw_id}) do
     with {:ok, store} <- LocalProjects.store(get_session(conn)),
-         {:ok, id} <- LocalProjects.id(raw_id),
-         {:ok, versions} <- Store.versions(store, id) do
-      page(conn, :ok, %{kind: :project, id: id, versions: versions})
+         {:ok, id} <- LocalProjects.id(raw_id) do
+      case Store.versions(store, id) do
+        {:ok, versions} ->
+          page(conn, :ok, %{kind: :project, id: id, versions: versions})
+
+        {:error, error} ->
+          case Store.open_project(store, id) do
+            {:ok, draft} ->
+              versions = %{
+                saved: %{revision: draft.saved_revision, snapshot: draft.snapshot},
+                autosave: nil,
+                backup: nil
+              }
+
+              page(conn, :ok, %{kind: :project, id: id, versions: versions, error: error})
+
+            {:error, _} ->
+              failure(conn, error)
+          end
+      end
     else
       {:error, error} -> failure(conn, error)
     end

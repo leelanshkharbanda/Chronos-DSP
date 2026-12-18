@@ -110,9 +110,10 @@ defmodule Chronos.Project.Store do
   defp version(dir, ref) do
     case StoreDisk.load(dir, ref) do
       {:ok, snapshot} -> {:ok, %{revision: ref.revision, snapshot: snapshot}}
-      # Retry if a concurrent writer retired the referenced blob. The caller
-      # may still open an unaffected saved copy through open_project/2.
-      {:error, _} = failure -> failure
+      # A missing blob can be caused by a concurrent publication. Let
+      # StoreDisk retry that generation before the adapter offers recovery.
+      {:error, %Error{code: :not_found}} = failure -> failure
+      {:error, error} -> {:ok, %{revision: ref.revision, error: error}}
     end
   end
 

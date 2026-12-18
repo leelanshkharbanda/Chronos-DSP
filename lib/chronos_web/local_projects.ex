@@ -35,7 +35,8 @@ defmodule ChronosWeb.LocalProjects do
 
   def enabled?(session) do
     with true <- Session.enabled?(),
-         %{project_root: root} when is_binary(root) <- Session.config(),
+         %{project_root: root, instance: instance, port: port}
+         when is_binary(root) and is_binary(instance) and port in 1..65_535 <- Session.config(),
          true <- Path.type(root) == :absolute do
       Session.verified?(session) and DSP.nif_loaded?()
     else
