@@ -214,19 +214,24 @@ async function openProject(page, origin, id, nodes, walls) {
 async function sweep(page, studio, projectUrl, id, profile, position) {
   // Use a second authenticated tab in the same release VM (not a separate CLI job).
   await page.goto(projectUrl.replace(/\/bench$/, "/sweeps?case=bounded-sweep"));
-  await page.locator("#sweep-carriers").fill("2400000000,5800000000");
-  await page.locator("#sweep-ticks").fill("7,8,9,10");
-  const rx = id === "multi-receiver" ? 4 : 1;
-  if (rx > 1) {
-    for (let i = 1; i <= rx; i++) await page.locator(`input[value="rx${i}"][type=checkbox]`).check();
-  }
-  await page.locator("#sweep-seeds").fill("1");
-  await page.locator("#sweep-repetitions").fill(String(32 / rx));
+  const receiverCount = id === "multi-receiver" ? 4 : 1;
+  // Set this unmeasured form as one snapshot. Per-field phx-change patches
+  // can race sequential fills and restore stale values before Preview.
+  await page.locator("#sweep-form").evaluate((form, count) => {
+    form.querySelector("#sweep-carriers").value = "2400000000,5800000000";
+    form.querySelector("#sweep-ticks").value = "7,8,9,10";
+    form.querySelector("#sweep-seeds").value =
+      Array.from({ length: 32 / count }, (_, i) => i + 1).join(",");
+    if (count > 1) {
+      for (const box of form.querySelectorAll('input[name="sweep[receiver_ids][]"]')) {
+        box.checked = /^rx[1-4]$/.test(box.value);
+      }
+    }
+  }, receiverCount);
   await page.getByRole("button", { name: "Preview study" }).click();
-  const preview = await page.locator("#sweep-case-count").textContent();
-  assert.match(preview.trim(), /^256 \/ /);
+  const preview = (await page.locator("#sweep-case-count").textContent()).trim();
+  assert(/^256 \/ /.test(preview), `Unexpected sweep preview: ${preview}`);
   assert.equal(await page.locator("#sweep-case option:checked").getAttribute("value"), "bounded-sweep");
-
   const started = performance.now();
   await page.getByRole("button", { name: "Start study" }).click();
   await page.waitForFunction(() => Number(document.querySelector("#sweep-completed")?.textContent) > 0);
