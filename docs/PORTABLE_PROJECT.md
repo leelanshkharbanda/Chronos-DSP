@@ -48,12 +48,12 @@ revision unless one is selected explicitly.
 
 ## Format and guarantees
 
-- One UTF-8 JSON document: format `chronos-project`, schema version `1`.
+- One UTF-8 JSON document: format `chronos-project`, schema version `1` or `2`.
   The model contract, tick duration, geometry/result units, and precision are
   separate from the schema version and from each case's app/engine provenance.
   Changing model math, receiver behavior, or a renderer's numerical contract
   requires updating the corresponding version and reviewing the fixtures.
-- File schema 1 supports both `chronos-propagation-1` and
+- Both file schemas support `chronos-propagation-1` and
   `chronos-propagation-2`. New captures use revision 2, which corrects the
   geometric Doppler sign. Existing cases keep their recorded revision on
   open, rerun, and re-save, including the wall example above. A project
@@ -70,25 +70,49 @@ revision unless one is selected explicitly.
   without converting arbitrary input to atoms. IDs are unique within each
   entity class. No file paths, named scenes, or remote resources are loaded
   by project decoding. V1 retains the current simulator's shared waveform
-  behavior; any explicit transmitter policy needs a later schema/model revision.
+  behavior. A case with explicit RF policies uses the version 2 fields below.
 - Stored results include source IDs and display path geometry, the effective
   seed, full uncorrected 128-symbol complex receive block, path count, power,
   modulation, and BER. Display paths can have a larger cap than DSP paths.
   Saved results are observations, not instructions or a substitute for
   rerunning the current model.
-- Use `Project.capture/3`, `Project.new/3`, and `Project.encode/1` to save a
-  pair from live processes. `Project.read/1` or `Project.decode/1` validates
+- Use `Project.capture/3` for raw previews or `Project.capture/4` with an RF policy.
+  Assemble and serialize the cases with `Project.new/3` and `Project.encode/1`. `Project.read/1` or `Project.decode/1` validates
   before any session is created. Incompatible versions, malformed documents,
   missing fields, unknown fields, invalid geometry and receiver IDs are
   rejected without touching a running session or replacing a file.
-- `Project.open_session/2` creates a fresh paused process. Use `Project.observe/3`
-  with increasing ticks to render a range without redoing the earlier steps.
+- `Project.open_session/2` creates a fresh paused raw-preview process.
+  Use `Project.observe/3` with increasing ticks for raw-preview ranges.
+  Use `Project.render/3` or `chronos-run` to apply a saved RF policy.
   Close the process with `Project.close_session/1`. The initial world supports
   resetting, but because the file has no edit history, project reruns before
   the selected checkpoint are rejected. Session-local Undo does not travel.
-- Limits for v1: 8 MiB, up to 32 cases including the baseline, 64 nodes and
+- Limits: 8 MiB, up to 32 cases including the baseline, 64 nodes and
   64 walls per world, 256 vertices per wall. The reader never reads beyond
   the size limit plus one byte. An unknown version is not migrated or rewritten.
+
+## Version 2 RF cases
+
+Version 2 adds per-case `experiment` and optional `experiment_evidence` fields.
+A project without a case experiment continues to use version 1. A version 2
+project may also contain cases without experiments. Existing settings, world,
+checkpoint, and `expected` fields retain their version 1 meanings, including
+the raw stage preview in `expected`.
+
+- `experiment` embeds the version 1 `chronos-experiment` object previously
+  supplied as a sidecar. It records the source mode, stable source and receiver
+  keys, physical node IDs, serving transmitter, seeds, source gains/power,
+  phase, modulation, and receiver mode. Every scene radio ID must be bound
+  once. Reordering does not change the selected radio or random stream.
+- `experiment_evidence` records the accepted Studio observation where present:
+  sample tick and world time, observed renderer, receiver and serving IDs,
+  seeds, calibrated reference quantities or relative units, path counts and
+  omissions, raw I/Q, corrected payload I/Q, and receiver counters. Samples
+  before correction are never replaced by equalized symbols. The evidence
+  is separate from the raw preview and does not select inputs for a rerun.
+- The experiment digest is the SHA-256 of the compact canonical experiment JSON.
+  The project digest is separately computed from the original portable file
+  bytes. A legacy sidecar retains its original file digest.
 
 ## Precision and verification boundary
 
@@ -106,6 +130,5 @@ display values. The moving edited case compares the selected frame and the
 next ten ticks against the uninterrupted session, with exact world state.
 
 The [local store](LOCAL_PROJECTS.md) keeps manual saves, autosaves, and backups
-separate. The studio does not yet have a project picker, scheduled autosaves,
-or a recovery prompt. Clean-machine checks and second-laptop walkthroughs are
-still needed. No cross-platform precision guarantee is claimed.
+separate. Clean-machine checks and second-laptop walkthroughs are still
+needed. No cross-platform precision guarantee is claimed.

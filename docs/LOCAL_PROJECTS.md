@@ -57,11 +57,12 @@ a commit. It retains small commit records to prevent stale writers from reusing
 old generation numbers. Crash-orphan cleanup and commit history compaction
 are not implemented.
 
-The first local and portable formats are both version 1. No older supported
-project format exists yet. Unsupported versions report `:incompatible_version`
-and leave the bytes alone. Future migrations must validate the converted
-portable project and publish under a new ID before offering to open it.
-Current imports already validate before creating a new local copy.
+The local store format remains version 1. Portable projects use version 1
+without an RF experiment and version 2 when a case carries one. Opening or
+importing a version 1 project does not upgrade it. To try version 2 without
+replacing a saved project, measure an RF experiment, then choose **Save As**.
+Unsupported versions report `:incompatible_version`. An interrupted Save As
+cannot replace the source project.
 
 Tests on Apple silicon macOS cover abrupt VM exit, disk-full injection, a
 two-VM write race, overlapping reads and writes, a study larger than 2 MB, and
@@ -91,4 +92,26 @@ same project, reopen the saved version or use Save As instead of overwriting it.
 opens a new ID, keeping both originals. **Restore backup as copy** follows
 the same rule. Import makes a new project; Export saved JSON exports the
 offered manual revision only and leaves local names and notes on this computer.
-The first portable format has no older schema to migrate.
+
+### Capture a portable RF experiment
+
+1. Pause the clock. Open **Properties → RF Experiment → Set up RF experiment**.
+2. Choose the physical receiver and serving transmitter. Set the waveform
+   policy and the transmitter values. Trained timing is available only with
+   independent sources.
+3. Select **Measure tick** to sample without stepping. The result identifies
+   the receiver, serving transmitter, sample tick, and renderer. Open the
+   raw and corrected I/Q tables to inspect the samples. Failed timing keeps
+   raw I/Q but has no corrected samples or BER.
+4. Select **Pin baseline** to keep the RF reading as an immutable project
+   case, without replacing the original baseline. Continue editing the
+   working case or open the pinned RF case from **Cases & project files**.
+5. Select **Save As** to keep the source project unchanged, or **Save** to
+   commit the current project. Export the saved JSON and run
+   `chronos-run PROJECT` to reproduce the selected case.
+
+The stage and its ordinary plots are a raw geometry preview. If you change
+geometry, play or step, or edit RF inputs, the previous RF reading is marked
+stale. Measure again before saving or pinning the current frame. The project
+does not replace an accepted RF checkpoint with an unmeasured stage edit.
+Choose **Use raw scene preview instead** to leave the RF workflow.

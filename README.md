@@ -553,8 +553,10 @@ browser. See the [offline command guide](docs/HEADLESS.md) for the wall
 example, formats and exit statuses.
 
 The [local project store](docs/LOCAL_PROJECTS.md) provides named manual saves,
-private autosaves, and recovery as a copy. These operations are available to a
-trusted local adapter. Studio controls and automatic scheduling are not wired yet.
+private autosaves, and recovery as a copy in the authenticated desktop Studio.
+The [RF Experiment bench](docs/LOCAL_PROJECTS.md#capture-a-portable-rf-experiment)
+captures independent or synchronized sources and trained timing without
+changing the raw stage preview.
 
 ## Named scenes
 

@@ -39,10 +39,26 @@ session in order, rather than reopening the project for every row. An edited
 checkpoint cannot answer questions about earlier ticks. Open a case saved at
 the earlier tick instead.
 
+## Replay an explicit RF policy
+
+A case with an embedded RF experiment runs with that policy automatically.
+Pass `--receiver ID` to select a different bound receiver. A sidecar passed
+via `--experiment PATH` is accepted only when the selected case has no
+embedded policy, so an override cannot silently change a saved experiment.
+
+For cochannel JSON results, `samples` contains raw I/Q. A saved trained
+experiment adds `aligned_samples`, which contains corrected payload I/Q.
+Failed training leaves `aligned_samples` empty and BER unavailable.
+The samples CSV continues to contain raw I/Q only. The cochannel JSON
+`experiment.digest_basis` identifies embedded canonical JSON; existing
+sidecars still report the digest of their original bytes.
+
 ## Repeat a study across several inputs
 
 Use [local sweeps](SWEEPS.md) to preview, compare, interrupt and resume multiple
-materials, carrier frequencies, receivers, ticks and base seeds.
+materials, carrier frequencies, receivers, ticks and base seeds. Sweeps
+reject a case with an explicit RF policy rather than replaying it as the raw
+demo. Use individual runs or a `--range` for such cases.
 
 ## Result schema 1
 
