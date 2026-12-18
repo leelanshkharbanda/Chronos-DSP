@@ -1,7 +1,7 @@
 // Native package qualification. No API mocks, developer server, or user data.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { arch, cpus, loadavg, release, tmpdir, totalmem, version } from "node:os";
@@ -12,8 +12,8 @@ import { launchChromium } from "./browser_playwright.mjs";
 
 const [bundle, output, revision, profile = "short"] = process.argv.slice(2);
 assert(bundle && output && /^[a-f0-9]{7,40}$/.test(revision ?? ""),
-  "Usage: node scripts/qualify_workloads.mjs RELEASE_ROOT OUTPUT.json REV {startup|pilot|short|sustain}");
-assert(["startup", "pilot", "short", "sustain"].includes(profile));
+  "Usage: node scripts/qualify_workloads.mjs RELEASE_ROOT OUTPUT.json REV {startup|pilot|short|sustain|soak}");
+assert(["startup", "pilot", "short", "sustain", "soak"].includes(profile));
 const titles = [["tiny-open", 2, 0], ["dense-wall", 2, 20], ["multi-receiver", 6, 10]];
 const tickButton = '[phx-click="step"]';
 const playButton = '[phx-click="toggle"]';
@@ -63,7 +63,7 @@ function summarizeMemory(samples) {
   return Object.fromEntries(["appMiB", "uiMiB"].map((key) => {
     const third = Math.floor(samples.length / 3);
     return [key, {
-      n: samples.length, peak: Math.max(...samples.map((s) => s[key])),
+      n: samples.length, baseline: samples[0][key], end: samples.at(-1)[key], peak: Math.max(...samples.map((s) => s[key])),
       early: third ? median(samples.slice(0, third).map((s) => s[key])) : null,
       late: third ? median(samples.slice(-third).map((s) => s[key])) : null
     }];
@@ -211,26 +211,26 @@ async function openProject(page, origin, id, nodes, walls) {
   return { sha256, projectUrl: page.url() };
 }
 
-async function sweep(page, studio, projectUrl, id, profile, position) {
+async function sweep(page, studio, projectUrl, id, profile, position, count = 256) {
   // Use a second authenticated tab in the same release VM (not a separate CLI job).
   await page.goto(projectUrl.replace(/\/bench$/, "/sweeps?case=bounded-sweep"));
   const receiverCount = id === "multi-receiver" ? 4 : 1;
   // Set this unmeasured form as one snapshot. Per-field phx-change patches
   // can race sequential fills and restore stale values before Preview.
-  await page.locator("#sweep-form").evaluate((form, count) => {
+  await page.locator("#sweep-form").evaluate((form, { receivers, cases }) => {
     form.querySelector("#sweep-carriers").value = "2400000000,5800000000";
     form.querySelector("#sweep-ticks").value = "7,8,9,10";
     form.querySelector("#sweep-seeds").value =
-      Array.from({ length: 32 / count }, (_, i) => i + 1).join(",");
-    if (count > 1) {
+      Array.from({ length: cases / (8 * receivers) }, (_, i) => i + 1).join(",");
+    if (receivers > 1) {
       for (const box of form.querySelectorAll('input[name="sweep[receiver_ids][]"]')) {
         box.checked = /^rx[1-4]$/.test(box.value);
       }
     }
-  }, receiverCount);
+  }, { receivers: receiverCount, cases: count });
   await page.getByRole("button", { name: "Preview study" }).click();
   const preview = (await page.locator("#sweep-case-count").textContent()).trim();
-  assert(/^256 \/ /.test(preview), `Unexpected sweep preview: ${preview}`);
+  assert(preview.startsWith(`${count} / `), `Unexpected sweep preview: ${preview}`);
   assert.equal(await page.locator("#sweep-case option:checked").getAttribute("value"), "bounded-sweep");
   const started = performance.now();
   await page.getByRole("button", { name: "Start study" }).click();
@@ -246,20 +246,20 @@ async function sweep(page, studio, projectUrl, id, profile, position) {
   await page.waitForFunction(() => document.querySelector("#sweep-state")?.dataset.state === "cancelled");
   const stopMs = performance.now() - stopped;
   const n = Number(await page.locator(progressText).textContent());
-  assert(n > 0 && n < 256, "Expected a partial sweep");
+  assert(n > 0 && n < count, "Expected a partial sweep");
   const snapshot = await ledger(page);
   assert.equal(snapshot.length, n);
   const resumed = performance.now();
   await page.getByRole("button", { name: "Resume remaining cases" }).click();
   await page.waitForFunction(() => document.querySelector("#sweep-state")?.dataset.state === "completed");
   const resumeMs = performance.now() - resumed;
-  assert.equal(Number(await page.locator(progressText).textContent()), 256);
+  assert.equal(Number(await page.locator(progressText).textContent()), count);
   const completed = await ledger(page);
-  assert.equal(completed.length, 256);
-  assert.equal(new Set(completed).size, 256);
+  assert.equal(completed.length, count);
+  assert.equal(new Set(completed).size, count);
   assert.deepEqual(snapshot, completed.slice(0, n), "Resume replaced existing ledger rows");
   return { live, steps, n, position, stopMs, resumeMs, firstRunCasesPerS: n * 1000 / (stopped - started + stopMs),
-    resumeCasesPerS: (256 - n) * 1000 / resumeMs, resumedRows: 256, profile };
+    resumeCasesPerS: (count - n) * 1000 / resumeMs, resumedRows: count, profile };
 }
 
 async function ledger(page) {
@@ -299,6 +299,50 @@ async function overload(page, child) {
     assert(Math.abs(time - after * 0.1) < 1e-8);
   }
   return { stallMs, slowReadout, ticksVerified: continuity.frames.length, nextStepMs: await step(page) };
+}
+
+async function soak(page, context, origin, sampleMemory) {
+  const [id, nodes, walls] = titles[1];
+  const project = await openProject(page, origin, id, nodes, walls);
+  const journal = `${output}.progress.jsonl`;
+  const write = (data) => appendFile(journal, JSON.stringify(data) + "\n", { mode: 0o600 });
+  await writeFile(journal, "", { mode: 0o600 });
+  const before = await page.evaluate(() => window.lastFrame.tick);
+  const windows = [];
+  const started = performance.now();
+  const deadline = started + 30 * 60_000;
+  let batch;
+  for (let minute = 1; performance.now() + 2_000 < deadline; minute++) {
+    const target = Math.min(deadline, started + minute * 60_000);
+    const playMs = Math.max(1_000, target - performance.now() - 450);
+    const entry = await interval(page, playMs);
+    windows.push(entry);
+    await write({ minute, elapsedSeconds: (performance.now() - started) / 1000, entry, ...sampleMemory() });
+    if (minute === 10) {
+      const study = await context.newPage();
+      try {
+        batch = await sweep(study, page, project.projectUrl, id, "soak", 0, 128);
+        await write({ batch });
+      } finally {
+        await study.close();
+        await page.bringToFront();
+      }
+    }
+  }
+  const last = await page.evaluate(() => {
+    const { tick, time_s, dsp } = window.lastFrame;
+    return { tick, time_s, dsp };
+  });
+  const counted = windows.reduce((n, w) => n + w.delivered + 1, 0) + (batch ? batch.live.delivered + 2 : 0);
+  assert.equal(last.tick - before, counted, "Global tick continuity disagrees with per-window frames and explicit Steps");
+  assert(Math.abs(last.time_s - last.tick * 0.1) < 1e-8);
+  assert(last.dsp && Object.keys(last.dsp).length > 0, "Last native frame did not have DSP samples");
+  return {
+    fixtureSha256: project.sha256, durationSeconds: (performance.now() - started) / 1000,
+    before, finalTick: last.tick, finalSimulationSeconds: last.time_s,
+    finalDspSha256: createHash("sha256").update(JSON.stringify(last.dsp)).digest("hex"),
+    observedTicks: counted, windows, batch
+  };
 }
 
 async function trial(browser, index, profile) {
@@ -357,7 +401,7 @@ async function trial(browser, index, profile) {
       tick: await page.evaluate(() => window.lastFrame.tick)
     };
     samples.push(memory(child));
-    const period = profile === "sustain" ? 1000 : 500;
+    const period = profile === "soak" ? 2000 : profile === "sustain" ? 1000 : 500;
     sampler = setInterval(() => {
       const sample = memory(child);
       samples.push(sample);
@@ -367,7 +411,9 @@ async function trial(browser, index, profile) {
       }
     }, period);
     observation.scenes = {};
-    if (profile === "startup") {
+    if (profile === "soak") {
+      observation.soak = await soak(page, context, origin, () => memory(child));
+    } else if (profile === "startup") {
       const steps = [await step(page), await step(page), await step(page)];
       observation.orbit = { steps, live: await interval(page, 950) };
     } else {
@@ -421,6 +467,7 @@ async function trial(browser, index, profile) {
       await closed;
       observation.forcedStop = true;
     }
+    observation.postRelease = memory(child);
     if (!observation.failure) await rm(root, { recursive: true, force: true });
     observation.errorCount = failures.length;
     observation.trialSeconds = (ended - started) / 1000;
@@ -436,7 +483,7 @@ const report = {
   trials: []
 };
 try {
-  const repetitions = ["sustain", "pilot"].includes(profile) ? 1 : 5;
+  const repetitions = ["sustain", "pilot", "soak"].includes(profile) ? 1 : 5;
   for (let i = 0; i <= repetitions; i++) {
     const row = await trial(browser, i, i === 0 ? "startup" : profile);
     if (i === 0) report.warmup = row;
@@ -452,4 +499,4 @@ report.startup = Object.fromEntries(["nativeReadyMs", "landingMs", "firstBrowser
 await writeFile(`${output}.partial`, JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
 await rename(`${output}.partial`, output);
 console.log(JSON.stringify(report.startup));
-if (valid.length !== (["sustain", "pilot"].includes(profile) ? 1 : 5)) process.exitCode = 1;
+if (valid.length !== (["sustain", "pilot", "soak"].includes(profile) ? 1 : 5)) process.exitCode = 1;

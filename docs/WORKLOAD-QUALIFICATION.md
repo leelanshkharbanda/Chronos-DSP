@@ -32,3 +32,162 @@ desktop browser; do not claim default opener, hardware graphics or real screen
 present latency from this setup. Keep packaging, revision, versions, load
 average and unmeasured thermal effects explicit. Never treat a few minutes
 as overnight session evidence or the test scenes as global support caps.
+
+## Run it
+
+Use a staged native Unix release and the browser from [Browser QA](../qa/browser/README.md).
+The dependencies and test browser are QA prerequisites, not end-user dependencies.
+
+```sh
+node scripts/qualify_workloads.mjs _build/prod/rel/chronos /tmp/chronos-workload.json REV pilot
+```
+
+Use the actual source revision for `REV`. The harness uses a fresh temporary
+Studio data directory, a loopback port, and a new browser context per trial.
+An opener stub captures the real launch grant, then Chromium redeems it.
+`startup` runs five Orbit trials; `pilot` runs the three scenarios once;
+`short` runs them five times; `sustain` plays for 21 seconds per scene.
+An extra fresh startup runs first as warmup and is excluded. Browser startup,
+OS reboot and cold filesystem caches are not timed. The first handoff, landing,
+LiveView frame reception and confirmed top-down draw are different endpoints
+and are reported separately.
+
+| Versioned scene | Interactive case | Batch variant |
+| --- | --- | --- |
+| Tiny open | 1 TX, 1 moving RX, no walls | Same scene, one-bounce limit |
+| Dense wall | 1 TX, 1 moving RX, 20 partitions/outer walls | 12 walls, one-bounce limit |
+| Multi-receiver | 2 TX, 4 RX, 10 walls | Same geometry, one-bounce limit, all four receiver IDs |
+
+Every interactive case starts paused at tick 7, seed 271, 10 MHz sample
+rate, two reflections maximum. The 256-case background studies use two
+carriers, four ticks and 32 seeds (eight for the four-receiver study). They
+use the saved `bounded-sweep` variant because the 20-wall figure exceeds
+the sweep scene cap, and the four-receiver two-bounce plan exceeds the
+relative geometry budget. Both limits apply before a job is admitted. Do
+not interpret a working interactive scene as a permitted batch size. A
+same-VM batch worker runs one low-priority case at a time and yields between
+cases; a separate headless process does not share that scheduling policy.
+
+Step starts at the browser's click event and completes only when the exact
+next tick appears in the readout and the top-down canvas has executed its
+draw commands. Frame latency is from the browser's LiveView frame event to
+the next animation callback after the canvas begins its synchronous draw.
+It is not display-presentation latency. The count of valid contiguous ticks
+is independent of the number of individual canvas paints. Playing behind
+a running study does not use a stateless API or a mock sweep. The harness
+checks paused tick stability, one-tick recovery, ordered displayed case
+IDs and displayed results through Stop/resume. It does not replace the
+[raw JSON/CSV and exact checkpoint checks](SWEEPS.md).
+
+The Clock stores one timer. Its next due time includes render work within
+the 100 ms target. When work takes longer, or the tick handler starts at
+least 25 ms late, Studio says **Live · running slower**. It waits at least
+10 ms between render completion and the next playback attempt, never catches
+up in a burst, and clears the warning after three on-time attempts. Pause
+stops advancement immediately after its acknowledgement, retaining the
+selected tick. The benchmark can suspend only its own launcher process
+group for approximately 325 ms to demonstrate the slow-state and recovery.
+Exclude that deliberate miss from ordinary latency statistics. It is a
+scheduler preemption test, not a claim that those scenes naturally overload
+a particular machine.
+
+Do not use browser results to qualify an installer, new dependency lock,
+release signature, accessibility with assistive technology, Windows,
+hardware graphics or an overnight session. Run a real display and user
+workflow trial separately. Mac and Linux measurements below use different
+runtime builds; they are not an OS speed comparison.
+
+## Measured trials, 18 December 2026
+
+These measurements qualify the two named *trial packages* and the checked
+inputs only. Neither test qualifies a clean device or a minimum laptop spec.
+
+- **Mac:** Apple silicon MacBook Air M2 (8 cores, 16 GiB), macOS 27.2.1
+  build 26B131, app 3.2.0, Elixir 1.20.1, OTP 29 / ERTS 17.0.2, Node 26.7.0,
+  headless Chromium 159.0.8154.6. Baseline Studio `977ed3d`, identical
+  source with the clock change `da6db20`. One all-scene pilot each,
+  34.62 s and 27.77 s respectively. The one-minute load average was
+  10.91 before the baseline and 11.61 before the final run; other local
+  work was active. No temperature, power or GPU counters were taken.
+- **Linux:** Debian 13.7 x86-64 VM, kernel 6.18.64, AMD EPYC 9V74 (9 logical
+  processors visible, 9,967 MiB RAM visible), app 3.2.0, Elixir 1.19.5,
+  OTP 28.3.1 / ERTS 16.2, Rust 1.89.0, Node 24.24.0,
+  headless Chromium 159.0.8154.6. Same source `da6db20` with the separately
+  verified dependency trial (LiveView 1.0.22; lock SHA-256
+  `148663994077e49ed66bee90f351a81fe5bf1bdb12428a546863beff1981ba26`).
+  Ran as UID 1000 in a loopback-only namespace with non-loopback TCP
+  returning ENETUNREACH. One 92.05 s run, including three 21 s playback
+  windows and three interrupted/recovered sweeps. Initial system load
+  average was 0.32/0.46/1.10; physical thermal conditions are unknown.
+
+| Target | Native opener grant | Authenticated landing | First received native frame | First confirmed top-down draw |
+| --- | ---: | ---: | ---: | ---: |
+| Mac, pre-change Studio pilot | 769 ms | 880 ms | 1,244 ms | 4,518 ms |
+| Mac, clock pilot | 428 ms | 500 ms | 711 ms | 2,435 ms |
+| Linux, clock sustained trial | 419 ms | 512 ms | 1,124 ms | 2,294 ms |
+
+Each row is one fresh launch after a discarded fresh startup. The data do
+not support a startup speedup claim. A separate five-launch legacy Orbit
+startup check on Mac `40a0179`, after one warmup, had p50/p95 733/1,136 ms
+for native opener grant, 1,265/1,631 ms for first browser frame and
+5,107/5,713 ms for top-down draw. That older package opened directly in the
+legacy workbench and ran under 15.8–18.3 initial one-minute load. Its
+top-down endpoint includes selecting Canvas from the software 3D view; it
+is neither app boot time nor evidence of production 3D latency.
+
+Milliseconds are p50/p95 (n), nearest-rank p95, from the *clock* trials.
+Paint is receipt-to-draw in normal playback. Step while sweeping is a
+single timed click per scene, so report the observation, not a tail.
+
+| Target / scene | Idle Step | Step during sweep | Idle frame interval | Frame interval during sweep | Idle canvas receipt-to-draw |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mac tiny | 48.1/48.9 (5) | 47.0 (1) | 99.9/100.3 (10) | 99.9/102.0 (8) | 20.3/20.6 (11) |
+| Mac dense | 48.6/49.2 (5) | 48.0 (1) | 100.0/101.0 (10) | 99.8/103.7 (8) | 23.3/23.9 (11) |
+| Mac multi | 48.1/48.9 (5) | 47.9 (1) | 100.0/110.2 (10) | 100.0/100.8 (7) | 19.0/25.4 (11) |
+| Linux tiny | 44.9/50.2 (19) | 45.1 (1) | 100.0/107.3 (210) | 100.6/111.6 (8) | 24.9/27.3 (211) |
+| Linux dense | 45.8/46.6 (19) | 55.1 (1) | 100.0/113.8 (210) | 98.5/106.3 (8) | 17.7/25.5 (211) |
+| Linux multi | 45.8/95.8 (19) | 45.6 (1) | 100.1/106.1 (209) | 99.7/105.0 (9) | 20.6/23.4 (210) |
+
+- **Timing change:** old Mac dense playback p50/p95 105.3/108.8 ms idle
+  (n=9), 108.6/114.4 ms with a study (n=7). The two new pilot attempts
+  with usable dense observations gave idle medians 100.0–100.9 ms, idle
+  p95 101.0–120.8 ms and batch medians 99.8–101.7 ms, batch p95
+  103.7–110.5 ms. One idle p95 rose. Non-interleaved samples on a busy
+  machine do not establish a percentage speedup. The deterministic clock
+  test shows why the old drift occurs: 32 ms of rendering added after
+  100 ms means 132 ms wall time; the new rule uses 100 ms, independent of
+  the fixed 0.1 s simulation step. The pilot shows the rule working
+  without tick loss in the packaged route. Two earlier QA attempts raced
+  per-field form patches; verified results use a stable preview input.
+- **Pause and recovery:** all tested live updates had successive tick IDs
+  and matching 0.1 s simulation time. The click-to-Pause-acknowledgement
+  range was 56.6–70.5 ms on final Mac and 65.2–110.8 ms on Linux. Each
+  Pause held fixed for 350 ms, then Step advanced once. The Mac controlled
+  scheduler stall lasted 326 ms and showed the slow warning, returned to
+  Live, verified four consecutive 0.1 s ticks, then paused and stepped
+  once more (48.2 ms).
+- **Sweep stop:** each target resumed all 256 visible ordered result rows
+  on all three cases. No rows shown as failed or duplicated. Mac stopped
+  within about 60–61 ms in the final short pilot and resumed at
+  67.2/58.8/56.2 cases/s (tiny/dense/multi); the older matched trial
+  stopped within 218–269 ms. Linux stopped in 160–397 ms and resumed
+  at 51.9/55.1/57.1 cases/s. These end-to-end rates include Studio
+  job and ledger updates; they are not raw native compute throughput.
+- **RSS:** final Mac had 51 group samples, peaks 90.7 MiB app and
+  909.9 MiB browser; early→late thirds' medians 69.4→79.9 and
+  799.6→851.4 MiB. Linux had 90 group samples, peaks 129.2 MiB app and
+  933.2 MiB browser; medians 103.3→104.2 and 857.3→910.0 MiB. The runs
+  switch project and open a second tab, so these are ranges with changing
+  workloads, not steady-state plateaus or proof of no leaks.
+
+## Separate Linux soak
+
+`soak` is a separately scheduled 30-minute profile for the dense interactive
+case. Run it only in a reserved environment under an external 32-minute
+timeout. It samples process-tree RSS every 2 seconds and journals proven
+one-minute windows, with Pause and one explicit Step after each window.
+At minute ten, it runs and recovers one 128-case background study. The final
+report verifies whole-session tick continuity and records final time and
+a digest of the final DSP frame, before/peak/end RSS and post-launcher-stop
+RSS. A live journal without the final JSON is an unfinished or interrupted
+trial, not acceptance evidence.
