@@ -26,7 +26,7 @@ defmodule Chronos.Sweep.Checkpoint do
       "project_sha256" => plan.project_sha256,
       "project_schema_version" => Project.schema_version(),
       "source_case_id" => plan.source.id,
-      "model_version" => Project.model_version(),
+      "model_version" => plan.source.settings.model_version,
       "case_count" => length(plan.runs),
       "engine" => engine
     }

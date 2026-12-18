@@ -1,8 +1,8 @@
 defmodule Chronos.Sweep.PlanTest do
   use ExUnit.Case, async: true
 
-  alias Chronos.Project
-  alias Chronos.Sweep.Plan
+  alias Chronos.{Project, SimServer}
+  alias Chronos.Sweep.{Checkpoint, Plan}
 
   @fixture Path.expand("../../../examples/projects/open-field-wall.chronos.json", __DIR__)
 
@@ -55,6 +55,40 @@ defmodule Chronos.Sweep.PlanTest do
              wall_id: ^wall_id,
              source_material: "concrete"
            } = Plan.preview(plan)
+  end
+
+  @tag :tmp_dir
+  test "legacy and current source versions stay distinct in preview and durable manifests", %{
+    project: legacy,
+    tmp_dir: tmp
+  } do
+    source = legacy.baseline
+    settings = %{source.settings | model_version: "chronos-propagation-2"}
+    assert {:ok, pid} = SimServer.start_project(settings, source.checkpoint, source.receiver_id)
+
+    current =
+      try do
+        assert {:ok, v2} = Project.capture(pid, "baseline", source.receiver_id)
+        assert {:ok, variant} = Project.capture(pid, "comparison", source.receiver_id)
+        assert {:ok, project} = Project.new(v2, [variant], "baseline")
+        project
+      after
+        Project.close_session(pid)
+      end
+
+    for {project, version} <- [
+          {legacy, "chronos-propagation-1"},
+          {current, "chronos-propagation-2"}
+        ] do
+      assert {:ok, plan} = Plan.new(project, %{"version" => 1, "case_id" => "baseline"})
+      assert Plan.preview(plan).model_version == version
+      engine = Project.engine_provenance()
+      path = Path.join(tmp, version)
+      assert {:ok, %{}} = Checkpoint.open(Checkpoint.new(path, :create), plan, engine)
+      manifest = path |> Path.join("manifest.json") |> File.read!() |> Jason.decode!()
+      assert manifest["model_version"] == version
+      assert {:ok, %{}} = Checkpoint.open(Checkpoint.new(path, :resume), plan, engine)
+    end
   end
 
   test "keeps saved values for omissions and rejects ambiguous or oversized axes", %{

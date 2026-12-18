@@ -115,7 +115,7 @@ defmodule Chronos.Sweep.Plan do
       wall_id: plan.wall && to_string(plan.wall.id),
       source_material: plan.wall && to_string(plan.wall.material),
       wall_reflection_override_db: plan.wall && plan.wall.attenuation_db,
-      model_version: Project.model_version(),
+      model_version: plan.source.settings.model_version,
       effective_settings: RunState.effective_settings(plan.source.settings),
       case_count: length(plan.runs),
       estimate: plan.estimate,

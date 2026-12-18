@@ -34,6 +34,10 @@ not affect the selected path at that tick or receiver.
 
 ## Plan schema 1
 
+The preview and checkpoint use the frozen case’s propagation revision. A v1
+project is not relabeled v2 by a newer installation. Resume still requires
+the same project, plan and engine.
+
 Only `version` is mandatory. Omit an axis to keep its saved value. Axes are
 ordered lists of distinct values; the nested order is material, then carrier,
 receiver, tick and base seed. An omitted material axis and wall ID preserve the
