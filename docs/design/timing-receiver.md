@@ -22,7 +22,9 @@ samples at the nominal payload offset. Neither contains equalized I/Q. The
 sample-power and signal estimate refer to the nominal payload interval, not
 the mean power of the capture including training. Legacy QPSK/BPSK slices
 raw samples. Legacy 16-QAM and 64-QAM use the old payload-aided one-tap
-correction, which is not an independent receiver.
+correction, which is not an independent receiver. The unflagged results
+keep the historical scalar BER and fields; only the opt-in records a
+detailed receiver report.
 
 The experiment sidecar accompanies the project; it does not rewrite or
 upgrade the v1 project file. Keep both files to reproduce the opt-in. The
