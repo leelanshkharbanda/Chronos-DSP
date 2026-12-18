@@ -11,6 +11,7 @@ defmodule Chronos.Scenario do
   illustrative, not a calibration.
   """
 
+  alias Chronos.Timestep
   alias Chronos.World
 
   # The receiver orbits on an ellipse in front of the transmitter. The walls sit
@@ -194,6 +195,19 @@ defmodule Chronos.Scenario do
   @doc "Returns the fixed viewport bounds for a scenario."
   @spec bounds(id() | atom()) :: Chronos.Scene.bounds()
   def bounds(_id \\ default_id()), do: @default_bounds
+
+  @doc "Advances a world by one fixed tick. A nil scenario uses linear motion."
+  @spec advance_tick(World.t(), id() | atom() | nil) :: World.t()
+  def advance_tick(%World{} = world, nil), do: World.step(world, Timestep.dt_seconds())
+  def advance_tick(%World{} = world, scenario), do: step(world, scenario, Timestep.dt_seconds())
+
+  @doc "Advances by repeated fixed ticks, with the same trajectory as a live session."
+  @spec advance_ticks(World.t(), id() | atom() | nil, non_neg_integer()) :: World.t()
+  def advance_ticks(%World{} = world, _scenario, 0), do: world
+
+  def advance_ticks(%World{} = world, scenario, count) when is_integer(count) and count > 0 do
+    world |> advance_tick(scenario) |> advance_ticks(scenario, count - 1)
+  end
 
   @doc """
   Advances a scenario by `dt` seconds.

@@ -16,8 +16,6 @@ defmodule Chronos.SimServer do
   alias Chronos.Scenario
   alias Chronos.Scene
   alias Chronos.SimFrame
-  alias Chronos.Timestep
-
   alias Chronos.World
 
   @default_seed 7
@@ -34,13 +32,39 @@ defmodule Chronos.SimServer do
   @doc "Starts a simulation process."
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
-  @doc "Renders the next frame and advances the simulation by one tick."
+  @doc "Renders before advancing, so legacy streams still emit tick 0 first."
   @spec next_frame(pid()) :: {:ok, SimFrame.frame()} | {:error, term()}
   def next_frame(pid), do: GenServer.call(pid, :next_frame, @call_timeout)
 
   @doc "Renders the current frame without advancing the simulation clock."
   @spec current_frame(pid()) :: {:ok, SimFrame.frame()} | {:error, term()}
   def current_frame(pid), do: GenServer.call(pid, :current_frame, @call_timeout)
+
+  @doc "Advances exactly one tick and renders the newly selected frame."
+  @spec step(pid()) :: {:ok, map()} | {:error, term()}
+  def step(pid), do: GenServer.call(pid, :step, @call_timeout)
+
+  @type snapshot :: %{
+          world: World.t(),
+          bounds: Scene.bounds(),
+          tick: non_neg_integer(),
+          held_nodes: [term()],
+          custom_world: boolean()
+        }
+
+  @doc "Captures the selected geometry, bounds and motion for session-local undo."
+  @spec snapshot(pid()) :: {:ok, snapshot()}
+  def snapshot(pid), do: GenServer.call(pid, :snapshot, @call_timeout)
+
+  @doc "Restores the captured geometry and motion at the currently selected tick."
+  @spec restore_snapshot(pid(), snapshot()) :: {:ok, World.t()} | {:error, :invalid_snapshot}
+  def restore_snapshot(pid, snapshot),
+    do: GenServer.call(pid, {:restore_snapshot, snapshot}, @call_timeout)
+
+  @doc "Projects a captured world to the selected tick without changing the session."
+  @spec project_snapshot(pid(), snapshot()) :: {:ok, World.t()} | {:error, :invalid_snapshot}
+  def project_snapshot(pid, snapshot),
+    do: GenServer.call(pid, {:project_snapshot, snapshot}, @call_timeout)
 
   @doc "Resets the world and tick counter."
   @spec reset(pid()) :: :ok
@@ -204,7 +228,7 @@ defmodule Chronos.SimServer do
   the scenario's kinematics (the orbit) on later ticks, so editing a wall or a
   second node never switches the whole world to linear velocity stepping. A
   session started from an explicit world has no scenario kinematics to keep
-  and steps by velocity as before. `reset/1` clears the pinned node.
+  and steps by velocity as before. `reset/1` clears held nodes.
   """
   @spec update_world(pid(), World.t(), keyword()) :: :ok | {:error, :invalid_world}
   def update_world(pid, world, opts \\ []),
@@ -219,7 +243,14 @@ defmodule Chronos.SimServer do
     scenario = opts |> Keyword.get(:scenario, Scenario.default_id()) |> normalize_scenario()
     world_opt = Keyword.get(opts, :world)
     custom_world? = match?(%Chronos.World{}, world_opt)
-    world = if custom_world?, do: world_opt, else: Scenario.world(scenario)
+    initial_world = if custom_world?, do: world_opt, else: Scenario.world(scenario)
+
+    tick = Keyword.get(opts, :tick, 0)
+
+    world =
+      if custom_world?,
+        do: initial_world,
+        else: Scenario.advance_ticks(initial_world, scenario, tick)
 
     bounds =
       Keyword.get_lazy(opts, :bounds, fn ->
@@ -227,16 +258,15 @@ defmodule Chronos.SimServer do
       end)
 
     state = %{
-      tick: 0,
+      tick: tick,
+      initial_tick: if(custom_world?, do: tick, else: 0),
       seed: Keyword.get(opts, :seed, @default_seed),
       scenario: scenario,
       custom_world: custom_world?,
       baseline_custom_world: custom_world?,
-      # The node an edit pinned (velocity stepping for it alone); nil means
-      # every node follows the scenario kinematics.
-      held_node: nil,
+      held_nodes: [],
       world: world,
-      initial_world: world,
+      initial_world: initial_world,
       bounds: bounds,
       initial_bounds: bounds,
       noise_power: clamp(Keyword.get(opts, :noise_power, @default_noise_power), 0.0, 1.0),
@@ -315,7 +345,49 @@ defmodule Chronos.SimServer do
   end
 
   def handle_call(:current_frame, _from, state) do
-    {:reply, render_frame(state), state}
+    {:reply, render_selected_frame(state), state}
+  end
+
+  def handle_call(:step, _from, state) do
+    next = advance(state)
+
+    case render_selected_frame(next) do
+      {:ok, frame} -> {:reply, {:ok, frame}, next}
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  def handle_call(:snapshot, _from, state) do
+    snapshot = Map.take(state, [:world, :bounds, :tick, :held_nodes, :custom_world])
+    {:reply, {:ok, snapshot}, state}
+  end
+
+  def handle_call(
+        {action,
+         %{
+           tick: tick,
+           world: %World{},
+           bounds: %{},
+           held_nodes: held_nodes,
+           custom_world: custom?
+         } =
+           snapshot},
+        _from,
+        state
+      )
+      when action in [:project_snapshot, :restore_snapshot] and is_integer(tick) and tick >= 0 and
+             tick <= state.tick and is_list(held_nodes) and is_boolean(custom?) do
+    projected =
+      state
+      |> Map.merge(Map.take(snapshot, [:world, :bounds, :tick, :held_nodes, :custom_world]))
+      |> advance_to(state.tick)
+
+    {:reply, {:ok, projected.world}, if(action == :restore_snapshot, do: projected, else: state)}
+  end
+
+  def handle_call({action, _snapshot}, _from, state)
+      when action in [:project_snapshot, :restore_snapshot] do
+    {:reply, {:error, :invalid_snapshot}, state}
   end
 
   def handle_call(:reset, _from, state) do
@@ -327,18 +399,22 @@ defmodule Chronos.SimServer do
     {:reply, :ok,
      %{
        state
-       | tick: 0,
+       | tick: state.initial_tick,
          world: world,
          bounds: state.initial_bounds,
          custom_world: state.baseline_custom_world,
-         held_node: nil
+         held_nodes: []
      }}
   end
 
   def handle_call({:update_world, %World{} = world, opts}, _from, state) do
-    # Only a node the edit dropped is pinned to velocity stepping; every other
-    # node keeps the scenario kinematics (a wall or panel edit pins nothing).
-    held_node = if state.baseline_custom_world, do: nil, else: dropped_node(state.world, world)
+    world = %{world | time_s: state.world.time_s}
+
+    held_nodes =
+      Enum.filter(state.held_nodes, &(World.node(state.world, &1) == World.node(world, &1)))
+
+    dropped = if state.baseline_custom_world, do: nil, else: dropped_node(state.world, world)
+    held_nodes = if is_nil(dropped), do: held_nodes, else: [dropped | held_nodes]
 
     # `keep_bounds: true` (add/remove AP) preserves the surveyed floor area
     # exactly: `add_tx` always places inside `state.bounds` and `remove_tx`
@@ -356,7 +432,7 @@ defmodule Chronos.SimServer do
        | world: world,
          bounds: bounds,
          custom_world: true,
-         held_node: held_node
+         held_nodes: held_nodes
      }}
   end
 
@@ -505,8 +581,9 @@ defmodule Chronos.SimServer do
        | scenario: scenario,
          custom_world: false,
          baseline_custom_world: false,
-         held_node: nil,
+         held_nodes: [],
          tick: 0,
+         initial_tick: 0,
          world: world,
          initial_world: world,
          bounds: bounds,
@@ -520,6 +597,12 @@ defmodule Chronos.SimServer do
   end
 
   def handle_info(_message, state), do: {:noreply, state}
+
+  defp render_selected_frame(state) do
+    with {:ok, frame} <- render_frame(state) do
+      {:ok, Map.put(frame, :effective_seed, SimFrame.effective_seed(state.seed, state.tick))}
+    end
+  end
 
   defp render_frame(state) do
     frame =
@@ -562,28 +645,23 @@ defmodule Chronos.SimServer do
   end
 
   defp advance(state) do
-    dt = Timestep.dt_seconds()
-    # An edit only pins the node the user actually moved: every other node keeps
-    # the scenario's kinematics (the orbit), so editing a wall or a second node
-    # never switches the whole world to linear velocity stepping. A session
-    # started from an explicit world has no scenario baseline to keep, so it
-    # stays on velocity stepping exactly as before.
+    scenario = if state.baseline_custom_world, do: nil, else: state.scenario
+
+    moved = Scenario.advance_tick(state.world, scenario)
+
     world =
-      cond do
-        state.baseline_custom_world ->
-          World.step(state.world, dt)
-
-        is_nil(state.held_node) ->
-          Scenario.step(state.world, state.scenario, dt)
-
-        true ->
-          state.world
-          |> Scenario.step(state.scenario, dt)
-          |> World.hold([state.held_node], state.world)
-      end
+      Enum.reduce(state.held_nodes, moved, fn id, world ->
+        case World.node(state.world, id) do
+          %World.Node{} = node -> World.add_node(world, node)
+          nil -> world
+        end
+      end)
 
     %{state | tick: state.tick + 1, world: world}
   end
+
+  defp advance_to(%{tick: tick} = state, tick), do: state
+  defp advance_to(state, tick), do: state |> advance() |> advance_to(tick)
 
   @doc false
   # The single node an edit dropped: its position changed and it was left with

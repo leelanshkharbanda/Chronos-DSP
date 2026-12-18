@@ -80,13 +80,15 @@ tick are UI-local state.
 
 1. `SimLive` starts a `SimServer` with a scenario id, seed `7`, tick interval,
    and noise power.
-2. On each tick, `SimServer.next_frame/1` calls `SimFrame.from_world/2` for the
-   current world, then advances it by `tick_ms / 1000` seconds via the
-   scenario's kinematics. An edit pins only the node it dropped (held at the
-   pointer's release point through `World.hold/3`); every other node keeps its
-   scenario motion, so editing a wall or another node never switches the world
-   to `World.step/2` (linear velocity). A session started from an explicit world
-   has no scenario baseline and steps by velocity.
+2. `SimServer` owns the selected world and tick. Play and Step advance
+   once before the studio renders. Wall and radio edits render that selection
+   without moving the receiver or drawing a different noise realization.
+   Pin keeps the selected frame, geometry and inputs. Undo restores the
+   previous edit's bounds and motion at the current tick; Reset restores the
+   starting selection. Streaming keeps its tick 0 first protocol by
+   rendering before advancing. Both use the fixed `Scenario.advance_tick/2`
+   transition, also used by `Scenario.advance_ticks/3` to reach a selected
+   tick. A session started from an explicit world steps by velocity.
 3. `SimFrame`:
    - computes display paths directly from `Channel` (LOS lines, reflection,
      diffraction, and transmission polylines);

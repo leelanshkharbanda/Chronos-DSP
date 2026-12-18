@@ -47,7 +47,7 @@ defmodule Chronos.SimFrame do
 
   Options:
 
-    * `:tick` - required, monotonically increasing frame number
+    * `:tick` - required, selected frame number
     * `:seed` - deterministic noise seed (default `1`)
     * `:sample_rate` - samples per second (default `48_000.0`), a finite
       number in `Chronos.SampleRate.range/0` (1 kHz to 100 MHz); raising it
@@ -156,6 +156,10 @@ defmodule Chronos.SimFrame do
     end
   end
 
+  @doc "Returns the deterministic noise seed for the selected tick."
+  @spec effective_seed(non_neg_integer(), non_neg_integer()) :: non_neg_integer()
+  def effective_seed(seed, tick), do: seed + tick
+
   defp render_metrics(world, opts, cache) do
     tick = Keyword.fetch!(opts, :tick)
     seed = Keyword.get(opts, :seed, 1)
@@ -172,7 +176,7 @@ defmodule Chronos.SimFrame do
       [
         sample_rate: sample_rate,
         noise_power: noise_power,
-        seed: seed + tick,
+        seed: effective_seed(seed, tick),
         tx_power: tx_power,
         link_budget: Keyword.get(opts, :link_budget, :absolute),
         tx_gain_dbi: Keyword.get(opts, :tx_gain_dbi, 0.0),

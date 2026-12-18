@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Paused wall and radio edits now keep the displayed tick and noise realization.
+  Pin retains that frame, Undo restores the prior geometry at the selected tick,
+  and Step advances once without changing the WebSocket stream's tick 0 start.
+
 ## [3.2.0] - 2026-12-10
 
 ### Added

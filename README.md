@@ -45,6 +45,8 @@ a deterministic pure-Elixir reference implementation otherwise.
   where the gains have no effect), and (on the statistical scenario) an
   illustrative delay-scale input with a read-only profile/rms-delay-spread
   readout.
+  Paused geometry and radio edits keep the selected tick. Pin captures that
+  frame, and Undo restores the previous edit without advancing time.
 - **Supervised sessions**: every browser connection owns a `Chronos.SimServer`
   under `Chronos.SimSupervisor`; sessions are `:temporary`, monitor their owner,
   clamp tick interval to 20-2000 ms and noise power to 0.0-1.0, and stop on

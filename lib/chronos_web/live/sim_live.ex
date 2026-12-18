@@ -132,16 +132,10 @@ defmodule ChronosWeb.SimLive do
         nif_loaded: DSP.nif_loaded?(),
         # Dirty state (#36/#37). The baseline starts at the starting scenario
         # world and is replaced on restore/reset/import.
-        scene_baseline: SceneSnapshot.from_world(Scenario.world(scenario)),
         scene_dirty: false,
         baseline: nil,
-        # Undo/reset + export (#37). `undo_stack` holds pre-edit
-        # %{world, bounds, keep_bounds} snapshots (newest first, capped at
-        # @undo_depth); `saved_world` is the
-        # restorable world behind the normalized dirty baseline (last
-        # save/load/reset).
         undo_stack: [],
-        saved_world: Scenario.world(scenario),
+        saved_snapshot: nil,
         run_state: initial_run_state,
         share_url: share_url_for(initial_run_state),
         config_text: RunState.to_text(initial_run_state),
@@ -152,8 +146,13 @@ defmodule ChronosWeb.SimLive do
       case start_sim(scenario, initial_opts) do
         {:ok, pid} ->
           ref = Process.monitor(pid)
-          send(self(), :tick)
-          {:ok, assign(socket, sim: pid, sim_ref: ref, running: true)}
+          Process.send_after(self(), :tick, Timestep.tick_ms())
+
+          {:ok,
+           socket
+           |> assign(sim: pid, sim_ref: ref, running: true)
+           |> set_scene_baseline()
+           |> push_event("sim_frame", frame)}
 
         {:error, reason} ->
           {:ok,
@@ -170,7 +169,7 @@ defmodule ChronosWeb.SimLive do
   def handle_info(:tick, socket) do
     socket =
       if socket.assigns.sim && socket.assigns.running do
-        case safe_next_frame(socket.assigns.sim) do
+        case safe_step(socket.assigns.sim) do
           {:ok, frame} ->
             socket
             |> put_frame(frame)
@@ -218,7 +217,9 @@ defmodule ChronosWeb.SimLive do
   @impl true
   def handle_event("toggle", _params, socket) do
     if socket.assigns.sim do
-      {:noreply, assign(socket, running: !socket.assigns.running, error: nil)}
+      paused? = socket.assigns.running
+      socket = assign(socket, running: !paused?, error: nil)
+      {:noreply, if(paused?, do: sync_selected_run_state(socket), else: socket)}
     else
       {:noreply, restart_simulation(socket, true)}
     end
@@ -226,18 +227,20 @@ defmodule ChronosWeb.SimLive do
 
   def handle_event("step", _params, socket) do
     if socket.assigns.sim do
-      case safe_next_frame(socket.assigns.sim) do
+      case safe_step(socket.assigns.sim) do
         {:ok, frame} ->
           {:noreply,
            socket
            |> put_frame(frame)
-           |> push_event("sim_frame", frame)}
+           |> push_event("sim_frame", frame)
+           |> sync_selected_run_state()}
 
         {:error, reason} ->
           {:noreply, put_error(socket, "Simulation error: #{reason}")}
       end
     else
-      {:noreply, restart_simulation(socket, socket.assigns.running)}
+      socket = restart_simulation(socket, socket.assigns.running)
+      if socket.assigns.sim, do: handle_event("step", %{}, socket), else: {:noreply, socket}
     end
   end
 
@@ -246,55 +249,37 @@ defmodule ChronosWeb.SimLive do
   end
 
   def handle_event("pin_baseline", _params, socket) do
-    {:noreply, assign(socket, baseline: baseline_snapshot(socket.assigns.frame.metrics))}
+    case safe_snapshot(socket.assigns.sim) do
+      {:ok, snapshot} ->
+        baseline =
+          baseline_snapshot(socket.assigns.frame, snapshot, selected_run_state(socket, snapshot))
+
+        {:noreply, assign(socket, baseline: baseline)}
+
+      {:error, _reason} ->
+        {:noreply, put_error(socket, "Could not pin the current frame.")}
+    end
   end
 
   def handle_event("clear_baseline", _params, socket) do
     {:noreply, assign(socket, baseline: nil)}
   end
 
-  # -- Undo/reset + export (#37) ---------------------------------------------
-  # Undo-only for v1 (redo deferred). The stack holds pre-edit snapshots
-  # pushed by commit_world/4; popping one restores it through
-  # SimServer.update_world/3 — with `keep_bounds: true` when the undone edit
-  # pinned the survey bounds, so the original bounds come back exactly
-  # instead of a fresh bounds-from-geometry recompute — and re-renders through
-  # the normal sim_frame flow. The Undo button and the
-  # UndoKeys hook (Ctrl/Cmd+Z) push this same event.
-  #
-  # Undo re-renders with current_frame/1, NOT next_frame/1: advancing the
-  # simulation would mutate the very world the panel describes, so the dirty
-  # state would be derived from a world the user no longer sees. The dirty dot
-  # is then re-derived from the world the simulation actually holds (below).
-
   def handle_event("undo", _params, socket) do
     case {socket.assigns.sim, socket.assigns.undo_stack} do
-      {pid, [%{world: world, keep_bounds: keep_bounds?} | rest]} when is_pid(pid) ->
-        # A snapshot whose edit kept the survey bounds (template, add/remove
-        # TX) restores with keep_bounds so the ORIGINAL bounds are preserved
-        # exactly; every other snapshot recomputes bounds from geometry as
-        # before.
-        undo_opts = if keep_bounds?, do: [keep_bounds: true], else: []
-
-        case SimServer.update_world(pid, world, undo_opts) do
-          :ok ->
-            socket = assign(socket, undo_stack: rest) |> sync_run_state(world)
-
-            case safe_current_frame(pid) do
-              {:ok, frame} ->
-                {:noreply,
-                 socket
-                 |> put_frame(frame)
-                 |> push_event("sim_frame", frame)
-                 |> refresh_scene_dirty_from_sim(pid)}
-
-              {:error, reason} ->
-                {:noreply, assign(socket, error: "Simulation error: #{reason}")}
-            end
-
+      {pid, [snapshot | rest]} when is_pid(pid) ->
+        with {:ok, world} <- SimServer.restore_snapshot(pid, snapshot),
+             {:ok, frame} <- safe_current_frame(pid) do
+          {:noreply,
+           socket
+           |> assign(undo_stack: rest)
+           |> put_frame(frame)
+           |> push_event("sim_frame", frame)
+           |> sync_selected_run_state()
+           |> refresh_scene_dirty(world)}
+        else
           {:error, reason} ->
-            Logger.warning("Undo failed: #{inspect(reason)}")
-            {:noreply, socket}
+            {:noreply, put_error(socket, "Could not undo the edit: #{inspect(reason)}")}
         end
 
       _ ->
@@ -302,19 +287,13 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
-  # "Revert to saved" restores the last saved/loaded snapshot — the restorable
-  # `saved_world`, NOT the normalized dirty baseline (which has no velocities).
-  # A no-op while clean: there is nothing to revert.
   def handle_event("revert_to_saved", _params, socket) do
-    cond do
-      is_nil(socket.assigns.sim) ->
-        {:noreply, socket}
+    case socket.assigns do
+      %{sim: pid, scene_dirty: true, saved_snapshot: snapshot} when is_pid(pid) ->
+        revert_to_saved(socket, pid, snapshot)
 
-      not socket.assigns.scene_dirty ->
+      _ ->
         {:noreply, socket}
-
-      true ->
-        revert_to_saved(socket, socket.assigns.sim, socket.assigns.saved_world)
     end
   end
 
@@ -365,13 +344,13 @@ defmodule ChronosWeb.SimLive do
           pid ->
             :ok = SimServer.set_scenario(pid, id)
 
-            case safe_next_frame(pid) do
+            case safe_current_frame(pid) do
               {:ok, frame} ->
                 socket
                 |> assign(scenario: id)
                 |> put_frame(frame)
                 |> push_event("sim_frame", frame)
-                |> set_scene_baseline(Scenario.world(id))
+                |> set_scene_baseline()
                 |> sync_run_state(nil)
 
               {:error, reason} ->
@@ -609,7 +588,13 @@ defmodule ChronosWeb.SimLive do
   end
 
   def handle_event("add_wall", _params, socket) do
-    apply_panel_edit(socket, fn world, bounds -> PanelEdit.add_wall(world, bounds) end)
+    apply_panel_edit(
+      socket,
+      fn world, bounds -> PanelEdit.add_wall(world, bounds) end,
+      nil,
+      nil,
+      keep_bounds: true
+    )
   end
 
   # Interactive 2D wall drawing: a drawn wall commits in ONE undoable step
@@ -741,6 +726,7 @@ defmodule ChronosWeb.SimLive do
   # changed), and patches the URL to match.
 
   def handle_event("copy_share_url", _params, socket) do
+    socket = sync_selected_run_state(socket)
     url = socket.assigns.share_url
 
     {:noreply,
@@ -896,7 +882,8 @@ defmodule ChronosWeb.SimLive do
     """
   end
 
-  defp baseline_snapshot(metrics) do
+  defp baseline_snapshot(frame, snapshot, run_state) do
+    metrics = frame.metrics
     received_power = Map.get(metrics, :received_power)
 
     coherent_dbm =
@@ -904,6 +891,11 @@ defmodule ChronosWeb.SimLive do
         do: 10.0 + 10.0 * :math.log10(received_power)
 
     %{
+      frame: frame,
+      world: snapshot.world,
+      motion: snapshot.held_nodes,
+      bounds: snapshot.bounds,
+      run_state: run_state,
       ber: Map.get(metrics, :ber),
       rx_power_dbm: Map.get(metrics, :rx_power_dbm) || coherent_dbm,
       snr_db: Map.get(metrics, :snr_db),
@@ -913,49 +905,26 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp build_frame(scenario, opts) do
-    world = Keyword.get(opts, :world) || Scenario.world(scenario)
+    tick = Keyword.get(opts, :tick, 0)
+    seed = Keyword.get(opts, :seed, @seed)
+
+    world =
+      Keyword.get(opts, :world) ||
+        Scenario.advance_ticks(Scenario.world(scenario), scenario, tick)
+
+    render_opts =
+      Scenario.channel_opts(scenario)
+      |> Keyword.merge(opts)
+      |> Keyword.merge(tick: tick, seed: seed, bounds: frame_bounds(opts, scenario))
 
     world
-    |> SimFrame.from_world(
-      [
-        tick: 0,
-        seed: Keyword.get(opts, :seed, @seed),
-        bounds: frame_bounds(opts, scenario),
-        sample_rate: Keyword.fetch!(opts, :sample_rate),
-        carrier_freq_hz: Keyword.get(opts, :carrier_freq_hz, ApiParams.default_carrier_freq()),
-        noise_power: Keyword.fetch!(opts, :noise_power),
-        tx_power: Keyword.fetch!(opts, :tx_power),
-        link_budget: Keyword.fetch!(opts, :link_budget),
-        modulation: Keyword.get(opts, :modulation, :qpsk),
-        tx_gain_dbi: Keyword.fetch!(opts, :tx_gain_dbi),
-        rx_gain_dbi: Keyword.fetch!(opts, :rx_gain_dbi),
-        delay_scale: Keyword.fetch!(opts, :delay_scale),
-        noise_figure_db: Keyword.fetch!(opts, :noise_figure_db),
-        bandwidth_hz: Keyword.fetch!(opts, :bandwidth_hz),
-        cable_loss_db: Keyword.get(opts, :cable_loss_db, ApiParams.default_cable_loss_db())
-      ] ++ Scenario.channel_opts(scenario)
-    )
+    |> SimFrame.from_world(render_opts)
+    |> Map.put(:effective_seed, SimFrame.effective_seed(seed, tick))
+    |> Map.put(:sample_rate, Keyword.fetch!(opts, :sample_rate))
   end
 
   defp start_sim(scenario, opts) do
-    SimSupervisor.start_sim(
-      scenario: scenario,
-      seed: Keyword.get(opts, :seed, @seed),
-      noise_power: Keyword.fetch!(opts, :noise_power),
-      tx_power: Keyword.fetch!(opts, :tx_power),
-      link_budget: Keyword.fetch!(opts, :link_budget),
-      modulation: Keyword.get(opts, :modulation, :qpsk),
-      tx_gain_dbi: Keyword.fetch!(opts, :tx_gain_dbi),
-      rx_gain_dbi: Keyword.fetch!(opts, :rx_gain_dbi),
-      delay_scale: Keyword.fetch!(opts, :delay_scale),
-      sample_rate: Keyword.fetch!(opts, :sample_rate),
-      carrier_freq_hz: Keyword.get(opts, :carrier_freq_hz, ApiParams.default_carrier_freq()),
-      noise_figure_db: Keyword.get(opts, :noise_figure_db, ApiParams.default_noise_figure_db()),
-      bandwidth_hz: Keyword.get(opts, :bandwidth_hz, ApiParams.default_bandwidth_hz()),
-      cable_loss_db: Keyword.get(opts, :cable_loss_db, ApiParams.default_cable_loss_db()),
-      world: Keyword.get(opts, :world),
-      owner: self()
-    )
+    SimSupervisor.start_sim(Keyword.merge(opts, scenario: scenario, owner: self()))
   end
 
   defp sim_opts(assigns) do
@@ -1119,7 +1088,7 @@ defmodule ChronosWeb.SimLive do
     |> assign(scenario: scenario_id)
     |> put_frame(frame)
     |> push_event("sim_frame", frame)
-    |> set_scene_baseline(Scenario.world(scenario_id))
+    |> set_scene_baseline()
     |> sync_run_state(nil)
   end
 
@@ -1153,18 +1122,22 @@ defmodule ChronosWeb.SimLive do
   # (with a live simulation) apply the option and push the re-rendered frame so
   # the canvas and readouts update immediately, including while paused.
   defp apply_render_option(socket, assigns, set) do
-    socket = socket |> assign(assigns) |> sync_run_state()
+    socket = assign(socket, assigns)
 
     case socket.assigns.sim do
       nil ->
-        {:noreply, socket}
+        {:noreply, sync_run_state(socket)}
 
       pid ->
         :ok = set.(pid)
 
         case safe_current_frame(pid) do
           {:ok, frame} ->
-            {:noreply, socket |> put_frame(frame) |> push_event("sim_frame", frame)}
+            {:noreply,
+             socket
+             |> put_frame(frame)
+             |> push_event("sim_frame", frame)
+             |> sync_selected_run_state()}
 
           {:error, reason} ->
             {:noreply, assign(socket, error: "Simulation error: #{reason}")}
@@ -1183,9 +1156,9 @@ defmodule ChronosWeb.SimLive do
         {:noreply, socket}
 
       pid ->
-        with {:ok, world, bounds} <- safe_get_world(pid),
-             {:ok, updated} <- edit.(world, bounds) do
-          case commit_world(socket, pid, world, updated, opts, bounds) do
+        with {:ok, snapshot} <- safe_snapshot(pid),
+             {:ok, updated} <- edit.(snapshot.world, snapshot.bounds) do
+          case commit_world(socket, pid, snapshot, updated, opts) do
             {:noreply, socket} -> {:noreply, put_field_error(socket, field, note)}
           end
         else
@@ -1232,8 +1205,8 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
-  defp safe_next_frame(pid) do
-    SimServer.next_frame(pid)
+  defp safe_step(pid) do
+    SimServer.step(pid)
   catch
     :exit, reason ->
       Logger.warning("Simulation call failed: #{inspect(reason)}")
@@ -1252,13 +1225,13 @@ defmodule ChronosWeb.SimLive do
   # length, snap), then share the panel-commit path (undo push, world replace,
   # re-render).
   defp commit_geometry(pid, params, socket) do
-    with {:ok, world, bounds} <- safe_get_world(pid),
+    with {:ok, snapshot} <- safe_snapshot(pid),
          {:ok, updated} <-
-           SceneEdit.apply(world, bounds, params,
+           SceneEdit.apply(snapshot.world, snapshot.bounds, params,
              snap: false,
              grid_step: params["grid_step"]
            ) do
-      commit_world(socket, pid, world, updated)
+      commit_world(socket, pid, snapshot, updated, [])
     else
       {:error, reason} ->
         Logger.warning("Rejected geometry commit: #{inspect(reason)}")
@@ -1266,45 +1239,20 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
-  # Shared world commit (#37): replace the world through SimServer, push the
-  # PRE-EDIT snapshot `%{world, bounds, keep_bounds}` onto the undo stack
-  # (newest first, capped at @undo_depth — the oldest entry drops beyond the
-  # cap), mark the session custom, then re-render through the normal sim_frame
-  # flow and refresh the dirty dot. The `keep_bounds` flag records whether the
-  # edit pinned the survey bounds (`keep_bounds: true` opts), so an undo of
-  # such an edit restores the ORIGINAL bounds exactly instead of recomputing
-  # them from geometry (which would shrink to the template interior).
-  # Covers drag commits and every panel edit (sliders, z, material,
-  # attenuation, add/remove wall). Undo pops the top back through
-  # SimServer.update_world/3; redo is deferred.
-  defp commit_world(socket, pid, pre_edit, updated, opts \\ [], bounds \\ nil) do
-    case SimServer.update_world(pid, updated, opts) do
-      :ok ->
-        socket =
-          socket
-          |> push_undo(%{
-            world: pre_edit,
-            bounds: bounds,
-            keep_bounds: Keyword.get(opts, :keep_bounds, false)
-          })
-          |> assign(show_first_run_cue: false)
-          |> sync_run_state(updated)
-
-        case safe_next_frame(pid) do
-          {:ok, frame} ->
-            {:noreply,
-             socket
-             |> put_frame(frame)
-             |> push_event("sim_frame", frame)
-             |> refresh_scene_dirty(updated)}
-
-          {:error, reason} ->
-            {:noreply, assign(socket, error: "Simulation error: #{reason}")}
-        end
-
+  defp commit_world(socket, pid, snapshot, updated, opts) do
+    with :ok <- SimServer.update_world(pid, updated, opts),
+         {:ok, frame} <- safe_current_frame(pid) do
+      {:noreply,
+       socket
+       |> push_undo(snapshot)
+       |> assign(show_first_run_cue: false)
+       |> put_frame(frame)
+       |> push_event("sim_frame", frame)
+       |> sync_selected_run_state()
+       |> refresh_scene_dirty(updated)}
+    else
       {:error, reason} ->
-        Logger.warning("Rejected world update: #{inspect(reason)}")
-        {:noreply, socket}
+        {:noreply, put_error(socket, "Could not apply the edit: #{inspect(reason)}")}
     end
   end
 
@@ -1312,68 +1260,51 @@ defmodule ChronosWeb.SimLive do
     assign(socket, undo_stack: Enum.take([snapshot | socket.assigns.undo_stack], @undo_depth))
   end
 
-  defp safe_get_world(pid) do
-    SimServer.get_world(pid)
+  defp safe_snapshot(nil), do: {:error, "process unavailable"}
+
+  defp safe_snapshot(pid) do
+    SimServer.snapshot(pid)
   catch
     :exit, reason ->
       Logger.warning("Simulation call failed: #{inspect(reason)}")
       {:error, "process unavailable"}
   end
 
-  # Sets the dirty-state baseline to `world` (last save/load/reset), keeps the
-  # restorable world for "Revert to saved" (#37) — the normalized snapshot has
-  # no velocities and cannot be restored directly — clears the dirty dot, and
-  # clears the undo history.
-  defp set_scene_baseline(socket, world) do
-    assign(socket,
-      scene_baseline: SceneSnapshot.from_world(world),
-      saved_world: world,
-      scene_dirty: false,
-      undo_stack: []
-    )
+  defp set_scene_baseline(socket) do
+    snapshot =
+      case safe_snapshot(socket.assigns.sim) do
+        {:ok, snapshot} -> snapshot
+        {:error, _reason} -> nil
+      end
+
+    assign(socket, saved_snapshot: snapshot, scene_dirty: false, undo_stack: [])
   end
 
-  # "Revert to saved" (#37): restore the last saved/loaded world through
-  # SimServer.update_world/2, re-render, then re-baseline (which clears the
-  # undo stack and the dirty dot). The session stays custom-stepped.
-  defp revert_to_saved(socket, pid, world) do
-    case SimServer.update_world(pid, world) do
-      :ok ->
-        case safe_next_frame(pid) do
-          {:ok, frame} ->
-            {:noreply,
-             socket
-             |> put_frame(frame)
-             |> push_event("sim_frame", frame)
-             |> set_scene_baseline(world)
-             |> assign(show_first_run_cue: false)
-             |> sync_run_state(world)}
-
-          {:error, reason} ->
-            {:noreply, assign(socket, error: "Simulation error: #{reason}")}
-        end
-
+  defp revert_to_saved(socket, pid, snapshot) do
+    with {:ok, _world} <- SimServer.restore_snapshot(pid, snapshot),
+         {:ok, frame} <- safe_current_frame(pid) do
+      {:noreply,
+       socket
+       |> put_frame(frame)
+       |> push_event("sim_frame", frame)
+       |> set_scene_baseline()
+       |> assign(show_first_run_cue: false)
+       |> sync_selected_run_state()}
+    else
       {:error, reason} ->
-        Logger.warning("Revert to saved failed: #{inspect(reason)}")
-        {:noreply, socket}
+        {:noreply, put_error(socket, "Could not revert the scene: #{inspect(reason)}")}
     end
   end
 
-  # Recomputes the dirty dot after an edit: normalized geometry (positions,
-  # walls, material, attenuation, z — never tick/velocity noise) against the
-  # baseline. Ticks do NOT recompute it; simulation motion is not an edit.
   defp refresh_scene_dirty(socket, world) do
-    dirty? = SceneSnapshot.from_world(world) != socket.assigns.scene_baseline
-    assign(socket, scene_dirty: dirty?)
-  end
+    case SimServer.project_snapshot(socket.assigns.sim, socket.assigns.saved_snapshot) do
+      {:ok, saved_world} ->
+        assign(socket,
+          scene_dirty: SceneSnapshot.from_world(world) != SceneSnapshot.from_world(saved_world)
+        )
 
-  # Same comparison, but against the world the simulation actually holds now
-  # (used after undo, where the restored world is the source of truth). If the
-  # world cannot be read the dirty dot keeps its previous value.
-  defp refresh_scene_dirty_from_sim(socket, pid) do
-    case safe_get_world(pid) do
-      {:ok, world, _bounds} -> refresh_scene_dirty(socket, world)
-      {:error, _reason} -> socket
+      {:error, _reason} ->
+        socket
     end
   end
 
@@ -1385,25 +1316,13 @@ defmodule ChronosWeb.SimLive do
       pid ->
         :ok = SimServer.reset(pid)
 
-        case safe_next_frame(pid) do
+        case safe_current_frame(pid) do
           {:ok, frame} ->
-            socket =
-              socket
-              |> put_frame(frame)
-              |> push_event("sim_frame", frame)
-
-            # Reset rewinds to the session's pre-edit world; the dirty
-            # baseline follows it, the undo history clears, and the session
-            # is scenario-stepped again (#37).
-            case safe_get_world(pid) do
-              {:ok, world, _bounds} ->
-                socket
-                |> set_scene_baseline(world)
-                |> sync_run_state(world)
-
-              {:error, _reason} ->
-                sync_run_state(socket)
-            end
+            socket
+            |> put_frame(frame)
+            |> push_event("sim_frame", frame)
+            |> set_scene_baseline()
+            |> sync_selected_run_state()
 
           {:error, reason} ->
             assign(socket, error: "Simulation error: #{reason}")
@@ -1460,6 +1379,18 @@ defmodule ChronosWeb.SimLive do
     })
   end
 
+  defp selected_run_state(socket, snapshot) do
+    world = if snapshot.custom_world, do: snapshot.world
+    build_run_state(socket, world)
+  end
+
+  defp sync_selected_run_state(socket) do
+    case safe_snapshot(socket.assigns.sim) do
+      {:ok, snapshot} -> assign_run_state(socket, selected_run_state(socket, snapshot))
+      {:error, _reason} -> sync_run_state(socket)
+    end
+  end
+
   defp sync_run_state(socket) do
     world =
       case Map.get(socket.assigns, :run_state) do
@@ -1470,9 +1401,9 @@ defmodule ChronosWeb.SimLive do
     sync_run_state(socket, world)
   end
 
-  defp sync_run_state(socket, world) do
-    state = build_run_state(socket, world)
+  defp sync_run_state(socket, world), do: assign_run_state(socket, build_run_state(socket, world))
 
+  defp assign_run_state(socket, state) do
     assign(socket,
       run_state: state,
       share_url: share_url_for(state),
@@ -1557,8 +1488,6 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp restart_with_run_state(socket, %RunState{} = state) do
-    effective_world = state.world || Scenario.world(state.scenario)
-
     case socket.assigns.sim do
       nil ->
         frame = build_frame(state.scenario, run_state_opts(state))
@@ -1566,7 +1495,7 @@ defmodule ChronosWeb.SimLive do
         socket
         |> put_frame(frame)
         |> push_event("sim_frame", frame)
-        |> set_scene_baseline(effective_world)
+        |> set_scene_baseline()
 
       pid ->
         SimSupervisor.stop_sim(pid)
@@ -1582,7 +1511,7 @@ defmodule ChronosWeb.SimLive do
                 socket
                 |> put_frame(frame)
                 |> push_event("sim_frame", frame)
-                |> set_scene_baseline(effective_world)
+                |> set_scene_baseline()
 
               {:error, reason} ->
                 assign(socket,
@@ -1614,7 +1543,7 @@ defmodule ChronosWeb.SimLive do
       {:ok, pid} ->
         ref = Process.monitor(pid)
 
-        case safe_next_frame(pid) do
+        case safe_current_frame(pid) do
           {:ok, frame} ->
             # A restarted session begins fresh from the scenario: re-baseline
             # (clears undo + dirty, resets the revert target) and mark it
@@ -1623,7 +1552,7 @@ defmodule ChronosWeb.SimLive do
             |> assign(sim: pid, sim_ref: ref, running: running?)
             |> put_frame(frame)
             |> push_event("sim_frame", frame)
-            |> set_scene_baseline(Scenario.world(socket.assigns.scenario))
+            |> set_scene_baseline()
             |> sync_run_state(nil)
 
           {:error, reason} ->

@@ -14,6 +14,45 @@ defmodule Chronos.SimServerTest do
     assert frame2.tick == 1
   end
 
+  test "opening a built-in scenario at a selected tick matches stepping and the legacy stream" do
+    opts = [scenario: "open_field", seed: 1]
+    {:ok, studio} = SimServer.start_link(opts)
+    {:ok, stream} = SimServer.start_link(opts)
+    {:ok, selected} = SimServer.start_link([tick: 7] ++ opts)
+
+    assert {:ok, %{tick: 0}} = SimServer.current_frame(studio)
+    assert {:ok, %{tick: 0}} = SimServer.next_frame(stream)
+    for _ <- 1..6, do: SimServer.step(studio)
+    for _ <- 1..6, do: SimServer.next_frame(stream)
+
+    assert {:ok, %{tick: 7, effective_seed: 8} = tick_seven} = SimServer.step(studio)
+    assert {:ok, ^tick_seven} = SimServer.current_frame(selected)
+    assert {:ok, ^tick_seven} = SimServer.current_frame(studio)
+    assert {:ok, legacy} = SimServer.next_frame(stream)
+    assert legacy == Map.delete(tick_seven, :effective_seed)
+
+    assert :ok = SimServer.reset(selected)
+    assert {:ok, %{tick: 0, effective_seed: 1}} = SimServer.current_frame(selected)
+  end
+
+  test "a held receiver keeps position and velocity through a later wall edit and Undo" do
+    {:ok, pid} = SimServer.start_link(scenario: "open_field", seed: 1)
+    {:ok, world, _bounds} = SimServer.get_world(pid)
+    {:ok, held} = World.move_node(world, :rx1, {2.5, 2.5, 0.0}, {0.0, 0.0, 0.0})
+    assert :ok = SimServer.update_world(pid, held)
+    assert {:ok, %{world: saved_world, bounds: bounds} = snapshot} = SimServer.snapshot(pid)
+    assert {:ok, walled} = Chronos.PanelEdit.add_wall(saved_world, bounds)
+    assert :ok = SimServer.update_world(pid, walled)
+    assert {:ok, %{tick: 1}} = SimServer.step(pid)
+    assert {:ok, restored} = SimServer.restore_snapshot(pid, snapshot)
+    assert restored.time_s == 0.1
+    assert World.node(restored, :rx1) == World.node(held, :rx1)
+
+    assert {:ok, %{tick: 2}} = SimServer.step(pid)
+    assert {:ok, final, _bounds} = SimServer.get_world(pid)
+    assert World.node(final, :rx1) == World.node(held, :rx1)
+  end
+
   describe "update_world/2 (drag commits, #34)" do
     test "replaces the world, recomputes bounds and marks the session custom" do
       {:ok, pid} = SimServer.start_link(seed: 7)
