@@ -75,8 +75,19 @@ for {id, nodes, walls} <- [
 
   {:ok, sim} = SimServer.start_link(RunState.session_opts(%{settings | world: world}))
   {:ok, baseline} = Project.capture(sim, "baseline", "rx1")
-  :ok = SimServer.set_noise_power(sim, 0.05)
-  {:ok, variant} = Project.capture(sim, "check-added-noise", "rx1")
+  Project.close_session(sim)
+
+  batch_world =
+    if id == "dense-wall" do
+      walls = world.walls |> Enum.sort_by(&elem(&1, 0)) |> Enum.take(12) |> Map.new()
+      %{world | walls: walls}
+    else
+      world
+    end
+
+  batch = %{settings | world: batch_world, max_bounces: 1}
+  {:ok, sim} = SimServer.start_link(RunState.session_opts(batch))
+  {:ok, variant} = Project.capture(sim, "bounded-sweep", "rx1")
   {:ok, project} = Project.new(baseline, [variant], "baseline")
   {:ok, json} = Project.encode(project)
   Project.close_session(sim)

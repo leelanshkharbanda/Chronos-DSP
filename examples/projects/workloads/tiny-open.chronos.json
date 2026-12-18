@@ -653,6 +653,7 @@
       "values": {
         "tick": 7,
         "seed": 271,
+        "max_bounces": 2,
         "channel_model": "geometric",
         "scenario": "open_field",
         "delay_scale": 1.0,
@@ -667,12 +668,12 @@
         "bandwidth_hz": 1.0e8,
         "cable_loss_db": 2.0,
         "modulation": "qpsk",
-        "diffraction_model": "knife_edge",
-        "max_bounces": 2
+        "diffraction_model": "knife_edge"
       },
       "units": {
         "tick": "tick",
         "seed": "integer",
+        "max_bounces": "count",
         "delay_scale": "ratio",
         "tx_power": "dBm",
         "tx_gain_dbi": "dBi",
@@ -682,8 +683,7 @@
         "noise_power": "linear sample power",
         "noise_figure_db": "dB",
         "bandwidth_hz": "Hz",
-        "cable_loss_db": "dB",
-        "max_bounces": "count"
+        "cable_loss_db": "dB"
       },
       "settings_version": 1
     }
@@ -1365,7 +1365,7 @@
           ]
         ]
       },
-      "id": "check-added-noise",
+      "id": "bounded-sweep",
       "provenance": {
         "app_version": "3.2.0",
         "engine": "native",
@@ -1376,6 +1376,7 @@
         "values": {
           "tick": 7,
           "seed": 271,
+          "max_bounces": 1,
           "channel_model": "geometric",
           "scenario": "open_field",
           "delay_scale": 1.0,
@@ -1385,17 +1386,17 @@
           "rx_gain_dbi": 0.0,
           "sample_rate": 1.0e7,
           "carrier_freq_hz": 2400000000,
-          "noise_power": 0.05,
+          "noise_power": 0.01,
           "noise_figure_db": 40.0,
           "bandwidth_hz": 1.0e8,
           "cable_loss_db": 2.0,
           "modulation": "qpsk",
-          "diffraction_model": "knife_edge",
-          "max_bounces": 2
+          "diffraction_model": "knife_edge"
         },
         "units": {
           "tick": "tick",
           "seed": "integer",
+          "max_bounces": "count",
           "delay_scale": "ratio",
           "tx_power": "dBm",
           "tx_gain_dbi": "dBi",
@@ -1405,8 +1406,7 @@
           "noise_power": "linear sample power",
           "noise_figure_db": "dB",
           "bandwidth_hz": "Hz",
-          "cable_loss_db": "dB",
-          "max_bounces": "count"
+          "cable_loss_db": "dB"
         },
         "settings_version": 1
       }

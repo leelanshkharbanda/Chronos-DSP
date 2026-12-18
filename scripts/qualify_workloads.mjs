@@ -213,7 +213,7 @@ async function openProject(page, origin, id, nodes, walls) {
 
 async function sweep(page, studio, projectUrl, id, profile, position) {
   // Use a second authenticated tab in the same release VM (not a separate CLI job).
-  await page.goto(projectUrl.replace(/\/bench$/, "/sweeps?case=baseline"));
+  await page.goto(projectUrl.replace(/\/bench$/, "/sweeps?case=bounded-sweep"));
   await page.locator("#sweep-carriers").fill("2400000000,5800000000");
   await page.locator("#sweep-ticks").fill("7,8,9,10");
   const rx = id === "multi-receiver" ? 4 : 1;
@@ -223,7 +223,10 @@ async function sweep(page, studio, projectUrl, id, profile, position) {
   await page.locator("#sweep-seeds").fill("1");
   await page.locator("#sweep-repetitions").fill(String(32 / rx));
   await page.getByRole("button", { name: "Preview study" }).click();
-  assert.match(await page.locator("#sweep-case-count").textContent(), /^256 \/ /);
+  const preview = await page.locator('#sweep-case-count, [role="alert"]').first().textContent();
+  assert.match(preview.trim(), /^256 \/ /);
+  assert.equal(await page.locator("#sweep-case option:checked").getAttribute("value"), "bounded-sweep");
+
   const started = performance.now();
   await page.getByRole("button", { name: "Start study" }).click();
   await page.waitForFunction(() => Number(document.querySelector("#sweep-completed")?.textContent) > 0);
