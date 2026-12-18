@@ -14,6 +14,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $repo 'priv/windows/Security.ps1')
 . (Join-Path $PSScriptRoot 'Package.ps1')
+. (Join-Path $PSScriptRoot 'HostedBeamEnvironment.ps1')
 $system = [Environment]::SystemDirectory
 $psExe = Join-Path $system 'WindowsPowerShell/v1.0/powershell.exe'
 $fixture = Join-Path ([IO.Path]::GetPathRoot($system)) ('Chronos CI ' + [Guid]::NewGuid().ToString('N'))
@@ -104,6 +105,7 @@ try {
     $env:REBAR_CACHE_DIR = Join-Path $tools 'rebar-cache'
     Initialize-PrivateDirectory $env:REBAR_CACHE_DIR
     [Environment]::SetEnvironmentVariable('MIX_REBAR3', $null)
+    Clear-HostedHexOverrides
     $account = New-LocalUser -Name $signIn -Password $password
     $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
     if ($account.SID.Value -notin @(Get-LocalGroupMember -SID $users | ForEach-Object { $_.SID.Value })) {

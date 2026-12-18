@@ -5,6 +5,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../priv/windows/Security.ps1')
 . (Join-Path $PSScriptRoot 'Package.ps1')
+. (Join-Path $PSScriptRoot 'HostedBeamEnvironment.ps1')
 
 $phase = 'protected disposable Windows BEAM build paths'
 
@@ -48,10 +49,7 @@ try {
         [IO.Path]::GetFileName($BuildRoot) -cmatch '\Achronos-tools-[a-f0-9]{32}\z') 'Use the protected verifier build folder.'
     Assert-PrivateItem $BuildRoot
     Require ($env:MIX_HOME -ieq (Join-Path $BuildRoot 'mix') -and $env:HEX_HOME -ieq (Join-Path $BuildRoot 'hex')) 'Use isolated Mix and Hex homes.'
-    foreach ($name in @('HEX_UNSAFE_HTTPS','HEX_UNSAFE_REGISTRY','HEX_NO_VERIFY_REPO_ORIGIN',
-        'HEX_MIRROR_URL','HEX_TRUSTED_MIRROR_URL')) {
-        Require ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) 'No alternate or unsafe registry configuration is allowed.'
-    }
+    Clear-HostedHexOverrides
     Require ([string]::IsNullOrWhiteSpace($env:MIX_REBAR3) -and
         $env:REBAR_CACHE_DIR -ieq (Join-Path $BuildRoot 'rebar-cache')) 'Use only the isolated local Rebar installation.'
     Assert-PrivateItem $env:REBAR_CACHE_DIR
