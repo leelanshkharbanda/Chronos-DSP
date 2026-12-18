@@ -196,6 +196,46 @@ checked. Product-process RSS peaked at 108 MiB (browser measured separately)
 and returned to zero after the launcher stopped. These reproduce the behavior
 on the integrated source, not a stable latency or memory limit.
 
+## Repeated startup on the Apple silicon trial
+
+All five measured launches met the proposed 3 s bar for the first confirmed
+top-down canvas draw. The predeclared warm-up took 3,010 ms and was
+excluded. This is a small trial with a prestarted browser, not a cold-start
+guarantee.
+
+Tested 18 December 2026 on a MacBook Air M2 (8 cores, 16 GiB), macOS 27.2.1
+build 26B131. The unsigned local [3.2.0 trial][mac-startup-build] used
+OTP 28.3.1 / ERTS 16.2, Elixir 1.19.5, Node 26.7.0 and headless
+Chromium 159.0.8154.6. The `startup` profile used a fresh browser
+context, app data and loopback listener per launch. It authenticated
+using the real launcher grant, opened the default Orbit scene (base seed
+1) and switched to top-down Canvas. System load during the measured runs
+ranged from 3.02 to 3.71 over one minute. Thermal state was not measured.
+
+| From launcher start to | Median (ms) | Min–max (ms), n=5 |
+| --- | ---: | ---: |
+| Native launcher grants browser access | 370 | 368–387 |
+| Authenticated page loads | 425 | 422–439 |
+| First confirmed native frame | 622 | 618–634 |
+| First confirmed top-down canvas draw | 2,088 | 1,973–2,120 |
+
+Nearest-rank p95 is the observed maximum for five launches. The draw
+endpoint checks the canvas commands and the next animation callback,
+not physical screen presentation. The trial did not time browser startup
+or control filesystem cache warmth.
+
+All six launches showed **Native NIF**. Across the five measured
+launches, the short playback checks delivered 51 frames and confirmed
+51 distinct draws. No tick was skipped or mistimed. Pause held the
+frame and Step advanced exactly once. There were no page exceptions,
+off-origin page requests or forced stops. Peak process-group RSS sampled
+after the first draw was 98.4 MiB for the app and 598.3 MiB for Chromium,
+below the respective trial guards of 768 MiB and 1,536 MiB. The app
+group measured zero after each shutdown. These numbers do not qualify a
+long Mac session, Windows, or supported workload sizes.
+
+[mac-startup-build]: https://github.com/leelanshkharbanda/Chronos-DSP/commit/5ac5f5b4261900adae5906c6a3b337990a0ae1a7
+
 ## Separate Linux soak
 
 `soak` is a separately scheduled 30-minute profile for the dense interactive
