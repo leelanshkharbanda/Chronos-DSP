@@ -62,8 +62,10 @@ defmodule ChronosWeb.SimComponents do
   attr(:scenario, :string, required: true)
   attr(:view_mode, :string, required: true)
   attr(:show_first_run_cue, :boolean, required: true)
+  attr(:show_tick, :boolean, default: true)
   attr(:tick, :integer, required: true)
   attr(:frame, :map, default: nil)
+  slot(:caption)
 
   def scene_stage(assigns) do
     ~H"""
@@ -96,7 +98,7 @@ defmodule ChronosWeb.SimComponents do
               Top-down
             </button>
           </div>
-          <span class="tick"><%= Timestep.readout(@tick) %></span>
+          <span :if={@show_tick} class="tick"><%= Timestep.readout(@tick) %></span>
         </div>
       </div>
       <p :if={@show_first_run_cue} class="first-run-cue" role="note">
@@ -148,6 +150,7 @@ defmodule ChronosWeb.SimComponents do
         <span><i class="swatch reflection"></i>Reflection</span>
         <span><i class="swatch wall"></i>Wall</span>
       </div>
+      <%= render_slot(@caption) %>
     </section>
     """
   end
@@ -220,7 +223,7 @@ defmodule ChronosWeb.SimComponents do
 
   def telemetry_panel(assigns) do
     ~H"""
-    <section class="panel telemetry">
+    <section id="evidence-dock" class="panel telemetry" aria-label="Evidence and telemetry">
       <div class="panel-head compact">
         <h2>Telemetry</h2>
         <span class="muted">first receiver</span>
@@ -272,8 +275,65 @@ defmodule ChronosWeb.SimComponents do
     """
   end
 
+  attr(:bench, :boolean, default: false)
+  attr(:tick, :integer, default: 0)
+  attr(:running, :boolean, required: true)
+  attr(:frame_revision, :integer, default: nil)
+  attr(:baseline, :any, default: nil)
+  attr(:undo_stack, :list, required: true)
+  attr(:scene_dirty, :boolean, required: true)
+  slot(:actions)
+
+  def transport_controls(assigns) do
+    ~H"""
+    <div id={@bench && "bench-transport"} class={["transport-controls", @bench && "bench-transport"]} role="group" aria-label="Simulation transport">
+      <div class="button-row">
+        <button class="button primary" phx-click="toggle">
+          <%= if @running do %>
+            <.pause_icon />Pause
+          <% else %>
+            <.play_icon />Play
+          <% end %>
+        </button>
+        <button class="button" phx-click="step"><.step_icon />Step</button>
+        <span :if={@bench} id="bench-clock" class="tick"><%= Timestep.readout(@tick) %></span>
+        <button class="button ghost" phx-click="reset"><.reset_icon />Reset</button>
+      </div>
+      <div class="button-row-secondary">
+        <button
+          class="button ghost"
+          phx-click="undo"
+          disabled={@undo_stack == []}
+          title="Undo the last edit (Ctrl/Cmd+Z)"
+        >
+          <.undo_icon />Undo
+        </button>
+        <button
+          class="button ghost"
+          phx-click="revert_to_saved"
+          disabled={not @scene_dirty}
+          title="Revert to baseline snapshot"
+        >
+          <.redo_icon />Revert
+        </button>
+        <button
+          :if={!@baseline}
+          class="button ghost"
+          phx-click="pin_baseline"
+          phx-value-frame_revision={@frame_revision}
+        >
+          Pin baseline
+        </button>
+        <button :if={@baseline} class="button ghost" phx-click="clear_baseline">Clear baseline</button>
+      </div>
+      <div :if={@bench} class="bench-transport-actions"><%= render_slot(@actions) %></div>
+    </div>
+    """
+  end
+
   attr(:field_errors, :map, required: true)
   attr(:running, :boolean, required: true)
+  attr(:show_transport, :boolean, default: true)
   attr(:noise_power, :float, required: true)
   attr(:noise_levels, :list, required: true)
   attr(:scenario, :string, required: true)
@@ -310,44 +370,14 @@ defmodule ChronosWeb.SimComponents do
         <span class="muted">0.1 s / tick</span>
       </div>
 
-      <div class="button-row">
-        <button class="button primary" phx-click="toggle">
-          <%= if @running do %>
-            <.pause_icon />Pause
-          <% else %>
-            <.play_icon />Play
-          <% end %>
-        </button>
-        <button class="button" phx-click="step"><.step_icon />Step</button>
-        <button class="button ghost" phx-click="reset"><.reset_icon />Reset</button>
-      </div>
-      <div class="button-row-secondary">
-        <button
-          class="button ghost"
-          phx-click="undo"
-          disabled={@undo_stack == []}
-          title="Undo the last edit (Ctrl/Cmd+Z)"
-        >
-          <.undo_icon />Undo
-        </button>
-        <button
-          class="button ghost"
-          phx-click="revert_to_saved"
-          disabled={not @scene_dirty}
-          title="Revert to baseline snapshot"
-        >
-          <.redo_icon />Revert
-        </button>
-        <button
-          :if={!@baseline}
-          class="button ghost"
-          phx-click="pin_baseline"
-          phx-value-frame_revision={@frame_revision}
-        >
-          Pin baseline
-        </button>
-        <button :if={@baseline} class="button ghost" phx-click="clear_baseline">Clear baseline</button>
-      </div>
+      <.transport_controls
+        :if={@show_transport}
+        running={@running}
+        frame_revision={@frame_revision}
+        baseline={@baseline}
+        scene_dirty={@scene_dirty}
+        undo_stack={@undo_stack}
+      />
 
       <div class="control-group">
         <span class="control-label">Scenario</span>

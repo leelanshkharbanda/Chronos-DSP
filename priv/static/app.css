@@ -3309,3 +3309,78 @@ textarea {
 @media (max-width: 720px) {
   .studio-entry-layout { grid-template-columns: minmax(0, 1fr); }
 }
+
+.bench-transport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  min-width: 0;
+  padding: 7px 16px;
+  background: var(--surface-panel);
+  border-bottom: 1px solid var(--border-divider);
+}
+
+.bench-transport .button-row, .bench-transport .button-row-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.bench-transport .tick { color: var(--text-primary); padding-inline: 5px; }
+.bench-transport-actions { margin-inline-start: auto; }
+.bench-spine { display: none; min-width: 0; background: var(--surface-panel-alt); }
+.bench-spine a, .bench-spine p, .bench-spine h2 { margin: 0; padding: 7px 12px; font-size: 13px; }
+.bench-spine a { display: block; color: var(--text-primary); }
+.bench-spine h2 { margin-top: 11px; color: var(--text-secondary); }
+.bench-case-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--accent-primary);
+  border-radius: 3px;
+  color: var(--accent-primary);
+  font: 12px var(--font-mono);
+}
+.bench-case-mark.is-pinned { border: 1px dashed var(--border-ui); color: var(--text-secondary); }
+
+.measurement-shell .studio-lab-intro {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 5px 12px;
+  align-items: center;
+  min-height: 47px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-divider);
+}
+
+.studio-lab-intro[aria-hidden="true"] { visibility: hidden; }
+#bench-dock-splitter:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+
+@media (min-width: 1080px) and (min-height: 760px) {
+  .measurement-shell { --bench-spine-width: 52px; --bench-inspector-width: 260px; }
+  .measurement-shell .workspace {
+    grid-template-columns: var(--bench-spine-width) minmax(0, 1fr) 7px var(--chronos-rail-w, var(--bench-inspector-width));
+  }
+  .bench-spine {
+    display: block;
+    height: 100%;
+    padding: 9px 0;
+    border-right: 1px solid var(--border-divider);
+  }
+  .bench-spine-label { display: none; }
+  .measurement-shell .scene-panel { padding-inline: 12px; }
+}
+
+@media (min-width: 1391px) and (min-height: 760px) {
+  .measurement-shell { --bench-spine-width: 185px; }
+  .bench-spine-label { display: revert; }
+}
+
+@media (max-width: 780px) {
+  .measurement-shell .studio-lab-intro { grid-template-columns: minmax(0, 1fr) auto; }
+  .measurement-shell .studio-lab-intro h2 { grid-column: 1 / -1; }
+}

@@ -71,6 +71,7 @@ defmodule ChronosWeb.SimLive do
         # to the hooks, which own the drawing.
         view_mode: "three_d",
         show_first_run_cue: !guided?,
+        show_wall_guide: guided?,
         sim: nil,
         sim_ref: nil,
         error: nil,
@@ -236,6 +237,10 @@ defmodule ChronosWeb.SimLive do
             {:noreply, put_error(socket, "Could not pin the current frame.")}
         end
     end
+  end
+
+  def handle_event("toggle_wall_guide", _params, socket) do
+    {:noreply, update(socket, :show_wall_guide, &(!&1))}
   end
 
   def handle_event("clear_baseline", _params, socket) do
@@ -746,7 +751,7 @@ defmodule ChronosWeb.SimLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <main id="app-shell" class="shell" phx-hook="UndoKeys">
+    <main id="app-shell" class={["shell", @live_action == :wall_lab && "measurement-shell"]} phx-hook="UndoKeys">
       <header class="topbar">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true">
@@ -791,25 +796,92 @@ defmodule ChronosWeb.SimLive do
 
       <p :if={@error} class="banner banner-error" role="alert"><%= @error %></p>
 
-      <section :if={@live_action == :wall_lab} class="studio-lab-intro" aria-labelledby="wall-lab-title">
-        <h2 id="wall-lab-title">One wall, same tick</h2>
-        <p>
-          Keep the clock paused. Pin in Controls, add a concrete wall in Scene &amp; Walls,
-          then use Undo to check that the original frame returns.
-        </p>
-      </section>
+      <.transport_controls
+        :if={@live_action == :wall_lab}
+        bench
+        tick={@frame.tick}
+        running={@running}
+        frame_revision={@frame_revision}
+        baseline={@baseline}
+        undo_stack={@undo_stack}
+        scene_dirty={@scene_dirty}
+      >
+        <:actions>
+          <button
+            id="bench-guide-toggle"
+            type="button"
+            class="button ghost small"
+            phx-click="toggle_wall_guide"
+            aria-controls="wall-lab-guide"
+            aria-expanded={to_string(@show_wall_guide)}
+          >
+            Guide
+          </button>
+        </:actions>
+      </.transport_controls>
 
       <section class="workspace">
+        <nav :if={@live_action == :wall_lab} class="bench-spine" aria-label="Workbench cases">
+          <a href="/studio" aria-label="Studio start"><span aria-hidden="true">←</span> <span class="bench-spine-label">Studio start</span></a>
+          <h2 class="bench-spine-label">Case</h2>
+          <p><span class="bench-case-mark">V</span> <span class="bench-spine-label">Active scene</span></p>
+          <p :if={@baseline}><span class="bench-case-mark is-pinned">B</span> <span class="bench-spine-label">Pinned · t<%= @baseline.frame.tick %></span></p>
+        </nav>
         <div class="workspace-main">
           <.scene_stage
             scenario={@scenario}
             view_mode={@view_mode}
             show_first_run_cue={@show_first_run_cue}
+            show_tick={@live_action != :wall_lab}
             tick={@frame.tick}
             frame={@frame}
-          />
+          >
+            <:caption :if={@live_action == :wall_lab}>
+              <section
+                id="wall-lab-guide"
+                class="studio-lab-intro"
+                aria-labelledby="wall-lab-title"
+                aria-hidden={to_string(!@show_wall_guide)}
+                inert={!@show_wall_guide}
+              >
+                <h2 id="wall-lab-title">One wall, same tick</h2>
+                <%= cond do %>
+                  <% @running -> %>
+                    <p>Pause the clock to compare a fixed frame.</p>
+                    <button id="wall-lab-pause" type="button" class="button small" phx-click="toggle">Pause</button>
+                  <% !@baseline -> %>
+                    <p>Start with a pinned frame. Adding a wall should be the only change.</p>
+                    <button
+                      id="wall-lab-pin"
+                      type="button"
+                      class="button primary small"
+                      phx-click="pin_baseline"
+                      phx-value-frame_revision={@frame_revision}
+                    >
+                      Pin baseline
+                    </button>
+                  <% @frame.walls == [] -> %>
+                    <p>Add the default concrete wall at x = 0.70 m.</p>
+                    <button id="wall-lab-add" type="button" class="button primary small" phx-click="add_wall">Add concrete wall</button>
+                  <% true -> %>
+                    <p>Read the transmission and diffraction paths. Undo restores the original geometry at this tick.</p>
+                    <button id="wall-lab-undo" type="button" class="button small" phx-click="undo" disabled={@undo_stack == []}>Undo wall</button>
+                <% end %>
+              </section>
+            </:caption>
+          </.scene_stage>
           <.stats_strip frame={@frame} baseline={@baseline} />
-          <div class="dock-splitter" data-splitter="dock" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Resize telemetry dock" title="Drag to resize · double-click to reset"></div>
+          <div
+            id="bench-dock-splitter"
+            class="dock-splitter"
+            data-splitter="dock"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-controls="evidence-dock"
+            tabindex="0"
+            aria-label="Resize evidence dock"
+            title="Arrow keys or drag to resize · double-click to reset"
+          ></div>
           <.telemetry_panel />
         </div>
 
@@ -824,6 +896,7 @@ defmodule ChronosWeb.SimLive do
           <.controls_panel
             field_errors={@field_errors}
             running={@running}
+            show_transport={@live_action != :wall_lab}
             noise_power={@noise_power}
             noise_levels={@noise_levels}
             scenario={@scenario}
