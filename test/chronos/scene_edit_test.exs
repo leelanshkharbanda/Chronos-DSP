@@ -153,6 +153,23 @@ defmodule Chronos.SceneEditTest do
   end
 
   describe "wall endpoint commits" do
+    test "a private authored endpoint stays rectangular without changing legacy vertex drags", %{
+      world: world
+    } do
+      {:ok, world, id} =
+        SceneEdit.add_wall_at(world, {-1.0, 0.0}, {1.0, 0.0}, bottom: -1.0, top: 1.0)
+
+      move = %{"kind" => "wall_vertex", "id" => id, "index" => 0, "pos" => [-1.5, 0.5]}
+      assert {:ok, legacy} = SceneEdit.apply(world, @bounds, move)
+      assert {:ok, authored} = SceneEdit.apply(world, @bounds, move, rectangular_endpoint: true)
+
+      assert Enum.at(World.wall(legacy, id).vertices, 3) == {-1.0, 0.0, 1.0}
+      assert Enum.at(World.wall(authored, id).vertices, 3) == {-1.5, 0.5, 1.0}
+
+      assert {:ok, %{bottom: -1.0, top: 1.0}} =
+               SceneEdit.wall_dimensions(World.wall(authored, id))
+    end
+
     test "moves exactly one vertex and preserves its z", %{world: world} do
       payload = %{"kind" => "wall_vertex", "id" => "w1", "index" => 2, "pos" => [1.5, 1.5]}
       assert {:ok, updated} = SceneEdit.apply(world, @bounds, payload)
