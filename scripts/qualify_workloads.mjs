@@ -214,6 +214,7 @@ async function openProject(page, origin, id, nodes, walls) {
 async function sweep(page, studio, projectUrl, id, profile, position, count = 256) {
   // Use a second authenticated tab in the same release VM (not a separate CLI job).
   await page.goto(projectUrl.replace(/\/bench$/, "/sweeps?case=bounded-sweep"));
+  await page.locator("[data-phx-main].phx-connected").waitFor({ state: "attached" });
   const receiverCount = id === "multi-receiver" ? 4 : 1;
   // Set this unmeasured form as one snapshot. Per-field phx-change patches
   // can race sequential fills and restore stale values before Preview.
@@ -229,7 +230,9 @@ async function sweep(page, studio, projectUrl, id, profile, position, count = 25
     }
   }, { receivers: receiverCount, cases: count });
   await page.getByRole("button", { name: "Preview study" }).click();
-  const preview = (await page.locator("#sweep-case-count").textContent()).trim();
+  const previewLocator = page.locator("#sweep-case-count").filter({ hasText: `${count} / ` });
+  await previewLocator.waitFor();
+  const preview = (await previewLocator.textContent()).trim();
   assert(preview.startsWith(`${count} / `), `Unexpected sweep preview: ${preview}`);
   assert.equal(await page.locator("#sweep-case option:checked").getAttribute("value"), "bounded-sweep");
   const started = performance.now();
