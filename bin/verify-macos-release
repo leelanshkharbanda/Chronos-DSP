@@ -102,6 +102,10 @@ is_arm64_macho() {
 [[ -z $launcher ]] || is_arm64_macho "$launcher" '^EXECUTE$' || fail "Studio launcher is not an arm64 Mach-O executable."
 is_arm64_macho "$release/$beam" '^EXECUTE$' || fail "ERTS is not an arm64 Mach-O executable."
 is_arm64_macho "$release/$nif" '^(DYLIB|BUNDLE)$' || fail "Rust DSP is not an arm64 Mach-O dylib or bundle."
+if [[ -n $launcher ]] && is_arm64_macho "$release/$nif" '^DYLIB$'; then
+  id=$(otool -arch "$arch" -D "$release/$nif" | tail -n 1)
+  [[ $id == '@loader_path/chronos_dsp.so' ]] || fail "App NIF has a nonportable install ID."
+fi
 
 system_load() {
   case "$1" in

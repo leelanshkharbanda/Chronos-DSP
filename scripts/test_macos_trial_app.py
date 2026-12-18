@@ -106,7 +106,7 @@ def saved_project(port, cookie, project):
     code, _, body = request(port, project + "/export?revision=1", headers={"Cookie": cookie})
     assert code == 200
     assert json.loads(body) == json.loads(FIXTURE.read_text())
-    return body
+    return json.loads(body)
 
 
 def wall_replay(payload, env, output):
@@ -127,13 +127,17 @@ def wall_replay(payload, env, output):
     print(f"PASS: 2816 binary32 I/Q pairs, SHA-256 {IQ_SHA}")
 
 
-def trial(app, scratch):
+def trial(app, scratch, upgrade=None):
     with socket.socket() as probe:
         probe.settimeout(1)
         assert probe.connect_ex(("192.0.2.1", 443)) in (errno.EACCES, errno.EPERM), "egress not denied"
     launch_test = scratch / "Packaged Launcher"
     launch_test.mkdir()
     smoke(app / PAYLOAD, launch_test)
+    if upgrade:
+        upgrade_test = scratch / "Updated Packaged Launcher"
+        upgrade_test.mkdir()
+        smoke(upgrade / PAYLOAD, upgrade_test)
     print("PASS: offline launcher, busy port, authenticated second launch, native readiness and shutdown.")
 
     home, tmp = (scratch / name for name in ("Isolated Home", "Runtime Files"))
@@ -154,21 +158,33 @@ def trial(app, scratch):
     with session(active, env, capture) as (port, origin, cookie):
         project = save_project(port, origin, cookie)
         saved = saved_project(port, cookie, project)
-    key = (data / "launch.key").read_bytes()
-    assert key and (data / "projects").is_dir()
+    def ledger():
+        return {file.relative_to(data): file.read_bytes() for file in data.rglob("*") if file.is_file()}
+
+    before = ledger()
+    assert before[Path("launch.key")] and any(path.parts[0] == "projects" for path in before)
     wall_replay(active / PAYLOAD, env, scratch / "Wall Replay")
 
-    shutil.copytree(app, stage)
-    with (stage / INFO).open("rb") as source:
-        metadata = plistlib.load(source)
-    metadata["CFBundleVersion"] = "2"
-    with (stage / INFO).open("wb") as target:
-        plistlib.dump(metadata, target)
+    shutil.copytree(upgrade or app, stage)
+    if upgrade:
+        assert (stage / "Contents/Resources/Trial.txt").read_bytes() != (
+            active / "Contents/Resources/Trial.txt").read_bytes()
+        with (active / INFO).open("rb") as first, (stage / INFO).open("rb") as second:
+            assert plistlib.load(first)["CFBundleVersion"] != plistlib.load(second)["CFBundleVersion"]
+    else:
+        with (stage / INFO).open("rb") as source:
+            metadata = plistlib.load(source)
+        metadata["CFBundleVersion"] = "2"
+        with (stage / INFO).open("wb") as target:
+            plistlib.dump(metadata, target)
     assert "(new)" in native_check(stage, env)
     active.rename(previous)
     stage.rename(active)
     with session(active, env, capture) as (port, _, cookie):
         assert saved_project(port, cookie, project) == saved
+    assert before == ledger()
+    if upgrade:
+        wall_replay(active / PAYLOAD, env, scratch / "Updated Wall Replay")
     print("PASS: staged candidate with a distinct bundle build number reopened the same saved project.")
 
     shutil.copytree(app, stage)
@@ -185,27 +201,29 @@ def trial(app, scratch):
     previous.rename(active)
     with session(active, env, capture) as (port, _, cookie):
         assert saved_project(port, cookie, project) == saved
-    def ledger():
-        return {file.relative_to(data): file.read_bytes() for file in data.rglob("*") if file.is_file()}
-    before = ledger()
+    assert before == ledger()
     shutil.rmtree(stage)
     shutil.rmtree(active)
-    assert not any(programs.iterdir()) and before == ledger() and (data / "launch.key").read_bytes() == key
+    assert not any(programs.iterdir()) and before == ledger()
     print("PASS: rollback retained the project; program-only removal retained all private project bytes.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=lambda value: Path(value).resolve(strict=True))
+    parser.add_argument("--upgrade", type=lambda value: Path(value).resolve(strict=True))
     args = parser.parse_args()
     if sys.platform != "darwin" or os.geteuid() == 0:
         parser.error("Run as a standard user on an Apple silicon Mac.")
     if os.environ.get("CHRONOS_TEST_LOOPBACK") != "1":
-        subprocess.run(["/usr/bin/sandbox-exec", "-p", PROFILE, "/usr/bin/env",
-                        "CHRONOS_TEST_LOOPBACK=1", sys.executable, __file__, args.app], check=True)
+        command = ["/usr/bin/sandbox-exec", "-p", PROFILE, "/usr/bin/env",
+                   "CHRONOS_TEST_LOOPBACK=1", sys.executable, __file__, args.app]
+        if args.upgrade:
+            command += ["--upgrade", args.upgrade]
+        subprocess.run(command, check=True)
         return
     with tempfile.TemporaryDirectory(prefix="Chronos app trial ") as scratch:
-        trial(args.app, Path(scratch))
+        trial(args.app, Path(scratch), args.upgrade)
 
 
 if __name__ == "__main__":
