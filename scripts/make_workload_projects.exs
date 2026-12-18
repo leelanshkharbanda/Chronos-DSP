@@ -91,5 +91,5 @@ for {id, nodes, walls} <- [
   {:ok, project} = Project.new(baseline, [variant], "baseline")
   {:ok, json} = Project.encode(project)
   Project.close_session(sim)
-  File.write!(Path.join(target, "#{id}.chronos.json"), json <> "\n")
+  File.write!(Path.join(target, "#{id}.chronos.json"), String.trim_trailing(json, "\n") <> "\n")
 end
