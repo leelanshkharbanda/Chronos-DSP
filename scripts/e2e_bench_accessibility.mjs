@@ -120,6 +120,46 @@ const cameraOf = (stage) => stage.evaluate((element) => {
   return data.three;
 });
 
+async function qualifyPinAnnouncements(page, origin) {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.goto(origin + "/studio");
+  await tabTo(page, page.locator("#start-wall-lab"));
+  await page.keyboard.press("Enter");
+  await waitFrame(page, 7);
+
+  const live = page.getByRole("status").and(page.locator("#toast"));
+  assert.equal(await live.textContent(), "");
+  assert.equal(await live.getAttribute("aria-atomic"), "true");
+  assert.equal(await live.getAttribute("aria-live"), "polite");
+  const initialRegion = await live.elementHandle();
+  const status = async (text) => {
+    await live.filter({ hasText: text }).waitFor();
+    assert.equal(await live.textContent(), text);
+    assert(await live.evaluate((el, initial) => el === initial, initialRegion));
+  };
+  const toolbar = button(page, "Pin baseline");
+  const guide = button(page, "Pin baseline for this lab");
+  assert.equal(await toolbar.count(), 1);
+  assert.equal(await guide.count(), 1);
+
+  await tabTo(page, toolbar);
+  await page.keyboard.press("Enter");
+  await status("Pinned Open field at tick 7.");
+  const clear = button(page, "Clear baseline");
+  assert(await clear.evaluate((el) => el === document.activeElement));
+  await page.keyboard.press("Enter");
+  await status("Baseline cleared.");
+  assert(await toolbar.evaluate((el) => el === document.activeElement));
+
+  await tabTo(page, guide);
+  await page.keyboard.press("Enter");
+  await status("Pinned Open field at tick 7. Next: Add concrete wall.");
+  await page.waitForFunction(() => document.activeElement?.id === "wall-lab-add");
+  assert.equal(await page.evaluate(() => window.lastFrame.tick), 7);
+  await initialRegion.dispose();
+  checks.push("persistent-announcement-region-distinct-toolbar-and-guided-pins-and-focus");
+}
+
 async function qualifyContextLoss(page, origin) {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -751,6 +791,7 @@ async function main() {
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-invalid") === "true");
   await matrix("invalid-rf", qualifyInvalidRFContrast);
   assert.deepEqual(failures, []);
+  await qualifyPinAnnouncements(page, url.origin);
   await qualifyContextLoss(page, url.origin);
   await qualifyPlots(page);
   await qualifyAuthoredPair(page, url.origin);

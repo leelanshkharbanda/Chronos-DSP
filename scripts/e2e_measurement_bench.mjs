@@ -78,7 +78,7 @@ try {
   await page.locator("#wall-lab-pin").press("Enter");
   await page.locator("#wall-lab-add").waitFor({state: "visible"});
   await page.waitForFunction(() => document.activeElement?.id === "wall-lab-add");
-  assert.equal(await page.locator("#toast").innerText(), "Pinned Open field at tick 7.");
+  assert.equal(await page.locator("#toast").innerText(), "Pinned Open field at tick 7. Next: Add concrete wall.");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => window.lastFrame?.walls.length === 1);
   await page.waitForFunction(() => document.activeElement?.id === "wall-lab-compare");
