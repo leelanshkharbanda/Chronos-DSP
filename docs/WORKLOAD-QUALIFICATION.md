@@ -236,6 +236,54 @@ long Mac session, Windows, or supported workload sizes.
 
 [mac-startup-build]: https://github.com/leelanshkharbanda/Chronos-DSP/commit/5ac5f5b4261900adae5906c6a3b337990a0ae1a7
 
+## Three-scene Apple silicon trial
+
+The same unsigned [Apple silicon trial][mac-startup-build] ran the
+`sustain` profile on the host and browser above. On 18 December 2026 it
+took 91.6 s after a separate 5.9 s warm-up. The one-minute system load
+was 2.56 at the start and 2.50 at the end. Each saved scene started at
+tick 7 with base seed 271. The interactive windows played for 21 s
+without a batch, and a brief test ran while each real same-VM sweep
+was active. The sweep used the bounded variants and seed counts in
+the protocol above.
+
+| Scene | Idle Step p50/p95 (ms), n=19 | One Step during sweep (ms) | Idle interval p50/p95 (ms), n | During-sweep interval p50/p95 (ms), n |
+| --- | ---: | ---: | ---: | ---: |
+| Tiny open | 50.1/50.5 | 48.8 | 101.0/103.7, 209 | 100.4/102.1, 8 |
+| Dense wall | 49.9/50.1 | 49.0 | 100.4/104.2, 210 | 100.9/103.5, 7 |
+| Multi-receiver | 48.2/49.1 | 48.3 | 100.4/103.6, 210 | 99.6/102.8, 8 |
+
+Intervals measure LiveView frame delivery. Step includes the Canvas
+draw acknowledgement, not physical display presentation. Across the
+idle and active windows, Studio delivered 658 advancing frames and
+confirmed 658 distinct draws, with no missing ticks or incorrect
+simulation time. Pause took 54.1–79.8 ms, held the tick for 350 ms
+and recovered with one Step. A separate, deliberate 326 ms scheduler
+stall displayed **Live · running slower** and recovered with four
+consecutive ticks before another exact Step. The deliberate stall is
+not part of the latency table.
+
+| Scene | Stop to partial (ms) | Rows retained at Stop | Final rows | Remaining cases/s on Resume |
+| --- | ---: | ---: | ---: | ---: |
+| Tiny open | 233 | 131 | 256 | 62.4 |
+| Dense wall | 300 | 113 | 256 | 51.9 |
+| Multi-receiver | 267 | 108 | 256 | 58.8 |
+
+All 768 displayed results had unique ordered rows within their studies.
+Each resume kept the existing rows and completed the missing cases.
+These rates include the UI and job ledger; they do not measure kernel
+throughput. There were no page exceptions, attempted off-origin page
+requests, resource-guard trips or forced shutdowns. Peak sampled app
+and browser process-group RSS was 110.1 and 952.2 MiB over 90 samples
+taken after the first draw. The app group measured zero after shutdown;
+the shared test browser was still open for teardown at that sample.
+
+This single unsigned run on one host meets the short-test targets for
+these scenes. Seven or eight intervals and one Step under each sweep
+do not establish a tail latency guarantee. It does not
+qualify long Mac sessions, Windows, physical display latency or
+supported workload sizes.
+
 ## Separate Linux soak
 
 `soak` is a separately scheduled 30-minute profile for the dense interactive
