@@ -104,7 +104,8 @@ defmodule ChronosWeb.SimComponents do
 
       <div class="link-hud" data-link-hud>
         <% health = link_health(@frame) %>
-        <span class="link-hud-dot" data-hud-dot></span>
+        <span class={["link-hud-dot", "is-#{health.status}"]} data-status={health.status} data-hud-dot>
+        </span>
         <span>SNR <strong data-hud-snr><%= format_db(health.snr_db) %> dB</strong></span>
         <span>Margin <strong data-hud-margin><%= format_db(health.margin_db) %> dB</strong></span>
         <span data-hud-mod><%= health.modulation_label %></span>
