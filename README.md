@@ -2,14 +2,21 @@
 
 [![CI](https://github.com/leelanshkharbanda/Chronos-DSP/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/leelanshkharbanda/Chronos-DSP/actions/workflows/ci.yml)
 
-Real-time wireless propagation simulator with an Elixir/Phoenix control plane
-and a Rust NIF DSP data plane.
+Chronos-DSP is a local lab for wireless propagation. Build a scene, keep the
+same simulation tick while changing one input, then compare the paths and
+received signal. A portable project saves the experiment, not just a picture
+of the scene.
 
-Chronos-DSP models a small 3D scene (transmitters, receivers, planar walls),
-derives multipath channel paths, and renders complex baseband samples for each
-receiver. A supervised LiveView dashboard drives the simulation in the browser;
-all signal processing runs on the server, using the Rust NIF when available and
-a deterministic pure-Elixir reference implementation otherwise.
+If you have a staged native Unix package, start with the [local Studio guide](docs/STUDIO.md).
+It covers the one-wall exercise, saving and recovering projects, and replaying
+a saved case without a browser or internet connection. Apple silicon macOS,
+Windows x64 and Linux x64 are targets, not qualified minimum specifications.
+See the [desktop target trials](docs/DESKTOP-TRIAL.md) before installing.
+
+A separate legacy developer/demo path retains the built-in scenarios, named
+scenes, HTTP, CSV, and WebSocket interfaces. The public demo does not serve
+private projects. The rest of this README documents both the simulation and
+the developer/demo entry points.
 
 ## Features
 
@@ -30,13 +37,11 @@ a deterministic pure-Elixir reference implementation otherwise.
   and RNG. The NIF is required in production and optional in dev/test; artifact
   magic is checked before loading so a missing or foreign binary degrades
   cleanly instead of crashing.
-- **Live dashboard** (`ChronosWeb.SimLive`): Canvas 2D scene with LOS,
-  reflection, diffraction, and transmission overlays in the default top-down
-  XY view or an opt-in 2:1 isometric view, plus an opt-in freely-orbitable 3D
-  view (vendored three.js r185 + OrbitControls over a same-origin import map,
-  WebGL2-gated with Canvas 2D as the fallback), and vendored ECharts panels
-  for constellation, waveform, spectrum, and BER history. No PixiJS, no CDN,
-  no frontend build step.
+- **Native Studio and legacy dashboard** (`ChronosWeb.SimLive`): the private
+  desktop bench has a 3D stage with a height-aware Canvas 2D fallback, a
+  measurement inspector and evidence dock, local projects, and saved studies.
+  The legacy dashboard retains its public teaching controls. Both serve
+  three.js and ECharts locally; no CDN or frontend build step is needed.
 - **Controls**: play/pause, single step, reset, noise
   (off/low/medium/high), scenario switching (`orbit`, `open_field`,
   `statistical_tdl`), a sample-rate select (48 kHz default, 10 MHz, 100 MHz),
@@ -49,8 +54,8 @@ a deterministic pure-Elixir reference implementation otherwise.
   frame, and Undo restores the previous edit without advancing time.
 - **Supervised sessions**: every browser connection owns a `Chronos.SimServer`
   under `Chronos.SimSupervisor`; sessions are `:temporary`, monitor their owner,
-  clamp tick interval to 20-2000 ms and noise power to 0.0-1.0, and stop on
-  disconnect.
+  advance in fixed 0.1 s simulation steps, and stop on disconnect. Studio
+  targets 100 ms between live frames; system delays can make playback slower.
 - **Operational endpoints**: JSON liveness (`/healthz`) and readiness
   (`/readyz`), the latter failing with `503` when the NIF is required but not
   loadable.
@@ -91,21 +96,20 @@ is flat (`T_s >> sigma_tau`), and the high-rate mode (>= 10 MHz) is what
 resolves path delays into real taps, so geometric frequency selectivity can be
 demonstrated rather than only statistical profiles. The statistical mode
 remains a reference-profile demonstration without claiming a calibrated
-measurement. The default link budget
-is normalized (`1/d`, unit gain at one metre); an opt-in `physical` mode
-applies the Friis wavelength and antenna-gain terms (see
-[Link budget](#link-budget)). The material losses are illustrative rather than
-calibrated measurements. Height is real in 3D and height-aware in 2D. v0.5
-moves editing to the 3D stage (ADR 0006); until it lands, editing is on the 2D
-canvas. The
-signal chain is QPSK over a complex baseband block; there is no OFDM or FEC.
+measurement. Legacy API calls without versioned settings use their documented defaults.
+The Studio defaults to Absolute; Relative and Friis-relative modes do not
+report calibrated dBm. The material losses are illustrative. The Studio uses
+3D editing and exact numeric controls, with a height-aware 2D projection.
+The raw baseband demonstration supports BPSK, QPSK and QAM variants; the separately
+selected [timing receiver](docs/design/timing-receiver.md) reports its own
+acquisition and BER evidence. This is not OFDM, FEC, or field calibration.
 
 ## Architecture
 
 ```text
 Browser
   LiveView events (toggle / step / reset / noise / scenario / view)
-  Canvas 2D scene (top-down / isometric) + optional WebGL2 3D scene
+  WebGL2 3D scene + height-aware Canvas 2D fallback
   ECharts telemetry
           │
           ▼
@@ -126,9 +130,11 @@ Phoenix endpoint
 The Rust NIF is compiled and copied into `priv/native/` by Rustler during
 `mix compile`; `cargo` must be on `PATH`.
 
-## Quickstart
+## Developer and demo quickstart
 
-Prebuilt container image:
+For the private desktop package, use the [local Studio guide](docs/STUDIO.md).
+
+Legacy demo container:
 
 ```bash
 docker run --rm -p 4000:4000 -e SECRET_KEY_BASE="$(openssl rand -base64 48)" ghcr.io/leelanshkharbanda/chronos-dsp:latest
@@ -265,7 +271,7 @@ config parser.
 
 | Key | Action |
 | --- | --- |
-| `⌘K` | Command palette |
+| `⌘K` / `Ctrl+K` | Command palette |
 | `?` | Shortcut sheet |
 | `Space` | Play / Pause |
 | `S` | Step |
@@ -278,7 +284,12 @@ config parser.
 | `A` | 3D Antenna Radiation Lobes toggle |
 | `M` | 3D RF Tape Measure toggle (FSPL + Fresnel r₁; `Esc` on the focused 3D canvas clears) |
 | `Shift`+Drag | Z-elevation (change TX/RX Z height in 3D) |
-| `⌘Z` | Undo |
+| `⌘Z` / `Ctrl+Z` | Undo |
+| `⌘⇧Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | Redo |
+
+The table describes shortcuts where the associated control is available. The
+[local Studio guide](docs/STUDIO.md#work-without-a-pointer) has keyboard
+alternatives in the private bench.
 
 End-to-end studio check (scenarios, controls, and viewports):
 

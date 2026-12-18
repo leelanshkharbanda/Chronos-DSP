@@ -1,5 +1,11 @@
 # Chronos-DSP Completion Roadmap
 
+> Historical plan from 7 December 2026. Its checkboxes, test counts and release
+> labels describe that checkpoint, not current availability. For the current
+> local and demo entry points, see the [Studio guide](../STUDIO.md). See the
+> [release evidence map](../RELEASE-GATES.md) and [desktop trials](../DESKTOP-TRIAL.md)
+> for tests and unfinished release gates.
+
 Status after v0.3.0 plus the current Unreleased work (2026-12-07): the
 simulator is a working, deployable single-node demo. The control plane, Rust
 NIF, Elixir reference, LiveView dashboard, CI, release workflow,

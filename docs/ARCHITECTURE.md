@@ -3,13 +3,29 @@
 ## Overview
 
 Chronos-DSP is a single Elixir/Phoenix application with a Rust NIF for the
-sample-level signal path. The simulator is fully three-dimensional; the default
-dashboard renders a top-down XY view.
+sample-level signal path. The local Studio launches a private loopback listener
+and browser session. It presents a 3D bench with a height-aware top-down
+fallback. The legacy demo keeps its HTTP, CSV, WebSocket and named-scene
+contracts. It does not open the private project store.
 
 - `lib/`: control plane (world modeling, channel/path computation, simulation
   orchestration, metrics) and the Phoenix web UI.
 - `native/chronos_dsp/`: Rust NIF data plane, compiled by Rustler into
   `priv/native/chronos_dsp.so` during `mix compile`.
+
+## Desktop boundaries
+
+- `Chronos.Desktop` owns native readiness and loopback startup. Its session
+  adapter redeems short-lived grants for browser access. The desktop disables
+  public raw WebSocket access; browser auth is not a sandbox against locally
+  running software.
+- `Chronos.Project` and its codec own saved case state and offline replay.
+  `Chronos.Project.Store` owns durable local versions and recovery.
+  `Chronos.Sweep` runs bounded studies from a frozen case. Preview, progress,
+  cancellation and downloads are adapters around that computation.
+- `Chronos.DesktopSupport` is separate from launcher startup, project access
+  and logging. Its read-only preview and manual candidate verifier are
+  described in [Local support](DESKTOP-SUPPORT.md).
 
 ## Experiment settings
 
@@ -238,9 +254,9 @@ measurements have a [separate model and verification contract](SPATIAL.md).
   `version=2` appends the link-budget ones.
 - Frequency selectivity is available through the statistical TDL profiles and
   the high-sample-rate mode (see [physics-depth.md](design/physics-depth.md)).
-  The opt-in `ThreeScene` hook renders the world in full 3D (#72); v0.5 moves
-  editing to the 3D stage (ADR 0006), and until it lands editing is on the
-  height-aware 2D projection.
+  `ThreeScene` renders the world in 3D and `SimCanvas` renders the height-aware
+  2D projection. Both send edits to shared scene validation. The renderer
+  does not own committed geometry.
 
 ## DSP contract
 
@@ -339,10 +355,9 @@ changing the event contract.
   default; the opt-in `:utd` model is a 2D-specialized teaching approximation,
   not a calibrated full-3D UTD. The built-in scenarios use one transmitter and
   one receiver, though `World` and `Channel` support multiple nodes.
-- The page renders a height-aware top-down projection: Z affects geometry, path
-  delays, and node/wall height cues, but the layout stays planar. v0.5 moves
-  editing to the 3D stage (ADR 0006); until it lands, editing is on the 2D
-  canvas.
+- Canvas is a height-aware top-down projection. Z affects actual geometry
+  and path delays even when the drawing is planar. Use the inspector for
+  exact coordinates when either view makes a gesture ambiguous.
 - The physical link-budget mode is relative: the one-metre normalization is
   calibrated to the 10 dBm default, so its output is not an absolute dBm
   reference. The `absolute` mode adds the dBm/noise/SNR readout, but its
@@ -353,9 +368,11 @@ changing the event contract.
   [design/physics-depth.md](design/physics-depth.md) (ADR 0003) and its slices
   (#61–#73, #75) have landed; this page describes the code as it exists in the
   repository.
-- Per-connection live sessions are in-memory only. Named scenes persist as
-  ephemeral files (capped, lost on redeploy without a `SCENE_DIR` volume); there
-  is no authentication or multi-user collaboration.
+- A connected simulation session is in memory. The authenticated desktop
+  adapter saves portable checkpoints, autosaves and backups separately in
+  `Chronos.Project.Store`. Anonymous named scenes use a different capped store,
+  normally ephemeral unless a host mounts `SCENE_DIR`. Neither provides
+  hosted accounts or collaborative editing.
 - CSV export is CPU-bound and anonymous, but it sits under the same `/api/*`
   per-IP and global rate limits as the rest of the API (see
   [api-hardening.md](design/api-hardening.md)). Metrics and

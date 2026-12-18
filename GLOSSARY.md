@@ -7,6 +7,26 @@ live in `docs/ARCHITECTURE.md`.
 
 ## Language
 
+**Local Studio**: The private desktop browser session started by the native
+launcher. It has a project list, a scene, a properties inspector, and evidence.
+It is not the anonymous web demo.
+
+**Project**: A versioned portable experiment with a baseline, named case IDs,
+effective settings, an exact selected tick and receiver, and enough world
+state to continue. Local project names, notes, backups and autosaves are owned
+by the local store, not by the portable file.
+
+**Project case**: One captured world and run settings checkpoint. A variant is
+a case next to the project baseline. The active case identifies what is open;
+it need not be the pinned comparison reference.
+
+**Pin**: Retain the exact current observation as a comparison reference. Pin
+does not save a project, commit a geometry edit, or change simulation time.
+
+**Recovery copy**: A new local project created from a chosen autosave or manual
+backup. It leaves the original project unchanged.
+
+
 ### World and propagation
 
 **Scene**:
