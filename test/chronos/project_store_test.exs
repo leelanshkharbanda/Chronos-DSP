@@ -74,7 +74,12 @@ defmodule Chronos.ProjectStoreTest do
     before = files(root)
     assert {:error, %Error{code: :invalid_input}} = Store.import(store, "{bad", "Broken")
 
-    for version <- [0, 2] do
+    malformed_v2 = bytes |> Jason.decode!() |> Map.put("version", 2) |> Jason.encode!()
+
+    assert {:error, %Error{code: :invalid_input, field: "version"}} =
+             Store.import(store, malformed_v2, "No RF case")
+
+    for version <- [0, 3] do
       future = bytes |> Jason.decode!() |> Map.put("version", version) |> Jason.encode!()
 
       assert {:error, %Error{code: :incompatible_version, field: "version"}} =

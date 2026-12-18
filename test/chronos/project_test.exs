@@ -296,7 +296,8 @@ defmodule Chronos.ProjectTest do
     assert {:ok, before} = SimServer.current_frame(pid)
 
     for {mutated, code, field} <- [
-          {%{original | "version" => 2}, :incompatible_version, "version"},
+          {%{original | "version" => 2}, :invalid_input, "version"},
+          {%{original | "version" => 3}, :incompatible_version, "version"},
           {%{original | "model_version" => "unavailable"}, :incompatible_version,
            "model_version"},
           {%{original | "active_variant" => "missing"}, :invalid_input, "active_variant"},

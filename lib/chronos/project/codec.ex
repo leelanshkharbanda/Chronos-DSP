@@ -170,7 +170,11 @@ defmodule Chronos.Project.Codec do
     require!(active_variant in ids, "active_variant", "Select a case present in this project.")
     project = %Project{baseline: baseline, variants: variants, active_variant: active_variant}
 
-    compatible!(schema_version(project) === version, "version")
+    require!(
+      schema_version(project) === version,
+      "version",
+      "Version 2 requires at least one case with an RF experiment."
+    )
 
     {:ok, project}
   rescue
@@ -410,7 +414,7 @@ defmodule Chronos.Project.Codec do
           {"sample_count", size}
         ] do
       require!(
-        doc[key] == expected,
+        doc[key] === expected,
         field <> "." <> key,
         "Must match this case's selected RF input."
       )
