@@ -101,7 +101,7 @@ defmodule ChronosWeb.WorldAuthoring do
 
   defp wall_form(assigns) do
     ~H"""
-    <form id={"world-#{@id}-wall"} phx-submit="world_edit" aria-label="Exact wall dimensions">
+    <form id={"world-#{@id}-wall"} phx-submit="world_edit" aria-label={if @wall, do: "Exact wall dimensions", else: "Add wall by endpoints"}>
       <input type="hidden" name="edit" value={@id <> "_wall"} />
       <input :if={@wall} type="hidden" name="entity_id" value={@wall.id} />
       <.coordinate id={@id <> "-ax"} name="ax" label="Endpoint A · X" value={elem(@settings.a, 0)} />

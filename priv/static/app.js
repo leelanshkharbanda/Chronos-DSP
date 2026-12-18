@@ -769,7 +769,8 @@ function applyWallSelection(id, { scroll = false } = {}) {
         (window.getComputedStyle(selectedCard).display !== "none" &&
           window.getComputedStyle(selectedCard).visibility !== "hidden"));
     if (visible && typeof selectedCard.scrollIntoView === "function") {
-      selectedCard.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      selectedCard.scrollIntoView({ block: "nearest", behavior: reduced ? "instant" : "smooth" });
     }
   }
 }
@@ -786,6 +787,20 @@ function initWallSelectionSync() {
       setBenchInspector(true);
     }
     applyWallSelection(detail.id || null, { scroll: detail.source !== "rail" });
+    const exact = document.getElementById("world-entity");
+    const wanted = detail.id ? "wall:" + detail.id : "";
+    if (exact && (wanted || exact.value.startsWith("wall:")) && exact.value !== wanted &&
+        Array.from(exact.options).some((option) => option.value === wanted)) {
+      exact.value = wanted;
+      exact.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+  document.addEventListener("change", (event) => {
+    if (event.target.id !== "world-entity") return;
+    const next = event.target.value.startsWith("wall:") ? event.target.value.slice(5) : null;
+    if (next !== selectedWallId) {
+      window.dispatchEvent(new CustomEvent("chronos:select-wall", { detail: { id: next, source: "rail" } }));
+    }
   });
   // Backward compat: pre-v2.8 surfaces dispatched "chronos:wall-select"
   // { id } on click in 3D/2D. Bridge it onto the new bus (source "3d"; the

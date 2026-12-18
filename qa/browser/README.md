@@ -61,3 +61,22 @@ for the tracked QA package's install first. Existing normal Node resolution
 (including `NODE_PATH`) and repo-relative `tools/ui_oracle` remain optional
 fallbacks. Leave `PLAYWRIGHT_MODULE` and `NODE_PATH` unset when collecting
 results for the pinned version.
+
+## Run the native bench experience qualification
+
+From the repository root, build the local release and run:
+
+```sh
+MIX_ENV=prod mix release --overwrite
+node scripts/e2e_bench_accessibility.mjs _build/prod/rel/chronos
+```
+
+An optional second argument names a directory for screenshots and the two
+synthetic projects saved and downloaded through Studio. The test launches
+the native app in an isolated temporary directory, takes no personal data,
+and checks native engine identity, physical geometry, keyboard workflows,
+an actual WebGL context loss and recovery, and numerical evidence against
+the rendered plots and downloaded rows. A 640 CSS-pixel viewport at a 2×
+device scale tests the layout width of a 1280-pixel display at 200%; it is
+not a browser zoom or assistive technology session. This test does not
+replace the manual student and engineer walkthroughs or platform trials.

@@ -1378,12 +1378,12 @@ defmodule ChronosWeb.SimLive do
             <span aria-hidden="true">←</span> <span class="bench-spine-label"><%= if @local_projects_enabled, do: "Projects", else: "Studio start" %></span>
           </a>
           <h2 class="bench-spine-label">Case</h2>
-          <p aria-label={"Active case: " <> bench_case_name(@frame, @scenario)}>
-            <span class="bench-case-mark">V</span> <span class="bench-spine-label"><%= bench_case_name(@frame, @scenario) %></span>
+          <p aria-label={"Active case: " <> bench_case_name(@frame, @scenario, @authored_world)}>
+            <span class="bench-case-mark">V</span> <span class="bench-spine-label"><%= bench_case_name(@frame, @scenario, @authored_world) %></span>
           </p>
-          <p :if={@baseline} aria-label={"Pinned: " <> bench_case_name(@baseline.frame, @baseline.run_state.scenario)}>
+          <p :if={@baseline} aria-label={"Pinned: " <> bench_case_name(@baseline.frame, @baseline.run_state.scenario, @baseline.authored_world)}>
             <span class="bench-case-mark is-pinned">B</span>
-            <span class="bench-spine-label"><%= bench_case_name(@baseline.frame, @baseline.run_state.scenario) %> · t<%= @baseline.frame.tick %></span>
+            <span class="bench-spine-label"><%= bench_case_name(@baseline.frame, @baseline.run_state.scenario, @baseline.authored_world) %> · t<%= @baseline.frame.tick %></span>
           </p>
         </nav>
         <div class="workspace-main">
@@ -1551,7 +1551,7 @@ defmodule ChronosWeb.SimLive do
         <span>
           <%= cond do %>
             <% @authored_world -> %>Authored project world
-            <% @live_action == :wall_lab -> %><%= bench_case_name(@frame, @scenario) %>
+            <% @live_action == :wall_lab -> %><%= bench_case_name(@frame, @scenario, @authored_world) %>
             <% true -> %><%= scenario_description(@scenario) %>
           <% end %>
         </span>
@@ -1575,6 +1575,7 @@ defmodule ChronosWeb.SimLive do
               socket.assigns.frame
               |> baseline_snapshot(snapshot, selected_run_state(socket, snapshot))
               |> Map.put(:frame_revision, revision)
+              |> Map.put(:authored_world, socket.assigns.authored_world)
               |> Map.put(:bench_case, maybe_bench_case(socket))
 
             if socket.assigns.local_project_ready &&
@@ -1596,7 +1597,7 @@ defmodule ChronosWeb.SimLive do
                tick: tick,
                case_name:
                  if(socket.assigns.bench_workspace,
-                   do: bench_case_name(socket.assigns.frame, socket.assigns.scenario)
+                   do: bench_case_name(socket.assigns.frame, socket.assigns.scenario, socket.assigns.authored_world)
                  )
              })}
 
@@ -1714,13 +1715,15 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
-  defp bench_case_name(%{walls: []}, scenario),
+  defp bench_case_name(%{walls: []}, _scenario, true), do: "Authored world"
+
+  defp bench_case_name(%{walls: []}, scenario, false),
     do: scenario |> String.replace("_", " ") |> String.capitalize()
 
-  defp bench_case_name(%{walls: [%{material: material}]}, _scenario),
+  defp bench_case_name(%{walls: [%{material: material}]}, _scenario, _authored),
     do: String.capitalize(material) <> " wall"
 
-  defp bench_case_name(%{walls: walls}, _scenario), do: "#{length(walls)} walls"
+  defp bench_case_name(%{walls: walls}, _scenario, _authored), do: "#{length(walls)} walls"
 
   defp wall_lab_settings do
     {:ok, settings} = RunState.resolve_settings(%{scenario: "open_field", tick: 7, seed: 1})

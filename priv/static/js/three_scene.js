@@ -242,6 +242,7 @@ export const ThreeScene = {
     this.fallbackReason = null;
     this.hasFramed = false;
     this.userOrbited = false;
+    this.focusedNodeId = null;
     this.pixelRatio = clamp(window.devicePixelRatio || 1, 1, 2.5);
     this.reducedMotion =
       typeof window.matchMedia === "function" &&
@@ -372,7 +373,7 @@ export const ThreeScene = {
         target: this.controls.target.toArray(),
         zoom: this.camera.zoom,
         selectedNode: this.selectedNodeId,
-        focusedNode: this.el.dataset.chronosFocusedNode || null
+        focusedNode: this.focusedNodeId
       };
     };
     this.onBenchViewRestore = ({ detail }) => {
@@ -430,9 +431,10 @@ export const ThreeScene = {
     this.handleEvent("sim_frame", (frame) => {
       this.frame = frame;
       if (this.active) this.syncFrame(frame);
-      if (typeof window !== "undefined" && window.__chronosPendingFocusNode) {
-        this.focusNodeById(window.__chronosPendingFocusNode);
+      if (this.focusedNodeId) {
+        this.setFocusMarker(frame.nodes.some(({ id }) => String(id) === this.focusedNodeId) ? this.focusedNodeId : null);
       }
+      if (window.__chronosPendingFocusNode) this.focusNodeById(window.__chronosPendingFocusNode);
     });
     this.handleEvent("view_mode", ({ mode }) => this.setMode(mode));
     if (typeof window.matchMedia === "function") {
@@ -1140,25 +1142,24 @@ export const ThreeScene = {
     this.controls.target.set(nx, ny, nz);
     this.camera.position.set(nx + 3.9, ny - 3.9, Math.max(nz + 3.5, 1.5));
     this.controls.update();
-    if (typeof window !== "undefined") {
-      window.__chronosFocusedNode = String(nodeId);
-      if (window.__chronosPendingFocusNode === String(nodeId)) {
-        window.__chronosPendingFocusNode = null;
-      }
-    }
-    if (this.el) this.el.dataset.chronosFocusedNode = String(nodeId);
+    this.setFocusMarker(String(nodeId));
+    if (window.__chronosPendingFocusNode === String(nodeId)) window.__chronosPendingFocusNode = null;
     this.hasFramed = true;
     if (this.reducedMotion) this.requestRender();
     else if (this.renderScene) this.renderScene();
     return true;
   },
 
+  setFocusMarker(nodeId) {
+    this.focusedNodeId = nodeId;
+    window.__chronosFocusedNode = nodeId;
+    if (nodeId) this.el.dataset.chronosFocusedNode = nodeId;
+    else delete this.el.dataset.chronosFocusedNode;
+  },
+
   setViewPreset(preset) {
-    if (typeof window !== "undefined") {
-      window.__chronosFocusedNode = null;
-      window.__chronosPendingFocusNode = null;
-    }
-    if (this.el) delete this.el.dataset.chronosFocusedNode;
+    this.setFocusMarker(null);
+    window.__chronosPendingFocusNode = null;
     if (!this.controls || !this.camera) return;
     if (preset === "fit" || preset === "f" || preset === "F" || preset === "0") {
       writeChronosUiState({ cameraPreset: "fit" });
@@ -2326,9 +2327,7 @@ export const ThreeScene = {
     this.hasFramed = true;
     this.userOrbited = true;
     this.selectNode(this.nodes.has(view.selectedNode) ? view.selectedNode : null);
-    if (this.nodes.has(view.focusedNode)) this.el.dataset.chronosFocusedNode = view.focusedNode;
-    else delete this.el.dataset.chronosFocusedNode;
-    window.__chronosFocusedNode = this.el.dataset.chronosFocusedNode || null;
+    this.setFocusMarker(this.nodes.has(view.focusedNode) ? view.focusedNode : null);
     window.__chronosPendingFocusNode = null;
     this.requestRender();
   },

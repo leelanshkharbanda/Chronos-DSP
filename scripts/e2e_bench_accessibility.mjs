@@ -37,15 +37,8 @@ const waitFrame = (page, tick) => page.waitForFunction((n) => window.lastFrame?.
 
 async function openRF(page) {
   const tab = page.getByRole("tab", { name: "RF Experiment", exact: true });
-  if (!(await tab.isVisible())) {
-    await button(page, "Properties").press("Enter");
-  }
-  await tab.waitFor({ state: "visible" });
-  if (await tab.getAttribute("aria-selected") !== "true") {
-    const controls = page.getByRole("tab", { name: "Controls", exact: true });
-    await controls.press("Home");
-    await page.keyboard.press("End");
-  }
+  if (!await tab.isVisible()) await button(page, "Properties").click();
+  await tab.click();
   await page.locator("#rf-bench-title").waitFor({ state: "visible" });
 }
 
@@ -261,6 +254,285 @@ async function qualifyPlots(page) {
   checks.push("waveform-keyboard-zoom-and-reset");
 }
 
+async function openInspector(page, tab) {
+  const tabList = page.getByRole("tablist", { name: "Inspector", exact: true });
+  if (!await tabList.isVisible()) await button(page, "Properties").press("Enter");
+  await tabList.getByRole("tab", { selected: true }).press("Home");
+  const selected = tabList.getByRole("tab", { name: tab, exact: true });
+  if (tab === "Scene & Walls") await page.keyboard.press("ArrowRight");
+  assert.equal(await selected.getAttribute("aria-selected"), "true");
+}
+
+async function studioExport(page) {
+  const detail = await page.context().newPage();
+  try {
+    assert(page.url().endsWith("/bench"));
+    await detail.goto(page.url().slice(0, -"/bench".length));
+    const saved = detail.waitForEvent("download");
+    await link(detail, "Export saved JSON").press("Enter");
+    return JSON.parse(await readFile(await (await saved).path(), "utf8"));
+  } finally {
+    await detail.close();
+  }
+}
+
+const activeCase = (p) => [p.baseline, ...p.variants].find((item) => item.id === p.active_variant);
+const saveCase = async (page) => {
+  await button(page, "Save").press("Enter");
+  await status(page).filter({ hasText: /^Saved · revision / }).waitFor();
+};
+
+async function qualifyAuthoredPair(page, origin) {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto(origin + "/studio");
+  await link(page, "Open projects").press("Enter");
+  await link(page, "New blank project").press("Enter");
+  await waitFrame(page, 0);
+  await openInspector(page, "Scene & Walls");
+  const editor = page.locator("#world-authoring");
+  await editor.locator(":scope > summary").press("Enter");
+  await page.locator("#world-add-radio-details > summary").press("Enter");
+  const newRadio = page.locator("#world-add-radio");
+  await newRadio.getByRole("button", { name: "Add radio" }).press("Enter");
+  await page.waitForFunction(() => window.lastFrame.nodes.length === 1);
+  await page.locator("#world-radio-type").selectOption("rx");
+  await page.locator("#world-new-x").fill("2");
+  await newRadio.getByRole("button", { name: "Add radio" }).press("Enter");
+  await page.waitForFunction(() => window.lastFrame.paths.some((path) => path.kind === "los"));
+  await page.getByRole("textbox", { name: "Project name", exact: true }).fill("Authored Tx and 2m Rx");
+  await saveCase(page);
+  await page.waitForURL((url) => url.pathname.endsWith("/bench"));
+  await waitFrame(page, 0);
+  const baselineProject = await studioExport(page);
+  const baselineCase = activeCase(baselineProject);
+  assert.equal(baselineCase.checkpoint.world.walls.length, 0);
+
+  await openInspector(page, "Controls");
+  const budget = page.locator("#link-budget");
+  const disclosure = page.locator("details:has(#link-budget) > summary");
+  if (!await budget.isVisible()) await disclosure.press("Enter");
+  assert.equal(await budget.inputValue(), "absolute");
+  const stage = page.getByRole("application", { name: "Interactive 3D propagation stage" });
+  await stage.press("3");
+  await stage.press("]");
+  const pinnedCamera = await cameraOf(stage);
+  await page.locator("#bench-transport").getByRole("button", { name: "Pin baseline" }).press("Enter");
+  await page.locator(".bench-case-mark.is-pinned").waitFor();
+  assert.equal(await page.locator("#toast").innerText(), "Pinned Authored world at tick 0.");
+  await openInspector(page, "Scene & Walls");
+  if (!await editor.evaluate((details) => details.open)) await editor.locator(":scope > summary").press("Enter");
+  await page.locator("#world-add-wall-details > summary").press("Enter");
+  const addWall = page.locator("#world-add-wall");
+  await addWall.getByRole("button", { name: "Add exact wall" }).press("Enter");
+  await page.waitForFunction(() => window.lastFrame.paths.some((path) => path.kind === "transmission"));
+  await saveCase(page);
+  const variantProject = await studioExport(page);
+  const variantCase = activeCase(variantProject);
+  assert.equal(variantCase.checkpoint.world.walls.length, 1);
+  assert.equal(baselineCase.settings.tick, variantCase.settings.tick);
+  assert.equal(baselineCase.settings.seed, variantCase.settings.seed);
+  assert.equal(baselineCase.receiver_id, variantCase.receiver_id);
+
+  await stage.press("1");
+  await stage.press("]");
+  const variantCamera = await cameraOf(stage);
+  const compare = page.locator("#bench-open-compare");
+  await compare.press("Enter");
+  await page.waitForFunction(() => document.activeElement.id === "bench-comparison-title");
+  const power = page.locator("#bench-power-comparison tr[data-quantity=observed_block_power]");
+  const meanPower = (samplePairs) => samplePairs.reduce((sum, [i, q]) => sum + i * i + q * q, 0) / samplePairs.length;
+  const b = meanPower(baselineCase.expected.samples);
+  const v = meanPower(variantCase.expected.samples);
+  assert.equal(await power.locator("[data-side=baseline]").innerText(), (10 + 10 * Math.log10(b)).toFixed(2) + " dBm");
+  assert.equal(await power.locator("[data-side=variant]").innerText(), (10 + 10 * Math.log10(v)).toFixed(2) + " dBm");
+  const delta = 10 * Math.log10(v / b); // Both exports use the same 10 dBm amplitude reference.
+  assert.equal(await power.locator("[data-side=delta]").innerText(), (delta > 0 ? "+" : "") + delta.toFixed(2) + " dB");
+  assert.equal(await page.locator("#bench-input-comparison [data-input=seed] [data-changed]").innerText(), "Same");
+  if (evidenceArg) {
+    await page.screenshot({ path: join(evidenceArg, "authored-compare-1600.png") });
+    await writeFile(join(evidenceArg, "authored-open-baseline.chronos.json"), JSON.stringify(baselineProject) + "\n");
+    await writeFile(join(evidenceArg, "authored-concrete-variant.chronos.json"), JSON.stringify(variantProject) + "\n");
+  }
+
+  await button(page, "Back to bench").press("Enter");
+  await page.waitForFunction(() => document.activeElement.id === "bench-open-compare");
+  await stage.waitFor();
+  const returnedCamera = await cameraOf(stage);
+  assert.equal(returnedCamera.selectedNode, variantCamera.selectedNode);
+  for (const key of ["position", "target"]) {
+    assert(returnedCamera[key].every((value, i) => Math.abs(value - variantCamera[key][i]) < 1e-8));
+  }
+  assert(pinnedCamera.selectedNode !== variantCamera.selectedNode);
+  checks.push("authored-native-studio-json-iq-to-signed-HTML-delta-" + delta.toFixed(2) + "-dB");
+  return { tick: baselineCase.settings.tick, seed: baselineCase.settings.seed, receiver: baselineCase.receiver_id };
+}
+
+async function qualifyCompactWallLab(page, origin) {
+  for (const [width, height] of [[1280, 850], [1600, 960]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(origin + "/studio");
+    await tabTo(page, page.locator("#start-wall-lab"));
+    await page.keyboard.press("Enter");
+    await waitFrame(page, 7);
+    await tabTo(page, page.locator("#wall-lab-pin"));
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "wall-lab-add");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "wall-lab-compare");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "bench-comparison-title");
+    await tabTo(page, button(page, "Open active frame"));
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "wall-lab-compare");
+    await page.locator("#wall-lab-undo").press("Enter");
+    await page.waitForFunction(() => window.lastFrame?.tick === 7 && window.lastFrame.walls.length === 0);
+    const properties = page.locator("#bench-inspector-toggle");
+    if (await properties.getAttribute("aria-expanded") === "true") await properties.press("Enter");
+    await properties.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "bench-inspector-close");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement.id === "bench-inspector-toggle");
+    checks.push("keyboard-first-lab-and-drawer-focus-" + width);
+  }
+}
+
+async function qualifyDenseEdit(page) {
+  await openInspector(page, "Scene & Walls");
+  const editor = page.locator("#world-authoring");
+  if (!await editor.evaluate((details) => details.open)) await editor.locator(":scope > summary").press("Enter");
+  const builder = page.locator("#world-add-wall-details");
+  if (!await builder.evaluate((details) => details.open)) await builder.locator("summary").press("Enter");
+  for (let count = 2; count <= 20; count++) {
+    const x = -4.5 + ((count - 2) % 10);
+    const y = count <= 11 ? 2.5 : -3.5;
+    for (const [field, value] of Object.entries({ ax: x, bx: x, ay: y, by: y + .5 })) {
+      await page.locator("#world-add-" + field).fill(String(value));
+    }
+    await button(page, "Add exact wall").press("Enter");
+    await page.waitForFunction((count) => window.lastFrame.walls.length === count, count);
+  }
+  const stage = page.getByRole("application", { name: "Interactive 3D propagation stage" });
+  const selection = page.getByRole("combobox", { name: "Edit object", exact: true });
+  const options = (await selection.getByRole("option").allTextContents()).map((text) => text.trim());
+  assert(options.includes("TX · tx1"));
+  assert.equal(options.filter((name) => name.startsWith("Wall · ")).length, 20);
+  assert.match(await page.locator("#bench-los-blocked").innerText(), /No direct line of sight/);
+  const focusTx = page.getByRole("button", { name: "Focus camera on TX tx1", exact: true });
+  await focusTx.press("Enter");
+  await page.waitForFunction(() => document.getElementById("sim-3d").dataset.chronosFocusedNode === "tx1");
+  const camera = await cameraOf(stage);
+  await button(page, "wall_1").press("Enter");
+  await page.waitForFunction(() => document.getElementById("world-entity").value === "wall:wall_1");
+  const assertSelected = () => page.waitForFunction(() => {
+    const d = document.documentElement.dataset;
+    return d.chronos3dSelectedWall === "wall_1" && d.chronos2dSelectedWall === "wall_1";
+  });
+  await assertSelected();
+  await button(page, "Top-down").press("Enter");
+  const fallback = page.getByLabel("Top-down view of the simulated scene", { exact: true });
+  await fallback.waitFor({ state: "visible" });
+  const wall = page.getByRole("form", { name: "Exact wall dimensions", exact: true });
+  await wall.getByRole("spinbutton", { name: "Bottom Z (m)", exact: true }).fill("0.25");
+  await wall.getByRole("button", { name: "Set wall dimensions" }).press("Enter");
+  await page.waitForFunction(() => window.lastFrame?.tick === 0 && window.lastFrame.paths.some((p) => p.kind === "los") &&
+    Math.min(...window.lastFrame.walls.find((w) => w.id === "wall_1").vertices.map((point) => point[2])) === .25);
+  assert(!await page.locator("#bench-los-blocked").isVisible());
+  await assertSelected();
+  assert.equal(await selection.inputValue(), "wall:wall_1");
+  if (evidenceArg) await page.screenshot({ path: join(evidenceArg, "authored-20-walls-height-aware-1600.png") });
+  await button(page, "3D").press("Enter");
+  await stage.waitFor({ state: "visible" });
+  const returned = await cameraOf(stage);
+  assert.equal(returned.focusedNode, camera.focusedNode);
+  for (const key of ["position", "target"]) assert(returned[key].every((value, i) => Math.abs(value - camera[key][i]) < 1e-7));
+  await assertSelected();
+  checks.push("20-studio-authored-walls-tx-label-blocked-los-height-alternate-stable-selection-and-camera");
+}
+
+async function qualifyWalkUnits(page) {
+  const walk = page.locator("#walk-test");
+  await page.locator("[data-bench-walk-toggle]").press("Enter");
+  await walk.getByRole("button", { name: "Walk-Test", exact: true }).press("Enter");
+  const step = page.locator("#bench-transport").getByRole("button", { name: "Step", exact: true });
+  await step.press("Enter");
+  await page.waitForFunction(() => window.__chronosWalkState.samples.at(-1)?.tick === 1);
+  await openInspector(page, "Controls");
+  const budget = page.locator("#link-budget");
+  if (!await budget.isVisible()) await page.locator("details:has(#link-budget) > summary").press("Enter");
+  await budget.selectOption("normalized");
+  await page.waitForFunction(() => window.lastFrame.metrics.link_budget_mode === "normalized");
+  assert.equal(await page.evaluate(() => window.__chronosWalkState.samples.length), 1);
+  await step.press("Enter");
+  await page.waitForFunction(() => window.__chronosWalkState.samples.at(-1)?.tick === 2);
+  const save = page.waitForEvent("download");
+  await walk.getByRole("button", { name: "JSON", exact: true }).press("Enter");
+  const output = JSON.parse(await readFile(await (await save).path(), "utf8"));
+  assert.deepEqual(output.samples.map((row) => [row.tick, row.rssi_unit]), [[1, "dBm"], [2, "relative_linear"]]);
+  assert.notEqual(output.samples[0].segment_id, output.samples[1].segment_id);
+  for (const [index, segment] of output.segments.entries()) {
+    const row = output.samples[index];
+    assert(row.receiver_id && Number.isInteger(row.noise_seed) && row.engine === "native");
+    assert.equal(segment.segment_id, row.segment_id);
+    assert.equal(segment.count, 1);
+    assert.equal(segment.power_unit, row.rssi_unit);
+    assert.equal(segment.rssi.mean, row.rssi);
+  }
+  checks.push("actual-walk-json-distinct-dBm-and-relative-linear-segments-no-pooled-average");
+}
+
+async function qualifySeedMismatch(page, origin) {
+  await page.goto(origin + "/studio");
+  await page.locator("#start-wall-lab").press("Enter");
+  await waitFrame(page, 7);
+  await page.locator("#wall-lab-pin").press("Enter");
+  await page.locator("#wall-lab-add").press("Enter");
+  await page.waitForFunction(() => window.lastFrame.walls.length === 1);
+  const tab = page.getByRole("tab", { name: "Config", exact: true });
+  if (!await tab.isVisible()) await button(page, "Properties").press("Enter");
+  await tab.press("End");
+  await page.locator(".config-disclosure > summary").press("Enter");
+  const config = await page.getByRole("textbox", { name: "Exported config", exact: true }).inputValue();
+  assert.match(config, /^seed=1$/m);
+  await page.getByRole("textbox", { name: "Import config", exact: true }).fill(config.replace(/^seed=1$/m, "seed=33"));
+  await button(page, "Import config").press("Enter");
+  await page.waitForFunction(() => window.lastFrame.tick === 7 && window.lastFrame.effective_seed === 40);
+  await page.locator("#bench-open-compare").press("Enter");
+  assert.match(await page.locator("#bench-comparison-warning").innerText(), /Project seed/);
+  assert.equal(await page.locator("#bench-input-comparison [data-input=seed] [data-changed]").innerText(), "Changed");
+  for (const delta of await page.locator("#bench-power-comparison [data-side=delta]").allTextContents()) assert.equal(delta, "—");
+  checks.push("actual-config-seed-mismatch-withholds-deltas");
+}
+
+async function qualifyCompactReflow(page, origin) {
+  await page.goto(origin + "/studio");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 640, height: 450, deviceScaleFactor: 2, mobile: false });
+  try {
+    await tabTo(page, page.locator("#start-wall-lab"));
+    await page.keyboard.press("Enter");
+    await waitFrame(page, 7);
+    await tabTo(page, page.locator("#wall-lab-pin"));
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "wall-lab-add");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "wall-lab-compare");
+    assert(await page.evaluate(() => innerWidth === 640 && devicePixelRatio === 2 && document.documentElement.scrollWidth <= innerWidth + 2));
+    const properties = page.getByRole("button", { name: "Properties", exact: true });
+    await properties.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "bench-inspector-close");
+    const semanticTree = await page.getByRole("complementary", { name: "Properties", exact: true }).ariaSnapshot();
+    assert.match(semanticTree, /tab "Scene & Walls"/);
+    assert.match(semanticTree, /tab "RF Experiment"/);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement.id === "bench-inspector-toggle");
+    if (evidenceArg) await page.screenshot({ path: join(evidenceArg, "wall-lab-640css-dpr2.png") });
+    checks.push("640-css-viewport-at-2x-corresponding-to-1280-wide-at-200pct-keyboard-reflow");
+  } finally {
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
+    await cdp.detach();
+  }
+}
+
 async function main() {
   const port = await freePort();
   await writeFile(opener, '#!/bin/sh\numask 077\nprintf "%s\\n" "$1" > "$CAPTURE_GRANT"\n', { mode: 0o700 });
@@ -314,38 +586,39 @@ async function main() {
 
   if (evidenceArg) await mkdir(evidenceArg, { recursive: true });
   const failures = [];
-  for (const width of [1280, 900]) {
-    await page.setViewportSize({ width, height: 900 });
-    for (const colorScheme of ["dark", "light"]) {
-      await page.emulateMedia({ colorScheme });
-      if (!(await page.locator("#rf-bench-title").isVisible())) await openRF(page);
-      const test = async (name, qualify) => {
+  const matrix = async (name, qualify) => {
+    for (const width of [1280, 900]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const colorScheme of ["dark", "light"]) {
+        await page.emulateMedia({ colorScheme });
         try {
           checks.push(name + "-" + width + "-" + colorScheme + "-" + await qualify(page) + ":1");
         } catch (error) {
           failures.push(name + "-" + width + "-" + colorScheme + ": " + error.message);
         }
-      };
-      await test("project-header", qualifyProjectContrast);
-      const west = page.getByRole("group", { name: "tx-west" });
-      await west.getByLabel("Transmit power (dBm)").fill("-1");
-      await button(page, "Measure tick 7").press("Enter");
-      await page.getByRole("alert").filter({ hasText: "Use an integer from 0 to 30 dBm." }).waitFor();
-      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-invalid") === "true");
-      await test("invalid-rf", qualifyInvalidRFContrast);
-      if (evidenceArg) {
-        await page.evaluate(() => window.scrollTo(0, 0));
-        await page.screenshot({ path: join(evidenceArg, "rf-access-" + width + "-" + colorScheme + ".png") });
+        if (evidenceArg && name === "invalid-rf") {
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.screenshot({ path: join(evidenceArg, "rf-access-" + width + "-" + colorScheme + ".png") });
+        }
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
       }
-      await west.getByLabel("Transmit power (dBm)").fill("10");
-      await button(page, "Measure tick 7").press("Enter");
-      await page.locator("#rf-reading-id").filter({ hasText: "receiver desk" }).waitFor();
-      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
     }
-  }
+  };
+  await matrix("project-header", qualifyProjectContrast);
+  await page.getByRole("group", { name: "tx-west" }).getByLabel("Transmit power (dBm)").fill("-1");
+  await button(page, "Measure tick 7").press("Enter");
+  await page.getByRole("alert").filter({ hasText: "Use an integer from 0 to 30 dBm." }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-invalid") === "true");
+  await matrix("invalid-rf", qualifyInvalidRFContrast);
   assert.deepEqual(failures, []);
   await qualifyContextLoss(page, url.origin);
   await qualifyPlots(page);
+  await qualifyAuthoredPair(page, url.origin);
+  await qualifyDenseEdit(page);
+  await qualifyWalkUnits(page);
+  await qualifyCompactWallLab(page, url.origin);
+  await qualifySeedMismatch(page, url.origin);
+  await qualifyCompactReflow(page, url.origin);
   assert.deepEqual(problems, []);
 }
 

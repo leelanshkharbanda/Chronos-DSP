@@ -70,6 +70,9 @@ defmodule ChronosWeb.SimComponents do
   attr(:authored_world, :boolean, default: false)
 
   def scene_stage(assigns) do
+    kinds = if assigns.frame, do: Enum.map(assigns.frame.paths, & &1.kind), else: []
+    assigns = assign(assigns, :blocked_line_of_sight, "los" not in kinds and "transmission" in kinds)
+
     ~H"""
     <section class="panel scene-panel">
       <div class="panel-head">
@@ -156,6 +159,7 @@ defmodule ChronosWeb.SimComponents do
         <span><i class="swatch wall"></i>Wall</span>
       </div>
       <div :if={!@show_tick} class="legend bench-path-legend" aria-label="Path marks and geometry units">
+        <span :if={@blocked_line_of_sight} id="bench-los-blocked">No direct line of sight; a modeled path crosses a wall.</span>
         <span :for={kind <- @frame.paths |> Enum.map(& &1.kind) |> Enum.uniq()}>
           <i class={["bench-path-mark", kind]} aria-hidden="true"></i><%= bench_path_name(kind) %>
         </span>
@@ -798,7 +802,7 @@ defmodule ChronosWeb.SimComponents do
                 phx-debounce="300"
               />
               <span class="muted">m</span>
-              <button type="button" class="btn-chip node-focus-btn" data-focus-node={node.id} title={"Focus 3D camera on #{node.id}"}>Focus</button>
+              <button type="button" class="btn-chip node-focus-btn" data-focus-node={node.id} aria-label={"Focus camera on #{String.upcase(to_string(node.type))} #{node.id}"} title={"Focus 3D camera on #{node.id}"}>Focus</button>
               <button
                 :if={node.type in [:tx, "tx"]}
                 class="button ghost small"
