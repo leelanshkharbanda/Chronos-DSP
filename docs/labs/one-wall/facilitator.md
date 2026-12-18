@@ -1,11 +1,39 @@
 # One-wall replay: facilitator copy
 
-Keep this answer key and the verifier away from participants until both tasks
-are scored. Give each person only the [task sheet](participant.md), the supplied
+Keep this answer key and the verifier away from participants until the
+authored task and separate golden control are scored. Give each person only the [task sheet](participant.md), the supplied
 project file, and the setup card below. Do not prefill observations or walk them
 through the controls. Keep all evidence local.
 
-## Pin the trial inputs
+## First score the participant's own project
+
+Prepare two independent **private native** installations, a private transfer
+route and blank project lists for each participant. Do not prefill geometry
+or give the golden case IDs as the authored IDs. Record the exact build,
+bundle digest, OS, architecture, browser, viewport, network mode and access
+settings on both sides. The second device remains a requirement for the
+human trial.
+
+Check the participant authored two cases, captured both at one selected
+tick, preserved the no-wall case, saved/exported, privately imported on the
+second installation, and distinguished path sum from the noisy block with
+units. On both installations compare native replay at the selected tick and
+all ten later ticks, with case/receiver/settings provenance. Compare the UI
+at the selected and final ticks. Ask the person to locate the final sample
+row without help. Record all hints, failures and unsupported platform steps.
+Check exact state identity and applicable numeric tolerances, not just rounded
+screens or a single final value.
+
+Automated engineering smoke on the Mac developer host used two private
+loopback launcher instances with distinct stores and browser origins, source
+`254f409` and its harness-only descendant `eab7d1d`. The
+[authored-wall check](../../../scripts/e2e_authored_wall.mjs) created and
+saved two Open field cases, imported on the second instance, matched 22 native
+replay frames and all 2,816 raw I/Q pairs, and verified the final UI waveform
+for both cases. This is **one host and zero participants**; it does not score
+either physical-device or independent human acceptance.
+
+## Pin the separate golden control
 
 | Item | Pin |
 | --- | --- |
@@ -102,9 +130,9 @@ Undo should restore the baseline readings and no-wall geometry at tick 7.
 Playback or Step changes the comparison; start a fresh lab if time was
 advanced. **Freeze** freezes telemetry, not simulation time. The studio's
 **JSON** action copies scene geometry and **Report** describes the current
-frame. Neither is a portable project export. The worksheet reopens the
-supplied project with the native CLI only. No studio file picker, save of the
-participant's own cases, or edit-history replay is part of this checkpoint.
+frame. Neither is a portable project export. The control uses the supplied project with the native CLI. The separate
+authored task also requires a real save, portable export and import, but
+does not require edit-history replay.
 
 The final requested tick is 17. A range includes its start and end: one
 checkpoint observation plus ten continuations, in order. Each tick has 128
@@ -114,7 +142,8 @@ A request before tick 7 cannot reconstruct the previous edit history.
 
 ## Evidence and scoring
 
-Use the supplied fixture and each participant's actual output folder:
+Only the golden control passes through the fixture-specific verifier. Use
+the supplied fixture and each participant's **golden control** output folder:
 
 ```sh
 python3 scripts/verify_wall_replay.py \
@@ -158,8 +187,12 @@ Elapsed minutes: ____________  Native badge + CLI provenance: __
 3. Recorded path changes, both values and units for each: ______
 4. Explained why summing path powers differs from the noisy block: __
 5. Used Undo and verified baseline restored at the same tick: __
-6. Replayed both cases with the browser closed, checked tick 7 and
-   located both tick-17 I/Q rows with indices and units: ________
+6. Saved/exported own cases, imported on second installation and
+   showed both tick-7 captures have matching settings: ________
+7. Replayed both own cases natively through tick 17 on both installations
+   with the browser closed, and identified corresponding I/Q rows: ________
+8. Reproduced the separate golden control without substituting it for
+   the file they authored: ________
 
 Access checks / pass, fail, blocked, or not run: _________________
 First block or wrong turn / exact label / input / recovery: _____

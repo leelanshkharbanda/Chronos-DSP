@@ -1,70 +1,92 @@
-# One wall, same tick
+# One wall, same tick: make and transfer your own project
 
-**Task:** Make two observations of the same Open field experiment. Change one
-thing between observations: add one default concrete wall. Record how that
-changes the paths and both power readings. Then replay the supplied project
-offline and check whether it tells the same story.
+Your goal is to save two observations with only one change, then reopen your
+file on a second installation and reproduce it without the browser. Write down
+what you do, which measurements you compare, and any help you need. Do not
+enter personal notes or use real site data.
 
-## In the studio
+## 1. Author two cases in the private Studio
 
-1. Open the local origin on your test card at `/studio`. Choose **Start at
-   tick 7** under **One wall, same tick**. Note the engine badge and starting scene.
-   Work paused at tick 7. Do not change radio settings, seed, or node positions.
-2. Make the baseline in the studio and record its receiver, tick, paths and both
-   power values with their units. Keep the baseline while making the next
-   observation.
-3. Add one default concrete wall without dragging it. Record the same facts
-   again. Explain the change in paths and why the two power changes need not
-   be equal. Use the lab's undo control and check what returns. Record what
-   you used to tell. The studio's **Report** downloads the current frame as
-   Markdown. If you use it before and after the edit, give the two files
-   different names. Read the path kinds under **Multipath Propagation Rays**.
-4. If your test card asks for keyboard-only or Top-down, use that mode from
-   the start. If the display becomes unavailable or a control cannot be reached,
-   record what happened before trying another route. Write down any help you
-   needed.
+1. Start the native desktop package. In **Open projects**, choose **New
+   project**. Use a made-up name. Make sure playback is paused. Open
+   **Properties → Controls → Open field**. Use **Step** until the clock says
+   tick 7; do not press Play.
+2. Under **Cases & project files**, choose **Capture frame as new case**.
+   Record that case ID and tick. This is your no-wall reference. It need not
+   have the literal ID `baseline`. Capture the frame once more to make a
+   separate working case and record its ID. Check that this second case is
+   active before editing. You can also Pin the no-wall frame for comparison;
+   Pin alone is not a save.
+3. In **Properties → Scene & Walls**, choose **Add wall** once. Do not drag
+   it or change radio settings. Check the wall is concrete and both cases
+   are at tick 7. Record the receiver, path kinds, path power sum and
+   observed RX block power, including their units. Use the table or current
+   frame Report under **Export** if you cannot read the scene. Explain why
+   path powers added individually and noisy sample-block power can change
+   by different amounts.
+4. Click **Save**. Use **Saved versions and export → Export saved JSON**.
+   Keep your original file. Reopen the two saved case IDs once and check
+   your original no-wall case was not overwritten. Try Undo before saving
+   the wall case, or use a scratch copy if you want to try it after saving.
+   A report or copied scene JSON is not a portable project.
 
-| Observation | Tick / receiver | Path kinds | Path power sum + unit | Observed RX block + unit |
-| --- | --- | --- | --- | --- |
-| Baseline | | | | |
-| One wall | | | | |
-| After Undo | | | | |
+| Case | Recorded ID | Tick / receiver | Path kinds | Path sum + unit | Observed block + unit |
+| --- | --- | --- | --- | --- | --- |
+| No wall | | | | | |
+| One concrete wall | | | | | |
 
-## In the terminal
+If the card says keyboard-only, do not use a mouse. Select **Top-down** if
+instructed. Record the first obstacle before trying a different route.
 
-Close the browser. If the launch instructions on your test card include a
-stop command, stop the studio. Use the copy of
-`examples/projects/open-field-wall.chronos.json` supplied with the kit. The
-file already contains both cases. The studio exercise does not create that
-file and the terminal does not need the browser.
+## 2. Reopen on the second installation
 
-In a POSIX shell, paste the runner and project paths from your card in place of
-the first two values. Keep the quotes. Then run the block:
+Copy only your exported project JSON by the private local transfer method
+on your setup card. Keep your first installation and file unchanged. In the
+second Studio, use **Open projects → Import a project** and open the saved
+copy. For each recorded case, compare the selected tick, receiver, settings,
+paths and the same power quantities to your first installation. Step exactly
+ten times; note tick 17 and the final readings, then reopen the selected
+case to return to tick 7. Do not Save over your checkpoint after stepping.
+
+Close the browser and stop the launcher if your setup card supplies a stop
+instruction. On each installation, open the **same** exported project JSON
+with the packaged runner. In a POSIX shell, use the real paths and your two
+case IDs in these four values:
 
 ```sh
 runner='/absolute/path/to/unpacked/chronos/bin/chronos-run'
-project='/absolute/path/to/open-field-wall.chronos.json'
+project='/absolute/path/to/my-exported-project.chronos.json'
+no_wall='variant-1'
+one_wall='variant-2'
 (
   set -eu
   umask 077
-  out="$(mktemp -d "${TMPDIR:-/tmp}/chronos-wall.XXXXXXXX")"
-  printf 'Outputs: %s\n' "$out"
-  for case_id in baseline concrete-wall; do
+  out="$(mktemp -d "${TMPDIR:-/tmp}/chronos-authored.XXXXXXXX")"
+  printf 'Authored outputs: %s\n' "$out"
+  for case_id in "$no_wall" "$one_wall"; do
     "$runner" "$project" --variant "$case_id" --receiver rx1 --range 7:17 \
       --output "$out/$case_id.json"
     "$runner" "$project" --variant "$case_id" --receiver rx1 --range 7:17 \
       --format metrics-csv --output "$out/$case_id-metrics.csv"
     "$runner" "$project" --variant "$case_id" --receiver rx1 --range 7:17 \
       --format samples-csv --output "$out/$case_id-iq.csv"
-    "$runner" "$project" --variant "$case_id" --receiver rx1 --tick 7 \
-      --format markdown --output "$out/$case_id.md"
   done
 )
 ```
 
-Use the two Markdown reports to read tick 7 and check it against your notes.
-Use each metrics CSV to find the last tick. Find the corresponding I/Q rows in
-each samples CSV. I/Q is a pair of numbers representing one complex sample.
-Record the last tick and one I/Q pair with its sample index and unit for each
-case. If the studio and terminal differ, note the value, unit and view where
-you found the difference. Keep the output folder for the facilitator.
+Use the default receiver `rx1` here unless your setup card has another
+recorded receiver ID. Compare the same quantity and unit on both machines
+at tick 7 and all ten later ticks. Note the final I/Q sample index, unit and
+pair for both cases. Report any missing tick or differing value with its
+case and receiver. Keep both output directories for the facilitator.
+
+## 3. Run a separate control
+
+The supplied `open-field-wall.chronos.json` already contains
+`baseline` and `concrete-wall` at tick 7. It is a separate control, not your
+authored experiment. [Run the control commands](../../HEADLESS.md#reproduce-the-wall-comparison)
+with the supplied project and both packaged runners. Save its exports in a
+new directory, with JSON, metrics CSV, samples CSV and one tick-7 Markdown
+report per case. Use the same receiver and ticks. Keep these files separate
+from your own. Tell the facilitator which comparisons were independent,
+which required a hint and what could not be completed.
