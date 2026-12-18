@@ -36,6 +36,8 @@ function Receive-Pinned([string] $Url, [string] $File, [string] $Digest) {
 
 function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) {
     # Never mirror unfiltered compiler, child-process or application output to public logs.
+    $supportStorage = $Mode -ceq 'SupportStorage'
+    if ($supportStorage -and -not $StandardUser) { throw 'Private support storage requires the standard test user.' }
     $out = Join-Path $tools ('capture-' + $Mode + '.out')
     $err = Join-Path $tools ('capture-' + $Mode + '.err')
     $params = @{
@@ -55,25 +57,43 @@ function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) 
     if (-not $StandardUser) {
         $params.ArgumentList += ' -BuildRoot "' + $tools + '"'
     }
-    $process = Start-Process @params
+    if ($supportStorage) { $params.Wait = $false }
+    $process = $null
     try {
-        Get-Content -LiteralPath $out | Where-Object {
-            $_ -cmatch '\APASS: [A-Za-z0-9_ ,.+:()/-]+\z'
-        } | Write-Output
-        if ($process.ExitCode -ne 0) {
-            $reason = @(Get-Content -LiteralPath $err | Where-Object { $_ -cmatch '\ABLOCKED: [A-Za-z0-9_ ,.+:()/-]+\z' })
-            if ($Mode -ceq 'Maintained' -and $process.ExitCode -eq 78 -and
-                'BLOCKED: maintained prerequisites before source transfer' -cin $reason) {
-                Write-Output ($reason -join ' ')
-                throw 'Windows maintained crypto prerequisites blocked.'
+        $process = Start-Process @params
+        if ($supportStorage) {
+            if (-not $process.WaitForExit(60000)) {
+                try {
+                    & (Join-Path $system 'taskkill.exe') /PID $process.Id /T /F 2>&1 | Out-Null
+                    [void] $process.WaitForExit(5000)
+                } catch {}
+                throw 'Private support storage proof timed out.'
             }
-            throw ("Windows proof failed at " + $Mode + '. ' + ($reason -join ' '))
+            $expected = 'PASS: Windows standard-user private support storage'
+            $lines = @(Get-Content -LiteralPath $out -TotalCount 2)
+            if ($process.ExitCode -ne 0 -or $lines.Count -ne 1 -or $lines[0] -cne $expected) {
+                throw 'Private support storage proof did not report success.'
+            }
+        } else {
+            Get-Content -LiteralPath $out | Where-Object {
+                $_ -cmatch '\APASS: [A-Za-z0-9_ ,.+:()/-]+\z'
+            } | Write-Output
+            if ($process.ExitCode -ne 0) {
+                $reason = @(Get-Content -LiteralPath $err | Where-Object { $_ -cmatch '\ABLOCKED: [A-Za-z0-9_ ,.+:()/-]+\z' })
+                if ($Mode -ceq 'Maintained' -and $process.ExitCode -eq 78 -and
+                    'BLOCKED: maintained prerequisites before source transfer' -cin $reason) {
+                    Write-Output ($reason -join ' ')
+                    throw 'Windows maintained crypto prerequisites blocked.'
+                }
+                throw ("Windows proof failed at " + $Mode + '. ' + ($reason -join ' '))
+            }
         }
     } finally {
-        $process.Dispose()
+        if ($null -ne $process) { $process.Dispose() }
         [IO.File]::Delete($out)
         [IO.File]::Delete($err)
     }
+    if ($supportStorage) { Write-Output $expected }
 }
 
 try {
@@ -99,6 +119,12 @@ try {
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $fixture
     $proof = Join-Path $fixture 'windows/Test-Hosted.ps1'
     Invoke-Proof $proof Host -StandardUser
+    $supportStorageBlocked = $false
+    try { Invoke-Proof $proof SupportStorage -StandardUser }
+    catch {
+        $supportStorageBlocked = $true
+        Write-Output 'BLOCKED: standard-user private support storage'
+    }
     $phase = 'tool manifest'
     $versions = @(Get-Content -LiteralPath (Join-Path $repo '.tool-versions'))
     if (($versions -join ';') -cne 'erlang 28.3.1;elixir 1.19.5-otp-28;rust 1.89.0') {
@@ -165,6 +191,10 @@ try {
         throw 'Windows maintained crypto prerequisites blocked.'
     }
     Write-Output 'PASS: maintained unsigned package completed the standard-user synthetic lifecycle'
+    if ($supportStorageBlocked) {
+        $phase = 'standard-user private support storage'
+        throw 'Private support storage proof was blocked.'
+    }
 } catch {
     $reason = $_.Exception.Message
     if ($reason -ceq 'Windows maintained crypto prerequisites blocked.') { throw $reason }

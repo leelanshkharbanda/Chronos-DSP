@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Host','Lifecycle','Maintained','StockDebug')][string] $Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Host','Lifecycle','Maintained','StockDebug','SupportStorage')][string] $Mode,
     [string] $BuildRoot
 )
 $ErrorActionPreference = 'Stop'
@@ -61,7 +61,7 @@ function Raw-Replay([string] $Run, [string] $Project) {
 try {
     Require ($PSVersionTable.PSVersion.Major -eq 5 -and $PSVersionTable.PSVersion.Minor -eq 1) 'Windows PowerShell 5.1 is required.'
     $profile = Get-LocalProfile
-    if ($Mode -in @('Host','Lifecycle')) {
+    if ($Mode -in @('Host','Lifecycle','SupportStorage')) {
         $work = Join-Path $profile 'Chronos CI Proof'
         Initialize-PrivateDirectory $work
         $env:TEMP = $work
@@ -72,6 +72,13 @@ try {
             $identity.Name -match '\\ChronosCI[a-f0-9]{10}$') 'Expected a separate, non-elevated test user.'
     }
     switch ($Mode) {
+        'SupportStorage' {
+            $phase = 'standard-user private support storage'
+            $result = @(& (Join-Path $PSScriptRoot 'Test-PrivateSupportStorage.ps1'))
+            Require ($result.Count -eq 1 -and $result[0] -ceq
+                'Windows standard-user helper qualified: private creation, existing-file preservation, shared-folder refusal.') 'Private support storage proof did not complete.'
+            Pass 'Windows standard-user private support storage'
+        }
         'Host' {
             $phase = 'native PowerShell and x64 PE'
             & (Join-Path $PSScriptRoot 'Test-Package.ps1') | Out-Null
