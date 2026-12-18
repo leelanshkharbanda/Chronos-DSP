@@ -33,6 +33,9 @@ requires a short-lived browser grant, does not load external assets or
 activate the anonymous raw WebSocket API, and does not enable Erlang
 distribution. The browser session is for local use, not a sandbox against
 software running on your computer.
+Grant redemption is retained for the current launcher process even if its
+session worker restarts. An already authorized browser session remains tied
+to that launcher instance.
 
 Run the release smoke with `python3 scripts/test_chronos_studio.py
 _build/prod/rel/chronos` from the source checkout. It copies the staged

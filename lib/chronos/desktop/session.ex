@@ -5,6 +5,7 @@ defmodule Chronos.Desktop.Session do
   @lifetime 45
   @salt "chronos-desktop-open"
   @key "desktop_instance"
+  @redemptions {__MODULE__, :redemptions}
 
   def enabled?, do: is_map(Application.get_env(:chronos, :desktop))
   def config, do: Application.fetch_env!(:chronos, :desktop)
@@ -36,25 +37,55 @@ defmodule Chronos.Desktop.Session do
 
     with {:ok, {^instance, nonce}} <-
            Phoenix.Token.verify(secret, @salt, token, max_age: @lifetime),
-         true <- GenServer.call(__MODULE__, {:redeem, nonce}) do
+         true <- redeem_once(instance, nonce) do
       {:ok, instance}
     else
       _ -> :error
     end
   end
 
-  @impl true
-  def init(state), do: {:ok, state}
+  defp redeem_once(instance, nonce) do
+    GenServer.call(__MODULE__, {:redeem, instance, nonce})
+  catch
+    :exit, _ -> false
+  end
 
   @impl true
-  def handle_call({:redeem, nonce}, _, state) do
-    now = System.monotonic_time(:second)
-    recent = Map.filter(state, fn {_, seen} -> seen >= now - @lifetime end)
+  def init(_state) do
+    instance = config().instance
+
+    redeemed =
+      case :persistent_term.get(@redemptions, nil) do
+        {^instance, retained} -> retained
+        _ -> %{}
+      end
+
+    {:ok, %{instance: instance, redeemed: keep_recent(redeemed)}}
+  end
+
+  @impl true
+  def handle_call(
+        {:redeem, instance, nonce},
+        _,
+        %{instance: instance, redeemed: redeemed} = state
+      ) do
+    recent = keep_recent(redeemed)
 
     if Map.has_key?(recent, nonce) do
-      {:reply, false, recent}
+      {:reply, false, %{state | redeemed: recent}}
     else
-      {:reply, true, Map.put(recent, nonce, now)}
+      used = Map.put(recent, nonce, System.monotonic_time(:second))
+      # Retain redemptions for this VM instance even if this worker restarts.
+      # Record before replying so a lost response cannot undo consumption.
+      :persistent_term.put(@redemptions, {instance, used})
+      {:reply, true, %{state | redeemed: used}}
     end
+  end
+
+  def handle_call({:redeem, _old_instance, _nonce}, _, state), do: {:reply, false, state}
+
+  defp keep_recent(redeemed) do
+    cutoff = System.monotonic_time(:second) - @lifetime
+    Map.filter(redeemed, fn {_, seen} -> seen >= cutoff end)
   end
 end
