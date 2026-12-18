@@ -870,12 +870,12 @@ defmodule ChronosWeb.SimLive do
             </svg>
           </span>
           <div>
-            <h1>Chronos-DSP</h1>
-            <p>Real-time wireless propagation lab</p>
+            <h1><%= if @live_action == :wall_lab, do: "Chronos Studio", else: "Chronos-DSP" %></h1>
+            <p><%= if @live_action == :wall_lab, do: "Measurement bench", else: "Real-time wireless propagation lab" %></p>
           </div>
         </div>
         <div class="topbar-right">
-          <a class="button ghost small" href="/studio">Start</a>
+          <a :if={@live_action != :wall_lab || @bench_comparing} class="button ghost small" href="/studio">Start</a>
           <span class={["status", @running && "is-live"]}>
             <span class="status-dot" aria-hidden="true"></span>
             <%= if @running, do: "Live", else: "Paused" %>
@@ -884,9 +884,17 @@ defmodule ChronosWeb.SimLive do
             <%= if @nif_loaded, do: "Native NIF", else: "Reference fallback" %>
           </span>
           <button type="button" class="button ghost small topbar-cmd-btn" data-lab-menu aria-expanded="false" title="Guided RF lab experiments">RF Labs</button>
-          <button type="button" class="button ghost small topbar-cmd-btn" data-action="snapshot-png" title="Save stage PNG snapshot">PNG</button>
-          <button type="button" class="button ghost small topbar-cmd-btn" data-action="copy-scene-json" title="Copy scene JSON to clipboard">JSON</button>
-          <button type="button" class="button ghost small topbar-cmd-btn" data-action="export-report" title="Download Markdown RF engineering report">Report</button>
+          <details :if={@live_action == :wall_lab} class="bench-exports">
+            <summary class="button ghost small">Export</summary>
+            <div>
+              <button type="button" class="button ghost small" data-action="snapshot-png">Stage PNG</button>
+              <button type="button" class="button ghost small" data-action="copy-scene-json">Copy scene JSON</button>
+              <button type="button" class="button ghost small" data-action="export-report">RF report</button>
+            </div>
+          </details>
+          <button :if={@live_action != :wall_lab} type="button" class="button ghost small topbar-cmd-btn" data-action="snapshot-png" title="Save stage PNG snapshot">PNG</button>
+          <button :if={@live_action != :wall_lab} type="button" class="button ghost small topbar-cmd-btn" data-action="copy-scene-json" title="Copy scene JSON to clipboard">JSON</button>
+          <button :if={@live_action != :wall_lab} type="button" class="button ghost small topbar-cmd-btn" data-action="export-report" title="Download Markdown RF engineering report">Report</button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="command-palette" title="Command palette (Cmd/Ctrl+K)">Commands <kbd>⌘K</kbd></button>
           <button type="button" class="button ghost small topbar-cmd-btn" data-action="shortcuts" title="Keyboard shortcuts (?)">?</button>
         </div>
@@ -913,6 +921,9 @@ defmodule ChronosWeb.SimLive do
             disabled={@running || is_nil(@baseline) || @bench_comparing}
           >
             Compare
+          </button>
+          <button id="bench-inspector-toggle" type="button" class="button ghost small" aria-controls="inspector-rail">
+            Properties
           </button>
           <button
             id="bench-guide-toggle"
@@ -998,13 +1009,17 @@ defmodule ChronosWeb.SimLive do
         </div>
 
         <div class="rail-splitter" data-splitter="rail" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize inspector" title="Drag to resize · double-click to reset"></div>
-        <aside class="side" id="inspector-rail">
-          <div class="rail-tabs" role="tablist" aria-label="Inspector">
-            <button type="button" role="tab" class="rail-tab is-active" data-rail-tab="controls" aria-selected="true">Controls</button>
-            <button type="button" role="tab" class="rail-tab" data-rail-tab="scene" aria-selected="false">Scene &amp; Walls</button>
-            <button type="button" role="tab" class="rail-tab" data-rail-tab="share" aria-selected="false">Config</button>
+        <aside class="side" id="inspector-rail" aria-label="Properties">
+          <div :if={@live_action == :wall_lab} class="bench-inspector-heading">
+            <h2>Properties</h2>
+            <button id="bench-inspector-close" type="button" class="button ghost small">Close</button>
           </div>
-          <div class="rail-page" data-rail-page="controls">
+          <div class="rail-tabs" role="tablist" aria-label="Inspector">
+            <button type="button" role="tab" class="rail-tab is-active" id="rail-tab-controls" aria-controls="rail-panel-controls" data-rail-tab="controls" aria-selected="true" tabindex="0">Controls</button>
+            <button type="button" role="tab" class="rail-tab" id="rail-tab-scene" aria-controls="rail-panel-scene" data-rail-tab="scene" aria-selected="false" tabindex="-1">Scene &amp; Walls</button>
+            <button type="button" role="tab" class="rail-tab" id="rail-tab-share" aria-controls="rail-panel-share" data-rail-tab="share" aria-selected="false" tabindex="-1">Config</button>
+          </div>
+          <div id="rail-panel-controls" class="rail-page" data-rail-page="controls" role="tabpanel" aria-labelledby="rail-tab-controls">
           <.controls_panel
             field_errors={@field_errors}
             running={@running}
@@ -1034,7 +1049,7 @@ defmodule ChronosWeb.SimLive do
             scene_dirty={@scene_dirty}
           />
           </div>
-          <div class="rail-page" data-rail-page="share">
+          <div id="rail-panel-share" class="rail-page" data-rail-page="share" role="tabpanel" aria-labelledby="rail-tab-share" hidden>
           <.config_panel
             share_url={@share_url}
             config_text={@config_text}
@@ -1043,7 +1058,7 @@ defmodule ChronosWeb.SimLive do
             field_errors={@field_errors}
           />
           </div>
-          <div class="rail-page" data-rail-page="scene">
+          <div id="rail-panel-scene" class="rail-page" data-rail-page="scene" role="tabpanel" aria-labelledby="rail-tab-scene" hidden>
           <.editing_panel panel={@panel} materials={@materials} field_errors={@field_errors} />
           </div>
         </aside>

@@ -672,6 +672,7 @@ function selectRailTab(name) {
     const active = btn.getAttribute("data-rail-tab") === tab;
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-selected", active ? "true" : "false");
+    btn.tabIndex = active ? 0 : -1;
   });
   const pageScope = rail && rail.querySelector("[data-rail-page]") ? rail : document;
   pageScope.querySelectorAll("[data-rail-page]").forEach((page) => {
@@ -697,6 +698,17 @@ function initRailTabs() {
       const rail = document.getElementById("inspector-rail");
       if (rail && !rail.contains(btn)) return;
       selectRailTab(btn.getAttribute("data-rail-tab"));
+    });
+    document.addEventListener("keydown", (event) => {
+      const btn = closestFrom(event.target, "#inspector-rail [data-rail-tab]");
+      if (!btn || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      const tabs = Array.from(btn.closest("[role=tablist]").querySelectorAll("[data-rail-tab]"));
+      const at = tabs.indexOf(btn);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
+        (at + (event.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length;
+      event.preventDefault();
+      selectRailTab(tabs[next].dataset.railTab);
+      tabs[next].focus();
     });
   }
 }
@@ -752,7 +764,10 @@ function initWallSelectionSync() {
   wallSelectionWired = true;
   window.addEventListener("chronos:select-wall", (event) => {
     const detail = event.detail || {};
-    if (detail.id && detail.source !== "rail") selectRailTab("scene");
+    if (detail.id && detail.source !== "rail") {
+      selectRailTab("scene");
+      setBenchInspector(true);
+    }
     applyWallSelection(detail.id || null, { scroll: detail.source !== "rail" });
   });
   // Backward compat: pre-v2.8 surfaces dispatched "chronos:wall-select"
@@ -1226,6 +1241,7 @@ function captureBenchView(trigger) {
   if (!document.querySelector(".measurement-shell")) return null;
   const view = {
     wallId: selectedWallId,
+    inspectorOpen: benchInspectorOpen(),
     railTab: document.documentElement.dataset.railTab,
     focusId: trigger.id || null
   };
@@ -1237,6 +1253,7 @@ function restoreBenchView(view) {
   requestAnimationFrame(() => {
     if (view) {
       selectRailTab(view.railTab);
+      setBenchInspector(view.inspectorOpen);
       const wallExists = window.lastFrame?.walls?.some(({ id }) => String(id) === view.wallId);
       window.dispatchEvent(new CustomEvent("chronos:select-wall", {
         detail: { id: wallExists ? view.wallId : null, source: "rail" }
@@ -3115,7 +3132,48 @@ function initRayInspector() {
 }
 window.initRayInspector = initRayInspector;
 
+function benchInspectorOpen() {
+  const setting = document.documentElement.dataset.benchInspector;
+  if (setting) return setting === "open";
+  return matchMedia("(min-width: 1391px)").matches;
+}
+
+function syncBenchInspector() {
+  const button = document.getElementById("bench-inspector-toggle");
+  button?.setAttribute("aria-expanded", String(benchInspectorOpen()));
+}
+
+function setBenchInspector(open) {
+  if (!document.querySelector(".measurement-shell")) return;
+  document.documentElement.dataset.benchInspector = open ? "open" : "closed";
+  syncBenchInspector();
+  window.dispatchEvent(new Event("resize"));
+}
+
+function initBenchInspector() {
+  if (!document.querySelector(".measurement-shell")) return;
+  syncBenchInspector();
+  window.addEventListener("resize", syncBenchInspector);
+  document.addEventListener("click", (event) => {
+    const toggle = closestFrom(event.target, "#bench-inspector-toggle");
+    const close = closestFrom(event.target, "#bench-inspector-close");
+    const exportAction = closestFrom(event.target, ".bench-exports [data-action]");
+    if (exportAction) exportAction.closest("details").open = false;
+    if (!toggle && !close) return;
+    const open = Boolean(toggle && !benchInspectorOpen());
+    setBenchInspector(open);
+    focusBench(open ? "bench-inspector-close" : "bench-inspector-toggle");
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !benchInspectorOpen() || !closestFrom(event.target, "#inspector-rail")) return;
+    event.preventDefault();
+    setBenchInspector(false);
+    focusBench("bench-inspector-toggle");
+  });
+}
+
 function initStudioChrome() {
+  initBenchInspector();
   initRailTabs();
   initLayoutSplitters();
   initWalkTest();
@@ -3186,6 +3244,16 @@ if (window.LiveView && window.Phoenix) {
     hooks: Hooks,
     dom: {
       onBeforeElUpdated(from, to) {
+        if (to.id === "bench-inspector-toggle") to.setAttribute("aria-expanded", String(benchInspectorOpen()));
+        if (to.matches("[data-rail-tab]")) {
+          const active = to.dataset.railTab === document.documentElement.dataset.railTab;
+          to.classList.toggle("is-active", active);
+          to.setAttribute("aria-selected", String(active));
+          to.tabIndex = active ? 0 : -1;
+        }
+        if (to.matches("[data-rail-page]")) {
+          to.hidden = to.dataset.railPage !== document.documentElement.dataset.railTab;
+        }
         if (from.tagName === "DETAILS" && from.hasAttribute("data-link-budget-panel")) {
           if (from.open) to.setAttribute("open", "");
           else to.removeAttribute("open");

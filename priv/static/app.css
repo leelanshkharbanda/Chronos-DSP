@@ -3439,3 +3439,90 @@ textarea {
   .bench-comparison-grid { grid-template-columns: minmax(0, 1fr); }
   .bench-comparison-grid > aside { border-left: 0; border-top: 1px solid var(--border-divider); padding-left: 0; }
 }
+
+.bench-exports { position: relative; }
+.bench-exports > summary { cursor: pointer; list-style: none; }
+.bench-exports > summary::-webkit-details-marker { display: none; }
+.bench-exports > div {
+  position: absolute;
+  min-width: 145px;
+  right: 0;
+  top: calc(100% + 7px);
+  padding: 6px;
+  display: grid;
+  gap: 4px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-ui);
+  border-radius: 5px;
+}
+
+.bench-inspector-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 9px 10px;
+  background: var(--surface-panel);
+  border-bottom: 1px solid var(--border-divider);
+}
+
+.bench-inspector-heading h2 { margin: 0; font-size: 14px; }
+.measurement-shell .link-hud {
+  position: static;
+  align-self: start;
+  transform: none;
+  border-radius: 4px;
+  background: var(--surface-panel-alt);
+}
+
+.measurement-shell .stats {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 1px 0;
+  background: var(--surface-panel-alt);
+}
+.measurement-shell .stat {
+  gap: 4px;
+  flex: 1 0 auto;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 4px 10px;
+  background: transparent;
+  border-right: 1px solid var(--border-divider);
+}
+.measurement-shell .stat strong { font-size: 14px; }
+.measurement-shell .stat > .muted { display: block; flex-basis: 100%; }
+.measurement-shell .stat .stat-delta { margin: 0; }
+.measurement-shell .workspace { position: relative; }
+.measurement-shell #inspector-rail { top: 0; max-height: 100%; height: 100%; }
+.measurement-shell #inspector-rail [data-rail-page][hidden] { display: none; }
+html[data-bench-inspector="closed"] .measurement-shell #inspector-rail,
+html[data-bench-inspector="closed"] .measurement-shell .rail-splitter { display: none; }
+
+@media (max-width: 1390px) {
+  .measurement-shell #inspector-rail {
+    display: none;
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: min(360px, 90vw);
+    z-index: 15;
+    background: var(--surface-panel);
+    box-shadow: -15px 0 28px var(--black-a45);
+  }
+  html[data-bench-inspector="open"] .measurement-shell #inspector-rail { display: flex; }
+  .measurement-shell .rail-splitter { display: none; }
+}
+
+@media (min-width: 1080px) and (max-width: 1390px) and (min-height: 760px) {
+  .measurement-shell .workspace { grid-template-columns: var(--bench-spine-width) minmax(0, 1fr); }
+}
+
+@media (min-width: 1391px) and (min-height: 760px) {
+  .measurement-shell { --bench-inspector-width: 295px; }
+  html[data-bench-inspector="closed"] .measurement-shell .workspace {
+    grid-template-columns: var(--bench-spine-width) minmax(0, 1fr);
+  }
+}

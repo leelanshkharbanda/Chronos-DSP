@@ -134,7 +134,7 @@ defmodule ChronosWeb.BenchComparison do
       input("tick", "Frame time", b.tick, v.tick, &Timestep.readout/1),
       input("window", "Sample window", window(br), window(vr)),
       input("bounds", "Survey bounds", b.bounds, v.bounds, &bounds/1),
-      input("carrier", "Carrier", bs.carrier_freq_hz, vs.carrier_freq_hz, &"#{&1} Hz"),
+      input("carrier", "Carrier", bs.carrier_freq_hz, vs.carrier_freq_hz, &frequency/1),
       input("budget", "Link budget", bs.link_budget, vs.link_budget, &link_budget/1),
       input("power_unit", "Power unit", br.power_unit, vr.power_unit, &unit/1)
     ] ++
@@ -161,7 +161,9 @@ defmodule ChronosWeb.BenchComparison do
     do: [input(id, label, "Pinned", "Altered")]
 
   defp window(%{sample_count: count, sample_rate_hz: rate}),
-    do: "#{count} samples at #{round(rate)} Hz"
+    do: "#{count} samples · #{decimal(rate / 1000)} kHz"
+
+  defp frequency(hz), do: "#{decimal(hz / 1_000_000_000)} GHz"
 
   defp bounds(%{min: [x1, y1], max: [x2, y2]}) do
     "[#{decimal(x1)}, #{decimal(y1)}] → [#{decimal(x2)}, #{decimal(y2)}] m"
