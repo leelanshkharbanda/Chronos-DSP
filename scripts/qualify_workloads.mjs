@@ -223,7 +223,7 @@ async function sweep(page, studio, projectUrl, id, profile, position) {
   await page.locator("#sweep-seeds").fill("1");
   await page.locator("#sweep-repetitions").fill(String(32 / rx));
   await page.getByRole("button", { name: "Preview study" }).click();
-  const preview = await page.locator('#sweep-case-count, [role="alert"]').first().textContent();
+  const preview = await page.locator("#sweep-case-count").textContent();
   assert.match(preview.trim(), /^256 \/ /);
   assert.equal(await page.locator("#sweep-case option:checked").getAttribute("value"), "bounded-sweep");
 
@@ -260,6 +260,40 @@ async function sweep(page, studio, projectUrl, id, profile, position) {
 async function ledger(page) {
   return page.locator("#sweep-ledger tbody tr").evaluateAll((nodes) =>
     nodes.map((node) => node.dataset.outcome === "ok" ? [node.dataset.runId, node.textContent.trim().replace(/\s+/g, " ")].join(" ") : null).filter(Boolean));
+}
+
+async function overload(page, child) {
+  const status = page.locator("#playback-status");
+  await setPlaying(page, true);
+  await page.waitForFunction(() => document.querySelector("#playback-status").textContent.trim() === "Live");
+  await page.waitForFunction(() => {
+    window.workloadProbe.frames.length = 0;
+    return window.lastFrame.tick;
+  });
+  const at = performance.now();
+  process.kill(-child.pid, "SIGSTOP");
+  try {
+    await sleep(325);
+  } finally {
+    process.kill(-child.pid, "SIGCONT");
+  }
+  const stallMs = performance.now() - at;
+  await page.waitForFunction(() => document.querySelector("#playback-status").textContent.includes("running slower"));
+  const slowReadout = (await status.textContent()).trim();
+  await page.waitForFunction(() => document.querySelector("#playback-status").textContent.trim() === "Live");
+  await setPlaying(page, false);
+  const pausedTick = await page.evaluate(() => window.lastFrame.tick);
+  await sleep(350);
+  const continuity = await page.evaluate(() => ({
+    finalTick: window.lastFrame.tick, frames: window.workloadProbe.frames.map(({ tick, time }) => [tick, time])
+  }));
+  assert.equal(pausedTick, continuity.finalTick, "Pause failed after deliberate wall-clock stall");
+  assert(continuity.frames.length >= 4, "Not enough frames to check recovery");
+  for (const [[before], [after, time]] of continuity.frames.slice(1).map((f, i) => [continuity.frames[i], f])) {
+    assert.equal(after, before + 1);
+    assert(Math.abs(time - after * 0.1) < 1e-8);
+  }
+  return { stallMs, slowReadout, ticksVerified: continuity.frames.length, nextStepMs: await step(page) };
 }
 
 async function trial(browser, index, profile) {
@@ -362,6 +396,9 @@ async function trial(browser, index, profile) {
           await page.bringToFront();
         }
       }
+    }
+    if (await page.locator("#playback-status").count()) {
+      observation.forcedCadenceMiss = await overload(page, child);
     }
     observation.memory = summarizeMemory(samples);
   } catch (error) {
