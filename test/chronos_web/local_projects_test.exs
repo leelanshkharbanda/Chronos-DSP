@@ -1,6 +1,8 @@
 defmodule ChronosWeb.LocalProjectsTest do
   use ChronosWeb.ConnCase, async: false
 
+  import ChronosWeb.LiveViewHelpers
+
   alias Chronos.{Desktop, Project, SimServer}
   alias Chronos.Desktop.Session
   alias Chronos.Project.Store
@@ -176,6 +178,57 @@ defmodule ChronosWeb.LocalProjectsTest do
     assert opened.resp_body =~ "Cable loss"
     assert opened.resp_body =~ "3.5 dB"
     refute opened.resp_body =~ "Only the project name or notes changed"
+  end
+
+  @tag :tmp_dir
+  test "private typed v1 bench edits, undoes, saves and reopens an exact selected case", %{
+    tmp_dir: dir
+  } do
+    %{cookie: cookie, store: store} = launch(dir)
+    fixture = Path.expand("../../examples/projects/open-field-wall.chronos.json", __DIR__)
+    assert {:ok, project} = Project.read(fixture)
+    assert {:ok, expected} = Project.render(project, "concrete-wall")
+    assert {:ok, draft} = Store.new(project, "Typed wall experiment")
+    assert {:ok, saved} = Store.save(store, draft)
+    path = "/studio/projects/#{saved.id}/bench"
+
+    entry = get(local_conn(cookie), "/studio")
+    assert html_response(entry, 200) =~ ~s(href="/studio/projects")
+    cookie = latest_cookie(entry, cookie)
+
+    {:ok, view, _html} =
+      live(local_conn(cookie), path <> "?model_version=chronos-propagation-2&tick=42")
+
+    assert has_element?(view, "#local-project .project-panel-head")
+    refute has_element?(view, "#share-url")
+    assert assigns(view).frame == expected.frame
+    assert assigns(view).run_state.model_version == Chronos.Channel.Version.legacy()
+    refute assigns(view).running
+
+    render_click(view, "add_wall")
+    assert length(assigns(view).frame.walls) == 2
+    assert assigns(view).frame.model_version == Chronos.Channel.Version.legacy()
+    render_click(view, "undo")
+    assert assigns(view).frame == expected.frame
+
+    assert {:ok, {settings, _checkpoint, _receiver, observed}} =
+             SimServer.capture_project(assigns(view).sim, "rx1")
+
+    assert settings.model_version == Chronos.Channel.Version.legacy()
+    assert observed.samples == expected.samples
+
+    render_submit(element(view, "#local-project form[phx-submit=save]"), %{
+      name: "Typed wall experiment",
+      notes: "v1 checked"
+    })
+
+    assert {:ok, persisted} = Store.open_project(store, saved.id)
+    assert persisted.snapshot.notes == "v1 checked"
+    assert {:ok, reopened} = Project.render(persisted.snapshot.project, "concrete-wall")
+    assert reopened.samples == expected.samples
+
+    assert Enum.map(reopened.frame.paths, & &1.doppler_hz) ==
+             Enum.map(expected.frame.paths, & &1.doppler_hz)
   end
 
   defp launch(dir) do

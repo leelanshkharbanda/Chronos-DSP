@@ -661,7 +661,8 @@ let railTabsWired = false;
 // selectRailTab is exported on window so the Command Palette can jump
 // straight to a rail page.
 function selectRailTab(name) {
-  const tab = RAIL_TABS.includes(name) ? name : "controls";
+  const hasTab = RAIL_TABS.includes(name) && document.querySelector('#inspector-rail [data-rail-tab="' + name + '"]');
+  const tab = hasTab ? name : "controls";
   document.documentElement.dataset.railTab = tab;
   try {
     window.localStorage.setItem(RAIL_STORAGE_KEY, tab);

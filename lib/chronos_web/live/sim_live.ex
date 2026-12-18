@@ -16,6 +16,7 @@ defmodule ChronosWeb.SimLive do
   alias Chronos.DSP
   alias Chronos.Material
   alias Chronos.PanelEdit
+  alias Chronos.Project.Case, as: ProjectCase
   alias Chronos.RunState
   alias Chronos.Scenario
   alias Chronos.SceneEdit
@@ -27,6 +28,8 @@ defmodule ChronosWeb.SimLive do
   alias Chronos.World
   alias ChronosWeb.ApiParams
   alias ChronosWeb.BenchComparison
+  alias ChronosWeb.LocalProjects
+  alias ChronosWeb.LocalProjects.Panel, as: LocalProjectPanel
 
   # Undo history depth (#37): pre-edit worlds, newest first; the oldest entry
   # drops once the stack exceeds the cap.
@@ -43,13 +46,26 @@ defmodule ChronosWeb.SimLive do
   @noise_values Enum.map(@noise_levels, & &1.value)
 
   @impl true
-  def mount(_params, _session, socket) do
-    guided? = socket.assigns.live_action == :wall_lab
-    initial_run_state = if(guided?, do: wall_lab_settings(), else: RunState.new())
-    scenario = initial_run_state.scenario
-    initial_opts = RunState.render_opts(initial_run_state)
+  def mount(params, session, socket) do
+    case studio_start(socket.assigns.live_action, params, session) do
+      {:ok, context} ->
+        mount_studio(socket, context, session)
 
-    frame = build_frame(scenario, initial_opts)
+      {:error, _not_available} ->
+        destination = if LocalProjects.enabled?(session), do: "/studio/projects", else: "/studio"
+
+        {:ok,
+         socket
+         |> put_flash(:error, "This local project could not be opened.")
+         |> redirect(to: destination)}
+    end
+  end
+
+  defp mount_studio(socket, context, session) do
+    initial_run_state = context.settings
+    guided? = socket.assigns.live_action == :wall_lab
+    bench_workspace? = guided? || is_map(context.local_session)
+    frame = opening_frame(context)
 
     socket =
       socket
@@ -71,8 +87,13 @@ defmodule ChronosWeb.SimLive do
         # Canvas projection: 3D is the default; the toggle pushes the mode
         # to the hooks, which own the drawing.
         view_mode: "three_d",
-        show_first_run_cue: !guided?,
+        show_first_run_cue: !bench_workspace?,
         show_wall_guide: guided?,
+        bench_workspace: bench_workspace?,
+        local_project_session: context.local_session,
+        local_project_draft: context.draft,
+        local_project_ready: false,
+        local_projects_enabled: LocalProjects.enabled?(session),
         sim: nil,
         sim_ref: nil,
         error: nil,
@@ -98,16 +119,22 @@ defmodule ChronosWeb.SimLive do
       )
 
     if connected?(socket) do
-      case start_sim(scenario, initial_opts) do
-        {:ok, pid} ->
+      case start_opening(context, frame) do
+        {:ok, pid, opened_frame} ->
           ref = Process.monitor(pid)
           Process.send_after(self(), :tick, Timestep.tick_ms())
 
           {:ok,
            socket
-           |> assign(sim: pid, sim_ref: ref, running: !guided?)
+           |> assign(
+             sim: pid,
+             sim_ref: ref,
+             running: !bench_workspace?,
+             local_project_ready: is_map(context.local_session)
+           )
+           |> put_frame(opened_frame)
            |> set_scene_baseline()
-           |> push_start_frame(frame)}
+           |> push_start_frame(opened_frame)}
 
         {:error, reason} ->
           {:ok,
@@ -118,6 +145,46 @@ defmodule ChronosWeb.SimLive do
     else
       {:ok, socket}
     end
+  end
+
+  defp studio_start(:local_project, params, session) do
+    with {:ok, %{draft: draft, case: item}} <- LocalProjects.load(params, session) do
+      {:ok, %{settings: item.settings, item: item, draft: draft, local_session: session}}
+    end
+  end
+
+  defp studio_start(:local_project_new, _params, session) do
+    if LocalProjects.enabled?(session),
+      do: {:ok, %{settings: RunState.new(), item: nil, draft: nil, local_session: session}},
+      else: {:error, :not_authorized}
+  end
+
+  defp studio_start(action, _params, _session) do
+    settings = if action == :wall_lab, do: wall_lab_settings(), else: RunState.new()
+    {:ok, %{settings: settings, item: nil, draft: nil, local_session: nil}}
+  end
+
+  defp opening_frame(%{item: nil, settings: settings}),
+    do: build_frame(settings.scenario, RunState.render_opts(settings))
+
+  defp opening_frame(%{item: item}) do
+    checkpoint = item.checkpoint
+    settings = %{item.settings | world: checkpoint.world, bounds: checkpoint.bounds}
+    opts = Keyword.put(RunState.session_opts(settings), :receiver_id, receiver_for(item))
+    build_frame(settings.scenario, opts)
+  end
+
+  defp start_opening(%{item: nil, settings: settings}, frame) do
+    with {:ok, pid} <- start_sim(settings.scenario, RunState.render_opts(settings)),
+         do: {:ok, pid, frame}
+  end
+
+  defp start_opening(%{item: item}, _frame), do: start_stored_case(item)
+
+  defp receiver_for(%ProjectCase{} = item) do
+    Enum.find_value(World.nodes_by_type(item.checkpoint.world, :rx), fn node ->
+      if to_string(node.id) == item.receiver_id, do: node.id
+    end)
   end
 
   @impl true
@@ -160,9 +227,57 @@ defmodule ChronosWeb.SimLive do
     {:noreply, if(message, do: put_error(socket, message), else: socket)}
   end
 
+  def handle_info(
+        {LocalProjectPanel, :autosave, token},
+        %{assigns: %{local_project_ready: true}} = socket
+      ) do
+    send_update(LocalProjectPanel, id: "local-project", autosave: token)
+    {:noreply, socket}
+  end
+
+  def handle_info(
+        {LocalProjectPanel, :open_case, %ProjectCase{} = item},
+        %{assigns: %{local_project_session: session, local_project_ready: true}} = socket
+      ) do
+    with true <- LocalProjects.enabled?(session),
+         {:ok, pid, frame} <- start_stored_case(item) do
+      if old = socket.assigns.sim, do: SimSupervisor.stop_sim(old)
+      if ref = socket.assigns.sim_ref, do: Process.demonitor(ref, [:flush])
+
+      next =
+        socket
+        |> assign_run_settings(item.settings)
+        |> assign(
+          sim: pid,
+          sim_ref: Process.monitor(pid),
+          running: false,
+          baseline: nil,
+          bench_comparison: nil,
+          bench_comparing: false,
+          bench_inspection_revision: nil
+        )
+        |> put_frame(frame)
+        |> set_scene_baseline()
+        |> push_event("baseline_cleared", %{})
+        |> push_start_frame(frame)
+        |> sync_selected_run_state()
+
+      send_update(LocalProjectPanel, id: "local-project", opened_case: item.id)
+      {:noreply, next}
+    else
+      _reason ->
+        send_update(LocalProjectPanel, id: "local-project", case_error: true)
+        {:noreply, socket}
+    end
+  end
+
   def handle_info(_message, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_params(_params, _url, %{assigns: %{local_project_session: session}} = socket)
+      when is_map(session),
+      do: {:noreply, socket}
+
   def handle_params(params, _url, %{assigns: %{live_action: :wall_lab}} = socket)
       when map_size(params) == 0 do
     {:noreply, socket |> assign(running: false) |> apply_run_state(wall_lab_settings(), true)}
@@ -217,7 +332,7 @@ defmodule ChronosWeb.SimLive do
   end
 
   def handle_event("reset", _params, socket) do
-    {:noreply, reset_simulation(socket)}
+    {:noreply, LocalProjects.note_edit(socket, reset_simulation(socket))}
   end
 
   def handle_event("pin_baseline", params, socket) do
@@ -259,7 +374,7 @@ defmodule ChronosWeb.SimLive do
      |> push_event("baseline_cleared", %{})}
   end
 
-  def handle_event("bench_compare", _params, %{assigns: %{live_action: :wall_lab}} = socket) do
+  def handle_event("bench_compare", _params, %{assigns: %{bench_workspace: true}} = socket) do
     cond do
       socket.assigns.running ->
         {:noreply, put_error(socket, "Pause before comparing frames.")}
@@ -343,13 +458,15 @@ defmodule ChronosWeb.SimLive do
       {pid, [snapshot | rest]} when is_pid(pid) ->
         with {:ok, world} <- SimServer.restore_snapshot(pid, snapshot),
              {:ok, frame} <- safe_current_frame(pid) do
-          {:noreply,
-           socket
-           |> assign(undo_stack: rest)
-           |> put_frame(frame)
-           |> push_studio_frame(frame)
-           |> sync_selected_run_state()
-           |> refresh_scene_dirty(world)}
+          next =
+            socket
+            |> assign(undo_stack: rest)
+            |> put_frame(frame)
+            |> push_studio_frame(frame)
+            |> sync_selected_run_state()
+            |> refresh_scene_dirty(world)
+
+          {:noreply, LocalProjects.note_edit(socket, next)}
         else
           {:error, reason} ->
             {:noreply, put_error(socket, "Could not undo the edit: #{inspect(reason)}")}
@@ -425,6 +542,7 @@ defmodule ChronosWeb.SimLive do
                 |> push_start_frame(frame)
                 |> set_scene_baseline()
                 |> sync_run_state(nil)
+                |> then(&LocalProjects.note_edit(socket, &1))
 
               {:error, reason} ->
                 sync_run_state(
@@ -806,6 +924,14 @@ defmodule ChronosWeb.SimLive do
   # navigation a second time. Opening the resulting link independently
   # pauses on its selected frame, even when that frame is the default.
 
+  def handle_event(
+        "copy_share_url",
+        _params,
+        %{assigns: %{local_project_session: session}} = socket
+      )
+      when is_map(session),
+      do: {:noreply, put_error(socket, "Use the portable project export to replay this case.")}
+
   def handle_event("copy_share_url", _params, socket) do
     socket = sync_selected_run_state(socket)
 
@@ -820,6 +946,16 @@ defmodule ChronosWeb.SimLive do
          |> push_event("copy_share_url", %{url: url})}
     end
   end
+
+  def handle_event(
+        "import_config",
+        _params,
+        %{assigns: %{local_project_session: session}} = socket
+      )
+      when is_map(session),
+      do:
+        {:noreply,
+         put_error(socket, "Import a portable project from Projects to open different settings.")}
 
   def handle_event("import_config", %{"config" => text}, socket) when is_binary(text) do
     case RunState.from_text(text) do
@@ -853,7 +989,7 @@ defmodule ChronosWeb.SimLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <main id="app-shell" class={["shell", @live_action == :wall_lab && "measurement-shell"]} phx-hook="UndoKeys">
+    <main id="app-shell" class={["shell", @bench_workspace && "measurement-shell"]} phx-hook="UndoKeys">
       <header class="topbar">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true">
@@ -905,9 +1041,17 @@ defmodule ChronosWeb.SimLive do
       </header>
 
       <p :if={@error} class="banner banner-error" role="alert"><%= @error %></p>
+      <.live_component
+        :if={@local_project_session && (@local_project_ready || @local_project_draft)}
+        module={LocalProjectPanel}
+        id="local-project"
+        draft={@local_project_draft}
+        session={@local_project_session}
+        sim={@sim}
+      />
 
       <.transport_controls
-        :if={@live_action == :wall_lab && !@bench_comparing}
+        :if={@bench_workspace && !@bench_comparing}
         bench
         tick={@frame.tick}
         running={@running}
@@ -930,6 +1074,7 @@ defmodule ChronosWeb.SimLive do
             Properties
           </button>
           <button
+            :if={@live_action == :wall_lab}
             id="bench-guide-toggle"
             type="button"
             class="button ghost small"
@@ -945,8 +1090,10 @@ defmodule ChronosWeb.SimLive do
       <BenchComparison.panel :if={@bench_comparing} comparison={@bench_comparison} />
 
       <section class="workspace" hidden={@bench_comparing}>
-        <nav :if={@live_action == :wall_lab} class="bench-spine" aria-label="Workbench cases">
-          <a href="/studio" aria-label="Studio start"><span aria-hidden="true">←</span> <span class="bench-spine-label">Studio start</span></a>
+        <nav :if={@bench_workspace} class="bench-spine" aria-label="Workbench cases">
+          <a href={if @local_projects_enabled, do: "/studio/projects", else: "/studio"} aria-label={if @local_projects_enabled, do: "Projects", else: "Studio start"}>
+            <span aria-hidden="true">←</span> <span class="bench-spine-label"><%= if @local_projects_enabled, do: "Projects", else: "Studio start" %></span>
+          </a>
           <h2 class="bench-spine-label">Case</h2>
           <p><span class="bench-case-mark">V</span> <span class="bench-spine-label">Active scene</span></p>
           <p :if={@baseline}><span class="bench-case-mark is-pinned">B</span> <span class="bench-spine-label">Pinned · t<%= @baseline.frame.tick %></span></p>
@@ -956,7 +1103,7 @@ defmodule ChronosWeb.SimLive do
             scenario={@scenario}
             view_mode={@view_mode}
             show_first_run_cue={@show_first_run_cue}
-            show_tick={@live_action != :wall_lab}
+            show_tick={!@bench_workspace}
             tick={@frame.tick}
             frame={@frame}
           >
@@ -1014,20 +1161,20 @@ defmodule ChronosWeb.SimLive do
 
         <div class="rail-splitter" data-splitter="rail" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize inspector" title="Drag to resize · double-click to reset"></div>
         <aside class="side" id="inspector-rail" aria-label="Properties">
-          <div :if={@live_action == :wall_lab} class="bench-inspector-heading">
+          <div :if={@bench_workspace} class="bench-inspector-heading">
             <h2>Properties</h2>
             <button id="bench-inspector-close" type="button" class="button ghost small">Close</button>
           </div>
           <div class="rail-tabs" role="tablist" aria-label="Inspector">
             <button type="button" role="tab" class="rail-tab is-active" id="rail-tab-controls" aria-controls="rail-panel-controls" data-rail-tab="controls" aria-selected="true" tabindex="0">Controls</button>
             <button type="button" role="tab" class="rail-tab" id="rail-tab-scene" aria-controls="rail-panel-scene" data-rail-tab="scene" aria-selected="false" tabindex="-1">Scene &amp; Walls</button>
-            <button type="button" role="tab" class="rail-tab" id="rail-tab-share" aria-controls="rail-panel-share" data-rail-tab="share" aria-selected="false" tabindex="-1">Config</button>
+            <button :if={!@local_project_session} type="button" role="tab" class="rail-tab" id="rail-tab-share" aria-controls="rail-panel-share" data-rail-tab="share" aria-selected="false" tabindex="-1">Config</button>
           </div>
           <div id="rail-panel-controls" class="rail-page" data-rail-page="controls" role="tabpanel" aria-labelledby="rail-tab-controls">
           <.controls_panel
             field_errors={@field_errors}
             running={@running}
-            show_transport={@live_action != :wall_lab}
+            show_transport={!@bench_workspace}
             noise_power={@noise_power}
             noise_levels={@noise_levels}
             scenario={@scenario}
@@ -1053,7 +1200,7 @@ defmodule ChronosWeb.SimLive do
             scene_dirty={@scene_dirty}
           />
           </div>
-          <div id="rail-panel-share" class="rail-page" data-rail-page="share" role="tabpanel" aria-labelledby="rail-tab-share" hidden>
+          <div :if={!@local_project_session} id="rail-panel-share" class="rail-page" data-rail-page="share" role="tabpanel" aria-labelledby="rail-tab-share" hidden>
           <.config_panel
             share_url={@share_url}
             config_text={@config_text}
@@ -1076,7 +1223,7 @@ defmodule ChronosWeb.SimLive do
     """
   end
 
-  defp maybe_bench_case(%{assigns: %{live_action: :wall_lab, sim: pid}} = socket)
+  defp maybe_bench_case(%{assigns: %{bench_workspace: true, sim: pid}} = socket)
        when is_pid(pid) do
     with {:ok, {settings, checkpoint, receiver, %{frame: frame}}} <-
            SimServer.capture_project(pid, socket.assigns.frame.metrics.rx_id),
@@ -1101,19 +1248,30 @@ defmodule ChronosWeb.SimLive do
 
   defp maybe_bench_case(_socket), do: nil
 
+  defp start_stored_case(%ProjectCase{} = item) do
+    with {:ok, pid} <-
+           SimSupervisor.start_case(item.settings, item.checkpoint, receiver_for(item)) do
+      checked_case_frame(pid)
+    end
+  end
+
   defp start_bench_case(selected) do
     with {:ok, pid} <-
            SimSupervisor.start_case(selected.settings, selected.checkpoint, selected.receiver,
              scene_baseline: selected.scene_baseline
            ) do
-      case safe_current_frame(pid) do
-        {:ok, frame} ->
-          {:ok, pid, frame}
+      checked_case_frame(pid)
+    end
+  end
 
-        {:error, reason} ->
-          SimSupervisor.stop_sim(pid)
-          {:error, reason}
-      end
+  defp checked_case_frame(pid) do
+    case safe_current_frame(pid) do
+      {:ok, frame} ->
+        {:ok, pid, frame}
+
+      {:error, reason} ->
+        SimSupervisor.stop_sim(pid)
+        {:error, reason}
     end
   end
 
@@ -1389,11 +1547,10 @@ defmodule ChronosWeb.SimLive do
 
         case safe_current_frame(pid) do
           {:ok, frame} ->
-            {:noreply,
-             socket
-             |> put_frame(frame)
-             |> push_studio_frame(frame)
-             |> sync_selected_run_state()}
+            next =
+              socket |> put_frame(frame) |> push_studio_frame(frame) |> sync_selected_run_state()
+
+            {:noreply, LocalProjects.note_edit(socket, next)}
 
           {:error, reason} ->
             {:noreply, assign(socket, error: "Simulation error: #{reason}")}
@@ -1498,14 +1655,16 @@ defmodule ChronosWeb.SimLive do
   defp commit_world(socket, pid, snapshot, updated, opts) do
     with :ok <- SimServer.update_world(pid, updated, opts),
          {:ok, frame} <- safe_current_frame(pid) do
-      {:noreply,
-       socket
-       |> push_undo(snapshot)
-       |> assign(show_first_run_cue: false)
-       |> put_frame(frame)
-       |> push_studio_frame(frame)
-       |> sync_selected_run_state()
-       |> refresh_scene_dirty(updated)}
+      next =
+        socket
+        |> push_undo(snapshot)
+        |> assign(show_first_run_cue: false)
+        |> put_frame(frame)
+        |> push_studio_frame(frame)
+        |> sync_selected_run_state()
+        |> refresh_scene_dirty(updated)
+
+      {:noreply, LocalProjects.note_edit(socket, next)}
     else
       {:error, reason} ->
         {:noreply, put_error(socket, "Could not apply the edit: #{inspect(reason)}")}
@@ -1616,7 +1775,12 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
-  defp patch_run_state_url(socket, url, opts \\ []) do
+  defp patch_run_state_url(socket, url, opts \\ [])
+
+  defp patch_run_state_url(%{assigns: %{local_project_session: session}} = socket, _url, _opts)
+       when is_map(session), do: socket
+
+  defp patch_run_state_url(socket, url, opts) do
     params = URI.decode_query(URI.parse(url).query || "")
     socket |> assign(local_patch_params: params) |> push_patch(Keyword.put(opts, :to, url))
   end
