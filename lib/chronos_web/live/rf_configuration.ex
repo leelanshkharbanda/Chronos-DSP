@@ -1,7 +1,7 @@
 defmodule ChronosWeb.RFConfiguration do
   @moduledoc false
 
-  alias Chronos.{Experiment, Modem, Project, RunState}
+  alias Chronos.{Experiment, Modem, Project, RunState, SourcePolicy}
   alias Chronos.Receiver.Aligned
 
   @source_fields ~w(waveform_seed tx_power_dbm tx_gain_dbi phase_rad modulation)
@@ -131,12 +131,6 @@ defmodule ChronosWeb.RFConfiguration do
       draft.receiver_mode not in ~w(raw trained) ->
         invalid("receiver-mode", "Choose raw or trained timing.")
 
-      draft.mode == "synchronized_shared" and draft.receiver_mode == "trained" ->
-        invalid(
-          "receiver-mode",
-          "Trained timing requires independent sources. Choose raw I/Q or switch the waveform policy."
-        )
-
       draft.receivers == [] or not Enum.any?(draft.receivers, &(&1.id == draft.receiver)) ->
         invalid("receiver", "Choose a receiver bound to this scene.")
 
@@ -144,8 +138,13 @@ defmodule ChronosWeb.RFConfiguration do
         invalid("serving", "Choose the serving transmitter explicitly.")
 
       true ->
+        mode =
+          if draft.mode == "synchronized_shared", do: :synchronized_shared, else: :independent
+
+        receiver_mode = if draft.receiver_mode == "trained", do: :timing_aligned, else: :block
+
         source = %{
-          "version" => 1,
+          "version" => SourcePolicy.version_for(mode, receiver_mode),
           "mode" => draft.mode,
           "serving_source_key" => draft.serving,
           "shared_waveform_seed" =>
@@ -155,7 +154,7 @@ defmodule ChronosWeb.RFConfiguration do
         }
 
         timing =
-          if draft.receiver_mode == "trained", do: %{"version" => 1, "mode" => Aligned.version()}
+          if receiver_mode == :timing_aligned, do: %{"version" => 1, "mode" => Aligned.version()}
 
         {:ok, Experiment.document(source, timing)}
     end

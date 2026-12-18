@@ -3,6 +3,8 @@ defmodule Chronos.SourceWaveform do
 
   alias Chronos.{Modem, Packing}
 
+  def shared_key, do: ":shared"
+
   @doc "Versioned deterministic seeded symbols; keys never come from scene labels or list order."
   def block(modulation, key, waveform_seed, run_seed, tick, sample_count) do
     count = sample_count * Modem.bits_per_symbol(modulation)
@@ -21,7 +23,7 @@ defmodule Chronos.SourceWaveform do
   @doc "Receiver-specific AWGN stream in a namespace separate from all symbols."
   def noise_seed(receiver_key, run_seed, tick), do: seed("awgn", receiver_key, 0, run_seed, tick)
 
-  @doc "Serving station's timing packet payload stream, independent of interferer streams."
+  @doc "Timing payload stream, keyed by the desired station or the synchronized group."
   def payload_seed(key, waveform_seed, run_seed, tick),
     do: seed("timing-payload", key, waveform_seed, run_seed, tick)
 

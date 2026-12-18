@@ -7,11 +7,19 @@ defmodule Chronos.SourcePolicy do
   alias Chronos.{Modem, World}
   alias Chronos.Channel.Physics
 
-  @version 1
+  @legacy_version 1
+  @shared_timing_version 2
   @max_nodes 64
   @max_seed 4_294_967_295
   @two_pi 2.0 * :math.pi()
-  @enforce_keys [:mode, :serving_source_key, :shared_waveform_seed, :sources, :receivers]
+  @enforce_keys [
+    :version,
+    :mode,
+    :serving_source_key,
+    :shared_waveform_seed,
+    :sources,
+    :receivers
+  ]
   defstruct @enforce_keys
 
   defmodule Error do
@@ -26,7 +34,13 @@ defmodule Chronos.SourcePolicy do
       "source_policy"
     )
 
-    check!(input["version"] === @version, "version", "Expected source policy version 1.")
+    version = input["version"]
+
+    check!(
+      version === @legacy_version or version === @shared_timing_version,
+      "version",
+      "Use source policy version 1, or version 2 for synchronized timing."
+    )
 
     mode =
       case input["mode"] do
@@ -34,6 +48,12 @@ defmodule Chronos.SourcePolicy do
         "independent" -> :independent
         _ -> fail!("mode", "Use synchronized_shared or independent.")
       end
+
+    check!(
+      version == @legacy_version or mode == :synchronized_shared,
+      "version",
+      "Source policy version 2 requires synchronized_shared."
+    )
 
     shared_seed =
       case mode do
@@ -71,6 +91,7 @@ defmodule Chronos.SourcePolicy do
 
     {:ok,
      %__MODULE__{
+       version: version,
        mode: mode,
        serving_source_key: serving_source_key,
        shared_waveform_seed: shared_seed,
@@ -81,10 +102,46 @@ defmodule Chronos.SourcePolicy do
     error in Error -> {:error, error}
   end
 
+  @doc "Selects the policy version for newly authored source and receiver choices."
+  def version_for(:synchronized_shared, :timing_aligned), do: @shared_timing_version
+  def version_for(_mode, _receiver), do: @legacy_version
+
+  def shared_timing?(%__MODULE__{version: version}), do: version == @shared_timing_version
+  def shared_timing?(%{"version" => @shared_timing_version}), do: true
+  def shared_timing?(_), do: false
+
+  def model(policy) do
+    if shared_timing?(policy), do: "cochannel_v2_shared_training", else: "cochannel_v1"
+  end
+
+  @doc "Rejects unsupported source and receiver combinations without migrating v1."
+  def validate_receiver(%__MODULE__{mode: mode, version: version}, receiver) do
+    case {version, mode, receiver} do
+      {@legacy_version, :synchronized_shared, :timing_aligned} ->
+        invalid_receiver(
+          "Timing alignment with source policy v1 requires independent sources. Use source policy v2 for synchronized timing."
+        )
+
+      {@shared_timing_version, :synchronized_shared, :block} ->
+        invalid_receiver("Source policy v2 requires the timing-aligned receiver.")
+
+      {_, _, :block} ->
+        :ok
+
+      {_, _, :timing_aligned} ->
+        :ok
+
+      _ ->
+        invalid_receiver("Choose a supported receiver.")
+    end
+  end
+
+  defp invalid_receiver(message), do: {:error, %Error{field: "receiver_mode", message: message}}
+
   @doc "Encodes the normalized policy, ordered by physical key, without runtime data."
   def encode(%__MODULE__{} = policy) do
     %{
-      "version" => @version,
+      "version" => policy.version,
       "mode" => to_string(policy.mode),
       "serving_source_key" => policy.serving_source_key,
       "shared_waveform_seed" => policy.shared_waveform_seed,

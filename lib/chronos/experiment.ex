@@ -75,7 +75,7 @@ defmodule Chronos.Experiment do
     if channel_model == :geometric do
       with {:ok, parsed} <- SourcePolicy.parse(source, world),
            {:ok, mode} <- receiver_mode(receiver),
-           :ok <- validate_combination(parsed.mode, mode) do
+           :ok <- SourcePolicy.validate_receiver(parsed, mode) do
         {:ok,
          %{
            kind: :sources,
@@ -94,7 +94,7 @@ defmodule Chronos.Experiment do
       error(
         :invalid_input,
         "case.settings.channel_model",
-        "Source policy v1 supports only the geometric channel."
+        "Explicit source policies support only the geometric channel."
       )
     end
   end
@@ -108,16 +108,7 @@ defmodule Chronos.Experiment do
     end
   end
 
-  defp validate_combination(:synchronized_shared, :timing_aligned),
-    do:
-      error(
-        :invalid_input,
-        "experiment.receiver_policy",
-        "Timing alignment with source policy v1 requires independent sources."
-      )
-
-  defp validate_combination(_source_mode, _receiver_mode), do: :ok
-
+  defp source_field("receiver_mode"), do: "experiment.receiver_policy"
   defp source_field("source_policy"), do: "experiment.source_policy"
   defp source_field(field), do: "experiment.source_policy." <> field
 
@@ -163,7 +154,7 @@ defmodule Chronos.Experiment do
         opts
       ) do
     opts =
-      if experiment[:embedded],
+      if experiment[:embedded] || SourcePolicy.shared_timing?(canonical),
         do: Keyword.put(opts, :include_aligned_symbols, true),
         else: opts
 

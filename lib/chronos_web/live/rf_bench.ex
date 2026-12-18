@@ -56,10 +56,10 @@ defmodule ChronosWeb.RFBench do
         <label for="rf-receiver-mode">Receiver processing</label>
         <select id="rf-receiver-mode" name="receiver_mode" aria-invalid={invalid(@problem, "receiver-mode")}>
           <option value="raw" selected={@draft.receiver_mode == "raw"}>Raw I/Q, 128 samples</option>
-          <option value="trained" selected={@draft.receiver_mode == "trained"} disabled={@draft.mode == "synchronized_shared"}>Timing-aligned, 336 raw samples</option>
+          <option value="trained" selected={@draft.receiver_mode == "trained"}>Timing-aligned, 336 raw samples</option>
         </select>
         <p :if={@draft.mode == "synchronized_shared"}>
-          Common-waveform sources must use the same modulation. They share the seed and add coherently. Trained timing is unavailable in this mode.
+          All sources must use the same modulation. Their paths add as one desired waveform; the serving transmitter is a label, not an automatic handoff. With timing enabled, all sources transmit the same training packet.
         </p>
         <label :if={@draft.mode == "synchronized_shared"} for="rf-shared-seed">Common waveform seed</label>
         <input
@@ -147,6 +147,8 @@ defmodule ChronosWeb.RFBench do
         Tick <%= @data["tick"] %> (<%= :erlang.float_to_binary(@data["time_s"] * 1.0, decimals: 2) %> s) · receiver <%= @data["receiver_id"] %> · serving <%= @data["serving_transmitter_id"] %> · <%= get_in(@data, ["engine", "engine"]) || "no engine rendered" %>
       </p>
       <dl>
+        <dt>Source model</dt><dd id="rf-source-model"><%= @metrics["source_model"] %></dd>
+        <dt>Receiver model</dt><dd id="rf-receiver-model"><%= @metrics["receiver_model"] %></dd>
         <dt>SNR estimate</dt><dd id="rf-snr"><%= ratio(@metrics["snr_db"], @metrics["snr_state"]) %></dd>
         <dt>SINR estimate</dt><dd id="rf-sinr"><%= ratio(@metrics["sinr_db"], @metrics["sinr_state"]) %></dd>
       </dl>

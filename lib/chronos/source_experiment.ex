@@ -21,25 +21,29 @@ defmodule Chronos.SourceExperiment do
   @sample_count 128
 
   @doc """
-  Renders 128 complex samples by default. For an independent source policy,
-  `receiver_mode: :timing_aligned` renders a training capture and reports
-  timing and finite-block BER for the explicitly selected desired source.
+  Renders 128 complex samples by default. `receiver_mode: :timing_aligned`
+  renders a 336-sample training capture for the serving station in independent
+  mode or the common waveform in source policy v2.
 
   `receiver_id` names the scene node. The explicit policy binds that name to a
   stable physical key for seed streams, attribution and replay.
   """
   def render(world, receiver_id, input, opts) do
+    receiver_mode = Keyword.get(opts, :receiver_mode, :block)
+
     with {:ok, policy} <- SourcePolicy.parse(input, world),
          {:ok, receiver} <- select_receiver(policy.receivers, receiver_id),
          :ok <- geometric(opts),
-         {:ok, training} <-
-           SourceTraining.prepare(
-             Keyword.get(opts, :receiver_mode, :block),
-             policy,
-             Keyword.get(opts, :seed, Chronos.RunState.Options.default_seed()),
-             Keyword.fetch!(opts, :tick),
-             @sample_count
-           ) do
+         :ok <- SourcePolicy.validate_receiver(policy, receiver_mode) do
+      training =
+        SourceTraining.prepare(
+          receiver_mode,
+          policy,
+          Keyword.get(opts, :seed, Chronos.RunState.Options.default_seed()),
+          Keyword.fetch!(opts, :tick),
+          @sample_count
+        )
+
       {:ok, render_receiver(world, receiver, policy, training, opts)}
     end
   end
@@ -63,7 +67,7 @@ defmodule Chronos.SourceExperiment do
       {:error,
        %SourcePolicy.Error{
          field: "channel_model",
-         message: "Source policy v1 supports the geometric channel only."
+         message: "Explicit source policies support the geometric channel only."
        }}
     end
   end
@@ -149,6 +153,7 @@ defmodule Chronos.SourceExperiment do
           source_powers,
           selection,
           receiver_report,
+          SourcePolicy.model(policy),
           opts
         ),
       dsp_path_set: SourcePaths.rendered(selection, receiver, policy_name),
@@ -165,7 +170,10 @@ defmodule Chronos.SourceExperiment do
   end
 
   defp waveform_groups(%{mode: :synchronized_shared} = policy, entries) do
-    [{":shared", policy.shared_waveform_seed, hd(policy.sources).modulation, entries}]
+    [
+      {SourceWaveform.shared_key(), policy.shared_waveform_seed, hd(policy.sources).modulation,
+       entries}
+    ]
   end
 
   defp waveform_groups(%{mode: :independent} = policy, entries) do
@@ -193,7 +201,7 @@ defmodule Chronos.SourceExperiment do
     estimate.clean
   end
 
-  defp totals(%{mode: :synchronized_shared}, [{":shared", power}]), do: {power, 0.0}
+  defp totals(%{mode: :synchronized_shared}, [{_key, power}]), do: {power, 0.0}
 
   defp totals(%{mode: :independent} = policy, powers) do
     Enum.reduce(powers, {0.0, 0.0}, fn
@@ -219,7 +227,17 @@ defmodule Chronos.SourceExperiment do
   defp zero_samples(count), do: List.duplicate({0.0, 0.0}, count)
   defp sum(a, b), do: Enum.zip_with(a, b, fn {ar, ai}, {br, bi} -> {ar + br, ai + bi} end)
 
-  defp describe(signal, interference, noise, observed, source_powers, selection, report, opts) do
+  defp describe(
+         signal,
+         interference,
+         noise,
+         observed,
+         source_powers,
+         selection,
+         report,
+         model,
+         opts
+       ) do
     absolute? = Physics.link_budget_mode(opts) == :absolute
     power = if absolute?, do: &Physics.sample_power_dbm/1, else: & &1
     {snr_state, snr_db} = ratio(signal, noise, "no_noise")
@@ -246,7 +264,7 @@ defmodule Chronos.SourceExperiment do
           else: "unknown_omitted_paths"
         ),
       estimator: "finite_block_iid_v1",
-      source_model: "cochannel_v1",
+      source_model: model,
       noise_model: if(absolute?, do: "thermal_290k_plus_noise_figure", else: "configured_awgn"),
       power_estimate_window:
         if(report, do: "full_capture_iid_reference", else: "raw_block_iid_reference"),

@@ -1,7 +1,7 @@
 defmodule Chronos.CLI.SourceResult do
   @moduledoc false
 
-  alias Chronos.{DSP, Export, Project, RunState}
+  alias Chronos.{DSP, Export, Project, RunState, SourcePolicy}
 
   @schema_version 1
   @format "chronos-cochannel-result"
@@ -35,7 +35,7 @@ defmodule Chronos.CLI.SourceResult do
         snr: "dB",
         sinr: "dB"
       },
-      limitations: @limitations ++ receiver_limitations(experiment.mode),
+      limitations: @limitations ++ receiver_limitations(experiment),
       observations: Enum.map(frames, &observation/1)
     }
   end
@@ -53,16 +53,23 @@ defmodule Chronos.CLI.SourceResult do
       else: identity
   end
 
-  defp receiver_limitations(:timing_aligned) do
+  defp receiver_limitations(%{mode: :timing_aligned, canonical: source}) do
+    packet =
+      if SourcePolicy.shared_timing?(source) do
+        "All synchronized sources transmit the same fixed training and seeded payload. Their retained paths add coherently; AWGN is added once at the receiver."
+      else
+        "Only the serving source sends the fixed training packet. Independent interferers and AWGN are present in the raw capture."
+      end
+
     [
       "SNR and SINR are unit-energy IID reference estimates, not measurements of the packet, training window or post-equalization quality.",
-      "Only the serving source sends the fixed training packet. Independent interferers and AWGN are present in the raw capture.",
+      packet,
       "This timing receiver assumes stationary residuals and a locally static channel over lags 0 through 16. Weak or ambiguous training may yield no decisions.",
       "BER describes the evaluated bits in this capture, not an error probability."
     ]
   end
 
-  defp receiver_limitations(_mode),
+  defp receiver_limitations(_experiment),
     do: ["No receiver acquisition, equalization or BER in source-only mode."]
 
   defp observation(frame) do

@@ -1,0 +1,19 @@
+{
+  "format": "chronos-experiment",
+  "version": 1,
+  "source_policy": {
+    "version": 2,
+    "mode": "synchronized_shared",
+    "serving_source_key": "west",
+    "shared_waveform_seed": 64,
+    "sources": [
+      {"key": "west", "node_id": "tx-west", "waveform_seed": null, "tx_power_dbm": 10, "tx_gain_dbi": 0, "phase_rad": 0, "modulation": "bpsk"},
+      {"key": "east", "node_id": "tx-east", "waveform_seed": null, "tx_power_dbm": 10, "tx_gain_dbi": 0, "phase_rad": 0, "modulation": "bpsk"}
+    ],
+    "receivers": [
+      {"key": "middle", "node_id": "center"},
+      {"key": "side", "node_id": "desk"}
+    ]
+  },
+  "receiver_policy": {"version": 1, "mode": "timing-aligned-1"}
+}
