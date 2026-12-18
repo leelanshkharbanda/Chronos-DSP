@@ -176,6 +176,8 @@ def smoke(original, root):
             cookie = cookie_header.split(";", 1)[0]
             status, headers, html = request(port, "/", headers={"Cookie": cookie})
             assert status == 200 and '/assets/app.js' in html
+            status, _, start = request(port, "/studio", headers={"Cookie": cookie})
+            assert status == 200 and 'id="open-local-projects"' in start, start
             status, private_headers, projects = request(port, "/studio/projects", headers={"Cookie": cookie})
             assert status == 200 and 'id="project-new"' in projects, projects
             assert private_headers["cache-control"] == "no-store"

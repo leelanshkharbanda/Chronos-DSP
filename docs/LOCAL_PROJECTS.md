@@ -75,7 +75,7 @@ and long-running storage use still need qualification.
 
 ## Using projects in Studio
 
-The authenticated desktop launcher opens **Projects**. New starts a paused
+From the authenticated desktop start page, choose **Open projects**. New starts a paused
 workbench; Open shows the manual save and any backup or recovery copy. Recent
 saves are ordered by the saved snapshot's modification time. The public site
 does not expose project routes.

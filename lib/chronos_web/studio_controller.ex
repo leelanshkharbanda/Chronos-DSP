@@ -4,7 +4,8 @@ defmodule ChronosWeb.StudioController do
   use Phoenix.Component
 
   def show(conn, _params) do
-    html(conn, entry(%{}) |> Phoenix.HTML.Safe.to_iodata())
+    assigns = %{local_projects?: ChronosWeb.LocalProjects.local_request?(conn)}
+    html(conn, entry(assigns) |> Phoenix.HTML.Safe.to_iodata())
   end
 
   defp entry(assigns) do
@@ -27,9 +28,16 @@ defmodule ChronosWeb.StudioController do
           <h1>Start a session</h1>
           <div class="studio-entry-layout">
             <section class="studio-entry-session" aria-labelledby="studio-workbench-title">
-              <h2 id="studio-workbench-title">Workbench</h2>
-              <p>Open the simulator, choose a scene or import a configuration from Config.</p>
-              <a id="open-workbench" class="studio-entry-link" href="/">Open workbench <span aria-hidden="true">→</span></a>
+              <h2 id="studio-workbench-title"><%= if @local_projects?, do: "Projects", else: "Workbench" %></h2>
+              <%= if @local_projects? do %>
+                <p>Start a project, reopen a saved measurement or recover an interrupted draft. Projects stay on this computer.</p>
+                <a id="open-local-projects" class="studio-entry-link is-primary" href="/studio/projects">
+                  Open projects <span aria-hidden="true">→</span>
+                </a>
+              <% else %>
+                <p>Open the simulator, choose a scene or import a configuration from Config.</p>
+                <a id="open-workbench" class="studio-entry-link" href="/">Open workbench <span aria-hidden="true">→</span></a>
+              <% end %>
             </section>
             <section class="studio-entry-lab" aria-labelledby="studio-entry-lab-title">
               <div class="studio-entry-diagram">
