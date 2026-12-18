@@ -183,8 +183,16 @@ defmodule Chronos.Project.StoreDisk do
          name: header.name,
          saved_revision: revision(state.saved),
          autosave_revision: revision(state.autosave),
-         backup_revision: revision(state.backup)
+         backup_revision: revision(state.backup),
+         updated_at: modified_at(dir, state.saved || state.autosave)
        }}
+    end
+  end
+
+  defp modified_at(dir, ref) do
+    case File.lstat(blob_path(dir, ref), time: :posix) do
+      {:ok, %File.Stat{type: :regular, mtime: mtime}} -> mtime
+      _ -> 0
     end
   end
 

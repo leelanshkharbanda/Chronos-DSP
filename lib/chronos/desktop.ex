@@ -48,10 +48,10 @@ defmodule Chronos.Desktop do
 
   defp launch(opts) do
     with {:ok, _} <- Application.ensure_all_started(:plug_crypto),
-         {:ok, secret, scenes} <- PrivateState.open() do
+         {:ok, secret, scenes, projects} <- PrivateState.open() do
       case probe(opts.port, secret) do
         {:ok, id} -> ready(opts, secret, id, :existing)
-        :closed -> start(opts, secret, scenes)
+        :closed -> start(opts, secret, scenes, projects)
         :unverified -> occupied(opts.port)
       end
     else
@@ -69,10 +69,10 @@ defmodule Chronos.Desktop do
     end
   end
 
-  defp start(opts, secret, scenes) do
+  defp start(opts, secret, scenes, projects) do
     if not Node.alive?() and native_ready?() do
       id = Session.nonce()
-      configure(opts.port, secret, id, scenes)
+      configure(opts.port, secret, id, scenes, projects)
 
       case Application.ensure_all_started(:chronos) do
         {:ok, _apps} ->
@@ -117,8 +117,13 @@ defmodule Chronos.Desktop do
     _ -> false
   end
 
-  defp configure(port, secret, id, scenes) do
-    Application.put_env(:chronos, :desktop, %{secret: secret, instance: id, port: port})
+  defp configure(port, secret, id, scenes, projects) do
+    Application.put_env(:chronos, :desktop, %{
+      secret: secret,
+      instance: id,
+      port: port,
+      project_root: projects
+    })
     Application.put_env(:chronos, :require_nif, true)
     Application.put_env(:chronos, :scene_dir, scenes)
     Application.put_env(:chronos, :client_ip, [])

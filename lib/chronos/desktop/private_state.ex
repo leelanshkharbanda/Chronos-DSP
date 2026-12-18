@@ -12,8 +12,10 @@ defmodule Chronos.Desktop.PrivateState do
          :ok <- private_dir(root, uid),
          scenes = Path.join(root, "scenes"),
          :ok <- private_dir(scenes, uid),
+         projects = Path.join(root, "projects"),
+         :ok <- private_dir(projects, uid),
          {:ok, secret} <- secret(root, uid) do
-      {:ok, secret, scenes}
+      {:ok, secret, scenes, projects}
     else
       _ -> {:error, :private_state}
     end

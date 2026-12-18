@@ -92,6 +92,28 @@ defmodule Chronos.Project.Store do
     end)
   end
 
+  @doc "Reads the saved and recovery copies of a project from the same committed generation."
+  def versions(%__MODULE__{} = store, id) do
+    StoreDisk.read(store.root, id, fn dir, _generation, state ->
+      with {:ok, saved} <- version(dir, state.saved),
+           {:ok, autosave} <- version(dir, state.autosave),
+           {:ok, backup} <- version(dir, state.backup) do
+        {:ok, %{saved: saved, autosave: autosave, backup: backup}}
+      end
+    end)
+  end
+
+  defp version(_dir, nil), do: {:ok, nil}
+
+  defp version(dir, ref) do
+    case StoreDisk.load(dir, ref) do
+      {:ok, snapshot} -> {:ok, %{revision: ref.revision, snapshot: snapshot}}
+      # Retry if a concurrent writer retired the referenced blob. The caller
+      # may still open an unaffected saved copy through open_project/2.
+      {:error, _} = failure -> failure
+    end
+  end
+
   @doc "Saves to a new local ID, leaving the source and its backup untouched."
   def save_as(%__MODULE__{} = store, %Draft{snapshot: snapshot}, name) do
     with {:ok, copy} <- new(snapshot.project, name, snapshot.notes),
