@@ -81,6 +81,29 @@ digest failed before activation. An internally checksummed candidate with
 an intentionally broken NIF failed the staging probe without replacing
 the selected release or touching user data.
 
+### Clean command-line consumer
+
+The exact `7b7417091fda885320f862085ea0a56a1fe8e979` Linux archive
+(SHA-256 `b106a1aa870cb8412a8e1d58d7efa36d359edd4bf4bb1e091fd59f1a80945669`)
+installed and uninstalled in a fresh digest-pinned Debian 13.8 x86-64
+filesystem (`python:3.13-slim-trixie`, manifest
+`sha256:e123d49d13f666b842ae2b925bf30703910481c67c89edc0a6b42e09d2b2168d`).
+The consumer ran as UID/GID 1000 without capabilities, developer
+toolchains, a browser, or a Docker daemon. The namespace had only
+loopback. This is a clean user/filesystem test on the VM's kernel, not
+a second physical computer or a signed installer.
+
+The packaged native runner replayed both wall cases in all four
+formats. All 2,816 complex pairs matched the golden binary32 digest and
+both stored tick-7 blocks were exact. It refused a request before the
+saved tick, an unknown format, unsupported schema 999, replacing the
+input file as output, and a nonexistent output directory; no refusal
+changed existing files or wrote output to stdout. The configured sweep
+returned 130 on actual SIGTERM, preserved the previous destination and
+three valid rows, then resumed to 32 results identical to an uninterrupted
+run. Release checks for the notice-bearing derivative are recorded in
+[the distribution inventory](DISTRIBUTION-NOTICES.md).
+
 The source-only lifecycle script `scripts/test_linux_trial_install.py`
 consumes those two real trial archives and the public wall fixture; run it
 as a non-root user in a loopback-only network namespace. It does not
