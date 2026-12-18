@@ -9,6 +9,10 @@ CSV, and WebSocket behavior is unchanged.
 
 ## Reproduce the wall comparison
 
+Use the [one-wall worksheet](labs/one-wall/participant.md) for the studio and
+terminal exercise. The [facilitator copy](labs/one-wall/facilitator.md) has
+the input pins, answer key and verification procedure.
+
 The repository includes
 [`open-field-wall.chronos.json`](../examples/projects/open-field-wall.chronos.json).
 The file captures the Studio session's wall edit and settings. The runner
