@@ -26,12 +26,16 @@ const UndoKeys = {
       benchViews.baseline = accepted?.view ?? null;
       window.dispatchEvent(new CustomEvent("chronos:bench-baseline", { detail: accepted?.frame ?? null }));
       benchViews.variant = null;
-      if (accepted?.view?.focusId === "wall-lab-pin") focusBench("wall-lab-add");
-      toast(caseName ? "Pinned " + caseName + " at tick " + tick + "." : "Baseline pinned.");
+      const guided = accepted?.view?.focusId === "wall-lab-pin";
+      const next = guided && document.getElementById("wall-lab-add") ? "wall-lab-add" : guided ? "wall-lab-compare" : null;
+      if (next) focusBench(next);
+      const pinned = caseName ? "Pinned " + caseName + " at tick " + tick + "." : "Baseline pinned.";
+      const instruction = next === "wall-lab-add" ? " Next: Add concrete wall." : next ? " Next: Compare." : "";
+      toast(pinned + instruction);
     });
     this.handleEvent("baseline_pin_rejected", ({ frame_revision: revision }) => {
       if (pendingBaseline?.revision === revision) pendingBaseline = null;
-      toast("The frame changed before Pin. Pause and try again.");
+      toast("The frame changed before pinning. Pin the current frame again.");
     });
     this.handleEvent("baseline_cleared", () => {
       pendingBaseline = null;
@@ -39,7 +43,7 @@ const UndoKeys = {
       benchViews.variant = null;
       window.dispatchEvent(new CustomEvent("chronos:bench-baseline", { detail: null }));
       publishBaselineCoverage(null);
-      toast("Baseline cleared");
+      toast("Baseline cleared.");
     });
     this.handleEvent("bench_focus", ({ target }) => focusBench(target));
     this.handleEvent("bench_comparison_opened", ({ reused, frame_revision: revision }) => {
@@ -90,16 +94,9 @@ const UndoKeys = {
 let toastTimer = null;
 
 function toast(msg) {
-  let el = document.getElementById("toast");
-  if (!el) {
-    el = document.createElement("div");
-    el.id = "toast";
-    el.className = "toast";
-    el.setAttribute("role", "status");
-    el.setAttribute("aria-live", "polite");
-    document.body.appendChild(el);
-  }
-  el.textContent = msg;
+  const el = document.getElementById("toast");
+  if (!el) return;
+  if (el.textContent !== msg) el.textContent = msg;
   el.classList.add("is-on");
   if (toastTimer) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {

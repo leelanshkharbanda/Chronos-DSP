@@ -1418,7 +1418,7 @@ defmodule ChronosWeb.SimLive do
                       phx-click="pin_baseline"
                       phx-value-frame_revision={@frame_revision}
                     >
-                      Pin baseline
+                      Pin baseline for this lab
                     </button>
                   <% @frame.walls == [] -> %>
                     <p>Add the default concrete wall at x = 0.70 m.</p>

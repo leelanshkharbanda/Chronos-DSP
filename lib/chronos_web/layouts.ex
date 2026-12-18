@@ -33,6 +33,7 @@ defmodule ChronosWeb.Layouts do
         </script>
       </head>
       <body>
+        <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
         <%= @inner_content %>
 
         <script src="/phoenix/phoenix.js"></script>
