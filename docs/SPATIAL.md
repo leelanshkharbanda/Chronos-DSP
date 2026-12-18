@@ -83,6 +83,17 @@ the RF report summarize each segment separately; no arithmetic mixes power
 units. The RSSI mean is descriptive for the displayed unit (for dBm, it is the
 mean of logged readings, not a linear energy average expressed back in dBm).
 
+If you parse an older Walk-Test download, update the reader for JSON
+`schema_version: 2` and read CSV by column name. The export is not byte-compatible
+with v1.
+
+| Older Walk-Test export | Read in v2 |
+| --- | --- |
+| JSON `stats.count` | `samples.length` for the whole walk or `segments[].count` for one segment. Group rows by `segment_id`. |
+| JSON `stats.unit`, `rssiMin`, `rssiAvg`, `rssiMax` within `stats` | `segments[].power_unit` and each segment's `rssi.min`, `rssi.mean`, `rssi.max`. `rssi.count` counts finite readings; missing readings aren't zero. There is no pooled power average across segments. |
+| JSON `metric`, `tick` (or `export_frame_tick`) | `display_metric`, `export_frame_tick`. For measurement time, keep each sample's own `tick` and `t_s`. |
+| CSV `rssi_dbm`, `rssi_db` or `rssi_lin` column | One `rssi` column with `rssi_unit` on each row. Use `segment_id` and `rssi_quantity` before aggregating; an empty cell is missing. |
+
 `receiver_id` and other textual CSV cells use a protective apostrophe when
 a leading character could be treated as a spreadsheet formula. Signed
 measurement values stay numeric. For exact imported IDs or stored source-policy

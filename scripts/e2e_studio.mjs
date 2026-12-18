@@ -906,13 +906,39 @@ async function main() {
           }
           if (content) {
             const data = JSON.parse(content);
+            const samples = Array.isArray(data.samples) ? data.samples : [];
+            const segments = Array.isArray(data.segments) ? data.segments : [];
+            const groups = [];
+            for (const row of samples) {
+              if (!groups.length || groups.at(-1)[0].segment_id !== row.segment_id) groups.push([]);
+              groups.at(-1).push(row);
+            }
+            const compareStats = (stat, rows, key) => {
+              const values = rows.map((row) => row[key]).filter(Number.isFinite);
+              if (stat?.count !== values.length) return false;
+              if (!values.length) return stat.min === null && stat.mean === null && stat.max === null;
+              const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+              return stat.min === Math.min(...values) && stat.max === Math.max(...values) && Number.isFinite(stat.mean) &&
+                Math.abs(stat.mean - mean) <= 1e-12 * Math.max(1, Math.abs(mean));
+            };
             exportJson = {
               enabled: Boolean(enabled),
               filename,
-              samplesOk: Array.isArray(data.samples) && data.samples.length > 0,
-              statsOk: !!(data.stats && data.stats.count === data.samples.length),
-              sampleCount: Array.isArray(data.samples) ? data.samples.length : 0,
-              statsCount: data.stats ? data.stats.count : null
+              samplesOk: samples.length > 0,
+              statsOk: data.schema_version === 2 && !Object.hasOwn(data, "stats") &&
+                Number.isInteger(data.export_frame_tick) && typeof data.display_metric === "string" &&
+                groups.length === segments.length &&
+                new Set(groups.map(([row]) => row.segment_id)).size === groups.length &&
+                segments.every((segment, index) => {
+                  const rows = groups[index];
+                  return Number.isInteger(segment.segment_id) &&
+                    segment.segment_id === rows[0].segment_id && segment.count === rows.length &&
+                    segment.first_tick === rows[0].tick && segment.last_tick === rows.at(-1).tick &&
+                    rows.every((row) => row.rssi_unit === segment.power_unit && row.ratio_unit === segment.ratio_unit) &&
+                    ["rssi", "snr_db", "sinr_db"].every((key) => compareStats(segment[key], rows, key));
+                }),
+              sampleCount: samples.length,
+              segmentCount: segments.length
             };
           }
         }
@@ -923,7 +949,7 @@ async function main() {
             samplesOk: false,
             statsOk: false,
             sampleCount: 0,
-            statsCount: null
+            segmentCount: 0
           };
         }
       } catch {}
@@ -937,7 +963,7 @@ async function main() {
           exportJson.statsOk
         ),
         exportJson
-          ? `enabled=${exportJson.enabled} file="${exportJson.filename}" samples=${exportJson.sampleCount} stats.count=${exportJson.statsCount}`
+          ? `enabled=${exportJson.enabled} file="${exportJson.filename}" samples=${exportJson.sampleCount} unit-safe segments=${exportJson.segmentCount}`
           : '#walk-test [data-walk-action="export-json"] download check failed'
       );
     }
