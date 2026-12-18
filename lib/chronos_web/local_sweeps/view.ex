@@ -4,8 +4,9 @@ defmodule ChronosWeb.LocalSweeps.View do
 
   alias Phoenix.LiveView.JS
 
-  alias Chronos.Sweep.Plan
-  alias ChronosWeb.LocalSweeps.{Input, Store}
+  alias Chronos.RunState.Options
+  alias Chronos.Sweep.{Plan, Results}
+  alias ChronosWeb.LocalSweeps.{Input, Plot, Store}
 
   attr(:source, :map, required: true)
   attr(:item, :map, required: true)
@@ -15,11 +16,19 @@ defmodule ChronosWeb.LocalSweeps.View do
   attr(:materials, :list, required: true)
 
   def builder(assigns) do
+    {minimum, maximum} = Options.tx_power_range()
+
+    assigns =
+      assign(assigns,
+        power_sources: Plan.power_sources(assigns.item),
+        power_range: "#{minimum} to #{maximum}"
+      )
+
     ~H"""
     <header class="sweep-heading">
       <p class="sweep-kicker">Local studies / <%= @source.name %></p>
-      <h1>Materials × carrier</h1>
-      <p class="project-muted">Change one wall’s material and compare receiver observations across frequencies and seeds.</p>
+      <h1>Parameter sweep</h1>
+      <p class="project-muted">Compare a saved case across material, carrier frequency, transmitter power and seeds.</p>
     </header>
     <div class="sweep-builder">
       <section class="sweep-sheet" aria-labelledby="sweep-input-heading">
@@ -61,6 +70,24 @@ defmodule ChronosWeb.LocalSweeps.View do
             <label for="sweep-carriers">Carrier frequencies (Hz)</label>
             <input id="sweep-carriers" name="sweep[carrier_hz]" value={@form["carrier_hz"]} placeholder={@item.settings.carrier_freq_hz} maxlength="512" aria-describedby="sweep-carriers-help" />
             <p id="sweep-carriers-help" class="project-muted">Comma-separated whole numbers, for example 2400000000, 5800000000. Blank keeps the saved carrier.</p>
+          </div>
+          <div class="sweep-field">
+            <label for="sweep-tx-powers">Transmitter powers (dBm)</label>
+            <input id="sweep-tx-powers" name="sweep[tx_power_dbm]" value={@form["tx_power_dbm"]} placeholder={if(@power_sources == [], do: @item.settings.tx_power, else: "Keep saved powers")} maxlength="512" aria-describedby="sweep-tx-powers-help"/>
+            <p id="sweep-tx-powers-help" class="project-muted">
+              Enter comma-separated whole values from <%= @power_range %> dBm. Blank keeps the saved power settings.
+              <%= if @power_sources == [], do: "The same setting applies to each transmitter.", else: "Choose the one named transmitter to vary. All others are unchanged." %>
+              Relative receiver modes still show linear power, not dBm.
+            </p>
+          </div>
+          <div :if={@power_sources != []} class="sweep-field">
+            <label for="sweep-tx-source">Transmitter to vary</label>
+            <select id="sweep-tx-source" name="sweep[tx_source_key]">
+              <option value="" selected={@form["tx_source_key"] == ""}>Keep all saved powers</option>
+              <option :for={source <- @power_sources} value={source.source_key} selected={@form["tx_source_key"] == source.source_key}>
+                <%= source.source_key %> (<%= source.transmitter_id %>) · <%= source.saved_dbm %> dBm saved
+              </option>
+            </select>
           </div>
           <fieldset>
             <legend>Receivers</legend>
@@ -133,6 +160,10 @@ defmodule ChronosWeb.LocalSweeps.View do
       <div><dt>Wall</dt><dd><%= @details.wall_id || "Unchanged" %></dd></div>
       <div><dt>Materials</dt><dd><%= axis(@details.axes.materials) %></dd></div>
       <div><dt>Carrier (Hz)</dt><dd><%= axis(@details.axes.carrier_hz) %></dd></div>
+      <div :if={@details[:power_target]}>
+        <dt>Transmitter power (dBm)</dt>
+        <dd id="sweep-power-axis"><%= axis(@details.axes.tx_power_dbm) %> · <%= power_target(@details.power_target) %> · saved <%= @details.power_target.saved_dbm %> dBm</dd>
+      </div>
       <div><dt>Receivers</dt><dd><%= axis(@details.axes.receiver_ids) %></dd></div>
       <div><dt>Ticks (0.1 s)</dt><dd><%= axis(@details.axes.ticks) %></dd></div>
       <div><dt>Base seeds</dt><dd><%= axis(@details.axes.seeds) %></dd></div>
@@ -142,7 +173,7 @@ defmodule ChronosWeb.LocalSweeps.View do
       <div><dt>Geometry work</dt><dd><%= @details.estimate.relative_geometry_work %> / <%= @details.estimate.limits.relative_geometry_work %> relative units</dd></div>
     </dl>
     <p class="project-muted"><%= @details.seed_policy %></p>
-    <p :if={@details[:studio_setting_overrides] not in [nil, []]} class="project-muted">Fixed per-source power, gain, phase, modulation and waveform seeds come from the saved RF policy. A carrier sweep changes the common carrier, not individual sources.</p>
+    <p :if={@details[:studio_setting_overrides] not in [nil, []]} class="project-muted">Per-source gain, phase, modulation, waveform seed and serving identity stay fixed. Only the named power target can override a saved source power. A carrier sweep changes the common carrier.</p>
     <p :if={is_number(@details.wall_reflection_override_db)} class="project-muted">
       This case overrides reflection loss at <%= @details.wall_reflection_override_db %> dB. The material still controls transmission and diffraction.
     </p>
@@ -166,6 +197,7 @@ defmodule ChronosWeb.LocalSweeps.View do
         selected_input: selected,
         selected_row: view.rows[assigns.selected],
         reference: reference,
+        power_basis: Plot.power_basis(view.rows, job.plan.experiment == nil),
         url: Store.path(job.project_id, job.id),
         details: Plan.preview(job.plan)
       )
@@ -173,7 +205,7 @@ defmodule ChronosWeb.LocalSweeps.View do
     ~H"""
     <header class="sweep-heading">
       <p class="sweep-kicker">Local studies / Frozen revision <%= @job.metadata["revision"] %></p>
-      <h1>Materials × carrier</h1>
+      <h1>Parameter sweep</h1>
       <p class="project-muted"><%= @job.plan.source.id %> · <%= @job.metadata["model_version"] %> · Study <code><%= String.slice(@job.id, 0, 10) %></code></p>
     </header>
     <section class="sweep-sheet sweep-progress" aria-labelledby="sweep-progress-heading">
@@ -200,12 +232,13 @@ defmodule ChronosWeb.LocalSweeps.View do
         <div class="sweep-scroll" tabindex="0" role="region" aria-label="Scrollable case ledger">
           <table id="sweep-ledger">
             <caption class="project-screen-reader">Planned cases in fixed replay order</caption>
-            <thead><tr><th scope="col">Case</th><th scope="col">Material</th><th scope="col">Carrier (Hz)</th><th scope="col">Receiver</th><th scope="col">Tick</th><th scope="col">Base seed</th><th scope="col">State</th><th scope="col">Observed power</th><th scope="col">Block BER</th></tr></thead>
+            <thead><tr><th scope="col">Case</th><th scope="col">Material</th><th scope="col">Carrier (Hz)</th><th :if={@details[:power_target]} scope="col">TX power (dBm)</th><th scope="col">Receiver</th><th scope="col">Tick</th><th scope="col">Base seed</th><th scope="col">State</th><th scope="col">Observed power</th><th scope="col">Block BER</th></tr></thead>
             <tbody>
               <tr :for={run <- @job.plan.runs} id={"sweep-row-#{run.index}"} data-run-id={run.id} data-outcome={outcome(run, @view)} class={if @selected == run.id, do: "is-selected"}>
                 <th scope="row"><button type="button" class="project-button" aria-label={"Inspect case #{run.index}"} aria-pressed={to_string(@selected == run.id)} phx-click="select" phx-value-id={run.id}><%= run.index %></button></th>
                 <td><%= run.material || "Unchanged" %></td>
                 <td><%= run.carrier_hz %></td>
+                <td :if={@details[:power_target]}><%= run.tx_power_dbm %></td>
                 <td><%= run.receiver_id || "None" %></td>
                 <td><%= run.tick %></td>
                 <td><%= run.seed %></td>
@@ -225,19 +258,25 @@ defmodule ChronosWeb.LocalSweeps.View do
     </div>
     <section class="sweep-sheet" aria-labelledby="sweep-summary-heading">
       <h2 id="sweep-summary-heading">Across-seed comparison</h2>
-      <p class="project-muted">Grouped by material, carrier, receiver and tick. Power is averaged only in linear renderer units, never dBm. Spread is a descriptive sample standard deviation, not a confidence interval. It needs two or more successful seeds.</p>
+      <p class="project-muted">Grouped by material, carrier, <%= if @details[:power_target], do: "transmitter power, " %>receiver and tick. Power is averaged only in linear renderer units, never dBm. Spread is a descriptive sample standard deviation, not a confidence interval. It needs two or more successful seeds.</p>
       <p :if={@details[:experiment]} class="project-muted">Only scored seeds contribute to BER. Capture count includes failed locks; it does not count evaluated payload symbols.</p>
+      <Plot.comparison summaries={@summaries} power_basis={@power_basis} power_target={@details[:power_target]} />
+      <h3 id="sweep-table-heading" tabindex="-1">Exact comparison table</h3>
       <div class="sweep-scroll" tabindex="0" role="region" aria-label="Scrollable summary">
         <table id="sweep-summary">
-          <caption class="project-screen-reader">Across-seed summary with block BER bars</caption>
-          <thead><tr><th scope="col">Material</th><th scope="col">Carrier (Hz)</th><th scope="col">Receiver</th><th scope="col">Tick</th><th scope="col">Seeds used / planned</th><th scope="col">Samples</th><th scope="col">Linear sample power mean / SD</th><th scope="col">Block BER mean / SD</th><th :if={@details[:experiment]} scope="col">Scored / failed sync</th></tr></thead>
+          <caption class="project-screen-reader">All planned groups in the same order as the comparison plots</caption>
+          <thead><tr><th scope="col">Group</th><th scope="col">Material</th><th scope="col">Carrier (Hz)</th><th :if={@details[:power_target]} scope="col">TX power (dBm)</th><th scope="col">Receiver</th><th scope="col">Tick</th><th scope="col">Seeds used / planned</th><th scope="col">Samples</th><th scope="col" id="sweep-summary-power-unit">
+              Sample power mean / SD
+              <span :if={@power_basis.unit} class="project-muted">(<%= @power_basis.unit %>; <%= @power_basis.window %>)</span>
+              <span :if={@power_basis.unavailable} class="project-muted">(<%= @power_basis.unavailable %>)</span>
+            </th><th scope="col" id="sweep-summary-ber-unit">Block BER mean / SD (fraction of evaluated bits in each scored block)</th><th :if={@details[:experiment]} scope="col">Scored / failed sync</th></tr></thead>
           <tbody>
-            <tr :for={summary <- @summaries}>
-              <th scope="row"><%= summary.material || "Unchanged" %></th><td><%= summary.carrier_hz %></td><td><%= summary.receiver_id || "None" %></td><td><%= summary.tick %></td>
+            <tr :for={{summary, group} <- Enum.with_index(@summaries, 1)} id={"sweep-group-#{group}"}>
+              <th scope="row">G<%= group %></th><td><%= summary.material || "Unchanged" %></td><td><%= summary.carrier_hz %></td><td :if={@details[:power_target]}><%= summary.tx_power_dbm %></td><td><%= summary.receiver_id || "None" %></td><td><%= summary.tick %></td>
               <td><%= length(summary.successful_seeds) %> / <%= length(summary.requested_seeds) %><%= if summary.failed_seeds != [], do: " (#{length(summary.failed_seeds)} failed)" %></td>
               <td><%= summary.complex_sample_count %></td>
-              <td><%= number(summary.sample_power_linear.mean) %> / <%= number(summary.sample_power_linear.sample_sd) %></td>
-              <td><meter :if={is_number(summary.block_ber.mean)} min="0" max="1" value={summary.block_ber.mean} aria-label="Mean block BER"></meter> <%= number(summary.block_ber.mean) %> / <%= number(summary.block_ber.sample_sd) %></td>
+              <td data-measure="power"><.exact_stats stats={summary.sample_power_linear} withheld={@power_basis.unavailable} /></td>
+              <td data-measure="ber"><.exact_stats stats={summary.block_ber} /></td>
               <td :if={@details[:experiment]}><%= summary.block_ber.n %> / <%= length(summary.failed_sync_seeds) %></td>
             </tr>
           </tbody>
@@ -267,6 +306,20 @@ defmodule ChronosWeb.LocalSweeps.View do
     """
   end
 
+  attr(:stats, :map, required: true)
+  attr(:withheld, :string, default: nil)
+
+  defp exact_stats(assigns) do
+    ~H"""
+    <span :if={@withheld}><%= @withheld %></span>
+    <span :if={!@withheld} data-stat="mean"><%= exact_number(@stats.mean) %></span><span :if={!@withheld}> / </span><span :if={!@withheld} data-stat="sd"><%= exact_number(@stats.sample_sd) %></span>
+    """
+  end
+
+  defp exact_number(nil), do: "Not recorded"
+  defp exact_number(value) when is_float(value), do: Float.to_string(value)
+  defp exact_number(value) when is_integer(value), do: Integer.to_string(value)
+
   attr(:input, :map, required: true)
   attr(:row, :map, required: true)
   attr(:reference, :map, required: true)
@@ -278,6 +331,8 @@ defmodule ChronosWeb.LocalSweeps.View do
     <dl class="sweep-facts">
       <div><dt>Case ID</dt><dd><code id="sweep-selected-id"><%= @input.id %></code></dd></div>
       <div><dt>Inputs vs saved</dt><dd><%= differences(@plan, @input) %></dd></div>
+      <div :if={@plan.power_target}><dt>Transmitter power</dt><dd><%= @input.tx_power_dbm %> dBm · <%= power_target(@plan.power_target) %></dd></div>
+      <div :if={@input[:tx_source_key]}><dt>Effective RF policy</dt><dd><code><%= @input.experiment_sha256 %></code></dd></div>
     </dl>
     <p :if={!@row} class="project-muted">No recorded observation yet.</p>
     <p :if={@row && @row["status"] == "error"} id="sweep-selected-error" class="project-warning">
@@ -302,9 +357,13 @@ defmodule ChronosWeb.LocalSweeps.View do
         <dt>Power vs case <%= @reference["index"] %></dt>
         <dd id="sweep-power-delta" data-reference-id={@reference["id"]} data-value={power_delta(@row, @reference)}><%= comparable_power(@row, @reference) %></dd>
       </div>
-      <div :if={@plan.experiment}>
+      <div>
         <dt>Comparison basis</dt>
         <dd><%= if @reference, do: "Same receiver, tick and base seed", else: "No other recorded case at the same receiver, tick and base seed" %></dd>
+      </div>
+      <div :if={@reference}>
+        <dt>Inputs vs case <%= @reference["index"] %></dt>
+        <dd><%= comparison_differences(@reference, @row) %></dd>
       </div>
     </dl>
     """
@@ -361,9 +420,6 @@ defmodule ChronosWeb.LocalSweeps.View do
       "full_capture_before_correction" -> "Full capture, before correction"
     end
   end
-
-  defp reference(%{experiment: nil, runs: runs}, _selected, rows),
-    do: Enum.find_value(runs, &successful(rows[&1.id]))
 
   defp reference(%{runs: runs}, selected, rows) when not is_nil(selected) do
     Enum.find_value(runs, fn run ->
@@ -445,21 +501,36 @@ defmodule ChronosWeb.LocalSweeps.View do
 
   defp number(value), do: to_string(value)
 
-  defp differences(plan, run) do
-    labels = [
-      {:material, "material", plan.wall && to_string(plan.wall.material)},
-      {:carrier_hz, "carrier (Hz)", plan.source.settings.carrier_freq_hz},
-      {:receiver_id, "receiver", plan.source.receiver_id},
-      {:tick, "tick", plan.source.settings.tick},
-      {:seed, "base seed", plan.source.settings.seed}
-    ]
+  defp power_target(%{source_key: nil}), do: "same setting for each transmitter"
+  defp power_target(%{source_key: key, transmitter_id: id}), do: "#{key} (#{id}) only"
 
-    changed =
-      for {axis, label, before} <- labels,
-          after_value = Map.fetch!(run, axis),
-          before !== after_value,
-          do: "#{label}: #{before || "unchanged"} → #{after_value || "unchanged"}"
+  @comparison_axes [
+    {"material", "material"},
+    {"carrier_hz", "carrier (Hz)"},
+    {"tx_power_dbm", "TX power (dBm)"}
+  ]
+  @source_axes @comparison_axes ++
+                 [{"receiver_id", "receiver"}, {"tick", "tick"}, {"seed", "base seed"}]
 
-    if changed == [], do: "No differences", else: Enum.join(changed, "; ")
+  defp differences(plan, run),
+    do: describe_differences(@source_axes, Results.differences_from_source(plan, run))
+
+  defp comparison_differences(reference, row) do
+    differences =
+      for {axis, _} <- @comparison_axes,
+          reference[axis] !== row[axis],
+          into: %{},
+          do: {axis, %{"from" => reference[axis], "to" => row[axis]}}
+
+    describe_differences(@comparison_axes, differences)
+  end
+
+  defp describe_differences(labels, differences) do
+    descriptions =
+      for {axis, label} <- labels,
+          %{"from" => from, "to" => to} <- [differences[axis]],
+          do: "#{label}: #{from || "unchanged"} → #{to || "unchanged"}"
+
+    if descriptions == [], do: "No differences", else: Enum.join(descriptions, "; ")
   end
 end

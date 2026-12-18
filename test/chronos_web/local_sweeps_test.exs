@@ -84,11 +84,18 @@ defmodule ChronosWeb.LocalSweepsTest do
 
   test "unit-labelled ledger does not subtract absolute and relative powers" do
     assert {:ok, project} = Project.read(@fixture)
-    assert {:ok, plan} = Plan.new(project, @specification)
+
+    assert {:ok, plan} =
+             Plan.new(
+               project,
+               %{@specification | "seeds" => [1]} |> Map.put("tx_power_dbm", [0, 20])
+             )
+
     [first, second] = plan.runs
-    assert {:ok, absolute} = Project.render(project, "concrete-wall")
     assert {:ok, src} = Project.case_for(project, "concrete-wall")
-    normalized = %{src | settings: %{src.settings | link_budget: :normalized, seed: 2}}
+    tx_zero = %{src | settings: %{src.settings | tx_power: 0}}
+    assert {:ok, absolute} = Project.render(%{project | variants: [tx_zero]}, "concrete-wall")
+    normalized = %{src | settings: %{src.settings | link_budget: :normalized, tx_power: 20}}
     assert {:ok, relative} = Project.render(%{project | variants: [normalized]}, "concrete-wall")
 
     rows = [Results.row(plan, first, absolute), Results.row(plan, second, relative)]
@@ -118,6 +125,96 @@ defmodule ChronosWeb.LocalSweepsTest do
     assert html =~ "Incomparable units (relative_linear / dBm)"
     assert html =~ ~s(data-unit="relative_linear")
     assert html =~ "never dBm"
+    assert html =~ "TX power (dBm): 10 → 20"
+    assert html =~ "TX power (dBm): 0 → 20"
+  end
+
+  test "comparison table preserves close means, known units, measured zero and missing values" do
+    assert {:ok, project} = Project.read(@fixture)
+
+    assert {:ok, plan} =
+             Plan.new(
+               project,
+               Map.merge(@specification, %{"seeds" => [1], "ticks" => [7, 8, 9, 10]})
+             )
+
+    [first, second, third, pending] = plan.runs
+    assert {:ok, observed} = Project.render(project, "concrete-wall")
+
+    rows =
+      for {run, value} <- [{first, 0.12345671}, {second, 0.12345672}, {third, 0.0}] do
+        plan
+        |> Results.row(run, observed)
+        |> put_in(["measurement", "sample_power_linear"], value)
+        |> put_in(["measurement", "ber"], value)
+      end
+
+    html = comparison_table(project, plan, rows)
+
+    assert cell(html, first, "power", "mean") == "0.12345671"
+    assert cell(html, second, "power", "mean") == "0.12345672"
+    assert cell(html, third, "power", "mean") == "0.0"
+    assert cell(html, pending, "power", "mean") == "Not recorded"
+    assert cell(html, first, "power", "sd") == "Not recorded"
+    assert cell(html, second, "ber", "mean") == "0.12345672"
+    assert cell(html, third, "ber", "mean") == "0.0"
+    assert cell(html, pending, "ber", "mean") == "Not recorded"
+
+    assert Floki.text(Floki.find(html, "#sweep-summary-power-unit")) =~
+             "linear, referenced to 10 mW; Raw receiver block before correction"
+
+    assert Floki.text(Floki.find(html, "#sweep-summary-ber-unit")) =~ "fraction of evaluated bits"
+
+    [left, right, zero] = rows
+    stale = put_in(right, ["measurement", "observed_power_window"], "unrecognized_legacy_value")
+    mismatched = put_in(right, ["measurement", "power_unit"], "relative_linear")
+
+    for altered <- [stale, mismatched] do
+      html = comparison_table(project, plan, [left, altered, zero])
+      assert Floki.text(Floki.find(html, "#sweep-summary-power-unit")) =~ "Not comparable"
+
+      assert Floki.text(Floki.find(html, "#sweep-group-1 [data-measure='power']")) =~
+               "Not comparable"
+
+      refute cell(html, first, "power", "mean") == "0.12345671"
+      assert cell(html, first, "ber", "mean") == "0.12345671"
+    end
+  end
+
+  defp comparison_table(project, plan, rows) do
+    render_component(&View.ledger/1, %{
+      job: %{
+        id: String.duplicate("a", 64),
+        project_id: "id",
+        metadata: %{"revision" => 1, "model_version" => Project.model_version(project)},
+        plan: plan
+      },
+      view: %{
+        current: nil,
+        status: :partial,
+        progress: %{
+          completed: length(rows),
+          total: length(plan.runs),
+          succeeded: length(rows),
+          failed: 0
+        },
+        rows: Map.new(rows, &{&1["id"], &1}),
+        message: nil
+      },
+      selected: hd(plan.runs).id,
+      summaries: Results.summarize(plan, rows)
+    })
+    |> Floki.parse_fragment!()
+  end
+
+  defp cell(html, run, metric, stat) do
+    Floki.text(
+      Floki.find(
+        html,
+        "#sweep-group-#{run.index} [data-measure='#{metric}'] [data-stat='#{stat}']"
+      )
+    )
+    |> String.trim()
   end
 
   test "interprets blank as one saved trial and rejects mixing explicit seeds and repetition" do
@@ -130,5 +227,15 @@ defmodule ChronosWeb.LocalSweepsTest do
 
     assert {:error, %{field: "repetitions"}} =
              Input.spec(item, %{blank | "seeds" => "1, 8", "repetitions" => "2"})
+
+    power = Input.form(%{"tx_power_dbm" => "0, 30", "carrier_hz" => "2400000000, 5800000000"})
+    assert {:ok, power_spec} = Input.spec(item, power)
+    assert {:ok, power_plan} = Plan.new(project, power_spec)
+
+    assert %{case_count: 4, axes: %{tx_power_dbm: [0, 30]}, units: %{tx_power_dbm: "dBm"}} =
+             Plan.preview(power_plan)
+
+    assert {:error, %{field: "tx_power_dbm"}} =
+             Input.spec(item, %{power | "tx_power_dbm" => "12.5"})
   end
 end
