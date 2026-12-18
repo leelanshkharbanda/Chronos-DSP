@@ -3562,7 +3562,7 @@ html[data-bench-inspector="closed"] .measurement-shell .rail-splitter { display:
   font-size: 12px;
 }
 .bench-plot-controls[hidden], .bench-plot-controls [hidden] { display: none; }
-.bench-plot-controls [role="group"] { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; }
+.bench-plot-controls [role="group"]:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; }
 .bench-plot-controls [data-plot-row-controls] { flex-basis: 100%; }
 .bench-plot-controls input { width: 76px; }
 .bench-plot-controls [data-plot-value] { font-family: var(--font-mono); overflow-wrap: anywhere; }

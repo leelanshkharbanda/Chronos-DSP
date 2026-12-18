@@ -288,6 +288,12 @@ async function qualifyAuthoredPair(page, origin) {
   await link(page, "Open projects").press("Enter");
   await link(page, "New blank project").press("Enter");
   await waitFrame(page, 0);
+  await choosePlot(page, "H(f)", "hf");
+  assert.deepEqual((await drawnPlot(page, "hf")).rows, []);
+  assert.match(await page.locator("[data-plot-readout]").innerText(), /No plot rows/);
+  assert(await page.getByRole("button", { name: "Export plot CSV" }).isDisabled());
+  await choosePlot(page, "Waveform", "waveform");
+  checks.push("blank-no-path-channel-response-is-missing-not-a-false-flat-trace");
   await openInspector(page, "Scene & Walls");
   const editor = page.locator("#world-authoring");
   await editor.locator(":scope > summary").press("Enter");
@@ -411,6 +417,7 @@ async function qualifyDenseEdit(page) {
     await button(page, "Add exact wall").press("Enter");
     await page.waitForFunction((count) => window.lastFrame.walls.length === count, count);
   }
+  await builder.locator("summary").press("Enter");
   const stage = page.getByRole("application", { name: "Interactive 3D propagation stage" });
   const selection = page.getByRole("combobox", { name: "Edit object", exact: true });
   const options = (await selection.getByRole("option").allTextContents()).map((text) => text.trim());
@@ -439,13 +446,24 @@ async function qualifyDenseEdit(page) {
   assert(!await page.locator("#bench-los-blocked").isVisible());
   await assertSelected();
   assert.equal(await selection.inputValue(), "wall:wall_1");
-  if (evidenceArg) await page.screenshot({ path: join(evidenceArg, "authored-20-walls-height-aware-1600.png") });
+  await page.waitForFunction(() => window.__qaPlanLabels?.some((text) => text.startsWith("wall_1 · concrete")));
+  const labels = await page.evaluate(() => window.__qaPlanLabels);
+  assert(labels.includes("TX · tx1") && labels.includes("RX · rx1"));
+  assert.equal(labels.filter((text) => /^(Wall|wall_)/.test(text)).length, 1);
+  assert(!await page.locator("[data-plot-row-controls]").isVisible());
+  if (evidenceArg) {
+    await wall.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(evidenceArg, "authored-20-walls-height-aware-1600.png") });
+  }
   await button(page, "3D").press("Enter");
   await stage.waitFor({ state: "visible" });
   const returned = await cameraOf(stage);
   assert.equal(returned.focusedNode, camera.focusedNode);
   for (const key of ["position", "target"]) assert(returned[key].every((value, i) => Math.abs(value - camera[key][i]) < 1e-7));
   await assertSelected();
+  await stage.locator(".scene-3d-label.is-wall:visible").waitFor();
+  assert.deepEqual(await stage.locator(".scene-3d-label.is-wall:visible").allTextContents(), ["wall_1 · concrete"]);
+  if (evidenceArg) await page.screenshot({ path: join(evidenceArg, "authored-20-walls-3d.png") });
   checks.push("20-studio-authored-walls-tx-label-blocked-los-height-alternate-stable-selection-and-camera");
 }
 
@@ -564,6 +582,17 @@ async function main() {
   browser = await launchChromium();
   const context = await browser.newContext({
     viewport: { width: 1280, height: 900 }, colorScheme: "dark", reducedMotion: "reduce",
+  });
+  await context.addInitScript(() => {
+    const { clearRect, fillText } = CanvasRenderingContext2D.prototype;
+    CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+      if (this.canvas.parentElement?.id === "sim-canvas") window.__qaPlanLabels = [];
+      return clearRect.apply(this, args);
+    };
+    CanvasRenderingContext2D.prototype.fillText = function (label, ...args) {
+      if (this.canvas.parentElement?.id === "sim-canvas") window.__qaPlanLabels?.push(String(label));
+      return fillText.call(this, label, ...args);
+    };
   });
   const page = await context.newPage();
   page.on("pageerror", (error) => problems.push(error.message));

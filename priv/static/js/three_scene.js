@@ -2,7 +2,7 @@
 
 import { loadFloorReference, updateFloorReference3D } from "./floor_reference.js";
 import { editHeight, editXY } from "./authoring_geometry.js";
-import { measurementVolume, stageOptions } from "./bench_stage.js";
+import { ALL_WALL_LABEL_LIMIT, measurementVolume, stageOptions } from "./bench_stage.js";
 import { lightBenchPalette } from "./bench_theme.js";
 import { clamp, formatNumber, normalizeHeatMetric, readChronosUiState, writeChronosUiState } from "./shared.js";
 import {
@@ -839,7 +839,7 @@ export const ThreeScene = {
     if (!this.camera || !this.THREE) return;
     const labels = [];
     const pushLabel = (label) => {
-      if (label && label.element) labels.push(label);
+      if (label?.visible && label.element) labels.push(label);
     };
     if (this.nodes) this.nodes.forEach((entry) => pushLabel(entry.label));
     if (this.walls) this.walls.forEach((entry) => pushLabel(entry.label));
@@ -2424,9 +2424,11 @@ export const ThreeScene = {
   updateWallSelectionEmphasis() {
     if (!this.walls) return;
     const selected = this.selectedWallId != null ? String(this.selectedWallId) : null;
+    const dense = this.benchMode && this.walls.size > ALL_WALL_LABEL_LIMIT;
     this.walls.forEach((entry, id) => {
       if (!entry || !entry.edge) return;
       const isSelected = selected !== null && String(id) === selected;
+      if (entry.label) entry.label.visible = !dense || isSelected;
       entry.edge.material = isSelected
         ? (this.materials.wallEdgeSelected || this.materials.wallEdge)
         : this.materials.wallEdge;
@@ -2674,7 +2676,7 @@ export const ThreeScene = {
         } else if (Number.isFinite(reflLoss)) {
           lossStr = ` · ${fmtDb(reflLoss)} dB refl`;
         }
-        entry.label.element.textContent = this.benchMode ? `Wall · ${wall.material || wall.id}` : `${wall.material || wall.id}${lossStr}`;
+        entry.label.element.textContent = this.benchMode ? `${walls.length > ALL_WALL_LABEL_LIMIT ? wall.id : "Wall"} · ${wall.material || wall.id}` : `${wall.material || wall.id}${lossStr}`;
       }
     });
 

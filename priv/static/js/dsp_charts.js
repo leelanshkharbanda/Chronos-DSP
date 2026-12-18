@@ -826,7 +826,8 @@ export const DspCharts = {
       Number.isFinite(Number(metricsForHf.bandwidth_hz)) && Number(metricsForHf.bandwidth_hz) > 0
         ? Number(metricsForHf.bandwidth_hz)
         : sampleRate;
-    const hf = buildHfData(frame.paths || [], carrierHz, bandwidthHz);
+    const modeledPaths = frame.paths || [];
+    const hf = modeledPaths.length ? buildHfData(modeledPaths, carrierHz, bandwidthHz) : { items: [], bcHz: null, notch: null };
     this._lastHf = { points: hf.items };
     this._sampleRate = sampleRate;
     this.currentSampleRate = sampleRate;
@@ -1041,7 +1042,7 @@ export const DspCharts = {
         },
         { data: this._frozen ? this._frozen.hf : [] }
       ]
-    }, hf.notch ? `Bc ${bcLabel} · Fade ${hf.notch.db.toFixed(1)} dB` : `Bc ${bcLabel} · Flat`);
+    }, !hf.items.length ? "" : hf.notch ? `Bc ${bcLabel} · Fade ${hf.notch.db.toFixed(1)} dB` : `Bc ${bcLabel} · Flat`);
     // Floating Link-Health HUD patch (SSR values are replaced per frame).
     {
       const hudHealth = linkHealth(frame);

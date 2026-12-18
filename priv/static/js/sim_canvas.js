@@ -1,6 +1,6 @@
 "use strict";
 
-import { measurementVolume, stageOptions } from "./bench_stage.js";
+import { ALL_WALL_LABEL_LIMIT, measurementVolume, stageOptions } from "./bench_stage.js";
 import { lightBenchPalette } from "./bench_theme.js";
 import { drawFloorReference2D, loadFloorReference } from "./floor_reference.js";
 import { editLimits, editXY, rectangularPreview } from "./authoring_geometry.js";
@@ -808,6 +808,7 @@ export const SimCanvas = {
 
     let nodes = frame.nodes || [];
     let walls = frame.walls || [];
+    this.denseWalls = this.benchMode && walls.length > ALL_WALL_LABEL_LIMIT;
     const preview = this.drag && this.drag.preview;
     if (preview) {
       if (preview.kind === "node") {
@@ -1131,7 +1132,8 @@ export const SimCanvas = {
     // v2.8.0 selected-wall glow: a crisp wider stroke behind the wall
     // segment (base width + 4 at 0.55 alpha) in the palette accent, drawn
     // before the normal stroke so the fill/edge stay on top.
-    if (this.selectedWallId && String(wall.id) === String(this.selectedWallId)) {
+    const selected = this.selectedWallId != null && String(wall.id) === String(this.selectedWallId);
+    if (selected) {
       ctx.save();
       ctx.globalAlpha = 0.55;
       ctx.lineWidth = wallStyle.width + 4;
@@ -1145,6 +1147,10 @@ export const SimCanvas = {
     ctx.strokeStyle = COLORS.wallStroke;
     ctx.stroke();
     ctx.setLineDash([]);
+    if (this.denseWalls && !selected) {
+      ctx.restore();
+      return;
+    }
 
     const txLoss = Number(wall.transmission_loss_db);
     const reflLoss = Number(wall.reflection_loss_db ?? wall.loss_db ?? wall.attenuation_db);
@@ -1158,7 +1164,7 @@ export const SimCanvas = {
       lossText = `${fmtDb(reflLoss)} dB refl · `;
     }
     const zText = `z ${formatNumber(meanZ(wall.vertices))} m`;
-    const labelText = this.benchMode ? `Wall · ${wall.material || wall.id} · ${zText}` : `${material}${lossText}${zText}`;
+    const labelText = this.benchMode ? `${this.denseWalls ? wall.id : "Wall"} · ${wall.material || wall.id} · ${zText}` : `${material}${lossText}${zText}`;
 
     ctx.font = "500 11px ui-monospace, SFMono-Regular, monospace";
     const textWidth = ctx.measureText(labelText).width;

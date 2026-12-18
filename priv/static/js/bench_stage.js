@@ -1,5 +1,7 @@
 "use strict";
 
+export const ALL_WALL_LABEL_LIMIT = 6;
+
 export function measurementVolume(frame) {
   const points = [
     ...(frame?.nodes || []).map((node) => node.pos),
