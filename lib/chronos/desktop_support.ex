@@ -13,30 +13,37 @@ defmodule Chronos.DesktopSupport do
   @distributor_keys []
 
   @doc false
-  def main(argv) do
-    :ok = :logger.set_primary_config(:level, :none)
+  def main(argv), do: enter(argv, target())
 
-    argv
-    |> run()
-    |> System.halt()
+  @doc false
+  # Used by the Windows launcher only after IsWow64Process2 acknowledges a
+  # native AMD64 process on AMD64 Windows. No environment override.
+  def main(argv, :verified_windows_amd64), do: enter(argv, {"windows", "x86_64"})
+
+  defp enter(argv, platform) do
+    :ok = :logger.set_primary_config(:level, :none)
+    System.halt(run(argv, platform))
   end
 
   @doc false
-  def run(["diagnostics"]), do: emit(diagnostics())
+  def run(argv), do: run(argv, target())
 
-  def run(["diagnostics", "--output", path]) do
-    case write_new(path, Jason.encode!(diagnostics()) <> "\n") do
+  defp run(["diagnostics"], platform), do: emit(diagnostics(platform))
+
+  defp run(["diagnostics", "--output", _path], {"windows", _architecture}),
+    do: failure(:private_save_unqualified, 4)
+
+  defp run(["diagnostics", "--output", path], platform) do
+    case write_new(path, Jason.encode!(diagnostics(platform)) <> "\n") do
       :ok -> emit(%{status: "diagnostics_saved"})
       {:error, _} -> failure(:output_not_written, 4)
     end
   end
 
-  def run(["verify-update", archive, manifest, signature]) do
-    {os, architecture} = target()
-
+  defp run(["verify-update", archive, manifest, signature], platform) do
     case Update.verify(archive, manifest, signature,
            trusted_keys: @distributor_keys,
-           target: {os, architecture},
+           target: platform,
            installed: product_version()
          ) do
       {:ok, version} -> emit(%{status: "verified_only", version: version})
@@ -44,12 +51,12 @@ defmodule Chronos.DesktopSupport do
     end
   end
 
-  def run(_args), do: failure(:invalid_arguments, 2)
+  defp run(_args, _platform), do: failure(:invalid_arguments, 2)
 
   @doc "Produces only the versioned support allowlist."
-  def diagnostics do
-    {os, architecture} = target()
+  def diagnostics, do: diagnostics(target())
 
+  defp diagnostics({os, architecture}) do
     %{
       schema_version: 1,
       product: %{id: "chronos", version: product_version()},

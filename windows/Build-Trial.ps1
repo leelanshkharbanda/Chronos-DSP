@@ -85,6 +85,9 @@ try {
         (Join-Path $PSScriptRoot 'Storage.cs'))
     Assert-PeX64 $storage
     [IO.File]::Copy($exe, (Join-Path $stage 'bin/ChronosRun.exe'))
+    $support = Join-Path $stage 'bin/ChronosSupport.exe'
+    [IO.File]::Copy($exe, $support)
+    Assert-PeX64 $support
     [IO.File]::Copy((Join-Path $PSScriptRoot 'Test-Release.ps1'), (Join-Path $stage 'Test-Release.ps1'))
     $examples = Join-Path $stage 'examples'
     $notices = Join-Path $stage 'notices'

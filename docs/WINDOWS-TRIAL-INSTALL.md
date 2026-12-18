@@ -100,6 +100,18 @@ cooperative cancellation is 130.
 Windows shell signal delivery and preservation of checkpoints on Ctrl+C
 are acceptance checks, not confirmed results.
 
+## Preview support information
+
+On a package built with the support entry point, Status prints the
+`ChronosSupport.exe` path. Run `ChronosSupport.exe diagnostics` to preview the
+redacted report. That entry point does not start Studio or create a support
+file. Explicit support-file save is disabled in the Windows trial pending a
+private ACL-preserving implementation. Run `ChronosSupport.exe verify-update
+ARCHIVE MANIFEST SIGNATURE` to check a supplied candidate offline. This trial
+has no distributor pin and rejects candidates with `no_trusted_update_key`.
+The support call cannot activate an update and its native Windows behavior
+still needs target verification.
+
 ## Acceptance and release blockers
 
 | Target | Evidence | Missing evidence |

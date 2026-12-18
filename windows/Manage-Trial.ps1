@@ -172,6 +172,8 @@ try {
                 Write-Output "Active: $($state.current)"
                 Write-Output "Previous: $($state.previous)"
                 Write-Output ('Headless: ' + (Join-Path $versions ($state.current + '/bin/ChronosRun.exe')))
+                $support = Join-Path $versions ($state.current + '/bin/ChronosSupport.exe')
+                if ([IO.File]::Exists($support)) { Write-Output ('Support preview: ' + $support) }
             }
         }
     }

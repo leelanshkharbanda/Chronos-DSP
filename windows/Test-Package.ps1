@@ -17,7 +17,7 @@ try {
     $pe[64] = 0x50; $pe[65] = 0x45
     $pe[68] = 0x64; $pe[69] = 0x86
     $pe[88] = 0x0b; $pe[89] = 0x02
-    $names = @('bin/ChronosStudio.exe','bin/ChronosRun.exe','releases/start_erl.data',
+    $names = @('bin/ChronosStudio.exe','bin/ChronosRun.exe','bin/ChronosSupport.exe','releases/start_erl.data',
         'erts-x/bin/erl.exe','erts-x/bin/beam.smp.dll','erts-x/bin/erlexec.dll',
         'lib/chronos-x/priv/native/chronos_dsp.dll','lib/chronos-x/priv/static/app.js',
         'lib/chronos-x/priv/windows/Platform.ps1','lib/chronos-x/priv/windows/ChronosStorage.exe','examples/open-field-wall.chronos.json',

@@ -11,11 +11,17 @@ internal static class Launcher
 {
     private static int Main(string[] args)
     {
-        bool studio = Path.GetFileNameWithoutExtension(typeof(Launcher).Assembly.Location)
-            .Equals("ChronosStudio", StringComparison.OrdinalIgnoreCase);
-        try { return Run(studio, args); }
+        var name = Path.GetFileNameWithoutExtension(typeof(Launcher).Assembly.Location);
+        bool studio = name.Equals("ChronosStudio", StringComparison.OrdinalIgnoreCase);
+        bool support = name.Equals("ChronosSupport", StringComparison.OrdinalIgnoreCase);
+        try { return Run(studio, support, args); }
         catch
         {
+            if (support)
+            {
+                Console.WriteLine("{\"status\":\"rejected\",\"code\":\"support_runtime_unavailable\"}");
+                return 5;
+            }
             Console.Error.WriteLine(studio
                 ? "chronos-studio: Cannot start the bundled Windows x64 runtime. Check that this is a complete local Chronos release."
                 : "chronos-run: run_failed (runtime): Cannot start the bundled Windows x64 runtime.");
@@ -23,7 +29,7 @@ internal static class Launcher
         }
     }
 
-    private static int Run(bool studio, string[] args)
+    private static int Run(bool studio, bool support, string[] args)
     {
         ushort processMachine, nativeMachine;
         using (var self = Process.GetCurrentProcess())
@@ -37,6 +43,7 @@ internal static class Launcher
         string bin = Path.Combine(root, "erts-" + versions.Groups[1].Value, "bin");
         string lib = Path.Combine(root, "lib");
         string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        if (support) return RunSupport(bin, version, lib, system, args);
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string helper = Directory.GetDirectories(lib, "chronos-*").Single();
         string scratch = PrivateScratch(system, helper);
@@ -105,6 +112,46 @@ internal static class Launcher
             try { Directory.Delete(scratch, true); }
             catch (IOException) {}
             catch (UnauthorizedAccessException) {}
+        }
+    }
+
+    private static int RunSupport(string bin, string version, string lib, string system, string[] args)
+    {
+        // No runtime config, scratch directory, deployment environment or app start.
+        var info = new ProcessStartInfo {
+            FileName = Path.Combine(bin, "erl.exe"),
+            WorkingDirectory = Directory.GetCurrentDirectory(),
+            UseShellExecute = false,
+            RedirectStandardError = true,
+            Arguments = Join(new[] { "-noshell", "-noinput", "+Bi", "+S", "2:2", "-start_epmd", "false",
+                "-boot", Path.Combine(version, "start_clean"), "-boot_var", "RELEASE_LIB", lib,
+                "-s", "elixir", "start_cli", "-extra", "-e",
+                "Chronos.DesktopSupport.main(System.argv(), :verified_windows_amd64)", "--" }.Concat(args))
+        };
+        info.EnvironmentVariables.Clear();
+        info.EnvironmentVariables["OS"] = "Windows_NT";
+        info.EnvironmentVariables["PROCESSOR_ARCHITECTURE"] = "AMD64";
+        info.EnvironmentVariables["SystemRoot"] = Path.GetDirectoryName(system);
+        info.EnvironmentVariables["WINDIR"] = Path.GetDirectoryName(system);
+        info.EnvironmentVariables["PATH"] = bin + ";" + system;
+        info.EnvironmentVariables["ERL_CRASH_DUMP_SECONDS"] = "0";
+        SetErrorMode(0x8003);
+        using (var job = NewJob())
+        using (var process = new Process { StartInfo = info })
+        {
+            if (!process.Start()) throw new InvalidOperationException();
+            if (!AssignProcessToJobObject(job, process.Handle) && !process.HasExited)
+            {
+                process.Kill();
+                process.WaitForExit();
+                throw new InvalidOperationException();
+            }
+            var discard = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+            process.WaitForExit();
+            discard.GetAwaiter().GetResult();
+            int code = process.ExitCode;
+            if (code == 0 || code == 2 || code == 3 || code == 4) return code;
+            throw new InvalidOperationException();
         }
     }
 

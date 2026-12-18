@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $Release = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Release)
 $studio = Join-Path $Release 'bin/ChronosStudio.exe'
 $runner = Join-Path $Release 'bin/ChronosRun.exe'
+$support = Join-Path $Release 'bin/ChronosSupport.exe'
 $project = Join-Path $Release 'examples/open-field-wall.chronos.json'
 
 # Reserve and release a loopback port. If another process wins the race,
@@ -37,6 +38,18 @@ if ('los' -notin $open -or 'los' -in $wall -or 'diffraction' -notin $wall -or 't
 & $runner $project --not-a-chronos-option 2>$null | Out-Null
 if ($LASTEXITCODE -ne 2) { throw 'The packaged CLI did not preserve invalid-input exit 2.' }
 Write-Output 'Windows x64 native DSP loaded; packaged wall pair replayed at tick 7; invalid input returned exit 2.'
+$previewRaw = & $support diagnostics
+if ($LASTEXITCODE -ne 0) { throw 'The packaged read-only support preview failed.' }
+$preview = ConvertFrom-Json -InputObject ($previewRaw -join "`n")
+$keys = ($preview.PSObject.Properties.Name | Sort-Object) -join ','
+if ($keys -cne 'checks,platform,product,runtime,schema_version' -or
+    $preview.platform.os -cne 'windows' -or $preview.platform.architecture -cne 'x86_64' -or
+    $preview.checks.native_dsp -cne 'loaded') { throw 'Support preview was not the expected redacted native result.' }
+$refusalRaw = & $support verify-update $project $project $project
+if ($LASTEXITCODE -ne 3) { throw 'The packaged support command accepted an untrusted update.' }
+$refusal = ConvertFrom-Json -InputObject ($refusalRaw -join "`n")
+if ($refusal.code -cne 'no_trusted_update_key') { throw 'Unexpected support trust result.' }
+
 $app = @(Get-ChildItem -LiteralPath (Join-Path $Release 'lib') -Directory -Filter 'chronos-*')
 $helper = Join-Path $app[0].FullName 'priv/windows/Platform.ps1'
 $storage = Join-Path $app[0].FullName 'priv/windows/ChronosStorage.exe'
@@ -45,6 +58,13 @@ $scratch64 = & $powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy R
 if ($LASTEXITCODE -ne 0) { throw 'Could not create private storage acceptance fixture.' }
 $scratch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($scratch64))
 try {
+    $supportFile = Join-Path $scratch 'support preview only.json'
+    $saveRaw = & $support diagnostics --output $supportFile
+    if ($LASTEXITCODE -ne 4 -or [IO.File]::Exists($supportFile)) {
+        throw 'The Windows trial support launcher unexpectedly wrote a diagnostics file.'
+    }
+    $saveRefusal = ConvertFrom-Json -InputObject ($saveRaw -join "`n")
+    if ($saveRefusal.code -cne 'private_save_unqualified') { throw 'Unexpected support save result.' }
     $outDir = Join-Path $scratch 'results with spaces'
     & $storage mkdir $outDir
     if ($LASTEXITCODE -ne 0) { throw 'Could not create a Windows private output directory.' }
