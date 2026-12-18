@@ -246,10 +246,19 @@ defmodule Chronos.SimServer do
     do: GenServer.start_link(__MODULE__, {:project, settings, checkpoint, receiver_id, self()})
 
   @doc false
+  def start_batch_project(%RunState{} = settings, checkpoint, receiver_id),
+    do: GenServer.start(__MODULE__, {:batch_project, settings, checkpoint, receiver_id, self()})
+
+  @doc false
   def observe_project(pid, tick, receiver_id),
     do: GenServer.call(pid, {:observe_project, tick, receiver_id}, @call_timeout)
 
   @impl true
+  def init({:batch_project, settings, checkpoint, receiver_id, owner}) do
+    Process.flag(:priority, :low)
+    init({:project, settings, checkpoint, receiver_id, owner})
+  end
+
   def init({:project, settings, checkpoint, receiver_id, owner}) do
     opts =
       RunState.session_opts(%{settings | world: checkpoint.world}) ++

@@ -45,7 +45,12 @@ defmodule Chronos.Sweep.Plan do
          {:ok, wall} <- selected_wall(source, spec),
          {:ok, axes} <- axes(source, wall, spec),
          {:ok, estimate} <- estimate(source, axes) do
-      project_sha256 = sha256(project_bytes)
+      project_sha256 =
+        project_bytes
+        |> Jason.decode!(objects: :ordered_objects)
+        |> sorted_json()
+        |> Jason.encode!()
+        |> sha256()
 
       id =
         sha256(
@@ -309,6 +314,16 @@ defmodule Chronos.Sweep.Plan do
   end
 
   defp reflection_sequences(_, _), do: 0
+
+  defp sorted_json(%Jason.OrderedObject{values: entries}) do
+    %Jason.OrderedObject{
+      values:
+        entries |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(fn {k, v} -> {k, sorted_json(v)} end)
+    }
+  end
+
+  defp sorted_json(values) when is_list(values), do: Enum.map(values, &sorted_json/1)
+  defp sorted_json(value), do: value
 
   defp sha256(bytes), do: Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
 end

@@ -157,6 +157,23 @@ defmodule Chronos.Project do
     end
   end
 
+  @doc false
+  def render_batch_case(%Case{} = item, tick, receiver_id) do
+    case SimServer.start_batch_project(item.settings, item.checkpoint, receiver_id) do
+      {:ok, pid} ->
+        try do
+          observe(pid, tick, receiver_id)
+        catch
+          :exit, _ -> runtime_error(:session_stopped)
+        after
+          close_session(pid)
+        end
+
+      {:error, why} ->
+        runtime_error(why)
+    end
+  end
+
   defp observed_provenance(frame) do
     case get_in(frame, [:metrics, :radio, :engine]) do
       nil -> engine_provenance()
