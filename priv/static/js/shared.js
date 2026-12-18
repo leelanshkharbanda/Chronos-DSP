@@ -35,6 +35,7 @@ export const COLORS = {
 export function normalizeHeatMetric(value) {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : value;
   if (normalized === "snr") return "snr";
+  if (normalized === "sinr") return "sinr";
   if (normalized === "shadow" || normalized === "loss") return "shadow";
   return "rssi";
 }
