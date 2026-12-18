@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   units. JSON, CSV and WebSocket reruns can opt into the same illustrative
   defaults as the studio without changing the results of older requests.
 
+### Changed
+
+- Browser verification uses a checked-in Playwright lockfile and a documented
+  Chromium bootstrap instead of requiring the untracked UI oracle.
+
 ### Fixed
 
 - Paused wall and radio edits now keep the displayed tick and noise realization.

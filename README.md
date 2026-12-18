@@ -273,10 +273,13 @@ config parser.
 | `Shift`+Drag | Z-elevation (change TX/RX Z height in 3D) |
 | `⌘Z` | Undo |
 
-End-to-end prove-it-works check (all scenarios, chrome, and viewports):
+End-to-end studio check (scenarios, controls, and viewports):
+
+[Install the pinned browser and start a local verification endpoint](qa/browser/README.md).
+Then run:
 
 ```bash
-NODE_PATH=tools/ui_oracle/node_modules node scripts/e2e_studio.mjs [url] [outDir]
+node scripts/e2e_studio.mjs [url] [outDir]
 ```
 
 Defaults to `http://127.0.0.1:4000/`; pass an `outDir` to save

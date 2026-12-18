@@ -1,13 +1,10 @@
 // Use the same Playwright installation and local endpoint as e2e_studio.mjs.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-
-const require = createRequire(import.meta.url);
-const { chromium } = require("playwright");
+import { launchChromium } from "./browser_playwright.mjs";
 const url = new URL(process.argv[2] || "http://localhost:4001/");
 url.searchParams.set("seed", "1");
 
-const browser = await chromium.launch();
+const browser = await launchChromium();
 try {
   for (const view of ["top_down", "three_d"]) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });

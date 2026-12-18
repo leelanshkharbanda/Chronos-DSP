@@ -137,11 +137,8 @@ cargo clippy --manifest-path native/chronos_dsp/Cargo.toml --all-targets --all-f
 MIX_ENV=test mix run --no-start --no-compile -e 'true = Chronos.DSP.Native.nif_loaded()'
 ```
 
-For the browser suite, run the app separately with `MIX_ENV=test mix phx.server`
-and run `node scripts/e2e_studio.mjs http://localhost:4001` from the same
-checkout. Current Playwright provisioning is documented in the runner; pinning
-it in checked-in reproducible tooling is Q02, not verified by a developer's
-existing Playwright cache. Only one default test endpoint can own port 4001.
-Confirm the endpoint belongs to the revision under test. Do not reuse a server
-from another worktree as evidence. Run an independent standards/spec review
-after assembling each code batch.
+For the browser suite, follow the [pinned browser setup and isolated studio
+check](../../qa/browser/README.md). Confirm the endpoint belongs to the revision
+under test. Do not reuse a server from another worktree as evidence. A check
+against a cached browser is not evidence of a fresh browser download. Run an
+independent standards/spec review after assembling each code batch.

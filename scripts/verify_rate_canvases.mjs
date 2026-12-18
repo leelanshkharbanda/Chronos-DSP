@@ -21,7 +21,8 @@
 // profile taps) is the rate/delay feature's own scenario and is what resolves
 // across all three rates; it is the same scenario the SimServer rate tests use.
 //
-// Run (with `MIX_ENV=test mix phx.server` already up on 127.0.0.1:4001):
+// Bootstrap the pinned browser as shown in qa/browser/README.md. Then run
+// with `MIX_ENV=test mix phx.server` already up on 127.0.0.1:4001:
 //   node scripts/verify_rate_canvases.mjs
 //   BASE_URL=http://localhost:4001 OUT_DIR=/tmp/rate-hashes node scripts/verify_rate_canvases.mjs
 //   PLAYWRIGHT_MODULE=/abs/path/to/playwright/index.mjs node scripts/verify_rate_canvases.mjs
@@ -29,46 +30,13 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { launchChromium } from "./browser_playwright.mjs";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
 const BASE_URL = process.env.BASE_URL || "http://localhost:4001";
 const OUT_DIR = process.env.OUT_DIR || join(tmpdir(), "chronos-rate-canvases");
 const RATES = [48_000, 10_000_000, 100_000_000];
 const RATE_LABEL = { 48000: "48k", 10000000: "10M", 100000000: "100M" };
-
-// Resolve playwright: explicit env, normal node resolution, then the copy
-// installed in the sibling ui_oracle tooling (main repo or a worktree).
-async function loadPlaywright() {
-  if (process.env.PLAYWRIGHT_MODULE) {
-    return import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
-  }
-  try {
-    return await import("playwright");
-  } catch {
-    /* fall through to known locations */
-  }
-  const candidates = [
-    "../../../tools/ui_oracle/node_modules/playwright/index.mjs", // <root>/scripts -> main repo
-    "../../tools/ui_oracle/node_modules/playwright/index.mjs",
-    "/Users/leelanshkharbanda/Chronos-DSP/tools/ui_oracle/node_modules/playwright/index.mjs"
-  ];
-  for (const candidate of candidates) {
-    try {
-      const spec = candidate.startsWith("/")
-        ? pathToFileURL(candidate).href
-        : new URL(candidate, import.meta.url).href;
-      return await import(spec);
-    } catch {
-      /* try next */
-    }
-  }
-  throw new Error(
-    "playwright not found. Set PLAYWRIGHT_MODULE to the playwright entry, e.g. " +
-      "PLAYWRIGHT_MODULE=/Users/leelanshkharbanda/Chronos-DSP/tools/ui_oracle/node_modules/playwright/index.mjs"
-  );
-}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sha12 = (buf) => createHash("sha256").update(buf).digest("hex").slice(0, 12);
@@ -110,10 +78,9 @@ async function optionValueForRate(page, rate) {
 }
 
 async function main() {
-  const { chromium } = await loadPlaywright();
   mkdirSync(OUT_DIR, { recursive: true });
 
-  const browser = await chromium.launch();
+  const browser = await launchChromium();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   const errors = [];
@@ -227,4 +194,7 @@ async function main() {
   }
 }
 
-main();
+main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 2;
+});

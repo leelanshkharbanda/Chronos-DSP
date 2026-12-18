@@ -4,7 +4,7 @@
 // console error or page exception.
 //
 // Usage:
-//   NODE_PATH=tools/ui_oracle/node_modules node scripts/e2e_studio.mjs [url] [outDir]
+//   Bootstrap the pinned browser once (see qa/browser/README.md).
 //   node scripts/e2e_studio.mjs                       # http://127.0.0.1:4000/ no screenshots
 //   node scripts/e2e_studio.mjs http://localhost:4001 /tmp/shots   # custom URL + screenshots
 //
@@ -12,23 +12,16 @@
 // server is `mix phx.server` on :4000; the test endpoint is `MIX_ENV=test mix
 // phx.server` on :4001 (use `localhost` there: the test endpoint's check_origin
 // allows the localhost origin, while a 127.0.0.1 Origin is rejected on the
-// LiveView websocket). Playwright resolves via NODE_PATH (the sibling
-// ui_oracle tooling, read by createRequire's CJS loader which honors
-// NODE_PATH natively), PLAYWRIGHT_MODULE, normal node resolution, or the
-// repo-relative tools/ui_oracle fallback.
+// LiveView websocket).
 //
 // Exits 0 only when every assertion passed and zero console/page errors were
 // captured; otherwise exits 1 and prints the failure list. A crisp JSON
 // summary (passed assertions + captured errors) is printed either way.
 
 import { mkdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { launchChromium } from "./browser_playwright.mjs";
 
-const require = createRequire(import.meta.url);
-
-const HERE = dirname(fileURLToPath(import.meta.url));
 const URL_ARG = process.argv[2] || "http://127.0.0.1:4000/";
 const OUT_DIR = process.argv[3] || null;
 
@@ -39,40 +32,6 @@ const SCENARIOS = [
   { id: "corridor", name: "L-corridor" },
   { id: "office_glass", name: "Glass partition" }
 ];
-
-async function loadPlaywright() {
-  if (process.env.PLAYWRIGHT_MODULE) {
-    return import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
-  }
-  // createRequire's CJS loader honors NODE_PATH natively (ESM `import`
-  // does not), so this resolves playwright from NODE_PATH on any machine.
-  try {
-    return require("playwright");
-  } catch {
-    /* fall through to normal ESM resolution */
-  }
-  try {
-    return await import("playwright");
-  } catch {
-    /* fall through to repo-relative locations */
-  }
-  const candidates = [
-    resolve(HERE, "../tools/ui_oracle/node_modules/playwright/index.js"),
-    resolve(HERE, "../../tools/ui_oracle/node_modules/playwright/index.js"),
-    resolve(HERE, "../../../tools/ui_oracle/node_modules/playwright/index.js")
-  ];
-  for (const candidate of candidates) {
-    try {
-      return require(candidate);
-    } catch {
-      /* try next */
-    }
-  }
-  throw new Error(
-    "playwright not found. Run with NODE_PATH=tools/ui_oracle/node_modules, " +
-      `or set PLAYWRIGHT_MODULE to the playwright entry, e.g. PLAYWRIGHT_MODULE=${resolve(HERE, "../tools/ui_oracle/node_modules/playwright/index.js")}`
-  );
-}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -642,11 +601,15 @@ async function checkSelectedTickCharts(browser) {
 }
 
 async function main() {
-  const { chromium } = await loadPlaywright();
   if (OUT_DIR) mkdirSync(OUT_DIR, { recursive: true });
 
-  const browser = await chromium.launch();
-  const summary = { url: URL_ARG, outDir: OUT_DIR, startedAt: new Date().toISOString() };
+  const browser = await launchChromium();
+  const summary = {
+    url: URL_ARG,
+    outDir: OUT_DIR,
+    chromiumVersion: browser.version(),
+    startedAt: new Date().toISOString()
+  };
 
   try {
     // --- Desktop session -------------------------------------------------
@@ -3095,4 +3058,7 @@ async function main() {
   process.exit(0);
 }
 
-main();
+main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

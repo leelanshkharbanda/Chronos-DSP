@@ -52,6 +52,8 @@ mix format --check-formatted
   workflow smokes the pushed image before creating the GitHub Release. See
   [docs/OPERATIONS.md](docs/OPERATIONS.md).
 - `bin/profile` measures render throughput if you touch the DSP path.
+- [Browser verification](qa/browser/README.md) runs the real studio with pinned
+  Playwright and Chromium, independent of local or global Node tooling.
 
 ## Issues and triage
 

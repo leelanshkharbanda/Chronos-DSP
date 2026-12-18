@@ -1,0 +1,14 @@
+{
+  "name": "chronos-browser-qa",
+  "version": "0.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "install:chromium": "playwright install chromium --only-shell"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}
