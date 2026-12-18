@@ -12,6 +12,7 @@ partitions =
   for {x, col} <- Enum.with_index([-3.0, -1.0, 1.0, 3.0], 1),
       {y, row} <- Enum.with_index([-3.5, -1.5, 0.5, 2.5], 1) do
     {x, y} = {x + (row - 1) * 0.17, y + rem(col, 2) * 0.42}
+
     {
       "partition-#{col}-#{row}",
       {x, y},

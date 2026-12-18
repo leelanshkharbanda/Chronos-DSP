@@ -12,8 +12,8 @@ import { launchChromium } from "./browser_playwright.mjs";
 
 const [bundle, output, revision, profile = "short"] = process.argv.slice(2);
 assert(bundle && output && /^[a-f0-9]{7,40}$/.test(revision ?? ""),
-  "Usage: node scripts/qualify_workloads.mjs RELEASE_ROOT OUTPUT.json REV {startup|short|sustain}");
-assert(["startup", "short", "sustain"].includes(profile));
+  "Usage: node scripts/qualify_workloads.mjs RELEASE_ROOT OUTPUT.json REV {startup|pilot|short|sustain}");
+assert(["startup", "pilot", "short", "sustain"].includes(profile));
 const titles = [["tiny-open", 2, 0], ["dense-wall", 2, 20], ["multi-receiver", 6, 10]];
 const tickButton = '[phx-click="step"]';
 const playButton = '[phx-click="toggle"]';
@@ -149,7 +149,7 @@ async function step(page) {
   await page.locator(tickButton).click();
   await page.waitForFunction((expected) => {
     const paint = window.workloadProbe.paints.at(-1);
-    const readout = document.querySelector(".scene-panel .tick");
+    const readout = document.querySelector("#bench-clock, .scene-panel .tick");
     return paint?.tick === expected && readout?.textContent.trim().startsWith(`tick ${expected} ·`);
   }, last + 1);
   return page.evaluate(() => {
@@ -256,10 +256,10 @@ async function sweep(page, studio, projectUrl, id, profile, position) {
 
 async function ledger(page) {
   return page.locator("#sweep-ledger tbody tr").evaluateAll((nodes) =>
-    nodes.map((node) => node.textContent.trim().replace(/\s+/g, " ")).filter((text) => /\bComplete\b/.test(text)));
+    nodes.map((node) => node.dataset.outcome === "ok" ? [node.dataset.runId, node.textContent.trim().replace(/\s+/g, " ")].join(" ") : null).filter(Boolean));
 }
 
-async function trial(browser, index) {
+async function trial(browser, index, profile) {
   const root = await mkdtemp(join(tmpdir(), "chronos-workload-"));
   const handoff = join(root, "handoff");
   const opener = join(root, "open");
@@ -301,6 +301,10 @@ async function trial(browser, index) {
     observation.nativeReadyMs = performance.now() - started;
     assert.equal(new URL(url).origin, origin);
     await page.goto(url, { waitUntil: "domcontentloaded" });
+    await page.waitForURL((where) => ["/", "/studio"].includes(where.pathname), { waitUntil: "domcontentloaded" });
+    observation.landingMs = performance.now() - started;
+    observation.landing = new URL(page.url()).pathname;
+    if (observation.landing !== "/") await page.goto(origin, { waitUntil: "domcontentloaded" });
     await ready(page);
     observation.firstBrowserFrameMs = performance.now() - started;
     await setPlaying(page, false);
@@ -349,7 +353,7 @@ async function trial(browser, index) {
             await page.bringToFront();
             idle = await runIdle();
           }
-          observation.scenes[scene] = { fixtureSha256: project.sha256, steps: stats(steps), idle, batch };
+          observation.scenes[scene] = { fixtureSha256: project.sha256, steps: stats(steps), stepSamplesMs: steps, idle, batch };
         } finally {
           await study.close();
           await page.bringToFront();
@@ -387,9 +391,9 @@ const report = {
   trials: []
 };
 try {
-  const repetitions = profile === "sustain" ? 1 : 5;
+  const repetitions = ["sustain", "pilot"].includes(profile) ? 1 : 5;
   for (let i = 0; i <= repetitions; i++) {
-    const row = await trial(browser, i);
+    const row = await trial(browser, i, i === 0 ? "startup" : profile);
     if (i === 0) report.warmup = row;
     else report.trials.push(row);
     if (row.failure || row.errorCount || row.blockedExternalRequests || row.forcedStop) break;
@@ -398,9 +402,9 @@ try {
   await browser.close();
 }
 const valid = report.trials.filter((row) => !row.failure && !row.errorCount && !row.blockedExternalRequests && !row.forcedStop);
-report.startup = Object.fromEntries(["nativeReadyMs", "firstBrowserFrameMs", "firstTopDownPaintMs"]
+report.startup = Object.fromEntries(["nativeReadyMs", "landingMs", "firstBrowserFrameMs", "firstTopDownPaintMs"]
   .map((key) => [key, stats(valid.map((row) => row[key]))]));
 await writeFile(`${output}.partial`, JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
 await rename(`${output}.partial`, output);
 console.log(JSON.stringify(report.startup));
-if (valid.length !== (profile === "sustain" ? 1 : 5)) process.exitCode = 1;
+if (valid.length !== (["sustain", "pilot"].includes(profile) ? 1 : 5)) process.exitCode = 1;
