@@ -5,13 +5,22 @@ defmodule Chronos.CLI.Output do
 
   def validate("-", _input), do: :ok
 
+  def validate(output, inputs) when is_list(inputs) do
+    Enum.reduce_while(inputs, :ok, fn input, :ok ->
+      case validate(output, input) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
   def validate(output, input) do
     case File.lstat(output) do
       {:ok, %File.Stat{type: :regular} = stat} ->
         case File.stat(input) do
           {:ok, input_stat} ->
             if file_identity(stat) == file_identity(input_stat),
-              do: CLI.error(:output_failed, "output", "The output is the input project."),
+              do: CLI.error(:output_failed, "output", "The output is an input file."),
               else: :ok
 
           {:error, reason} ->

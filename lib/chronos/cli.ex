@@ -2,13 +2,14 @@ defmodule Chronos.CLI do
   @moduledoc "Offline project replay entry point for the bundled Chronos runtime."
 
   alias Chronos.{DSP, Project, RunState}
-  alias Chronos.CLI.{Output, Result, SweepCommand}
+  alias Chronos.CLI.{Experiment, Output, Result, SweepCommand}
 
   @max_range_ticks 64
   @advance_batch 1_000
   @switches [
     variant: :string,
     receiver: :string,
+    experiment: :string,
     tick: :integer,
     range: :string,
     format: :string,
@@ -19,12 +20,13 @@ defmodule Chronos.CLI do
 
   @help """
   Usage: chronos-run PROJECT [--variant ID] [--receiver ID] [--tick N | --range FIRST:LAST]
-         [--format json|metrics-csv|samples-csv|markdown] [--output PATH|-]
+         [--experiment PATH] [--format json|metrics-csv|samples-csv|markdown] [--output PATH|-]
          chronos-run sweep --help
          chronos-run --help
 
   Replays a saved Chronos project without starting the Studio or a web server.
   Defaults: active variant, saved receiver and tick, JSON to standard output.
+  Use --experiment for a versioned source or receiver policy; the project is unchanged.
   Ranges include both endpoints and are limited to #{@max_range_ticks} ticks.
   Earlier ticks cannot be reconstructed from an edited checkpoint.
   Files are replaced only after a successful run; the project is never overwritten.
@@ -76,13 +78,15 @@ defmodule Chronos.CLI do
              {:ok, %{project: project, sha256: sha256}} <- Project.read_with_digest(command.input),
              {:ok, selected} <- Project.case_for(project, command.variant),
              {:ok, ticks} <- selected_ticks(command, selected.settings.tick),
-             :ok <- Output.validate(command.output, command.input),
+             inputs <- Enum.reject([command.input, command.experiment], &is_nil/1),
+             :ok <- Output.validate(command.output, inputs),
+             {:ok, experiment} <- Experiment.open(command.experiment, selected),
              :ok <- start_runtime(),
-             {:ok, frames} <- render(project, selected, command.receiver, ticks, cancelled?),
+             {:ok, frames} <-
+               render(project, selected, command.receiver, ticks, cancelled?, experiment),
              :ok <- check_cancelled(cancelled?),
-             result <- Result.new(project, sha256, selected, frames),
-             bytes <- Result.encode(result, command.format) do
-          Output.write(command.output, command.input, bytes, cancelled?, stdout)
+             bytes <- encode(project, sha256, selected, frames, command.format, experiment) do
+          Output.write(command.output, inputs, bytes, cancelled?, stdout)
         else
           {:error, error} -> {:error, normalize_error(error)}
         end
@@ -114,6 +118,7 @@ defmodule Chronos.CLI do
              input: input,
              variant: opts[:variant],
              receiver: opts[:receiver],
+             experiment: opts[:experiment],
              selection: selection,
              format: format,
              output: opts[:output] || "-"
@@ -215,7 +220,7 @@ defmodule Chronos.CLI do
     end
   end
 
-  defp render(project, selected, receiver, ticks, cancelled?) do
+  defp render(project, selected, receiver, ticks, cancelled?, experiment) do
     with :ok <- check_cancelled(cancelled?),
          {:ok, pid} <- Project.open_session(project, selected.id) do
       Process.unlink(pid)
@@ -223,11 +228,18 @@ defmodule Chronos.CLI do
 
       try do
         with :ok <-
-               advance_to_range(pid, selected.settings.tick, ticks.first, receiver, cancelled?) do
+               advance_to_range(
+                 pid,
+                 selected.settings.tick,
+                 ticks.first,
+                 receiver,
+                 cancelled?,
+                 experiment
+               ) do
           ticks
           |> Enum.reduce_while({:ok, []}, fn tick, {:ok, acc} ->
             with :ok <- check_cancelled(cancelled?),
-                 {:ok, frame} <- Project.observe(pid, tick, receiver) do
+                 {:ok, frame} <- observe(pid, tick, receiver, experiment) do
               {:cont, {:ok, [frame | acc]}}
             else
               error -> {:halt, error}
@@ -246,16 +258,34 @@ defmodule Chronos.CLI do
     end
   end
 
-  defp advance_to_range(pid, current, first, receiver, cancelled?)
+  defp advance_to_range(pid, current, first, receiver, cancelled?, experiment)
        when first - current > @advance_batch do
     # Unexported jumps cap the work between cancellation checks.
     with :ok <- check_cancelled(cancelled?),
-         {:ok, _} <- Project.observe(pid, current + @advance_batch, receiver) do
-      advance_to_range(pid, current + @advance_batch, first, receiver, cancelled?)
+         {:ok, _} <- advance_unexported(pid, current + @advance_batch, receiver, experiment) do
+      advance_to_range(pid, current + @advance_batch, first, receiver, cancelled?, experiment)
     end
   end
 
-  defp advance_to_range(_pid, _current, _first, _receiver, _cancelled?), do: :ok
+  defp advance_to_range(_pid, _current, _first, _receiver, _cancelled?, _experiment), do: :ok
+
+  defp advance_unexported(pid, tick, receiver, nil), do: Project.observe(pid, tick, receiver)
+
+  defp advance_unexported(pid, tick, receiver, _experiment),
+    do: Experiment.world(pid, tick, receiver)
+
+  defp observe(pid, tick, receiver, nil), do: Project.observe(pid, tick, receiver)
+
+  defp observe(pid, tick, receiver, experiment),
+    do: Experiment.observe(pid, tick, receiver, experiment)
+
+  defp encode(project, digest, selected, frames, format, nil) do
+    project |> Result.new(digest, selected, frames) |> Result.encode(format)
+  end
+
+  defp encode(project, digest, selected, frames, format, experiment) do
+    Experiment.encode(project, digest, selected, frames, format, experiment)
+  end
 
   defp normalize_error(%{status: _} = error), do: error
 

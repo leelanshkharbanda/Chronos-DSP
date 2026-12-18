@@ -253,6 +253,11 @@ defmodule Chronos.SimServer do
   def observe_project(pid, tick, receiver_id),
     do: GenServer.call(pid, {:observe_project, tick, receiver_id}, @call_timeout)
 
+  @doc false
+  def observe_world_project(pid, tick, receiver_id) do
+    GenServer.call(pid, {:observe_world_project, tick, receiver_id}, @call_timeout)
+  end
+
   @impl true
   def init({:batch_project, settings, checkpoint, receiver_id, owner}) do
     Process.flag(:priority, :low)
@@ -434,12 +439,13 @@ defmodule Chronos.SimServer do
     {:reply, reply, state}
   end
 
-  def handle_call({:observe_project, tick, requested}, _from, state) do
+  def handle_call({operation, tick, requested}, _from, state)
+      when operation in [:observe_project, :observe_world_project] do
     if is_integer(tick) and tick >= state.tick and tick <= RunState.max_tick() do
       target = advance_session_to(state, tick)
 
       with {:ok, receiver} <- project_receiver(target, requested),
-           {:ok, observation} <- render_observation(target, receiver) do
+           {:ok, observation} <- project_observation(operation, target, receiver) do
         {:reply, {:ok, observation}, target}
       else
         error -> {:reply, error, state}
@@ -678,12 +684,19 @@ defmodule Chronos.SimServer do
     end
   end
 
-  defp render_observation(state, receiver) do
-    opts =
-      [bounds: state.bounds, receiver_id: receiver] ++
-        RunState.render_opts(effective_render_settings(state))
+  defp project_observation(:observe_project, state, receiver),
+    do: render_observation(state, receiver)
 
-    {frame, samples} = SimFrame.frame_and_samples(state.world, opts)
+  defp project_observation(:observe_world_project, state, receiver),
+    do: {:ok, {state.world, receiver, observation_opts(state, receiver)}}
+
+  defp observation_opts(state, receiver) do
+    [bounds: state.bounds, receiver_id: receiver] ++
+      RunState.render_opts(effective_render_settings(state))
+  end
+
+  defp render_observation(state, receiver) do
+    {frame, samples} = SimFrame.frame_and_samples(state.world, observation_opts(state, receiver))
 
     selected =
       frame
