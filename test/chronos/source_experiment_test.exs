@@ -283,36 +283,95 @@ defmodule Chronos.SourceExperimentTest do
   end
 
   @tag :requires_nif
-  test "native and explicit fallback match controls and the independent LOS expectation" do
-    Application.delete_env(:chronos, :nif_loaded_override)
-    assert DSP.nif_loaded?(), "build the test NIF before running this gate"
+  test "seeds and controls match both engines; power expectations come from the LOS geometry" do
     input = policy("independent")
-    opts = power_opts(0.2)
-    native = render(world(), "R-two", input, opts)
-    Application.put_env(:chronos, :nif_loaded_override, false)
-    reference = render(world(), "R-two", input, opts)
+    low_interferer = update_source(input, "beta", "tx_power_dbm", 0)
+    inverted = update_source(policy("synchronized_shared"), "beta", "phase_rad", :math.pi())
 
-    assert native.engine == "native"
-    assert reference.engine == "reference"
-    assert_in_delta(native.metrics.expected_signal_power, los_power(1.0), 1.0e-12)
-    assert_in_delta(reference.metrics.expected_signal_power, los_power(1.0), 1.0e-12)
-    assert_in_delta(native.metrics.expected_interference_power, los_power(5.0), 2.0e-9)
-    assert_in_delta(reference.metrics.expected_interference_power, los_power(5.0), 2.0e-9)
+    for seed <- [0, 1, 91, 47_913, 4_294_967_295] do
+      Application.delete_env(:chronos, :nif_loaded_override)
+      assert DSP.nif_loaded?(), "build the test NIF before running this gate"
+      opts = Keyword.put(power_opts(0.2), :seed, seed)
+      training_opts = Keyword.merge(opts, noise_power: 0.0, receiver_mode: :timing_aligned)
 
-    assert_in_delta(
-      native.metrics.sinr_db,
-      10.0 * :math.log10(los_power(1.0) / (los_power(5.0) + 0.2)),
-      4.0e-8
-    )
+      native = render(world(), "R-two", input, opts)
+      native_trained = render(world(), "R-two", low_interferer, training_opts)
+      native_null = render(world(), "R-one", inverted, Keyword.put(@base, :seed, seed))
 
-    # The two clean groups and noise are rounded separately before final binary32 packing.
-    assert_samples(native.samples, reference.samples, 4.0e-7)
+      Application.put_env(:chronos, :nif_loaded_override, false)
+      reference = render(world(), "R-two", input, opts)
+      reference_trained = render(world(), "R-two", low_interferer, training_opts)
+      reference_null = render(world(), "R-one", inverted, Keyword.put(@base, :seed, seed))
+
+      assert native.engine == "native"
+      assert native_trained.engine == "native"
+      assert reference.engine == "reference"
+      assert reference_trained.engine == "reference"
+
+      for result <- [native, reference] do
+        assert_in_delta(result.metrics.expected_signal_power, los_power(1.0), 1.0e-12)
+        assert_in_delta(result.metrics.expected_interference_power, los_power(5.0), 2.0e-9)
+
+        assert_in_delta(
+          result.metrics.sinr_db,
+          10.0 * :math.log10(los_power(1.0) / (los_power(5.0) + 0.2)),
+          4.0e-8
+        )
+      end
+
+      for result <- [native_trained, reference_trained] do
+        assert_in_delta(result.metrics.expected_signal_power, los_power(1.0, 336), 1.0e-12)
+
+        assert_in_delta(
+          result.metrics.expected_interference_power,
+          0.1 * los_power(5.0, 336),
+          2.0e-9
+        )
+
+        assert result.receiver_report.sync_status == "acquired"
+        assert result.receiver_report.bits_evaluated == 128
+        assert result.receiver_report.bit_errors == 0
+        assert result.metrics.power_estimate_window == "full_capture_iid_reference"
+        assert result.receiver_report.payload_seed != result.noise_seed
+        assert Enum.any?(Enum.slice(result.samples, 1, 15), &(&1 != {0.0, 0.0}))
+      end
+
+      without_interferer =
+        render(
+          without(world(), "T-two"),
+          "R-two",
+          remove_source(low_interferer, "beta"),
+          training_opts
+        )
+
+      assert without_interferer.receiver_report.payload_seed ==
+               reference_trained.receiver_report.payload_seed
+
+      assert Enum.take(without_interferer.samples, 16) == List.duplicate({0.0, 0.0}, 16)
+      assert without_interferer.samples != reference_trained.samples
+
+      for result <- [native_null, reference_null] do
+        assert result.metrics.expected_signal_power == 0.0
+        assert result.metrics.sinr_db == nil
+        assert result.metrics.observed_block_power < 1.0e-29
+      end
+
+      # Per clean component: rounded fraction and complement, two products
+      # and one add for interpolation; rounded complex phasor, two products
+      # and an add/subtract per quadrature, and one gain multiplication.
+      # AWGN rounds the draw, scale and product. Groups add in binary64 and
+      # then pack once to binary32. Use 4e-7 for these bounded-amplitude fixtures
+      # (3.4 binary32 ulps between 1 and 2, not a global tolerance).
+      assert_samples(native.samples, reference.samples, 4.0e-7)
+      assert_samples(native_trained.samples, reference_trained.samples, 4.0e-7)
+      assert_samples(native_null.samples, reference_null.samples, 1.0e-14)
+    end
   end
 
-  defp los_power(distance) do
+  defp los_power(distance, count \\ @count) do
     fractional = distance * @rate / @speed_of_light
 
-    (@count - 1) / @count * (fractional * fractional + (1.0 - fractional) ** 2) /
+    (count - 1) / count * (fractional * fractional + (1.0 - fractional) ** 2) /
       (distance * distance)
   end
 

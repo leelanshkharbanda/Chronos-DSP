@@ -92,24 +92,32 @@ defmodule Chronos.CLI.Experiment do
       )
 
   defp policy(%{"source_policy" => nil, "receiver_policy" => nil}, _selected),
-    do: CLI.error(:invalid_input, "experiment", "Enable exactly one policy.")
+    do: CLI.error(:invalid_input, "experiment", "Enable at least one policy.")
 
-  defp policy(%{"source_policy" => source, "receiver_policy" => receiver}, _selected)
-       when not is_nil(source) and not is_nil(receiver),
-       do:
-         CLI.error(
-           :invalid_input,
-           "experiment.receiver_policy",
-           "Timing alignment with explicit source policies is not supported by this revision."
-         )
+  defp policy(%{"source_policy" => nil, "receiver_policy" => receiver}, _selected) do
+    with {:ok, mode} <- receiver_mode(receiver) do
+      {:ok, %{kind: :receiver, mode: mode, canonical: receiver}}
+    end
+  end
 
-  defp policy(%{"source_policy" => source, "receiver_policy" => nil}, selected) do
+  defp policy(%{"source_policy" => source, "receiver_policy" => receiver}, selected) do
     if selected.settings.channel_model == :geometric do
-      with {:ok, parsed} <- SourcePolicy.parse(source, selected.checkpoint.world) do
-        {:ok, %{kind: :sources, canonical: SourcePolicy.encode(parsed)}}
+      with {:ok, parsed} <- SourcePolicy.parse(source, selected.checkpoint.world),
+           {:ok, mode} <- receiver_mode(receiver),
+           :ok <- validate_combination(parsed.mode, mode) do
+        {:ok,
+         %{
+           kind: :sources,
+           canonical: SourcePolicy.encode(parsed),
+           receiver_policy: receiver,
+           mode: mode
+         }}
       else
         {:error, %SourcePolicy.Error{field: field, message: message}} ->
           CLI.error(:invalid_input, source_field(field), message)
+
+        error ->
+          error
       end
     else
       CLI.error(
@@ -120,12 +128,47 @@ defmodule Chronos.CLI.Experiment do
     end
   end
 
-  defp policy(%{"source_policy" => nil, "receiver_policy" => receiver}, _selected) do
+  defp receiver_mode(nil), do: {:ok, :block}
+
+  defp receiver_mode(receiver) do
     case ReceiverPolicy.parse(receiver) do
-      {:ok, mode} -> {:ok, %{kind: :receiver, mode: mode, canonical: receiver}}
+      {:ok, mode} -> {:ok, mode}
       {:error, message} -> CLI.error(:invalid_input, "experiment.receiver_policy", message)
     end
   end
+
+  defp validate_combination(:synchronized_shared, :timing_aligned),
+    do:
+      CLI.error(
+        :invalid_input,
+        "experiment.receiver_policy",
+        "Timing alignment with source policy v1 requires independent sources."
+      )
+
+  defp validate_combination(_source_mode, _receiver_mode), do: :ok
+
+  def validate_export(%{kind: :sources} = experiment, :samples_csv, ticks) do
+    count =
+      if experiment.mode == :timing_aligned,
+        do: Chronos.Receiver.Packet.capture_length(128),
+        else: 128
+
+    # Every CSV row is self-describing. Limit the estimated output before
+    # rendering rather than allocating a wide policy × a long sample range.
+    policy_width = byte_size(Jason.encode!(experiment.canonical))
+    estimated = Range.size(ticks) * count * (2 * policy_width + 1_024)
+
+    if estimated <= 32 * 1024 * 1024,
+      do: :ok,
+      else:
+        CLI.error(
+          :invalid_input,
+          "range",
+          "Source sample CSV could exceed 32 MiB. Use a shorter range or JSON."
+        )
+  end
+
+  def validate_export(_experiment, _format, _ticks), do: :ok
 
   defp source_field("source_policy"), do: "experiment.source_policy"
   defp source_field(field), do: "experiment.source_policy." <> field
@@ -152,8 +195,13 @@ defmodule Chronos.CLI.Experiment do
       CLI.error(:run_failed, "engine", Exception.message(error))
   end
 
-  defp render(%{kind: :sources, canonical: canonical}, world, receiver, opts) do
-    case SourceExperiment.render(world, receiver, canonical, opts) do
+  defp render(%{kind: :sources, canonical: canonical, mode: mode}, world, receiver, opts) do
+    case SourceExperiment.render(
+           world,
+           receiver,
+           canonical,
+           Keyword.put(opts, :receiver_mode, mode)
+         ) do
       {:ok, observation} ->
         {:ok, Map.put(observation, :time_s, world.time_s)}
 

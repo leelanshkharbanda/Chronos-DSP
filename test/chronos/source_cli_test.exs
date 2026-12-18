@@ -6,6 +6,7 @@ defmodule Chronos.SourceCLITest do
   @fixtures Path.expand("../../examples/projects/cochannel", __DIR__)
   @project Path.join(@fixtures, "cochannel.chronos.json")
   @independent Path.join(@fixtures, "independent.experiment.json")
+  @aligned Path.join(@fixtures, "independent-timing.experiment.json")
   @synchronized Path.join(@fixtures, "synchronized.experiment.json")
 
   @tag :tmp_dir
@@ -117,6 +118,42 @@ defmodule Chronos.SourceCLITest do
   end
 
   @tag :tmp_dir
+  test "takes BER only from the serving packet in a full mixed raw capture", %{tmp_dir: tmp} do
+    result = export(tmp, ["--receiver", "desk"], "json", @aligned) |> Jason.decode!()
+
+    assert result["experiment"]["receiver_policy"] == %{
+             "mode" => "timing-aligned-1",
+             "version" => 1
+           }
+
+    assert [run] = result["observations"]
+    assert run["sample_count"] == 336
+    assert length(run["samples"]) == 336
+    assert run["desired_source_keys"] == ["west"]
+    assert run["metrics"]["power_estimate_window"] == "full_capture_iid_reference"
+    assert run["metrics"]["expected_interference_power"] > 0.0
+    assert run["receiver_report"]["receiver_version"] == "timing-aligned-1"
+    assert run["receiver_report"]["sync_status"] == "acquired"
+    assert run["receiver_report"]["bits_evaluated"] == 128
+    assert run["receiver_report"]["bit_errors"] == 0
+    assert run["receiver_report"]["uncertainty"]["status"] == "insufficient_independent_trials"
+    assert run["receiver_report"]["payload_offset_samples"] == 192
+    assert run["samples"] |> Enum.slice(1, 15) |> Enum.any?(&(&1 != [0.0, 0.0]))
+
+    rows = export(tmp, ["--receiver", "desk"], "samples-csv", @aligned) |> csv_rows()
+    assert Enum.count(rows) == 336
+    assert rows |> Enum.at(192) |> Map.fetch!("sample_index") == "192"
+
+    assert [%{"receiver_report_json" => report}] =
+             export(tmp, ["--receiver", "desk"], "metrics-csv", @aligned) |> csv_rows()
+
+    assert Jason.decode!(report) == run["receiver_report"]
+
+    assert export(tmp, ["--receiver", "desk"], "markdown", @aligned) =~
+             "Receiver report at tick 7"
+  end
+
+  @tag :tmp_dir
   test "does not overwrite a project or sidecar, and names unsupported coexistence", %{
     tmp_dir: tmp
   } do
@@ -124,7 +161,8 @@ defmodule Chronos.SourceCLITest do
     valid = File.read!(@independent)
 
     data =
-      valid
+      @synchronized
+      |> File.read!()
       |> Jason.decode!()
       |> Map.put("receiver_policy", %{"version" => 1, "mode" => "timing-aligned-1"})
 

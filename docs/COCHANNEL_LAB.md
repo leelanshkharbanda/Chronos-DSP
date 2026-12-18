@@ -38,6 +38,18 @@ For a static normalized line-of-sight path at distance `d`, let `δ = d × sampl
 
 Two equal synchronized paths multiply this power by four in phase and cancel at a π offset. Two independent paths leave the two separate expected powers unchanged. The 1 m and 5 m powers differ by approximately 25:1 (13.98 dB). Automated checks solve these cases independently, including cable loss and one thermal noise calculation, and compare the actual native and explicitly selected reference sample blocks. The decimal tolerances in those checks are for these fixtures only. They do not establish radio or cross-machine accuracy.
 
+## Optional timing receiver with an independent interferer
+
+Use [the combined experiment](../examples/projects/cochannel/independent-timing.experiment.json) with the same project:
+
+```sh
+chronos-run "$lab/cochannel.chronos.json" --experiment "$lab/independent-timing.experiment.json" --receiver desk --format markdown
+```
+
+Only west sends the known training packet. East has its own independent stream, including during the desired transmitter's initial guard. One AWGN block is added at the receiver. The capture contains 336 raw samples and the nominal 128-symbol payload starts at sample index 192. The JSON and samples CSV retain the entire raw capture. Metrics CSV and Markdown also include the training result and counts. On the checked Mac, the quiet desk receiver acquired the desired stream with **0 errors in 128 evaluated bits** in this capture. That is not a zero-error probability. With ambiguous training the receiver can fail to acquire and will not claim BER.
+
+The SNR and SINR in a combined report remain independent-symbol reference estimates over the capture length. They are not measured training quality, packet-specific power, or post-equalization SINR. The illustrative receiver uses a locally static channel and a lag window of 0–16 samples. Synchronized shared sources plus timing alignment are not supported by this revision. Split source sample-CSV ranges or use JSON if repeating policy metadata would make a CSV too large.
+
 ## Current authoring
 
 The project can be opened as a legacy geometry case. Use `--experiment` and edit a copy of the example file to author source settings. The Studio does not yet edit the experiment policy or show its source-mode SNR/SINR, and the project file itself does not embed the policy. To reproduce the exercise, send both input files, not just the project.

@@ -14,13 +14,19 @@ defmodule Chronos.CLI.Output do
     end)
   end
 
-  def validate(output, input) do
+  def validate(output, {:experiment, input}),
+    do: validate_file(output, input, "The output is the input experiment.")
+
+  def validate(output, input),
+    do: validate_file(output, input, "The output is the input project.")
+
+  defp validate_file(output, input, overwrite_message) do
     case File.lstat(output) do
       {:ok, %File.Stat{type: :regular} = stat} ->
         case File.stat(input) do
           {:ok, input_stat} ->
             if file_identity(stat) == file_identity(input_stat),
-              do: CLI.error(:output_failed, "output", "The output is an input file."),
+              do: CLI.error(:output_failed, "output", overwrite_message),
               else: :ok
 
           {:error, reason} ->

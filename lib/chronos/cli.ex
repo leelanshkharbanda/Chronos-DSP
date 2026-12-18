@@ -26,7 +26,7 @@ defmodule Chronos.CLI do
 
   Replays a saved Chronos project without starting the Studio or a web server.
   Defaults: active variant, saved receiver and tick, JSON to standard output.
-  Use --experiment for a versioned source or receiver policy; the project is unchanged.
+  Use --experiment for versioned source and receiver policies; the project is unchanged.
   Ranges include both endpoints and are limited to #{@max_range_ticks} ticks.
   Earlier ticks cannot be reconstructed from an edited checkpoint.
   Files are replaced only after a successful run; the project is never overwritten.
@@ -78,9 +78,14 @@ defmodule Chronos.CLI do
              {:ok, %{project: project, sha256: sha256}} <- Project.read_with_digest(command.input),
              {:ok, selected} <- Project.case_for(project, command.variant),
              {:ok, ticks} <- selected_ticks(command, selected.settings.tick),
-             inputs <- Enum.reject([command.input, command.experiment], &is_nil/1),
-             :ok <- Output.validate(command.output, inputs),
              {:ok, experiment} <- Experiment.open(command.experiment, selected),
+             :ok <- Experiment.validate_export(experiment, command.format, ticks),
+             inputs <-
+               if(command.experiment,
+                 do: [command.input, {:experiment, command.experiment}],
+                 else: command.input
+               ),
+             :ok <- Output.validate(command.output, inputs),
              :ok <- start_runtime(),
              {:ok, frames} <-
                render(project, selected, command.receiver, ticks, cancelled?, experiment),

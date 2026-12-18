@@ -19,9 +19,15 @@ defmodule Chronos.SourceWaveform do
   end
 
   @doc "Receiver-specific AWGN stream in a namespace separate from all symbols."
-  def noise_seed(receiver_key, run_seed, tick) do
+  def noise_seed(receiver_key, run_seed, tick), do: seed("awgn", receiver_key, 0, run_seed, tick)
+
+  @doc "Serving station's timing packet payload stream, independent of interferer streams."
+  def payload_seed(key, waveform_seed, run_seed, tick),
+    do: seed("timing-payload", key, waveform_seed, run_seed, tick)
+
+  defp seed(kind, key, local_seed, run_seed, tick) do
     <<seed::53, _::bitstring>> =
-      :crypto.hash(:sha256, material("awgn", receiver_key, 0, run_seed, tick))
+      :crypto.hash(:sha256, material(kind, key, local_seed, run_seed, tick))
 
     seed
   end

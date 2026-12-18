@@ -12,6 +12,7 @@ defmodule Chronos.SourceExperiment do
     SampleRate,
     SourcePaths,
     SourcePolicy,
+    SourceTraining,
     SourceWaveform
   }
 
@@ -20,7 +21,9 @@ defmodule Chronos.SourceExperiment do
   @sample_count 128
 
   @doc """
-  Renders 128 complex samples, with no demodulation or receiver alignment.
+  Renders 128 complex samples by default. For an independent source policy,
+  `receiver_mode: :timing_aligned` renders a training capture and reports
+  timing and finite-block BER for the explicitly selected desired source.
 
   `receiver_id` names the scene node. The explicit policy binds that name to a
   stable physical key for seed streams, attribution and replay.
@@ -28,8 +31,16 @@ defmodule Chronos.SourceExperiment do
   def render(world, receiver_id, input, opts) do
     with {:ok, policy} <- SourcePolicy.parse(input, world),
          {:ok, receiver} <- select_receiver(policy.receivers, receiver_id),
-         :ok <- geometric(opts) do
-      {:ok, render_receiver(world, receiver, policy, opts)}
+         :ok <- geometric(opts),
+         {:ok, training} <-
+           SourceTraining.prepare(
+             Keyword.get(opts, :receiver_mode, :block),
+             policy,
+             Keyword.get(opts, :seed, Chronos.RunState.Options.default_seed()),
+             Keyword.fetch!(opts, :tick),
+             @sample_count
+           ) do
+      {:ok, render_receiver(world, receiver, policy, training, opts)}
     end
   end
 
@@ -57,7 +68,7 @@ defmodule Chronos.SourceExperiment do
     end
   end
 
-  defp render_receiver(world, receiver, policy, opts) do
+  defp render_receiver(world, receiver, policy, training, opts) do
     opts = opts |> Keyword.put_new(:link_budget, :absolute) |> Physics.validate_opts!()
 
     sample_rate =
@@ -79,18 +90,20 @@ defmodule Chronos.SourceExperiment do
     waves = waveform_groups(policy, selection.entries)
 
     {clean, source_powers, engines} =
-      Enum.reduce(waves, {zero_samples(), [], []}, fn {key, seed, modulation, entries},
-                                                      {block, powers, engines} ->
+      Enum.reduce(waves, {zero_samples(training.count), [], []}, fn {key, seed, modulation,
+                                                                     entries},
+                                                                    {block, powers, engines} ->
         if entries == [] do
           {block, [{key, 0.0} | powers], engines}
         else
           paths = Enum.map(entries, & &1.path)
           packed = Packing.pack_paths(paths)
-          tx = SourceWaveform.block(modulation, key, seed, run_seed, tick, @sample_count)
+          tx = transmit_block(training, key, seed, modulation, run_seed, tick)
           {rendered, engine} = DSP.render_rx_block_with_engine(tx, packed, sample_rate, 0.0, 0)
 
           {sum(block, Packing.unpack_complex!(rendered)),
-           [{key, expected_power(packed, sample_rate)} | powers], [engine | engines]}
+           [{key, expected_power(packed, sample_rate, training.count)} | powers],
+           [engine | engines]}
         end
       end)
 
@@ -104,6 +117,7 @@ defmodule Chronos.SourceExperiment do
       end
 
     observed_power = Metrics.received_power(samples)
+    receiver_report = SourceTraining.report(training, samples, noise_seed)
     {signal, interference} = totals(policy, source_powers)
 
     %{
@@ -121,10 +135,11 @@ defmodule Chronos.SourceExperiment do
       tick: tick,
       run_seed: run_seed,
       noise_seed: noise_seed,
-      sample_count: @sample_count,
+      sample_count: training.count,
       sample_rate_hz: sample_rate,
       carrier_freq_hz: Physics.carrier_freq_hz(opts),
       engine: engine,
+      receiver_report: receiver_report,
       metrics:
         describe(
           signal,
@@ -133,6 +148,7 @@ defmodule Chronos.SourceExperiment do
           observed_power,
           source_powers,
           selection,
+          receiver_report,
           opts
         ),
       dsp_path_set: SourcePaths.rendered(selection, receiver, policy_name),
@@ -150,13 +166,19 @@ defmodule Chronos.SourceExperiment do
     Enum.map(policy.sources, &{&1.key, &1.seed, &1.modulation, Map.get(grouped, &1.key, [])})
   end
 
+  defp transmit_block(%{desired_key: key, block: block}, key, _seed, _scheme, _run_seed, _tick),
+    do: block
+
+  defp transmit_block(training, key, seed, scheme, run_seed, tick),
+    do: SourceWaveform.block(scheme, key, seed, run_seed, tick, training.count)
+
   # Estimate from the actual packed gain/delay/phase (after calibration), so
   # the estimator uses sample-domain amplitudes and does not apply loss twice.
-  defp expected_power(packed, sample_rate) do
+  defp expected_power(packed, sample_rate, count) do
     estimate =
       packed
       |> Packing.unpack_paths!()
-      |> LinkMeasurement.estimate(@sample_count,
+      |> LinkMeasurement.estimate(count,
         sample_rate: sample_rate,
         link_budget: :normalized
       )
@@ -180,17 +202,17 @@ defmodule Chronos.SourceExperiment do
     do: {requantize(clean), engines}
 
   defp add_noise(clean, noise_power, sample_rate, seed, engines) do
-    zero = :binary.copy(<<0::64>>, @sample_count)
+    zero = :binary.copy(<<0::64>>, length(clean))
     {noise, engine} = DSP.render_rx_block_with_engine(zero, <<>>, sample_rate, noise_power, seed)
     {requantize(sum(clean, Packing.unpack_complex!(noise))), [engine | engines]}
   end
 
   defp requantize(samples), do: samples |> Packing.pack_complex() |> Packing.unpack_complex!()
 
-  defp zero_samples, do: List.duplicate({0.0, 0.0}, @sample_count)
+  defp zero_samples(count), do: List.duplicate({0.0, 0.0}, count)
   defp sum(a, b), do: Enum.zip_with(a, b, fn {ar, ai}, {br, bi} -> {ar + br, ai + bi} end)
 
-  defp describe(signal, interference, noise, observed, source_powers, selection, opts) do
+  defp describe(signal, interference, noise, observed, source_powers, selection, report, opts) do
     absolute? = Physics.link_budget_mode(opts) == :absolute
     power = if absolute?, do: &Physics.sample_power_dbm/1, else: & &1
     {snr_state, snr_db} = ratio(signal, noise, "no_noise")
@@ -219,8 +241,11 @@ defmodule Chronos.SourceExperiment do
       estimator: "finite_block_iid_v1",
       source_model: "cochannel_v1",
       noise_model: if(absolute?, do: "thermal_290k_plus_noise_figure", else: "configured_awgn"),
-      receiver_model: "baseband_block_without_acquisition",
-      ber: nil
+      power_estimate_window:
+        if(report, do: "full_capture_iid_reference", else: "raw_block_iid_reference"),
+      receiver_model:
+        if(report, do: report.receiver_version, else: "baseband_block_without_acquisition"),
+      ber: if(report, do: report.ber)
     }
   end
 

@@ -5,13 +5,13 @@ defmodule Chronos.CLI.SourceResult do
 
   @schema_version 1
   @format "chronos-cochannel-result"
-  @identity ~w(result_format result_schema_version project_schema_version project_sha256 experiment_schema_version experiment_sha256 propagation_model case_id_json receiver_id_json receiver_key serving_source_key serving_transmitter_id_json tick time_s run_seed noise_seed engine engine_version policy_json)
-  @metrics ~w(expected_signal_power expected_interference_power expected_noise_power observed_block_power power_unit snr_db snr_state sinr_db sinr_state ratio_unit full_scene_ratio_state)a
+  @identity ~w(result_format result_schema_version project_schema_version project_sha256 experiment_schema_version experiment_sha256 propagation_model case_id_json receiver_id_json receiver_key serving_source_key serving_transmitter_id_json tick time_s run_seed noise_seed engine engine_version sample_count sample_rate_hz carrier_freq_hz source_policy_json receiver_policy_json)
+  @metrics ~w(expected_signal_power expected_interference_power expected_noise_power observed_block_power power_unit snr_db snr_state sinr_db sinr_state ratio_unit full_scene_ratio_state power_estimate_window)a
   @limitations [
     "Cochannel geometric baseband at one common carrier and one sample per symbol.",
     "Powers and ratios estimate the retained paths for unit-energy, zero-mean IID symbols over this finite block. Observed I/Q power is separate.",
     "Absolute power is illustrative calibrated dBm; relative power is not dBm. A blank ratio is not 0 dB.",
-    "No receiver acquisition, equalization, BER, handoff, filtering or field-accuracy claim."
+    "No handoff, filtering, coding or field-accuracy claim."
   ]
 
   def new(project, digest, selected, frames, experiment) do
@@ -24,7 +24,8 @@ defmodule Chronos.CLI.SourceResult do
       experiment: %{
         schema_version: 1,
         sha256: experiment.sha256,
-        source_policy: experiment.canonical
+        source_policy: experiment.canonical,
+        receiver_policy: experiment.receiver_policy
       },
       propagation_model: Project.model_version(project),
       case_id: selected.id,
@@ -39,10 +40,22 @@ defmodule Chronos.CLI.SourceResult do
         snr: "dB",
         sinr: "dB"
       },
-      limitations: @limitations,
+      limitations: @limitations ++ receiver_limitations(experiment.mode),
       observations: Enum.map(frames, &observation/1)
     }
   end
+
+  defp receiver_limitations(:timing_aligned) do
+    [
+      "SNR and SINR are unit-energy IID reference estimates, not measurements of the packet, training window or post-equalization quality.",
+      "Only the serving source sends the fixed training packet. Independent interferers and AWGN are present in the raw capture.",
+      "This timing receiver assumes stationary residuals and a locally static channel over lags 0 through 16. Weak or ambiguous training may yield no decisions.",
+      "BER describes the evaluated bits in this capture, not an error probability."
+    ]
+  end
+
+  defp receiver_limitations(_mode),
+    do: ["No receiver acquisition, equalization or BER in source-only mode."]
 
   defp observation(frame) do
     frame
@@ -69,7 +82,7 @@ defmodule Chronos.CLI.SourceResult do
     header =
       @identity ++
         Enum.map(@metrics, &to_string/1) ++
-        ~w(dsp_path_set_json display_path_set_json settings_json limitations_json)
+        ~w(receiver_report_json dsp_path_set_json display_path_set_json settings_json limitations_json)
 
     [
       csv_row(header),
@@ -80,6 +93,7 @@ defmodule Chronos.CLI.SourceResult do
           identity(result, run) ++
             Enum.map(@metrics, &Map.fetch!(run.metrics, &1)) ++
             [
+              Jason.encode!(run.receiver_report),
               Jason.encode!(run.dsp_path_set),
               Jason.encode!(run.display_path_set),
               Jason.encode!(settings),
@@ -142,11 +156,14 @@ defmodule Chronos.CLI.SourceResult do
       "- Source policy: ",
       code(Jason.encode!(result.experiment.source_policy)),
       "\n",
+      "- Receiver policy: ",
+      code(Jason.encode!(result.experiment.receiver_policy)),
+      "\n",
       "- Receiver/DSP settings: ",
       code(Jason.encode!(result.settings)),
       "\n\n",
-      "| Tick | Noise seed | Engine | DSP paths | Display paths | Expected signal | Expected interference | Expected noise | Observed block | Power unit | SNR (dB) | SNR state | SINR (dB) | SINR state | Full scene |\n",
-      "|---:|---:|---|---|---|---:|---:|---:|---:|---|---:|---|---:|---|---|\n",
+      "| Tick | Noise seed | Engine | DSP paths | Display paths | Expected signal | Expected interference | Expected noise | Observed block | Power unit | SNR (dB) | SNR state | SINR (dB) | SINR state | Full scene | Power estimate window |\n",
+      "|---:|---:|---|---|---|---:|---:|---:|---:|---|---:|---|---:|---|---|---|\n",
       for run <- result.observations do
         cells =
           [
@@ -159,6 +176,15 @@ defmodule Chronos.CLI.SourceResult do
             Enum.map(@metrics -- [:ratio_unit], &Map.fetch!(run.metrics, &1))
 
         ["| ", Enum.map_intersperse(cells, " | ", &cell/1), " |\n"]
+      end,
+      for run <- result.observations, run.receiver_report do
+        [
+          "\n- Receiver report at tick ",
+          to_string(run.tick),
+          ": ",
+          code(Jason.encode!(run.receiver_report)),
+          "\n"
+        ]
       end,
       "\n## Limits\n\n",
       Enum.map(result.limitations, &["- ", &1, "\n"])
@@ -190,7 +216,11 @@ defmodule Chronos.CLI.SourceResult do
       run.noise_seed,
       run.engine && run.engine["engine"],
       run.engine && run.engine["engine_version"],
-      Jason.encode!(result.experiment.source_policy)
+      run.sample_count,
+      run.sample_rate_hz,
+      run.carrier_freq_hz,
+      Jason.encode!(result.experiment.source_policy),
+      Jason.encode!(result.experiment.receiver_policy)
     ]
   end
 
