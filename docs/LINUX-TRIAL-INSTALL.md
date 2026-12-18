@@ -129,11 +129,34 @@ The earlier archives remained unchanged. See
 No default-browser, signed or physical-device claim follows from these
 namespaced runs.
 
+### Virtual desktop handoff
+
+An unsigned installation from product source
+`930ecccfed65140392a1151674c73a4c5c06211e` was launched on a Debian 13.7
+x86-64 VM in a disposable Xvfb/twm session. Only loopback was available. The
+test registered Firefox ESR 153.5.1 as that disposable user's HTTP handler,
+with no override of Chronos's browser opener. A test-only desktop entry
+launched the installed `chronos-studio`; the package does not ship or
+register this entry. The packaged launcher called stock `xdg-open`, which
+used GIO and the user's private association. Without a scripted navigation,
+Firefox opened the private Studio and its authenticated readiness check
+reported required and loaded native DSP. Unauthenticated readiness was
+refused.
+
+A second launch opened another tab in the same Firefox process and reused
+the original Studio listener. After shutdown released the listener, a new
+launch started a fresh local worker and reauthorized the existing Firefox.
+The saved synthetic scene reopened, and the scene and local launch identity
+remained byte-identical after uninstall. No system browser association or
+owner's browser profile changed. This is evidence for the named virtual
+graphical setup only, not stock desktop defaults, a physical laptop, a
+shipped menu entry, or a signed installer.
+
 The source-only lifecycle script `scripts/test_linux_trial_install.py`
 consumes those two real trial archives and the public wall fixture; run it
-as a non-root user in a loopback-only network namespace. It does not
-qualify a normal desktop browser handoff, minimum glibc/OS support, power
-loss during activation, a fresh physical machine, signature verification,
-or migration across different future data schemas. That release gate
-still requires signing, target qualification and a review of open
-dependency advisories.
+as a non-root user in a loopback-only network namespace. The virtual browser
+handoff above is a separate test. This script does not qualify minimum
+glibc/OS support, power loss during activation, a fresh physical machine,
+signature verification, or migration across different future data schemas.
+That release gate still requires signing, target qualification and a review
+of open dependency advisories.
