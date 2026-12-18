@@ -43,6 +43,7 @@ illustrative studio and legacy profiles.
 | `Chronos.Sim` | Renders one complex block per receiver, packing that receiver's paths. |
 | `Chronos.Modem` | QPSK modulation/demodulation and BER. |
 | `Chronos.Metrics` | Mean complex power and bounded history. |
+| `Chronos.LinkMeasurement` | Finite-block expected clean signal and Auto selection, separate from the noisy block and legacy path-power sum. `Channel.Physics` supplies calibration and noise; `DSP` identifies the renderer that produced the observation. |
 | `Chronos.Export` | Deterministic RFC 4180 CSV formatting for metrics rows and complex samples. |
 | `Chronos.SceneStore` | File-backed named scenes: traversal-safe names, atomic writes, atom-safe ids, material-aware walls, capped storage with oldest-first eviction (ephemeral, ADR 0001). |
 | `Chronos.Scene` | Stable XY bounds from nodes/walls and projection into pixels. |

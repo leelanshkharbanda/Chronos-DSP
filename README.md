@@ -391,6 +391,46 @@ at 1 / 2 / 10 / 100 m (+6.0206 dB per distance doubling). The textbook link
 are analytic checks, not measurement calibration, and the normalized default
 is not an absolute-power reference.
 
+### What the link measurements mean
+
+The studio's Link Budget and JSON `metrics.radio` show four different powers:
+
+| Quantity | What it measures |
+| --- | --- |
+| Path power sum | Add the individual path powers without phase or overlap. The absolute result matches the legacy `metrics.received_power_dbm`. |
+| Expected clean signal | Average the expected clean power over the rendered block. Contributions from the same input symbol add as complex values before squaring. Contributions from different independent input symbols add in power. |
+| Observed RX block | Mean squared magnitude of the actual rendered samples, before equalization and with the selected noise draw. Legacy `metrics.received_power` carries this power in the linear sample domain. |
+| Expected noise | The noise power the renderer is told to add. It is a model input, not a noisy-sample measurement. |
+
+Auto compares the expected clean signal with the expected noise. The
+selection uses `>= 10.0 dB` for QPSK, `>= 16.5 dB` for 16-QAM, and
+`>= 22.5 dB` for 64-QAM. Below those levels it picks BPSK. The selection
+SNR is unavailable when there is no signal or no noise: `snr_state` explains
+why and Auto picks BPSK or 64-QAM respectively. This demo does not predict
+a particular BER or promise a usable link. Fixed modulation still reports the
+estimated SNR, but does not report an Auto selection SNR.
+
+The estimate assumes independent, zero-mean symbols with unit average power,
+not the particular demo payload. It averages all 128 output samples over
+`128 / sample_rate` seconds, including startup before an echo arrives. It
+uses the renderer's linear fractional delay, path phase, Doppler, and zero
+input outside the block. It does not simulate pulse shaping or a continuous
+transmission before the selected block. Absolute mode uses cable loss in the
+clean estimate and thermal noise plus receiver noise figure in the denominator.
+The other modes use relative linear power and the configured noise. They do
+not report dBm for these measurements. A zero absolute power has no finite
+dBm value and is serialized as null.
+
+For a stationary 10 m path at 2.4 GHz with 0 dBm TX power, no antenna gain,
+20 MHz bandwidth, 5 dB NF and 48 kHz sampling, the independent Friis path
+power is about −60.0520 dBm and the modelled noise is −95.9897 dBm. Startup
+and interpolation put the 128-sample estimate about 0.048 dB below Friis.
+Auto therefore uses about 35.89 dB (64-QAM); adding 15 dB of cable loss
+leaves about 20.89 dB (16-QAM). See
+[`test/chronos/link_measurement_test.exs`](test/chronos/link_measurement_test.exs)
+for this check and independent impulse, phase, and delay checks. Set
+`CHRONOS_REQUIRE_NATIVE_TEST=1` to require the tests to run both DSP engines.
+
 ### Absolute power
 
 `absolute` mode (`:link_budget` equals `:absolute`) keeps the Friis path
@@ -403,7 +443,7 @@ amplitude and reports a dBm budget:
   `+3.0103 dB` above one.
 - Thermal noise: `N = -174 dBm/Hz + 10 log10(B_hz) + NF`, using the
   room-temperature (290 K) noise floor.
-- SNR: `Pr - N`, per path (`path_snr_db`) and aggregate (`snr_db`).
+- Legacy SNR: `Pr - N`, per path (`path_snr_db`) and for the path-power sum (`snr_db`). Neither field drives Auto.
 - Shadow loss: `shadow_loss_db` is the strongest path's excess loss beyond
   the free-space reference (`Pr` at that path's geometric length), clamped
   at `>= 0.0` dB; `nil` when there are no paths. `bandwidth_hz` carries the

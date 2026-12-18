@@ -31,6 +31,61 @@ defmodule ChronosWeb.SimulationControllerTest do
     refute Map.has_key?(payload, "paths")
   end
 
+  test "JSON keeps Auto selection separate from the noisy observation and path sum", %{conn: conn} do
+    # Open field starts at 4 m. NF 13 dB gives ~35.9 dB before loss and
+    # ~20.9 dB after loss by Friis and kTB + NF, crossing the 64-QAM threshold.
+    input = %{
+      tick: 7,
+      scenario: "open_field",
+      seed: 1,
+      modulation: "auto",
+      link_budget: "absolute",
+      tx_power: 0,
+      sample_rate: 48_000.0,
+      carrier_freq_hz: 2_400_000_000,
+      bandwidth_hz: 20_000_000.0,
+      noise_figure_db: 13.0
+    }
+
+    [clear, loss] =
+      for cable_loss <- [0.0, 15.0] do
+        response =
+          conn
+          |> recycle()
+          |> post_json(Map.put(input, :cable_loss_db, cable_loss))
+          |> decode_payload()
+
+        assert response["tick"] == 7
+        metrics = response["metrics"]
+        radio = metrics["radio"]
+        assert radio["power_unit"] == "dBm"
+        assert radio["noise_seed"] == 8
+        assert_in_delta radio["path_power_sum"], metrics["received_power_dbm"], 1.0e-9
+        assert radio["observed_block_power"] != radio["expected_clean_signal_power"]
+        assert radio["selection_snr_db"] == radio["estimated_snr_db"]
+        assert radio["engine"] in ["native", "reference"]
+        metrics
+      end
+
+    assert clear["modulation"] == "qam64"
+    assert loss["modulation"] == "qam16"
+
+    assert_in_delta clear["radio"]["selection_snr_db"] - loss["radio"]["selection_snr_db"],
+                    15.0,
+                    1.0e-9
+
+    relative =
+      conn
+      |> recycle()
+      |> post_json(%{input | link_budget: "physical"})
+      |> decode_payload()
+      |> Map.fetch!("metrics")
+
+    assert relative["radio"]["power_unit"] == "relative_linear"
+    assert relative["radio"]["expected_noise_power"] == 0.01
+    refute Map.has_key?(relative, "noise_power_dbm")
+  end
+
   test "metrics contain the documented fields", %{conn: conn} do
     payload = conn |> post_json(%{tick: 0}) |> decode_payload()
 
@@ -49,6 +104,7 @@ defmodule ChronosWeb.SimulationControllerTest do
                "path_count",
                "path_received_power_dbm",
                "path_snr_db",
+               "radio",
                "received_power",
                "received_power_dbm",
                "required_snr_db",

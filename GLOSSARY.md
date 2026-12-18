@@ -162,6 +162,19 @@ physical Friis form with wavelength and antenna gains, or the absolute mode
 that adds the dBm/noise/SNR readout.
 _Avoid_: gain mode, calibration mode
 
+**Path power sum**:
+The sum of each path's individual power before accounting for phase or
+overlap. It can stay constant while the combined signal changes.
+
+**Expected clean signal power**:
+The mean power expected before noise over the selected block, using
+independent unit-average-power input symbols and the renderer's path phases,
+delays and Doppler. Auto uses this estimate, not the observed block.
+
+**Observed block power**:
+Mean squared magnitude of the actual rendered samples. It includes the
+particular noise draw and is measured before receiver correction.
+
 ### Engine
 
 **Reference fallback**:

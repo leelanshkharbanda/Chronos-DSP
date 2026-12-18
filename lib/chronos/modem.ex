@@ -45,9 +45,8 @@ defmodule Chronos.Modem do
   @doc """
   Selects the concrete scheme for Adaptive Modulation & Coding (AMC)
   from an estimated SNR in dB: `>= 22.5` dB picks `:qam64`, `>= 16.5`
-  picks `:qam16`, `>= 10.0` picks `:qpsk`, anything else (including
-  `nil`) picks `:bpsk`. The thresholds match `required_snr_db/1`, so the
-  selected scheme always meets its required SNR.
+  picks `:qam16`, `>= 10.0` picks `:qpsk`. BPSK is the fallback below 10 dB or when the SNR is
+  unavailable. This fallback can be below the BPSK guidance threshold.
   """
   @spec select_amc(number() | nil) :: scheme()
   def select_amc(snr_db) when is_number(snr_db) do
@@ -60,6 +59,10 @@ defmodule Chronos.Modem do
   end
 
   def select_amc(_), do: :bpsk
+
+  @doc "Selects the highest supported scheme when signal is present without noise."
+  @spec select_amc_unbounded() :: scheme()
+  def select_amc_unbounded, do: List.last(@schemes)
 
   @doc """
   The approximate SNR (dB) each scheme needs for a usable BER, for

@@ -14,6 +14,7 @@ defmodule Chronos.SimFrame do
   alias Chronos.Channel
   alias Chronos.Channel.Physics
   alias Chronos.Geometry
+  alias Chronos.LinkMeasurement
   alias Chronos.Metrics
   alias Chronos.Material
   alias Chronos.Modem
@@ -67,7 +68,7 @@ defmodule Chronos.SimFrame do
       tuned defaults (`Chronos.Scenario.absolute_noise_opts/0`)
     * `:channel_model` - `:geometric` (default) or
       `{:statistical, profile}`; selects the ITU-R M.1225 TDL channel
-    * `:modulation` - `:bpsk`, `:qpsk` (default), `:qam16`, or `:qam64`
+    * `:modulation` - `:auto`, `:bpsk`, `:qpsk` (default), `:qam16`, or `:qam64`
       (`Chronos.Modem.schemes/0`); selects the test block's modulation, so
       the rendered constellation and the BER readout follow the scheme
     * `:delay_scale` - multiplier on the statistical profile's excess tap
@@ -83,6 +84,12 @@ defmodule Chronos.SimFrame do
   `noise_power_dbm`, `snr_db`, `shadow_loss_db` (the excess loss on the
   strongest path beyond free-space loss), and the per-path lists
   `path_received_power_dbm` / `path_snr_db`.
+
+  These are legacy link-budget fields. The additive `radio` map identifies
+  the output unit and separates the path-power sum, the clean-signal and
+  noise estimates, and the observed rendered block. Auto uses
+  `radio.selection_snr_db` and the zero-signal/noise policy documented in
+  `Chronos.LinkMeasurement`, not the legacy `snr_db`.
   """
   @spec from_world(World.t(), keyword()) :: frame()
   def from_world(%World{} = world, opts) do
@@ -250,35 +257,39 @@ defmodule Chronos.SimFrame do
     # run first).
     opts = Physics.validate_opts!(opts)
     link = link_metrics(world, opts)
+    requested = Keyword.get(opts, :modulation, :qpsk)
 
     case nodes_of_type(world, :rx) do
       [] ->
-        requested = Keyword.get(opts, :modulation, :qpsk)
-        empty_effective = if requested == :auto, do: :bpsk, else: requested
+        estimate = LinkMeasurement.estimate([], 0, opts)
+        empty_effective = effective_modulation(requested, estimate)
 
         {:empty,
          empty_metrics()
          |> Map.merge(link)
          |> Map.merge(absolute_metrics([], opts))
-         |> Map.merge(modulation_metrics(requested, empty_effective)), opts, cache}
+         |> Map.merge(modulation_metrics(requested, empty_effective))
+         |> Map.put(:radio, LinkMeasurement.describe(estimate, nil, nil, requested, opts)), opts,
+         cache}
 
       [rx | _] ->
         # Compute this receiver's paths once and reuse them for the rendered
         # block and the path count (previously two separate calls).
         {paths, cache} = cached_paths(cache, world, rx.id, opts)
 
-        requested = Keyword.get(opts, :modulation, :qpsk)
-
-        effective_mod =
-          if requested == :auto,
-            do: Modem.select_amc(estimate_amc_snr_db(paths, opts)),
-            else: requested
+        estimate = LinkMeasurement.estimate(paths, @constellation_points, opts)
+        effective_mod = effective_modulation(requested, estimate)
 
         bits_count = @constellation_points * Modem.bits_per_symbol(effective_mod)
         {bits, tx_block} = default_tx_block(bits_count, effective_mod)
-        rx_map = Sim.render(world, tx_block, opts, %{rx.id => paths})
-        rx_block = Map.get(rx_map, rx.id, <<>>)
+
+        {rx_block, engine} =
+          world
+          |> Sim.render_with_engine(tx_block, opts, %{rx.id => paths})
+          |> Map.fetch!(rx.id)
+
         samples = Packing.unpack_complex!(rx_block)
+        observed_power = Metrics.received_power(samples)
 
         # 1-tap complex AGC + carrier phase recovery before QAM slicing:
         # estimate dominant channel gain h_hat = <rx, tx> / <tx, tx> and
@@ -317,11 +328,15 @@ defmodule Chronos.SimFrame do
           |> Map.merge(%{
             ber: Modem.ber(bits, rx_bits),
             path_count: length(paths),
-            received_power: Metrics.received_power(samples),
+            received_power: observed_power,
             rx_id: to_string(rx.id)
           })
           |> Map.merge(absolute_metrics(paths, opts))
           |> Map.merge(modulation_metrics(requested, effective_mod))
+          |> Map.put(
+            :radio,
+            LinkMeasurement.describe(estimate, observed_power, engine, requested, opts)
+          )
 
         {:ok, metrics, samples, opts, cache}
     end
@@ -394,48 +409,8 @@ defmodule Chronos.SimFrame do
     end
   end
 
-  # Estimated SNR (dB) the AMC selector consumes.
-  #
-  # In `:absolute` mode this is the readout's own `snr_db` from
-  # `absolute_metrics/2` (recomputed from the same paths and opts, so the
-  # selection and the displayed readout agree). In the other modes there
-  # is no dBm readout, so the SNR is the coherent-gain signal power over
-  # the linear `:noise_power` scalar (`@run_defaults.noise_power` when absent):
-  # a zero/negative noise power means a noise-free link (40.0 dB when
-  # there is signal, `nil` when there is none).
-  defp estimate_amc_snr_db([], _opts), do: nil
-
-  defp estimate_amc_snr_db(paths, opts) do
-    carrier_freq_hz = Keyword.get(opts, :carrier_freq_hz, Physics.default_carrier_freq_hz())
-
-    two_pi_fc = 2.0 * :math.pi() * carrier_freq_hz
-
-    {h_re, h_im} =
-      Enum.reduce(paths, {0.0, 0.0}, fn p, {re, im} ->
-        phase = -two_pi_fc * p.delay_s
-        {re + p.gain * :math.cos(phase), im + p.gain * :math.sin(phase)}
-      end)
-
-    coh_power = h_re * h_re + h_im * h_im
-
-    cond do
-      coh_power <= 0.0 ->
-        nil
-
-      Physics.link_budget_mode(opts) == :absolute ->
-        rx_dbm = 10.0 + 10.0 * :math.log10(coh_power)
-        noise_dbm = absolute_metrics(paths, opts)[:noise_power_dbm]
-        if is_number(noise_dbm), do: rx_dbm - noise_dbm, else: nil
-
-      true ->
-        noise_pow = Keyword.get(opts, :noise_power, @run_defaults.noise_power)
-
-        cond do
-          noise_pow <= 0.0 -> 40.0
-          true -> 10.0 * (:math.log10(coh_power) - :math.log10(noise_pow))
-        end
-    end
-  end
+  defp effective_modulation(:auto, estimate), do: LinkMeasurement.select(estimate)
+  defp effective_modulation(requested, _estimate), do: requested
 
   # Modulation readout for the metrics map: the active scheme as a string
   # (so the frame stays JSON-safe and matches the API values), its display

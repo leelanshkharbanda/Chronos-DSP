@@ -26,6 +26,17 @@ defmodule Chronos.Sim do
   @spec render(World.t(), binary(), keyword(), %{optional(term()) => list(Channel.Path.t())}) ::
           map()
   def render(%World{} = world, tx_block, opts \\ [], paths_by_rx \\ %{}) do
+    world
+    |> render_with_engine(tx_block, opts, paths_by_rx)
+    |> Map.new(fn {receiver, {block, _engine}} -> {receiver, block} end)
+  end
+
+  @doc "Like `render/4`, but each receiver's value also includes the engine that rendered it."
+  @spec render_with_engine(World.t(), binary(), keyword(), %{
+          optional(term()) => list(Channel.Path.t())
+        }) ::
+          %{optional(term()) => {binary(), :native | :reference}}
+  def render_with_engine(%World{} = world, tx_block, opts, paths_by_rx) do
     opts = Keyword.put_new(opts, :link_budget, :absolute)
 
     sample_rate =
@@ -63,10 +74,16 @@ defmodule Chronos.Sim do
               end)
               |> Packing.pack_paths()
 
-            rx_block =
-              Chronos.DSP.render_rx_block(tx_block, paths_bin, sample_rate, noise_power, seed)
+            block_with_engine =
+              Chronos.DSP.render_rx_block_with_engine(
+                tx_block,
+                paths_bin,
+                sample_rate,
+                noise_power,
+                seed
+              )
 
-            {rx.id, rx_block}
+            {rx.id, block_with_engine}
           end)
           |> Map.new()
 

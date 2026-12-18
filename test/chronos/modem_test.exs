@@ -95,10 +95,7 @@ defmodule Chronos.ModemTest do
     assert length(frame.dsp.constellation) == 128
   end
 
-  test "SimFrame :auto in normalized mode estimates SNR from coherent gain" do
-    # Noise-free normalized link over a short LOS: the coherent-gain SNR
-    # (~40 dB estimate) selects the top scheme (or at least a concrete
-    # one), and the AMC label/required-SNR invariants hold.
+  test "SimFrame :auto in normalized mode selects the top scheme without noise" do
     world = Scenario.world("open_field")
 
     frame =
@@ -111,7 +108,9 @@ defmodule Chronos.ModemTest do
       )
 
     effective = String.to_atom(frame.metrics.modulation)
-    assert effective in Modem.schemes()
+    assert effective == :qam64
+    assert frame.metrics.radio.snr_state == "noise_free"
+    assert frame.metrics.radio.selection_snr_db == nil
     assert frame.metrics.modulation_label == "AMC · " <> Modem.label(effective)
     assert frame.metrics.required_snr_db == Modem.required_snr_db(effective)
   end

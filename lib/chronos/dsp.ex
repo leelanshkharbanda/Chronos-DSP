@@ -56,11 +56,21 @@ defmodule Chronos.DSP do
   """
   @spec render_rx_block(binary(), binary(), float(), float(), non_neg_integer()) :: binary()
   def render_rx_block(tx_block, paths_block, sample_rate, noise_power, seed) do
+    {block, _engine} =
+      render_rx_block_with_engine(tx_block, paths_block, sample_rate, noise_power, seed)
+
+    block
+  end
+
+  @doc "Renders a block and identifies the engine that produced it, after any fallback."
+  @spec render_rx_block_with_engine(binary(), binary(), float(), float(), non_neg_integer()) ::
+          {binary(), :native | :reference}
+  def render_rx_block_with_engine(tx_block, paths_block, sample_rate, noise_power, seed) do
     sample_rate = SampleRate.validate!(sample_rate)
 
     if nif_loaded?() do
       try do
-        Native.render_rx_block(tx_block, paths_block, sample_rate, noise_power, seed)
+        {Native.render_rx_block(tx_block, paths_block, sample_rate, noise_power, seed), :native}
       rescue
         e ->
           if nif_unavailable_error?(e) do
@@ -80,7 +90,9 @@ defmodule Chronos.DSP do
             "Chronos DSP NIF is required in this environment. Build native/chronos_dsp before starting."
     else
       warn_missing_nif_once(error)
-      Reference.render_rx_block(tx_block, paths_block, sample_rate, noise_power, seed)
+
+      {Reference.render_rx_block(tx_block, paths_block, sample_rate, noise_power, seed),
+       :reference}
     end
   end
 

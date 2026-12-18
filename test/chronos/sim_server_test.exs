@@ -360,7 +360,9 @@ defmodule Chronos.SimServerTest do
         assert {:error, :invalid_value} = SimServer.set_link_budget(pid, value)
       end
 
-      assert frame_metrics(pid) == before
+      after_next_tick = frame_metrics(pid)
+      assert after_next_tick.radio.noise_seed == before.radio.noise_seed + 1
+      assert put_in(after_next_tick, [:radio, :noise_seed], before.radio.noise_seed) == before
     end
 
     test "unknown start options fall back to absolute" do
@@ -709,7 +711,9 @@ defmodule Chronos.SimServerTest do
         assert {:error, :invalid_value} = SimServer.set_rx_gain_dbi(pid, value)
       end
 
-      assert frame_metrics(pid) == before
+      after_next_tick = frame_metrics(pid)
+      assert after_next_tick.radio.noise_seed == before.radio.noise_seed + 1
+      assert put_in(after_next_tick, [:radio, :noise_seed], before.radio.noise_seed) == before
     end
 
     test "invalid start options fall back to 0 dBi and valid ones clamp" do

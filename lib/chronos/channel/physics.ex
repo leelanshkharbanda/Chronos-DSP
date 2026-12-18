@@ -426,6 +426,13 @@ defmodule Chronos.Channel.Physics do
 
   def render_path_gain(gain, _opts), do: gain
 
+  @doc "Converts positive mean complex sample power to calibrated dBm; zero has no finite dBm."
+  @spec sample_power_dbm(number()) :: float() | nil
+  def sample_power_dbm(power) when is_number(power) and power > 0.0,
+    do: @default_tx_power_dbm + 10.0 * :math.log10(power)
+
+  def sample_power_dbm(_power), do: nil
+
   # dBm -> linear mean complex sample power. A unit-amplitude symbol is the
   # 10 dBm transmit reference, so dBm = 10 + 10 log10(power).
   defp dbm_to_sample_power(dbm), do: :math.pow(10.0, (dbm - @default_tx_power_dbm) / 10.0)
