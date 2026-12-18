@@ -47,6 +47,9 @@ defmodule ChronosWeb.Router do
     post("/import", LocalProjectsController, :import)
     get("/:project_id/export", LocalProjectsController, :export)
     post("/:project_id/recover", LocalProjectsController, :recover)
+    live("/:project_id/sweeps", LocalSweeps.Live, :new)
+    live("/:project_id/sweeps/:study_id", LocalSweeps.Live, :study)
+    get("/:project_id/sweeps/:study_id/download/:format", LocalSweeps.Download, :show)
     live("/:project_id/bench", SimLive, :local_project)
     get("/:project_id", LocalProjectsController, :open)
   end

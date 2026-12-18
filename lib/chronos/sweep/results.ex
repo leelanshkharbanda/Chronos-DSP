@@ -93,7 +93,7 @@ defmodule Chronos.Sweep.Results do
       csv(
         ~w(plan_id source_case_id_json sweep_status engine) ++
           List.replace_at(fields, 4, "receiver_id_json") ++
-          measures ++ ~w(differences_json error_json)
+          measures ++ ~w(differences_json error_json) ++ studio_headers(result)
       ),
       for row <- result.rows do
         values =
@@ -109,7 +109,7 @@ defmodule Chronos.Sweep.Results do
             [
               Jason.encode!(row["differences_from_source"]),
               if(row["error"], do: Jason.encode!(row["error"]))
-            ]
+            ] ++ studio_values(result)
         )
       end
     ]
@@ -120,29 +120,42 @@ defmodule Chronos.Sweep.Results do
       csv(
         ~w(plan_id sweep_status engine material carrier_hz receiver_id_json tick requested_seeds_json
         successful_seeds_json failed_seeds_json complex_sample_count sample_power_linear_mean
-        sample_power_linear_sample_sd block_ber_mean block_ber_sample_sd)
+        sample_power_linear_sample_sd block_ber_mean block_ber_sample_sd) ++
+          studio_headers(result)
       ),
       for row <- result.summaries do
-        csv([
-          result.plan.plan_id,
-          result.status,
-          result.engine["engine"],
-          row.material,
-          row.carrier_hz,
-          Jason.encode!(row.receiver_id),
-          row.tick,
-          Jason.encode!(row.requested_seeds),
-          Jason.encode!(row.successful_seeds),
-          Jason.encode!(row.failed_seeds),
-          row.complex_sample_count,
-          row.sample_power_linear.mean,
-          row.sample_power_linear.sample_sd,
-          row.block_ber.mean,
-          row.block_ber.sample_sd
-        ])
+        csv(
+          [
+            result.plan.plan_id,
+            result.status,
+            result.engine["engine"],
+            row.material,
+            row.carrier_hz,
+            Jason.encode!(row.receiver_id),
+            row.tick,
+            Jason.encode!(row.requested_seeds),
+            Jason.encode!(row.successful_seeds),
+            Jason.encode!(row.failed_seeds),
+            row.complex_sample_count,
+            row.sample_power_linear.mean,
+            row.sample_power_linear.sample_sd,
+            row.block_ber.mean,
+            row.block_ber.sample_sd
+          ] ++ studio_values(result)
+        )
       end
     ]
   end
+
+  @studio_fields ~w(project_id revision generation snapshot_sha256)
+
+  defp studio_headers(%{studio_snapshot: _}), do: @studio_fields ++ ["model_version"]
+  defp studio_headers(_), do: []
+
+  defp studio_values(%{studio_snapshot: snapshot, plan: plan}),
+    do: Enum.map(@studio_fields, &Map.fetch!(snapshot, &1)) ++ [plan.model_version]
+
+  defp studio_values(_), do: []
 
   defp csv(fields), do: [Enum.map_intersperse(fields, ",", &Export.escape_field/1), "\r\n"]
 
@@ -165,7 +178,8 @@ defmodule Chronos.Sweep.Results do
     input |> stringify_keys() |> Map.put("differences_from_source", differences)
   end
 
-  defp summarize(plan, rows) do
+  @doc "Summarizes matched groups from the supplied measured rows."
+  def summarize(plan, rows) do
     completed = Map.new(rows, &{&1["id"], &1})
     group = &Map.take(&1, @axes)
     groups = Enum.group_by(plan.runs, group)

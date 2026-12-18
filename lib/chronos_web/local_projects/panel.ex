@@ -202,6 +202,7 @@ defmodule ChronosWeb.LocalProjects.Panel do
           </form>
           <div class="project-actions">
             <a :if={@draft.saved} href={Components.project_path(@draft.id)}>Saved versions and export</a>
+            <a :if={@draft.saved} href={"/studio/projects/#{@draft.id}/sweeps?" <> URI.encode_query(%{"case" => @draft.snapshot.project.active_variant})}>Sweep saved case</a>
             <a :if={@draft.pending_recovery or (@write_blocked && @draft.saved)} href={Components.project_path(@draft.id)}>Review saved and recovery copies</a>
             <a
               :if={@draft.saved && (@write_blocked || Store.dirty?(@draft))}

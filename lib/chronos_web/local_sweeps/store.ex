@@ -104,6 +104,15 @@ defmodule ChronosWeb.LocalSweeps.Store do
     end
   end
 
+  def frozen_source(job) do
+    with {:ok, bytes} <- read(Path.join(job.directory, @source), Project.max_bytes()),
+         true <- digest(bytes) == job.metadata["snapshot_sha256"] do
+      {:ok, bytes}
+    else
+      _ -> failure("This sweep’s frozen project is unavailable or damaged.")
+    end
+  end
+
   def checkpoint(job) do
     directory = Path.join(job.directory, @checkpoint)
 

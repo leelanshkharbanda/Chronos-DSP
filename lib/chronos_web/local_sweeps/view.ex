@@ -1,0 +1,359 @@
+defmodule ChronosWeb.LocalSweeps.View do
+  @moduledoc false
+  use Phoenix.Component
+
+  alias Chronos.Sweep.Plan
+  alias ChronosWeb.LocalSweeps.{Input, Store}
+
+  attr(:source, :map, required: true)
+  attr(:item, :map, required: true)
+  attr(:form, :map, required: true)
+  attr(:preview, :map, required: true)
+  attr(:recent, :list, required: true)
+  attr(:materials, :list, required: true)
+
+  def builder(assigns) do
+    ~H"""
+    <header class="sweep-heading">
+      <p class="sweep-kicker">Local studies / <%= @source.name %></p>
+      <h1>Materials × carrier</h1>
+      <p class="project-muted">Change one wall’s material and compare receiver observations across frequencies and seeds.</p>
+    </header>
+    <div class="sweep-builder">
+      <section class="sweep-sheet" aria-labelledby="sweep-input-heading">
+        <h2 id="sweep-input-heading">Study inputs</h2>
+        <p class="project-muted" id="sweep-generation">Saved revision <%= @source.revision %> only. Unsaved edits are not included.</p>
+        <form phx-change="case" id="sweep-case-picker" class="sweep-field">
+          <label for="sweep-case">Saved case</label>
+          <select id="sweep-case" name="case_id">
+            <option :for={item <- Input.cases(@source.project)} value={item.id} selected={@item.id == item.id}>
+              <%= item.id %> · tick <%= item.settings.tick %>
+            </option>
+          </select>
+        </form>
+        <form id="sweep-form" phx-submit="preview" phx-change="edit" class="sweep-fields">
+          <div class="sweep-field">
+            <label for="sweep-wall">Wall</label>
+            <select id="sweep-wall" name="sweep[wall_id]">
+              <option value="" selected={@form["wall_id"] == ""}>Do not change a wall</option>
+              <option :for={wall <- Input.walls(@item)} value={to_string(wall.id)} selected={to_string(wall.id) == @form["wall_id"]}>
+                <%= wall.id %> · <%= wall.material %>
+              </option>
+            </select>
+          </div>
+          <fieldset :if={Input.walls(@item) != []}>
+            <legend>Materials</legend>
+            <p class="project-muted">Select a wall to vary materials. Leave all unchecked to keep the saved material.</p>
+            <div class="sweep-choices">
+              <label :for={material <- @materials}>
+                <input type="checkbox" name="sweep[materials][]" value={to_string(material.id)} checked={to_string(material.id) in @form["materials"]} />
+                <%= material.name %>
+              </label>
+            </div>
+          </fieldset>
+          <div class="sweep-field">
+            <label for="sweep-carriers">Carrier frequencies (Hz)</label>
+            <input id="sweep-carriers" name="sweep[carrier_hz]" value={@form["carrier_hz"]} placeholder={@item.settings.carrier_freq_hz} maxlength="512" aria-describedby="sweep-carriers-help" />
+            <p id="sweep-carriers-help" class="project-muted">Comma-separated whole numbers, for example 2400000000, 5800000000. Blank keeps the saved carrier.</p>
+          </div>
+          <fieldset>
+            <legend>Receivers</legend>
+            <p class="project-muted">Blank keeps the saved receiver: <%= @item.receiver_id || "none" %>.</p>
+            <div class="sweep-choices">
+              <label :for={id <- Input.receivers(@item)}>
+                <input type="checkbox" name="sweep[receiver_ids][]" value={id} checked={id in @form["receiver_ids"]} /> <%= id %>
+              </label>
+            </div>
+          </fieldset>
+          <div class="sweep-field">
+            <label for="sweep-ticks">Ticks (0.1 s steps)</label>
+            <input id="sweep-ticks" name="sweep[ticks]" value={@form["ticks"]} placeholder={@item.settings.tick} maxlength="512" aria-describedby="sweep-ticks-help" />
+            <p id="sweep-ticks-help" class="project-muted">Enter comma-separated ticks at or after <%= @item.settings.tick %>. Blank keeps the saved tick.</p>
+          </div>
+          <div class="sweep-input-pair">
+            <div class="sweep-field">
+              <label for="sweep-seeds">Base seeds (integers)</label>
+              <input id="sweep-seeds" name="sweep[seeds]" value={@form["seeds"]} placeholder={@item.settings.seed} maxlength="512" aria-describedby="sweep-seeds-help" />
+            </div>
+            <div class="sweep-field">
+              <label for="sweep-repetitions">Repetitions per setting</label>
+              <input id="sweep-repetitions" name="sweep[repetitions]" value={@form["repetitions"]} placeholder="1" inputmode="numeric" maxlength="2" aria-describedby="sweep-seeds-help" />
+            </div>
+          </div>
+          <p id="sweep-seeds-help" class="project-muted">Enter comma-separated base seeds, or use one starting seed and a repetition count for consecutive seeds. Blank keeps seed <%= @item.settings.seed %>.</p>
+          <button type="submit" class="project-button is-primary">Preview study</button>
+        </form>
+      </section>
+      <aside class="sweep-builder-side">
+        <section class="sweep-sheet" aria-labelledby="sweep-preview-heading">
+          <h2 id="sweep-preview-heading">Run preview</h2>
+          <p :if={!@preview} class="project-muted">Preview to check the number of runs and the cost before starting.</p>
+          <div :if={@preview} id="sweep-preview" aria-live="polite">
+            <.preview details={@preview.details} />
+            <dl class="sweep-facts">
+              <div><dt>Saved revision</dt><dd><%= @source.revision %></dd></div>
+              <div><dt>Snapshot SHA-256</dt><dd><code><%= @source.snapshot_sha256 %></code></dd></div>
+            </dl>
+            <p class="project-muted">Cost is counted in operations, not seconds. Only one background case runs at a time.</p>
+            <button type="button" class="project-button is-primary" phx-click="start">Start study</button>
+          </div>
+        </section>
+        <section :if={@recent != []} class="sweep-sheet" aria-labelledby="sweep-recent-heading">
+          <h2 id="sweep-recent-heading">Saved studies</h2>
+          <ul class="project-rows">
+            <li :for={study <- @recent}>
+              <a href={Store.path(@source.project_id, study.id)}>
+                <%= study.metadata["spec"]["case_id"] %> · revision <%= study.metadata["revision"] %> · <code><%= String.slice(study.id, 0, 10) %></code>
+              </a>
+            </li>
+          </ul>
+        </section>
+      </aside>
+    </div>
+    """
+  end
+
+  attr(:details, :map, required: true)
+
+  defp preview(assigns) do
+    ~H"""
+    <p class="sweep-count" id="sweep-case-count"><%= @details.case_count %> / <%= @details.estimate.limits.cases %> allowed cases</p>
+    <dl class="sweep-facts">
+      <div><dt>Case</dt><dd><%= @details.source_case_id %></dd></div>
+      <div><dt>Propagation model</dt><dd><%= @details.model_version %></dd></div>
+      <div><dt>Wall</dt><dd><%= @details.wall_id || "Unchanged" %></dd></div>
+      <div><dt>Materials</dt><dd><%= axis(@details.axes.materials) %></dd></div>
+      <div><dt>Carrier (Hz)</dt><dd><%= axis(@details.axes.carrier_hz) %></dd></div>
+      <div><dt>Receivers</dt><dd><%= axis(@details.axes.receiver_ids) %></dd></div>
+      <div><dt>Ticks (0.1 s)</dt><dd><%= axis(@details.axes.ticks) %></dd></div>
+      <div><dt>Base seeds</dt><dd><%= axis(@details.axes.seeds) %></dd></div>
+      <div><dt>Samples</dt><dd><%= @details.estimate.complex_samples %> complex samples</dd></div>
+      <div><dt>World steps</dt><dd><%= @details.estimate.world_tick_steps %> / <%= @details.estimate.limits.world_tick_steps %></dd></div>
+      <div><dt>Geometry work</dt><dd><%= @details.estimate.relative_geometry_work %> / <%= @details.estimate.limits.relative_geometry_work %> relative units</dd></div>
+    </dl>
+    <p class="project-muted"><%= @details.seed_policy %></p>
+    <p :if={is_number(@details.wall_reflection_override_db)} class="project-muted">
+      This case overrides reflection loss at <%= @details.wall_reflection_override_db %> dB. The material still controls transmission and diffraction.
+    </p>
+    """
+  end
+
+  attr(:job, :map, required: true)
+  attr(:view, :map, required: true)
+  attr(:selected, :string, required: true)
+  attr(:summaries, :list, required: true)
+
+  def ledger(assigns) do
+    view = assigns.view
+    job = assigns.job
+    selected = Enum.find(job.plan.runs, &(&1.id == assigns.selected))
+    reference = Enum.find_value(job.plan.runs, &successful(view.rows[&1.id]))
+
+    assigns =
+      assign(assigns,
+        active: view.status in [:running, :stopping],
+        selected_input: selected,
+        selected_row: view.rows[assigns.selected],
+        reference: reference,
+        url: Store.path(job.project_id, job.id),
+        details: Plan.preview(job.plan)
+      )
+
+    ~H"""
+    <header class="sweep-heading">
+      <p class="sweep-kicker">Local studies / Frozen revision <%= @job.metadata["revision"] %></p>
+      <h1>Materials × carrier</h1>
+      <p class="project-muted"><%= @job.plan.source.id %> · <%= @job.metadata["model_version"] %> · Study <code><%= String.slice(@job.id, 0, 10) %></code></p>
+    </header>
+    <section class="sweep-sheet sweep-progress" aria-labelledby="sweep-progress-heading">
+      <div class="project-heading">
+        <h2 id="sweep-progress-heading">Progress</h2>
+        <div class="project-actions">
+          <button :if={@active} phx-click="stop" type="button" class="project-button" disabled={@view.status == :stopping}>Stop after current case</button>
+          <button :if={!@active && @view.progress.completed < @view.progress.total} phx-click="resume" type="button" class="project-button is-primary"><%= if @view.status == :ready, do: "Start study", else: "Resume remaining cases" %></button>
+          <button :if={!@active && @view.progress.failed > 0} phx-click="retry" type="button" class="project-button">Retry failed cases only</button>
+        </div>
+      </div>
+      <p id="sweep-state" role="status" aria-live="polite" data-state={@view.status}>
+        <strong><%= state(@view.status) %></strong> ·
+        <span id="sweep-completed"><%= @view.progress.completed %></span> / <%= @view.progress.total %> recorded ·
+        <%= @view.progress.succeeded %> succeeded · <%= @view.progress.failed %> failed
+      </p>
+      <progress aria-label="Cases recorded" max={@view.progress.total} value={@view.progress.completed}><%= @view.progress.completed %> / <%= @view.progress.total %></progress>
+      <p :if={@view.message} class="project-warning" id="sweep-run-error" role="alert"><%= @view.message %></p>
+      <p :if={@view.status in [:partial, :cancelled]} class="project-muted">Recorded rows are kept. Resume runs only missing cases.</p>
+    </section>
+    <div class="sweep-results">
+      <section class="sweep-sheet" aria-labelledby="sweep-ledger-heading">
+        <h2 id="sweep-ledger-heading">Case ledger</h2>
+        <div class="sweep-scroll" tabindex="0" role="region" aria-label="Scrollable case ledger">
+          <table id="sweep-ledger">
+            <caption class="project-screen-reader">Planned cases in fixed replay order</caption>
+            <thead><tr><th scope="col">Case</th><th scope="col">Material</th><th scope="col">Carrier (Hz)</th><th scope="col">Receiver</th><th scope="col">Tick</th><th scope="col">Base seed</th><th scope="col">State</th><th scope="col">Observed power</th><th scope="col">Block BER</th></tr></thead>
+            <tbody>
+              <tr :for={run <- @job.plan.runs} id={"sweep-row-#{run.index}"} data-run-id={run.id} data-outcome={outcome(run, @view)} class={if @selected == run.id, do: "is-selected"}>
+                <th scope="row"><button type="button" class="project-button" aria-label={"Inspect case #{run.index}"} aria-pressed={to_string(@selected == run.id)} phx-click="select" phx-value-id={run.id}><%= run.index %></button></th>
+                <td><%= run.material || "Unchanged" %></td>
+                <td><%= run.carrier_hz %></td>
+                <td><%= run.receiver_id || "None" %></td>
+                <td><%= run.tick %></td>
+                <td><%= run.seed %></td>
+                <td><%= row_label(outcome(run, @view)) %></td>
+                <td><%= power(@view.rows[run.id]) %></td>
+                <td><%= measure(@view.rows[run.id], "ber") %></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="project-muted">BER is a fraction for a finite block. Power carries the unit produced by that case.</p>
+      </section>
+      <aside class="sweep-sheet sweep-detail" aria-labelledby="sweep-detail-heading">
+        <.detail input={@selected_input} row={@selected_row} reference={@reference} plan={@job.plan} />
+      </aside>
+    </div>
+    <section class="sweep-sheet" aria-labelledby="sweep-summary-heading">
+      <h2 id="sweep-summary-heading">Across-seed comparison</h2>
+      <p class="project-muted">Grouped by material, carrier, receiver and tick. Power is averaged only in linear renderer units, never dBm. Spread is a descriptive sample standard deviation, not a confidence interval. It needs two or more successful seeds.</p>
+      <div class="sweep-scroll" tabindex="0" role="region" aria-label="Scrollable summary">
+        <table id="sweep-summary">
+          <caption class="project-screen-reader">Across-seed summary with block BER bars</caption>
+          <thead><tr><th scope="col">Material</th><th scope="col">Carrier (Hz)</th><th scope="col">Receiver</th><th scope="col">Tick</th><th scope="col">Seeds used / planned</th><th scope="col">Samples</th><th scope="col">Linear sample power mean / SD</th><th scope="col">Block BER mean / SD</th></tr></thead>
+          <tbody>
+            <tr :for={summary <- @summaries}>
+              <th scope="row"><%= summary.material || "Unchanged" %></th><td><%= summary.carrier_hz %></td><td><%= summary.receiver_id || "None" %></td><td><%= summary.tick %></td>
+              <td><%= length(summary.successful_seeds) %> / <%= length(summary.requested_seeds) %><%= if summary.failed_seeds != [], do: " (#{length(summary.failed_seeds)} failed)" %></td>
+              <td><%= summary.complex_sample_count %></td>
+              <td><%= number(summary.sample_power_linear.mean) %> / <%= number(summary.sample_power_linear.sample_sd) %></td>
+              <td><meter :if={is_number(summary.block_ber.mean)} min="0" max="1" value={summary.block_ber.mean} aria-label="Mean block BER"></meter> <%= number(summary.block_ber.mean) %> / <%= number(summary.block_ber.sample_sd) %></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="sweep-sheet" aria-labelledby="sweep-download-heading">
+      <h2 id="sweep-download-heading">Downloads and replay</h2>
+      <div class="project-actions sweep-downloads">
+        <a :if={@view.progress.completed > 0} class="project-button" href={@url <> "/download/rows.csv"}>Raw rows CSV</a>
+        <a :if={@view.progress.completed > 0} class="project-button" href={@url <> "/download/summary.csv"}>Summary CSV</a>
+        <a :if={@view.progress.completed > 0} class="project-button" href={@url <> "/download/results.json"}>Results JSON with I/Q</a>
+        <a class="project-button" href={@url <> "/download/source.json"}>Frozen project</a>
+        <a class="project-button" href={@url <> "/download/spec.json"}>Sweep specification</a>
+      </div>
+      <details>
+        <summary>Exact source and plan</summary>
+        <dl class="sweep-facts">
+          <div><dt>Saved revision / generation</dt><dd><%= @job.metadata["revision"] %> / <%= @job.metadata["generation"] %></dd></div>
+          <div><dt>Snapshot SHA-256</dt><dd><code><%= @job.metadata["snapshot_sha256"] %></code></dd></div>
+          <div><dt>Plan ID</dt><dd><code><%= @job.plan.id %></code></dd></div>
+        </dl>
+        <.preview details={@details} />
+      </details>
+      <p class="project-muted">Illustrative propagation model, not field calibration. A BER of zero does not establish zero error probability.</p>
+    </section>
+    """
+  end
+
+  attr(:input, :map, required: true)
+  attr(:row, :map, required: true)
+  attr(:reference, :map, required: true)
+  attr(:plan, :map, required: true)
+
+  defp detail(assigns) do
+    ~H"""
+    <h2 id="sweep-detail-heading">Case <%= @input.index %></h2>
+    <dl class="sweep-facts">
+      <div><dt>Case ID</dt><dd><code id="sweep-selected-id"><%= @input.id %></code></dd></div>
+      <div><dt>Inputs vs saved</dt><dd><%= differences(@plan, @input) %></dd></div>
+    </dl>
+    <p :if={!@row} class="project-muted">No recorded observation yet.</p>
+    <p :if={@row && @row["status"] == "error"} id="sweep-selected-error" class="project-warning">
+      <strong><%= @row["error"]["field"] %>:</strong> <%= @row["error"]["message"] %>
+    </p>
+    <dl :if={@row && @row["status"] == "ok"} class="sweep-facts">
+      <div><dt>Observed power</dt><dd id="sweep-selected-power" data-unit={unit(@row)}><%= power(@row) %></dd></div>
+      <div><dt>Block BER</dt><dd><%= measure(@row, "ber") %> fraction</dd></div>
+      <div><dt>Errors / bits</dt><dd><%= measure(@row, "bit_errors") %> / <%= measure(@row, "bits_evaluated") %></dd></div>
+      <div><dt>Complex samples</dt><dd><%= measure(@row, "complex_sample_count") %></dd></div>
+      <div><dt>Noise seed</dt><dd><%= @row["effective_noise_seed"] %></dd></div>
+      <div><dt>Engine</dt><dd><%= @row["engine"]["engine"] %> <%= @row["engine"]["engine_version"] %></dd></div>
+      <div :if={@reference && @row["id"] != @reference["id"]}>
+        <dt>Power vs case <%= @reference["index"] %></dt>
+        <dd><%= comparable_power(@row, @reference) %></dd>
+      </div>
+    </dl>
+    """
+  end
+
+  defp successful(%{"status" => "ok"} = row), do: row
+  defp successful(_), do: nil
+
+  defp outcome(run, view) do
+    cond do
+      view.current == run.id -> "running"
+      row = view.rows[run.id] -> row["status"]
+      view.status in [:partial, :cancelled, :failed] -> "unrecorded"
+      true -> "queued"
+    end
+  end
+
+  defp row_label("running"), do: "Running"
+  defp row_label("ok"), do: "Complete"
+  defp row_label("error"), do: "Failed"
+  defp row_label("unrecorded"), do: "Not recorded"
+  defp row_label(_), do: "Queued"
+
+  defp state(:ready), do: "Ready"
+  defp state(:running), do: "Running"
+  defp state(:stopping), do: "Stopping"
+  defp state(:partial), do: "Partial study"
+  defp state(:cancelled), do: "Stopped"
+  defp state(:failed), do: "Output interrupted"
+  defp state(:completed), do: "Complete"
+  defp state(:completed_with_errors), do: "Complete with failed cases"
+
+  defp axis([nil]), do: "Unchanged"
+  defp axis(values), do: Enum.join(values, ", ")
+
+  defp power(row) do
+    if unit(row), do: "#{measure(row, "observed_block_power")} #{unit(row)}", else: "Not recorded"
+  end
+
+  defp unit(row), do: get_in(row, ["measurement", "power_unit"])
+  defp measure(row, key), do: number(get_in(row, ["measurement", key]))
+
+  defp comparable_power(row, reference) do
+    unit = unit(row)
+    current = get_in(row, ["measurement", "observed_block_power"])
+    base = get_in(reference, ["measurement", "observed_block_power"])
+
+    cond do
+      unit != unit(reference) -> "Incomparable units (#{unit} / #{unit(reference)})"
+      not (is_number(current) && is_number(base)) -> "Unavailable"
+      unit == "dBm" -> "#{number(current - base)} dB"
+      true -> "#{number(current - base)} #{unit}"
+    end
+  end
+
+  defp number(nil), do: "Not recorded"
+  defp number(value) when is_integer(value), do: to_string(value)
+  defp number(value) when is_float(value), do: :erlang.float_to_binary(value, [:short])
+  defp number(value), do: to_string(value)
+
+  defp differences(plan, run) do
+    labels = [
+      {:material, "material", plan.wall && to_string(plan.wall.material)},
+      {:carrier_hz, "carrier (Hz)", plan.source.settings.carrier_freq_hz},
+      {:receiver_id, "receiver", plan.source.receiver_id},
+      {:tick, "tick", plan.source.settings.tick},
+      {:seed, "base seed", plan.source.settings.seed}
+    ]
+
+    changed =
+      for {axis, label, before} <- labels,
+          after_value = Map.fetch!(run, axis),
+          before !== after_value,
+          do: "#{label}: #{before || "unchanged"} → #{after_value || "unchanged"}"
+
+    if changed == [], do: "No differences", else: Enum.join(changed, "; ")
+  end
+end
