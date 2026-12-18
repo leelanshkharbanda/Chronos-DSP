@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   coefficients separately from the scene paths, with per-receiver caps and
   explicit unknown omissions.
 
+- Local sweeps replay saved trained-receiver and cochannel policies in Studio
+  and the CLI. Configured rows retain raw I/Q, synchronization outcomes,
+  fixed serving-source identity, scored bits, and separate SNR/SINR without
+  changing existing legacy checkpoint identities.
+
 ### Changed
 
 - Browser verification uses a checked-in Playwright lockfile and a documented

@@ -12,8 +12,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { launchChromium } from "./browser_playwright.mjs";
 
-const [, , releaseArg, requestedEvidence] = process.argv;
-assert(releaseArg, "Usage: node scripts/e2e_local_sweeps.mjs <release> [evidence-directory]");
+const [, , releaseArg, ...options] = process.argv;
+const configured = options.includes("--configured");
+const requestedEvidence = options.find((option) => option !== "--configured");
+assert(releaseArg, "Usage: node scripts/e2e_local_sweeps.mjs <release> [evidence-directory] [--configured]");
 const release = resolve(releaseArg);
 const evidence = requestedEvidence && resolve(requestedEvidence);
 if (evidence) await mkdir(evidence, { recursive: true });
@@ -27,7 +29,7 @@ const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const children = new Set();
 const errors = [];
 const log = [];
-const fixture = resolve("examples/projects/open-field-wall.chronos.json");
+const fixture = resolve(configured ? "examples/sweeps/configured-rf.chronos.json" : "examples/projects/open-field-wall.chronos.json");
 let browser;
 
 async function freePort() {
@@ -142,29 +144,85 @@ async function results(context, server, localPath) {
   return response.json();
 }
 
-try {
-  await writeFile(opener, '#!/bin/sh\numask 077\nprintf "%s\\n" "$1" > "$CAPTURE_GRANT"\n', { mode: 0o700 });
-  browser = await launchChromium();
-  let server = await start();
-  let { context, page } = await connect(server);
+async function verifyConfigured(context, page, server) {
+  assert.equal(await page.locator("#sweep-case").inputValue(), "configured-wall");
+  assert.match(await text(page, "#sweep-saved-policy"), /Independent cochannel.*Trained timing receiver/s);
+  for (const name of ["center", "desk"]) {
+    await page.getByRole("checkbox", { name }).check();
+  }
+  for (const name of ["concrete", "glass"]) {
+    await page.locator(`input[name="sweep[materials][]"][value="${name}"]`).check();
+  }
+  await page.locator("#sweep-carriers").fill("2400000000, 5800000000");
+  await page.locator("#sweep-ticks").fill("7, 8");
+  await page.locator("#sweep-seeds").fill("91, 92");
+  await button(page, "Preview study").click();
+  await page.locator("#sweep-case-count").filter({ hasText: "32 / 256" }).waitFor();
+  assert.match(await text(page, "#sweep-capture-cost"), /10752 complex samples \(336 per case\)/);
+  assert.match(await text(page, "#sweep-preview"), /32256 \/ 262144 sample operations \(3 blocks per case\)/);
+  await capture(page, "configured-preview");
+  await button(page, "Start study").click();
+  await state(page, "completed");
+  const path = new URL(page.url()).pathname;
+  const complete = await results(context, server, path);
+  assert.equal(complete.schema_version, 2);
+  assert.equal(complete.engine.engine, "native");
+  assert.equal(complete.rows.length, 32);
+  const acquired = complete.rows.find((row) => row.measurement.sync_status === "acquired");
+  const missed = complete.rows.find((row) => row.measurement.sync_status === "failed");
+  assert(acquired && missed);
 
-  await link(page, "Open projects").click();
-  await page.getByRole("textbox", { name: "Project name", exact: true }).fill("Verified sweep fixture");
-  await page.locator('input[type="file"]').setInputFiles(fixture);
-  await button(page, "Import copy").click();
-  await page.getByRole("heading", { name: "Verified sweep fixture" }).waitFor();
-  await link(page, "Open saved project").click();
-  await page.locator("#local-project .project-save-status").filter({ hasText: "Saved · revision 1" }).waitFor();
-  const bench = new URL(page.url());
-  const project = bench.pathname.match(/projects\/([0-9a-f]{32})\/bench$/)[1];
-  const interactive = await context.newPage();
-  await interactive.goto(bench.href);
-  await interactive.waitForFunction(() => window.lastFrame?.tick === 7);
-  await page.locator("#local-project-tools > summary").click();
-  await link(page, "Sweep saved case").click();
-  assert.equal((await context.request.get(new URL("/assets/local_sweeps.css", server.grant).href)).status(), 200);
-  await page.getByRole("heading", { name: "Materials × carrier" }).waitFor();
-  await liveReady(page);
+  for (const row of [acquired, missed]) {
+    await button(page, `Inspect case ${row.index}`).click();
+    await page.locator("#sweep-selected-id").filter({ hasText: row.id }).waitFor();
+    assert.equal(await text(page, "#sweep-selected-samples"), "336");
+    assert.equal(row.samples.length, 336);
+    const detail = await text(page, ".sweep-detail");
+    assert.match(detail, /Serving source\s*west \(tx-west; fixed\)/s);
+    assert.match(detail, /Expected SNR\s*Unavailable \(no noise\)/s);
+    assert.match(detail, /Expected SINR\s*-?\d/s);
+    if (row === missed) {
+      assert.match(await text(page, "#sweep-selected-sync"), /Failed/);
+      assert.equal(await text(page, "#sweep-selected-ber"), "Unavailable");
+      assert.equal(row.measurement.bits_evaluated, 0);
+      assert.equal(row.measurement.bits_discarded, 128);
+      assert.equal(row.aligned_samples.length, 0);
+    } else {
+      assert.equal(await text(page, "#sweep-selected-sync"), "Acquired");
+      assert.match(await text(page, "#sweep-selected-ber"), /fraction/);
+      assert.equal(row.aligned_samples.length, 128);
+    }
+  }
+
+  const downloads = {};
+  for (const name of ["source.json", "spec.json", "rows.csv", "summary.csv"]) {
+    const response = await context.request.get(new URL(path + "/download/" + name, server.grant).href);
+    assert.equal(response.status(), 200);
+    downloads[name] = join(dir, name);
+    await writeFile(downloads[name], await response.body());
+  }
+  const rowHeader = (await readFile(downloads["rows.csv"], "utf8")).split("\r\n")[0];
+  assert.match(rowHeader, /sync_status.*snr_db.*sinr_db/);
+  const summaryHeader = (await readFile(downloads["summary.csv"], "utf8")).split("\r\n")[0];
+  assert.match(summaryHeader, /acquired_seeds_json,failed_sync_seeds_json,ber_unavailable_seeds_json/);
+  const cli = await exec(join(release, "bin/chronos-run"), [
+    "sweep", downloads["source.json"], "--plan", downloads["spec.json"],
+  ], { env: { ...process.env, ERL_FLAGS: "+S 2:2" }, maxBuffer: 2 ** 22, timeout: 30000 });
+  const standalone = JSON.parse(cli.stdout);
+  assert.deepEqual(standalone.plan, complete.plan);
+  assert.deepEqual(standalone.rows, complete.rows);
+  assert.deepEqual(standalone.summaries, complete.summaries);
+
+  const outsider = await browser.newContext();
+  const unauthenticated = await outsider.request.get(new URL(path + "/download/results.json", server.grant).href, { maxRedirects: 0 });
+  assert.notEqual(unauthenticated.status(), 200);
+  await outsider.close();
+  await assertTableContrast(page);
+  await capture(page, "configured-completed");
+  checks.push("authenticated native browser: 32 configured rows, both lock outcomes, 336 raw I/Q, explicit serving key and separate SNR/SINR; exported JSON and summaries exactly match frozen-project packaged CLI; unauthenticated download denied");
+}
+
+async function verifyLegacy(context, page, server, project, interactive) {
   assert.equal(await page.locator("#sweep-case").inputValue(), "concrete-wall");
   await page.locator("#sweep-carriers").fill("2.4 GHz");
   await button(page, "Preview study").click();
@@ -336,6 +394,37 @@ try {
   assert.equal(single.rows.length, 1);
   assert.equal(single.rows[0].measurement.complex_sample_count, 128);
   checks.push("default one-case trial completes end-to-end from the Studio");
+  return { context, server };
+}
+
+try {
+  await writeFile(opener, '#!/bin/sh\numask 077\nprintf "%s\\n" "$1" > "$CAPTURE_GRANT"\n', { mode: 0o700 });
+  browser = await launchChromium();
+  let server = await start();
+  let { context, page } = await connect(server);
+
+  await link(page, "Open projects").click();
+  await page.getByRole("textbox", { name: "Project name", exact: true }).fill("Verified sweep fixture");
+  await page.locator('input[type="file"]').setInputFiles(fixture);
+  await button(page, "Import copy").click();
+  await page.getByRole("heading", { name: "Verified sweep fixture" }).waitFor();
+  await link(page, "Open saved project").click();
+  await page.locator("#local-project .project-save-status").filter({ hasText: "Saved · revision 1" }).waitFor();
+  const bench = new URL(page.url());
+  const project = bench.pathname.match(/projects\/([0-9a-f]{32})\/bench$/)[1];
+  const interactive = await context.newPage();
+  await interactive.goto(bench.href);
+  await interactive.waitForFunction(() => window.lastFrame?.tick === 7);
+  await page.locator("#local-project-tools > summary").click();
+  await link(page, "Sweep saved case").click();
+  assert.equal((await context.request.get(new URL("/assets/local_sweeps.css", server.grant).href)).status(), 200);
+  await page.getByRole("heading", { name: "Materials × carrier" }).waitFor();
+  await liveReady(page);
+  if (configured) {
+    await verifyConfigured(context, page, server);
+  } else {
+    ({ context, server } = await verifyLegacy(context, page, server, project, interactive));
+  }
   assert.deepEqual(errors, []);
   await context.close();
   await stop(server);

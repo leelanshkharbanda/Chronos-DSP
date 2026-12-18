@@ -68,11 +68,53 @@ remains fixed; material-based transmission still uses the selected material
 in a geometric channel. Matching output is possible when a changed input does
 not affect the selected path at that tick or receiver.
 
-## Plan schema 1
+## Study a saved RF experiment
+
+Import the [configured study project](../examples/sweeps/configured-rf.chronos.json)
+in Studio, select **configured-wall**, and open **Project tools → Sweep saved
+case**. It retains the independent cochannel policy, trained receiver, source
+waveform seeds and fixed serving transmitter (**west / tx-west**). The bare
+**quiet** baseline remains a separate raw case. Preview both materials
+(concrete/glass), carriers (2.4/5.8 GHz), receivers (center/desk), ticks (7/8)
+and seeds (91/92). The cross product is 32 cases. The 13 dB reflection
+override remains fixed across materials.
+
+The same example can run without Studio:
+
+```sh
+project=examples/sweeps/configured-rf.chronos.json
+plan=examples/sweeps/configured-rf.json
+"$runner" sweep "$project" --plan "$plan" --dry-run
+"$runner" sweep "$project" --plan "$plan" --checkpoint rf-study --output rf-study.json
+```
+
+The preview reports 10,752 raw complex samples (336 per trained capture) and
+a conservative ceiling of 32,256 DSP render samples (two independent
+waveforms and one possible noise render per case). This ceiling is a count
+of rendered sample slots, not a timing or memory estimate. The separate
+geometry estimate screens both cochannel path searches. The configured DSP
+render ceiling is 262,144 sample slots per plan; lower the case or source
+count if the case does not fit. An untrained cochannel block is 128 samples;
+source-only policies do not invent BER.
+
+With cochannel policies, receiver axis entries are scene node IDs, not the
+stable physical keys. The policy binds each receiver and transmitter to its
+physical key; the run does not infer a new serving source. The carrier axis
+changes the common carrier. Per-source power, gain, phase, modulation and
+waveform seeds stay as saved. The renderer derives noise and waveform streams
+from the selected tick, base seed and appropriate saved keys/seeds. A
+receiver-only trained run instead uses the base seed plus selected tick.
+
+## Sweep specification version 1
 
 The preview and checkpoint use the frozen case’s propagation revision. A v1
-project is not relabeled v2 by a newer installation. Resume still requires
-the same project, plan and engine.
+project is not relabeled v2 by a newer installation. The specification
+continues to use `version: 1` with the same axis names. A case with no saved RF
+policy retains its schema-1 preview, results, row IDs and checkpoint format.
+A case with an embedded policy uses schema-2 preview, results and manifest.
+These include the canonical experiment SHA-256. A schema-1 checkpoint cannot
+resume as schema 2; a policy change also requires a new checkpoint. Resume
+still requires the same project, plan and engine.
 
 Only `version` is mandatory. Omit an axis to keep its saved value. Axes are
 ordered lists of distinct values; the nested order is material, then carrier,
@@ -88,7 +130,7 @@ checkpoint walls. There is no implicit random seed generation.
 | `carrier_hz` | Integer hertz: 915000000, 2400000000, 5800000000, 28000000000 or 60000000000. |
 | `receiver_ids` | Exact receiver IDs. |
 | `ticks` | Integer ticks from the saved tick through 100,000; each is a 0.1 s step. An edited checkpoint cannot replay an earlier tick. |
-| `seeds` | Integer base seeds from 0 through 4294967295. Effective noise seed is base seed plus selected tick. |
+| `seeds` | Integer base seeds from 0 through 4294967295. See the preview’s seed policy (legacy and cochannel differ). |
 
 The runner caps the UTF-8 plan at 16 KiB, each axis at 32 values, the product
 at 256 cases and the sum of replayed world ticks at 10,000. Sweeps require
@@ -118,6 +160,25 @@ not count every sweep row as an independent draw.
   count, the mean and sample standard deviation of linear sample power, and
   descriptive block BER. A blank spread means fewer than two successful
   seeds. It is not a confidence interval or a guarantee about future errors.
+
+Configured JSON `rows[].samples` is always raw I/Q before correction. For
+the receiver-only timing policy it contains the full trained capture;
+`payload_window_samples` is the uncorrected nominal payload window used for
+that renderer’s observed power. For a cochannel policy observed power covers
+the whole raw capture, and `aligned_samples` carries the corrected symbols
+when available. The power window is labeled on each row. Received amplitude
+uses renderer units; SNR and SINR are separate modeled ratios in dB, not
+measured post-correction quality. Null ratio states preserve cases such as no
+noise or no desired signal.
+
+The receiver report supplies the number of evaluated and discarded payload
+bits and the synchronization status. Acquiring timing and scoring zero
+errors is not the same as failing to acquire: a lock failure has zero
+evaluated bits, null BER/errors, and a retained raw capture. A source-only
+case marks BER as unsupported and does not report evaluated bits. The
+summary averages BER only over scored seeds, counts failed synchronization
+separately, and includes the raw sample and bit counts. This descriptive
+summary is not an independent-trials confidence interval.
 
 A row's raw sample power is separate from modeled dBm fields. Summary power
 stays linear; the runner does not average dBm. Blank values and JSON
@@ -166,7 +227,23 @@ then run:
 python3 scripts/verify_sweep_release.py _build/prod/rel/chronos/bin/chronos-run
 ```
 
-The check uses separate packaged processes: it interrupts a native 256-case
+For the configured study use a second gate:
+
+```sh
+python3 scripts/verify_configured_sweep_release.py _build/prod/rel/chronos/bin/chronos-run
+node scripts/e2e_local_sweeps.mjs _build/prod/rel/chronos --configured
+```
+
+The Python check stops a native 32-case study, records the existing row
+checksums, resumes in a separate process, and matches selected raw/corrected
+I/Q, metrics, seeds and policy digests with individual native CLI reruns. The
+authenticated browser checks both synchronization outcomes, capture and
+work counts, separate SNR/SINR, in-context CSV and JSON downloads, and
+exact row/summary agreement with an independent native CLI. This verification
+does not claim sustained responsiveness, field calibration or installed
+platform qualification.
+
+The original check uses separate packaged processes: it interrupts a native 256-case
 sweep, inspects the checkpoint, finishes it with a deliberately failed export,
 and compares a fresh export with an uninterrupted run. This tests result
 identity and recovery, not sustained desktop performance.

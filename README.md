@@ -65,6 +65,10 @@ a deterministic pure-Elixir reference implementation otherwise.
 - **Portable experiment files**: the versioned [Open field wall project](docs/PORTABLE_PROJECT.md)
   saves a baseline and variant with complete simulation checkpoints, settings
   and observed samples. The project API can reopen and rerun a case offline.
+- **Saved-case sweeps**: run a [local Studio or offline study](docs/SWEEPS.md)
+  over materials, carriers, receivers, ticks and seeds. Saved RF policies keep
+  their serving source and receiver model; results distinguish raw I/Q,
+  scored payload bits, failed acquisition, SNR and SINR.
 - **Named-scene store** (`GET/POST/DELETE /api/scenes`): capped, ephemeral
   file-backed scenes for the anonymous showcase (ADR 0001). See
   [Named scenes](#named-scenes).
