@@ -122,6 +122,7 @@ defmodule Chronos.RunStateTest do
              {"bandwidth_hz", "20000000.0"},
              {"cable_loss_db", "5.5"},
              {"link_budget", "physical"},
+             {"model_version", "chronos-propagation-2"},
              {"noise_figure_db", "12.5"},
              {"noise_power", "0.25"},
              {"rx_gain_dbi", "-2.0"},
@@ -149,26 +150,26 @@ defmodule Chronos.RunStateTest do
       "cable_loss_db" => 5.5
     }
 
-    assert RunState.from_query(native) == {:ok, state}
+    assert RunState.from_query(native) == {:ok, %{state | model_version: "chronos-propagation-1"}}
   end
 
   test "partial query maps fall back to defaults for missing fields" do
     assert {:ok, state} = RunState.from_query(%{"seed" => "7", "tx_power" => "3"})
-    assert state == %RunState{seed: 7, tx_power: 3}
+    assert state == %RunState{seed: 7, tx_power: 3, model_version: "chronos-propagation-1"}
   end
 
   test "unknown params are ignored (Phoenix internals ride along)" do
     assert {:ok, state} =
              RunState.from_query(%{"seed" => "5", "_format" => "html", "tab" => "waves"})
 
-    assert state == %RunState{seed: 5}
+    assert state == %RunState{seed: 5, model_version: "chronos-propagation-1"}
   end
 
   test "edited world (moved TX/RX + added wall) round-trips through the URL" do
     state = %RunState{world: edited_world()}
     query = RunState.to_query(state)
 
-    assert Map.keys(query) == ["world"]
+    assert %{"model_version" => "chronos-propagation-2", "world" => _} = query
     assert query["world"] =~ ~r/\A[A-Za-z0-9_-]+\z/
 
     assert RunState.from_query(query) == {:ok, state}
@@ -220,7 +221,9 @@ defmodule Chronos.RunStateTest do
 
     [_line, rest] = String.split(text, "world=", parts: 2)
     [encoded, _tail] = String.split(rest, "\n", parts: 2)
-    assert RunState.from_query(%{"world" => encoded}) == {:ok, state}
+
+    assert RunState.from_query(%{"world" => encoded}) ==
+             {:ok, %{state | model_version: "chronos-propagation-1"}}
   end
 
   test "from_text accepts comments, blanks, quoted values and a JSON object" do
@@ -233,12 +236,18 @@ defmodule Chronos.RunStateTest do
              tx_power='20'
              """)
 
-    assert state == %RunState{seed: 11, tx_power: 20}
+    assert state == %RunState{seed: 11, tx_power: 20, model_version: "chronos-propagation-1"}
 
     json = Jason.encode!(%{"scenario" => "open_field", "seed" => 3, "tx_power" => 5})
 
     assert RunState.from_text(json) ==
-             {:ok, %RunState{scenario: "open_field", seed: 3, tx_power: 5}}
+             {:ok,
+              %RunState{
+                scenario: "open_field",
+                seed: 3,
+                tx_power: 5,
+                model_version: "chronos-propagation-1"
+              }}
 
     nested_world =
       Jason.encode!(%{

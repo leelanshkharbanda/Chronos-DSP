@@ -90,3 +90,9 @@ A copied studio link selects a paused frame, including tick zero. Fresh
 versioned studio URLs without a `tick` also select tick zero. The bare studio
 and legacy unversioned settings URLs keep autoplay. Copying while playing
 does not pause or rewind the original tab.
+
+Studio links and text exports write the propagation revision separately from
+`settings_version`. A saved settings URL or config without a revision uses
+`chronos-propagation-1`; a blank Studio launch uses the current revision. An
+explicit unknown revision is rejected. This does not change the separate
+legacy versus versioned HTTP, CSV, and WebSocket defaults.

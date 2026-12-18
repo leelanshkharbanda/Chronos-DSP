@@ -137,12 +137,17 @@ defmodule Chronos.RunState do
     {:ok, scenario_defaults} = resolve_settings(%{"scenario" => state.scenario})
     defaults = scalar_map(scenario_defaults) |> Map.put("scenario", new().scenario)
 
-    state
-    |> scalar_pairs()
-    |> Enum.reject(fn {key, value} -> Map.get(defaults, key) == value end)
-    |> Map.new()
-    |> mark_selected_tick(state)
-    |> put_world(state)
+    query =
+      state
+      |> scalar_pairs()
+      |> Enum.reject(fn {key, value} -> Map.get(defaults, key) == value end)
+      |> Map.new()
+      |> mark_selected_tick(state)
+      |> put_world(state)
+
+    if map_size(query) == 0 and state.model_version == Version.current(),
+      do: query,
+      else: Map.put(query, "model_version", state.model_version)
   end
 
   @doc "Encodes a selected studio frame as a versioned query, including tick zero."
@@ -152,6 +157,7 @@ defmodule Chronos.RunState do
     |> to_query()
     |> Map.put("tick", Integer.to_string(state.tick))
     |> Map.put("settings_version", @settings_version_text)
+    |> Map.put("model_version", state.model_version)
   end
 
   defp mark_selected_tick(query, %__MODULE__{tick: 0, bounds: nil}), do: query
@@ -188,6 +194,7 @@ defmodule Chronos.RunState do
       state
       |> scalar_map()
       |> Map.put("settings_version", @settings_version_text)
+      |> Map.put("model_version", state.model_version)
       |> put_world(state)
       |> Enum.sort_by(fn {key, _value} -> key end)
       |> Enum.map_join("\n", fn {key, value} -> "#{key}=#{value}" end)
@@ -335,13 +342,34 @@ defmodule Chronos.RunState do
 
   defp decode_config(params, legacy_profile) do
     with {:ok, profile} <- config_profile(params, legacy_profile),
+         {:ok, version} <- config_model_version(params),
          {:ok, state} <-
            params
-           |> Map.drop(["world", "settings_version"])
+           |> Map.drop(["world", "settings_version", "model_version"])
            |> Options.decode_numbers()
            |> resolve_settings(profile),
          {:ok, {world, bounds}} <- world_field(params) do
-      {:ok, %{state | world: world, bounds: bounds}}
+      {:ok, %{state | world: world, bounds: bounds, model_version: version}}
+    end
+  end
+
+  defp config_model_version(params) do
+    case Map.fetch(params, "model_version") do
+      {:ok, version} ->
+        if Version.supported?(version),
+          do: {:ok, version},
+          else: {:error, "model_version must be #{Version.legacy()} or #{Version.current()}"}
+
+      :error ->
+        # Only a settings-bearing record can be a pre-versioned experiment.
+        fields = ["world", "settings_version" | Options.allowed_fields(:studio)]
+
+        version =
+          if Enum.any?(fields, &Map.has_key?(params, &1)),
+            do: Version.legacy(),
+            else: Version.current()
+
+        {:ok, version}
     end
   end
 
