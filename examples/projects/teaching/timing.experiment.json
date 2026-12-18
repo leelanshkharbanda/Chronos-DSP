@@ -1,0 +1,6 @@
+{
+  "format": "chronos-experiment",
+  "version": 1,
+  "source_policy": null,
+  "receiver_policy": {"version": 1, "mode": "timing-aligned-1"}
+}
