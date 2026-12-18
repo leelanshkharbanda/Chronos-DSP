@@ -497,7 +497,7 @@ export const SimCanvas = {
     this.observer = new ResizeObserver(this.onResize);
     this.observer.observe(this.el);
 
-    this.benchMode = Boolean(this.el.closest(".measurement-shell"));
+    this.benchMode = Boolean(this.el.closest?.(".measurement-shell"));
     const palette = lightBenchPalette(this.el);
     if (palette) {
       Object.assign(COLORS, {

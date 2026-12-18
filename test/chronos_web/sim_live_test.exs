@@ -75,11 +75,10 @@ defmodule ChronosWeb.SimLiveTest do
   test "renders the workspace shell and scene panel", %{conn: conn} do
     {:ok, view, html} = live(conn, "/")
 
-    assert html =~ ~s(class="shell")
-    assert html =~ ~s(class="workspace")
-    assert html =~ ~s(class="panel scene-panel")
-    assert html =~ ~s(class="side")
-    assert html =~ ~s(class="legend")
+    assert view |> has_element?(".shell .workspace")
+    assert view |> has_element?(".workspace .panel.scene-panel")
+    assert view |> has_element?(".workspace .side#inspector-rail[aria-label='Properties']")
+    assert view |> has_element?(".scene-panel .legend")
     assert html =~ "3D view · free orbit (WebGL2)"
 
     assert view |> has_element?(".scene-panel .panel-head h2", "Scene")
@@ -1779,7 +1778,9 @@ defmodule ChronosWeb.SimLiveTest do
       assert body =~ ~s(pushEvent("view_mode")
       assert body =~ "TubeGeometry"
       assert body =~ "EdgesGeometry"
-      refute body =~ "computeLineDistances"
+      assert body =~ ~s(this.benchMode && kind === "transmission" && this.colorBy === "kind")
+      assert body =~ "if (dashed) tubeMesh.computeLineDistances()"
+      assert body =~ "new THREE.Mesh(geometry, entry.material)"
       assert body =~ "ShapeUtils.triangulateShape"
     end
   end

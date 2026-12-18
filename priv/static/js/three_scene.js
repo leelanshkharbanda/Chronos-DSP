@@ -301,7 +301,7 @@ export const ThreeScene = {
     this.currentBounds = null;
     this.visiblePathCount = null;
     this.totalPathCount = 0;
-    this.benchMode = Boolean(this.el.closest(".measurement-shell"));
+    this.benchMode = Boolean(this.el.closest?.(".measurement-shell"));
     const palette = lightBenchPalette(this.el);
     if (palette) {
       const color = (key) => Number.parseInt(palette[key].slice(1), 16);

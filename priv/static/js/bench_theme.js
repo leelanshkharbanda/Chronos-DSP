@@ -3,7 +3,7 @@
 // Resolve the same semantic colors used by the bench's CSS. Canvas normalizes
 // color-mix and other CSS color forms before the 3D adapter receives hex.
 export function lightBenchPalette(element) {
-  const shell = element.closest(".measurement-shell");
+  const shell = element.closest?.(".measurement-shell");
   if (!shell || !matchMedia("(prefers-color-scheme: light)").matches) return null;
   const sample = document.createElement("canvas");
   sample.width = sample.height = 1;
