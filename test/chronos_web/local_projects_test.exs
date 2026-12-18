@@ -25,6 +25,14 @@ defmodule ChronosWeb.LocalProjectsTest do
       conn = Phoenix.ConnTest.init_test_session(build_conn(), session)
       assert response(get(conn, path), 404) == "Not found."
     end
+
+    for path <- [
+          "/studio/projects/import",
+          "/studio/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/recover"
+        ] do
+      conn = Phoenix.ConnTest.init_test_session(build_conn(), session)
+      assert response(post(conn, path, %{}), 404) == "Not found."
+    end
   end
 
   @tag :tmp_dir
@@ -82,6 +90,12 @@ defmodule ChronosWeb.LocalProjectsTest do
 
     assert {:ok, auto} = Store.autosave(store, dirty)
 
+    for {filter, heading} <- [{"all", "All projects"}, {"recover", "Interrupted drafts"}] do
+      ledger = get(local_conn(cookie), "/studio/projects?view=#{filter}")
+      assert html_response(ledger, 200) =~ heading
+      assert ledger.resp_body =~ "Original study"
+    end
+
     location = "/studio/projects/#{original.id}"
     opened = get(local_conn(cookie), location)
     body = html_response(opened, 200)
@@ -90,6 +104,7 @@ defmodule ChronosWeb.LocalProjectsTest do
     assert body =~ "manual note"
     assert body =~ "unsubmitted autosave note"
     assert body =~ "Recover as copy"
+    assert body =~ "Only the project name or notes changed."
     cookie = latest_cookie(opened, cookie)
 
     assert response(get(local_conn(cookie), location <> "/export?revision=1"), 200) =~
@@ -126,6 +141,41 @@ defmodule ChronosWeb.LocalProjectsTest do
     assert {:ok, still_original} = Store.open_project(store, original.id)
     assert still_original.snapshot.notes == "manual note"
     assert still_original.pending_recovery
+  end
+
+  @tag :tmp_dir
+  test "recovery compares captured receiver coordinates and cable loss at the stored tick", %{
+    tmp_dir: dir
+  } do
+    %{cookie: cookie, store: store} = launch(dir)
+    original_project = project()
+    assert {:ok, draft} = Store.new(original_project, "Two checkpoints")
+    assert {:ok, saved} = Store.save(store, draft)
+    {:ok, pid} = Project.open_session(original_project)
+    {:ok, world, _bounds} = SimServer.get_world(pid)
+
+    receiver =
+      Enum.find_value(world.nodes, fn {_id, node} -> if to_string(node.id) == "rx1", do: node end)
+
+    moved = Chronos.World.add_node(world, %{receiver | pos: {1.25, 2.5, 1.0}})
+    assert :ok = SimServer.update_world(pid, moved)
+    assert :ok = SimServer.set_cable_loss_db(pid, 3.5)
+    assert {:ok, recent_case} = Project.capture(pid, "working")
+    Project.close_session(pid)
+
+    assert {:ok, edited_project} =
+             Project.new(original_project.baseline, [recent_case], "working")
+
+    assert {:ok, changed} = Store.edit(saved, saved.revision, %{project: edited_project})
+    assert {:ok, _} = Store.autosave(store, changed)
+
+    opened = get(local_conn(cookie), "/studio/projects/#{saved.id}")
+    assert html_response(opened, 200) =~ "Changed inputs for the selected case"
+    assert opened.resp_body =~ "RX rx1 position (x, y, z)"
+    assert opened.resp_body =~ "(1.25, 2.5, 1.0) m"
+    assert opened.resp_body =~ "Cable loss"
+    assert opened.resp_body =~ "3.5 dB"
+    refute opened.resp_body =~ "Only the project name or notes changed"
   end
 
   defp launch(dir) do

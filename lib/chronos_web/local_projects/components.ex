@@ -3,6 +3,7 @@ defmodule ChronosWeb.LocalProjects.Components do
   use Phoenix.Component
 
   alias Chronos.Project
+  alias ChronosWeb.LocalProjects.RecoveryDiff
 
   @index "/studio/projects"
 
@@ -55,7 +56,7 @@ defmodule ChronosWeb.LocalProjects.Components do
 
         _ ->
           {"Recent saves", Enum.filter(items, & &1[:saved_revision]) |> Enum.take(5),
-           "No local projects yet."}
+           if(items == [], do: "No local projects yet.", else: "No manual saves yet.")}
       end
 
     assigns = assign(assigns, heading: heading, rows: rows, empty: empty)
@@ -126,16 +127,18 @@ defmodule ChronosWeb.LocalProjects.Components do
   end
 
   defp project(assigns) do
+    diff = RecoveryDiff.between(assigns.versions.saved, assigns.versions.autosave)
+    assigns = assign(assigns, :diff, diff)
+
     ~H"""
     <p class="project-muted"><a href="/studio/projects">Projects</a> / <%= display_name(@versions) %></p>
     <div class="project-heading">
       <h1><%= display_name(@versions) %></h1>
       <div :if={readable?(@versions.saved)} class="project-actions">
-        <a class="project-button is-primary" href={bench_path(@id)}>Open saved project</a>
+        <a class={["project-button", !@versions.autosave && "is-primary"]} href={bench_path(@id)}>Open saved project</a>
         <a class="project-button" href={export_path(@id, @versions.saved.revision)}>Export saved JSON</a>
       </div>
     </div>
-    <p class="project-muted">Local ID <code><%= @id %></code></p>
     <section aria-labelledby="project-versions">
       <h2 id="project-versions"><%= if(@versions.autosave, do: "Compare before recovering", else: "Project versions") %></h2>
       <p :if={@versions.autosave}>Recovery makes a separate project. Your original and its recovery copy stay as they are.</p>
@@ -143,6 +146,7 @@ defmodule ChronosWeb.LocalProjects.Components do
         <.preview label="Manual save" version={@versions.saved} />
         <.preview :if={@versions.autosave} label="Newest autosave" version={@versions.autosave} />
       </div>
+      <.changes :if={@versions.autosave} diff={@diff} />
       <.recover_form :if={readable?(@versions.autosave)} id={@id} source="autosave" label="Recover as copy" version={@versions.autosave} csrf={@csrf} />
     </section>
     <section :if={@versions.backup} aria-labelledby="project-backup">
@@ -150,6 +154,31 @@ defmodule ChronosWeb.LocalProjects.Components do
       <.preview label="Backup" version={@versions.backup} />
       <.recover_form :if={readable?(@versions.backup)} id={@id} source="backup" label="Restore backup as copy" version={@versions.backup} csrf={@csrf} />
     </section>
+    <details class="project-local-id">
+      <summary>Local project ID</summary>
+      <code><%= @id %></code>
+    </details>
+    """
+  end
+
+  defp changes(assigns) do
+    ~H"""
+    <p :if={@diff.note} class="project-muted"><%= @diff.note %></p>
+    <table :if={@diff.changes != []} class="project-recovery-table">
+      <caption>Changed inputs for the selected case</caption>
+      <thead><tr><th scope="col">Input</th><th scope="col">Manual save</th><th scope="col">Autosave</th></tr></thead>
+      <tbody>
+        <tr :for={{label, saved, draft} <- @diff.changes}>
+          <th scope="row"><%= label %></th>
+          <td><%= saved %></td>
+          <td><%= draft %></td>
+        </tr>
+      </tbody>
+    </table>
+    <p :if={@diff.different_ticks} class="project-muted">
+      The checkpoints are at different ticks. Position differences may reflect motion between observations.
+    </p>
+    <p :if={@diff.remaining > 0} class="project-muted"><%= @diff.remaining %> more changed inputs not shown.</p>
     """
   end
 
@@ -188,6 +217,7 @@ defmodule ChronosWeb.LocalProjects.Components do
         <div><dt>Checkpoint</dt><dd>Tick <%= @item.settings.tick %> · receiver <%= @item.receiver_id %></dd></div>
         <div><dt>Walls</dt><dd><%= map_size(@item.checkpoint.world.walls) %></dd></div>
         <div><dt>Effective seed</dt><dd><%= @item.expected["effective_seed"] %></dd></div>
+        <div><dt>Recorded DSP</dt><dd><%= @item.provenance["engine"] %></dd></div>
         <div><dt>Notes</dt><dd class="project-notes-preview"><%= empty_notes(@version.snapshot.notes) %></dd></div>
       </dl>
     </div>
