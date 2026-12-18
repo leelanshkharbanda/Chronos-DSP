@@ -692,6 +692,7 @@ defmodule ChronosWeb.ExportControllerTest do
   defp default_channel_opts do
     [
       sample_rate: 48_000.0,
+      model_version: "chronos-propagation-1",
       noise_power: 0.01,
       delay_scale: 1.0,
       tx_power: 10,

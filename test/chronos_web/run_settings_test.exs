@@ -39,10 +39,13 @@ defmodule ChronosWeb.RunSettingsTest do
     assert frame["metrics"] == json["metrics"]
     assert frame["dsp"] == json["dsp"]
     assert frame["tick"] == 7
+    assert frame["model_version"] == "chronos-propagation-2"
+    assert frame["model_version"] == json["model_version"]
     assert frame["time_s"] == json["time_s"]
 
     metrics = csv("metrics", %{settings_version: 1, scenario: "open_field", ticks: 7})
     assert [header] = get_resp_header(metrics, "x-chronos-settings")
+    assert get_resp_header(metrics, "x-chronos-model-version") == [frame["model_version"]]
     assert Jason.decode!(header) == json["settings"]
     [_header, row] = csv_rows(metrics)
     assert row |> String.split(",") |> Enum.at(11) |> String.to_float() == -54.0
