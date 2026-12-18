@@ -2221,6 +2221,10 @@ dialog.cmdk .cmdk-input {
 /* Below the studio breakpoint the right rail stacks under the stage and
    the telemetry dock flows; keep horizontal overflow clipped. */
 @media (max-width: 1079px) {
+  #world-authoring > .bench-guide-actions button {
+    scroll-margin-block: 24px;
+  }
+
   .shell,
   .workspace-main {
     overflow-x: clip;
@@ -2333,6 +2337,12 @@ dialog.cmdk .cmdk-input {
 
   .telemetry-panel .chart-card {
     min-height: 240px;
+  }
+}
+
+@media (max-width: 1079px) and (max-height: 759px) {
+  .measurement-shell > .topbar {
+    position: static;
   }
 }
 

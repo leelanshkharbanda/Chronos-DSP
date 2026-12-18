@@ -3084,7 +3084,7 @@ function initBenchInspector() {
     if (event.key !== "Escape" || !benchInspectorOpen() || !closestFrom(event.target, "#inspector-rail")) return;
     event.preventDefault();
     setBenchInspector(false);
-    focusBench("bench-inspector-toggle");
+    focusBench("bench-inspector-toggle", { reveal: true });
   });
 }
 
