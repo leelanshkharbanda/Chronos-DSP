@@ -3,7 +3,7 @@ defmodule ChronosWeb.SimulationController do
 
   use Phoenix.Controller
 
-  alias Chronos.{RunState, Scenario, SimFrame, Timestep}
+  alias Chronos.{Channel, DSP, RunState, Scenario, SimFrame, Timestep}
   alias ChronosWeb.ApiParams
   alias ChronosWeb.ApiParams.JSONParser
 
@@ -54,10 +54,12 @@ defmodule ChronosWeb.SimulationController do
       if profile == :studio do
         Map.merge(payload, %{
           settings: RunState.effective_settings(state),
-          effective_seed: SimFrame.effective_seed(state.seed, state.tick)
+          effective_seed: SimFrame.effective_seed(state.seed, state.tick),
+          model_version: Channel.model_version(),
+          engine: DSP.provenance(metrics.radio.engine)
         })
       else
-        payload
+        %{payload | metrics: Map.delete(metrics, :dsp_path_set)}
       end
 
     json(conn, payload)

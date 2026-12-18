@@ -29,6 +29,24 @@ defmodule ChronosWeb.SimulationControllerTest do
     refute Map.has_key?(payload, "nodes")
     refute Map.has_key?(payload, "walls")
     refute Map.has_key?(payload, "paths")
+    refute Map.has_key?(payload["metrics"], "dsp_path_set")
+  end
+
+  test "versioned results carry rendered path IDs and independent versions", %{conn: conn} do
+    payload =
+      conn
+      |> post_json(%{tick: 7, scenario: "open_field", settings_version: 1})
+      |> decode_payload()
+
+    assert payload["model_version"] == Chronos.Project.model_version()
+    assert payload["engine"]["engine"] == payload["metrics"]["radio"]["engine"]
+    assert payload["engine"]["engine_version"] not in [nil, ""]
+    assert payload["metrics"]["radio"]["estimator"] == "finite_block_iid_v1"
+
+    assert %{"paths" => [%{"id" => "path-v1-" <> _, "tx_id" => "tx1", "rx_id" => "rx1"}]} =
+             payload["metrics"]["dsp_path_set"]
+
+    refute Map.has_key?(payload, "display_path_sets")
   end
 
   test "JSON keeps Auto selection separate from the noisy observation and path sum", %{conn: conn} do

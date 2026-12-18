@@ -56,14 +56,43 @@ the earlier tick instead.
 - **Markdown** summarizes the selected replay, with distinct measurements and
   effective settings. It is for reading, not parsing.
 
-CSV files use a header and CRLF. Read `case_id_json`, `receiver_id_json`,
-`channel_model_json` and `source_ids_json` as JSON after parsing the CSV. This preserves the exact
-identifiers, including commas and spreadsheet formula prefixes. Join exports
-on `project_sha256`, case, receiver and tick, not file name or row number.
-The transmitter IDs identify configured nodes; they do not imply every source
-contributed a retained path. The metrics CSV and report distinguish the
-DSP path count from the display path count. The display paths do not establish
-which paths were selected or discarded by the DSP cap.
+## Which paths produced the samples?
+
+In JSON, read `frame.metrics.dsp_path_set`. In metrics CSV, parse
+`dsp_path_set_json` as JSON. These give the ordered paths that the selected
+receiver actually passed to the DSP, not paths inferred from the drawing.
+Each path has a stable route ID, source and receiver IDs, kind, and the exact
+packed delay (seconds), gain (linear amplitude, including receiver cable loss
+in Absolute mode), Doppler (Hz), and phase (radians) used by either engine.
+Wall IDs identify the route; for diffraction they identify the wall sequence,
+not a fixed edge point. Statistical IDs identify the profile and tap index.
+`source_ids` still lists all configured transmitters. The current demo sends
+the same waveform from each source; these results do not model independent
+interference or select a serving transmitter.
+
+The DSP path set keeps at most 32 paths for the selected receiver. The stage
+searches independently for up to 64 per displayed receiver. The versioned
+frame's `display_path_sets` groups IDs in the same order as the legacy flat
+`paths` array; metrics CSV carries it as `display_path_sets_json`. A DSP set
+is not necessarily a prefix of a display set. Counts are scoped to each set:
+
+- `enumerated_count` is the number found by the bounded search.
+  `dropped_at_final_cap` is the exact number then cut by the final cap.
+- `omitted_count` is that same count when the bounded search finished. It is
+  null when a reflection search reached an earlier cap with sequences still
+  untested. The report does not invent IDs for any omitted path.
+- `truncation` is `truncated` when the final cut definitely removed paths,
+  `unknown` when an earlier cap leaves omissions unresolved and none are
+  proven, and `complete` otherwise. Complete is relative to the requested
+  model and its reflection order, not a claim about all physical rays.
+
+CSV files use a header and CRLF. Parse all `*_json` fields as JSON after CSV
+decoding to preserve identifiers containing commas or formula prefixes. Join
+each samples CSV row to its attribution in JSON or metrics CSV by project
+SHA-256, case ID, receiver ID and tick. Check model, app, and engine metadata
+when comparing separate runs. The estimator name, application version,
+propagation version, DSP engine version, and file schema versions are distinct.
+Legacy HTTP CSV layouts are unchanged.
 
 JSON and the headless sample CSV preserve the renderer's binary32 samples as
 round-trip decimal numbers. On this installation the JSON, CSV and Studio

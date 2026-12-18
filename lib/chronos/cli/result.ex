@@ -1,7 +1,7 @@
 defmodule Chronos.CLI.Result do
   @moduledoc false
 
-  alias Chronos.{Export, Project, RunState}
+  alias Chronos.{Channel, DSP, Export, Project, RunState}
 
   @schema_version 1
   @limitations [
@@ -44,7 +44,7 @@ defmodule Chronos.CLI.Result do
         provenance: selected.provenance,
         settings: RunState.effective_settings(selected.settings)
       },
-      model_version: Project.model_version(),
+      model_version: Channel.model_version(),
       precision: %{
         replay: Project.precision(),
         sample_serialization: "round-trip decimal numbers"
@@ -61,7 +61,7 @@ defmodule Chronos.CLI.Result do
       receiver_id: frame.metrics.rx_id,
       effective_noise_seed: frame.effective_seed,
       source_ids: for(%{type: "tx", id: id} <- frame.nodes, do: id),
-      engine: Project.engine_provenance(frame.metrics.radio.engine),
+      engine: DSP.provenance(frame.metrics.radio.engine),
       frame: frame,
       samples: samples
     }
@@ -84,7 +84,7 @@ defmodule Chronos.CLI.Result do
     header =
       @identity_columns ++
         Enum.map(@radio_fields, &to_string/1) ++
-        ~w(display_path_count link_budget_mode checkpoint_tick settings_json limitations_json)
+        ~w(display_path_count link_budget_mode checkpoint_tick settings_json limitations_json dsp_path_set_json display_path_sets_json)
 
     limitations = Jason.encode!(result.limitations)
 
@@ -103,7 +103,9 @@ defmodule Chronos.CLI.Result do
               metrics.link_budget_mode,
               result.case.checkpoint_tick,
               Jason.encode!(settings),
-              limitations
+              limitations,
+              Jason.encode!(metrics.dsp_path_set),
+              Jason.encode!(run.frame.display_path_sets)
             ]
         )
       end
@@ -172,6 +174,10 @@ defmodule Chronos.CLI.Result do
       "| Tick | Time (s) | Noise seed | DSP paths | Display paths | Modulation | BER (fraction) | Path power sum | Clean signal estimate | Noisy block power | Noise reference | Power unit | Estimated SNR (dB) | Auto selection SNR (dB) | SNR state |\n",
       "|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---|---:|---:|---|\n",
       Enum.map(result.observations, &markdown_observation/1),
+      "\n## Path attribution\n\n",
+      "DSP paths below are in render order. Paths are from the shared demo waveform, not independently configured interferers. ",
+      "The display search uses a separate cap. Unknown means the search stopped before it could count all omissions.\n\n",
+      Enum.map(result.observations, &markdown_path_set/1),
       "\n## Effective settings at the saved tick\n\n",
       "| Setting | Value | Unit |\n|---|---|---|\n",
       for(
@@ -230,6 +236,43 @@ defmodule Chronos.CLI.Result do
       radio.selection_snr_db,
       radio.snr_state
     ])
+  end
+
+  defp markdown_path_set(run) do
+    set = run.frame.metrics.dsp_path_set
+
+    [
+      "### Tick ",
+      to_string(run.tick),
+      "\n\n",
+      "- DSP: ",
+      path_summary(set),
+      "\n",
+      for(
+        display <- run.frame.display_path_sets,
+        do: ["- Display ", inline(display.receiver_id), ": ", path_summary(display), "\n"]
+      ),
+      "\n| Path ID | Source | Receiver | Kind | Delay (s) | Gain (linear) | Doppler (Hz) | Phase (rad) |\n",
+      "|---|---|---|---|---:|---:|---:|---:|\n",
+      for path <- set.paths do
+        md_row([
+          inline(path.id),
+          inline(path.tx_id),
+          inline(path.rx_id),
+          path.kind,
+          path.delay_s,
+          path.gain,
+          path.doppler_hz,
+          path.phase_rad
+        ])
+      end,
+      "\n"
+    ]
+  end
+
+  defp path_summary(set) do
+    omitted = if is_nil(set.omitted_count), do: "unknown", else: to_string(set.omitted_count)
+    "#{set.count}/#{set.cap} (#{set.truncation}; #{omitted} omitted)"
   end
 
   defp md_row(values), do: ["| ", Enum.map_intersperse(values, " | ", &md_cell/1), " |\n"]

@@ -413,6 +413,12 @@ why and Auto picks BPSK or 64-QAM respectively. This demo does not predict
 a particular BER or promise a usable link. Fixed modulation still reports the
 estimated SNR, but does not report an Auto selection SNR.
 
+The versioned JSON response reports the propagation version, the engine that
+rendered the block, and the selected receiver's ordered `metrics.dsp_path_set`.
+These are packed render inputs, not the separately capped paths in the scene.
+See [path attribution in headless exports](docs/HEADLESS.md#which-paths-produced-the-samples)
+for the exact fields and what a path cap can and cannot count.
+
 The estimate assumes independent, zero-mean symbols with unit average power,
 not the particular demo payload. It averages all 128 output samples over
 `128 / sample_rate` seconds, including startup before an echo arrives. It

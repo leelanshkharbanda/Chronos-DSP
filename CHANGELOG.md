@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a project API for replay without the named-scene store.
 - Bundled offline `chronos-run` replays portable checkpoints and exports
   versioned JSON, metrics and raw samples CSV, and Markdown.
+- Versioned observations identify the ordered DSP paths and their exact input
+  coefficients separately from the scene paths, with per-receiver caps and
+  explicit unknown omissions.
 
 ### Changed
 

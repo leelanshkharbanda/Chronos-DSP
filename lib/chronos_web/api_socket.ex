@@ -152,7 +152,7 @@ defmodule ChronosWeb.ApiSocket do
   def handle_info(:tick, state) do
     case next_frame(state.session) do
       {:ok, frame} ->
-        case encode_frame(with_effective_seed(frame, state.versioned_seed)) do
+        case encode_frame(with_provenance(frame, state.versioned_seed)) do
           {:ok, payload} ->
             timer = Process.send_after(self(), :tick, state.tick_ms)
             {:push, {:text, payload}, %{state | timer: timer}}
@@ -323,10 +323,17 @@ defmodule ChronosWeb.ApiSocket do
     end
   end
 
-  defp with_effective_seed(frame, nil), do: frame
+  defp with_provenance(frame, nil) do
+    frame
+    |> Map.drop([:display_path_sets, :model_version])
+    |> Map.update!(:metrics, &Map.delete(&1, :dsp_path_set))
+  end
 
-  defp with_effective_seed(frame, seed) do
-    Map.put(frame, :effective_seed, SimFrame.effective_seed(seed, frame.tick))
+  defp with_provenance(frame, seed) do
+    Map.merge(frame, %{
+      effective_seed: SimFrame.effective_seed(seed, frame.tick),
+      engine: Chronos.DSP.provenance(frame.metrics.radio.engine)
+    })
   end
 
   defp encode_frame(frame) do

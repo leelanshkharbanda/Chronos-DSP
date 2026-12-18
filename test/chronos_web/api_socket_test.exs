@@ -58,6 +58,25 @@ defmodule ChronosWeb.ApiSocketTest do
     {Jason.decode!(payload), state}
   end
 
+  test "versioned frames expose DSP attribution without changing legacy frames" do
+    for version <- [%{}, %{"settings_version" => 1}] do
+      {_ack, state} = subscribe(connected_state(), Map.put(version, "scenario", "open_field"))
+      {frame, state} = next_frame(state)
+      {_reply, _state} = stop(state)
+
+      if version == %{} do
+        refute Map.has_key?(frame, "model_version")
+        refute Map.has_key?(frame, "display_path_sets")
+        refute Map.has_key?(frame["metrics"], "dsp_path_set")
+      else
+        assert frame["model_version"] == Chronos.Project.model_version()
+        assert frame["engine"]["engine"] == frame["metrics"]["radio"]["engine"]
+        assert [%{"receiver_id" => "rx1", "cap" => 64}] = frame["display_path_sets"]
+        assert %{"receiver_id" => "rx1", "cap" => 32} = frame["metrics"]["dsp_path_set"]
+      end
+    end
+  end
+
   test "connect records the client IP and init sets up empty session state" do
     state = connected_state()
 

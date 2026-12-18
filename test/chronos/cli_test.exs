@@ -42,6 +42,20 @@ defmodule Chronos.CLITest do
     assert before["frame"]["nodes"] == after_wall["frame"]["nodes"]
     assert after_wall["engine"]["engine"] == after_wall["frame"]["metrics"]["radio"]["engine"]
     assert after_wall["engine"]["engine_version"] not in ["", nil]
+    assert wall["model_version"] == Project.model_version()
+    assert wall["model_version"] == after_wall["frame"]["model_version"]
+
+    assert %{
+             "receiver_id" => "rx1",
+             "cap" => 32,
+             "paths" => [first, second],
+             "omitted_count" => 0,
+             "source_policy" => "shared_demo_waveform"
+           } = after_wall["frame"]["metrics"]["dsp_path_set"]
+
+    assert [display] = after_wall["frame"]["display_path_sets"]
+    assert display["cap"] == 64
+    assert display["path_ids"] == [first["id"], second["id"]]
     assert after_wall["samples"] != before["samples"]
     assert {:ok, expected} = Project.render(project, "concrete-wall")
     assert after_wall["samples"] == Enum.map(expected.samples, &Tuple.to_list/1)
@@ -53,12 +67,19 @@ defmodule Chronos.CLITest do
     assert metrics =~ "display_path_count"
     assert metrics =~ "finite_block_iid_v1"
     assert metrics =~ ",dBm,"
+    assert metrics =~ "dsp_path_set_json"
+    assert metrics =~ "display_path_sets_json"
+    assert metrics =~ first["id"]
 
     markdown = result.("concrete-wall", "markdown")
     assert markdown =~ "Clean signal estimate"
     assert markdown =~ "Noisy block power"
     assert markdown =~ "finite_block_iid_v1"
     assert markdown =~ "| dBm |"
+    assert markdown =~ "## Path attribution"
+    assert markdown =~ "2/32 (complete; 0 omitted)"
+    assert markdown =~ "2/64 (complete; 0 omitted)"
+    assert markdown =~ first["id"]
   end
 
   @tag :tmp_dir
