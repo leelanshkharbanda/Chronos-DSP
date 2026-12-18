@@ -107,14 +107,21 @@ defmodule Chronos.RFPortableTest do
     assert {:ok, actual} = Project.render(read)
     assert actual.samples |> Enum.map(&Tuple.to_list/1) == desk.experiment_evidence["raw_samples"]
 
-    assert {:error,
-            %{
-              field: "case_id",
-              message: "Sweeps do not yet run explicit RF experiment policies." <> _
-            }} =
-             Plan.new(read, %{"version" => 1})
+    assert {:ok, sweep_plan} = Plan.new(read, %{"version" => 1})
 
-    assert {:ok, _} = Plan.new(read, %{"version" => 1, "case_id" => project.baseline.id})
+    assert %{
+             schema_version: 2,
+             source_case_id: "desk-aligned",
+             experiment: %{sha256: study_policy},
+             estimate: %{capture_samples_per_case: 336}
+           } = Plan.preview(sweep_plan)
+
+    assert study_policy == desk.experiment_evidence["sha256"]
+
+    assert {:ok, legacy_plan} =
+             Plan.new(read, %{"version" => 1, "case_id" => project.baseline.id})
+
+    assert %{schema_version: 1, estimate: %{complex_samples: 128}} = Plan.preview(legacy_plan)
 
     assert :ok = CLI.run([input, "--output", output])
     result = output |> File.read!() |> Jason.decode!()
