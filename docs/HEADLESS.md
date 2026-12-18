@@ -16,7 +16,9 @@ the input pins, answer key and verification procedure.
 The repository includes
 [`open-field-wall.chronos.json`](../examples/projects/open-field-wall.chronos.json).
 The file captures the Studio session's wall edit and settings. The runner
-opens it directly. The Studio's project file picker is not yet implemented.
+opens it directly. In Studio, use **Saved labs → One wall, same tick: saved replay** to open the
+same inputs. The [lab catalogue](TEACHING_LABS.md) also covers motion, timing,
+interference, noise and coverage.
 
 ```sh
 runner=_build/prod/rel/chronos/bin/chronos-run

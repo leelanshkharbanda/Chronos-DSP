@@ -65,6 +65,9 @@ defmodule ChronosWeb.StudioController do
               </div>
             </section>
           </div>
+          <a id="open-saved-labs" class="studio-entry-link" href="/studio/labs">
+            Browse saved labs <span aria-hidden="true">→</span>
+          </a>
         </main>
       </body>
     </html>

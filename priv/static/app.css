@@ -3749,3 +3749,32 @@ html[data-bench-inspector="closed"] .measurement-shell .rail-splitter { display:
   }
   html[data-bench-dock-collapsed="true"] .measurement-shell #evidence-dock { display: none; }
 }
+
+/* Saved teaching observations share the measurement bench and its tokens. */
+#open-saved-labs { margin-top: 15px; }
+.studio-lab-shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 14px;
+  margin: 16px 0;
+}
+.studio-lab-shelf section { min-width: 0; }
+.teaching-lab-guide {
+  min-width: 0;
+  max-height: min(44vh, 420px);
+  overflow: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--border-divider);
+  background: var(--surface-panel);
+  font-size: 13px;
+}
+.teaching-lab-guide header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 5px; }
+.teaching-lab-guide header h2 { margin: 0; font-size: 15px; }
+.teaching-lab-guide p { margin: 5px 0; }
+.teaching-lab-guide summary { cursor: pointer; padding: 5px 0; }
+.teaching-lab-guide nav a { margin-inline-end: 5px; }
+.teaching-lab-guide dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px; }
+.teaching-lab-guide dd { margin: 0; text-align: end; }
+.teaching-lab-guide pre { overflow: auto; }
+.teaching-lab-guide code { overflow-wrap: anywhere; }
+.teaching-lab-preview { margin: 0; padding: 5px 12px; color: var(--text-secondary); }

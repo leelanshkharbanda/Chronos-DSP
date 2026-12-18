@@ -54,10 +54,18 @@ defmodule ChronosWeb.Router do
     get("/:project_id", LocalProjectsController, :open)
   end
 
+  scope "/studio/labs", ChronosWeb do
+    get("/manifest", TeachingLabsController, :manifest)
+    get("/files/:asset", TeachingLabsController, :asset)
+    get("/:lab_id/replay/:run_id/:kind", TeachingLabsController, :export)
+  end
+
   scope "/", ChronosWeb do
     pipe_through(:browser)
     get("/studio", StudioController, :show)
+    get("/studio/labs", TeachingLabsController, :index)
     live("/studio/labs/one-wall", SimLive, :wall_lab)
+    live("/studio/labs/:lab_id", SimLive, :teaching_lab)
     live("/", SimLive, :index)
   end
 end

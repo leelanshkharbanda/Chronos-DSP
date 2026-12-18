@@ -29,6 +29,8 @@ defmodule ChronosWeb.SimLive do
   alias Chronos.Timestep
   alias Chronos.World
   alias ChronosWeb.ApiParams
+  alias Chronos.TeachingLabs
+  alias ChronosWeb.TeachingLabPanel
   alias ChronosWeb.BenchComparison
   alias ChronosWeb.FloorReferenceControls
   alias ChronosWeb.LocalProjects
@@ -57,19 +59,32 @@ defmodule ChronosWeb.SimLive do
         mount_studio(socket, context, session)
 
       {:error, _not_available} ->
-        destination = if LocalProjects.enabled?(session), do: "/studio/projects", else: "/studio"
+        lab? = socket.assigns.live_action == :teaching_lab
+
+        destination =
+          cond do
+            lab? -> "/studio/labs"
+            LocalProjects.enabled?(session) -> "/studio/projects"
+            true -> "/studio"
+          end
+
+        message =
+          if lab?,
+            do: "This saved lab could not be opened.",
+            else: "This local project could not be opened."
 
         {:ok,
          socket
-         |> put_flash(:error, "This local project could not be opened.")
+         |> put_flash(:error, message)
          |> redirect(to: destination)}
     end
   end
 
   defp mount_studio(socket, context, session) do
     initial_run_state = context.settings
+    teaching = Map.get(context, :teaching)
     guided? = socket.assigns.live_action == :wall_lab
-    bench_workspace? = guided? || is_map(context.local_session)
+    bench_workspace? = guided? || is_map(teaching) || is_map(context.local_session)
     frame = opening_frame(context)
 
     socket =
@@ -94,6 +109,8 @@ defmodule ChronosWeb.SimLive do
         view_mode: "three_d",
         show_first_run_cue: !bench_workspace?,
         show_wall_guide: guided?,
+        teaching: teaching,
+        show_teaching_guide: is_map(teaching),
         bench_workspace: bench_workspace?,
         authored_world:
           is_struct(initial_run_state.world, World) ||
@@ -160,6 +177,22 @@ defmodule ChronosWeb.SimLive do
       end
     else
       {:ok, socket}
+    end
+  end
+
+  defp studio_start(:teaching_lab, %{"lab_id" => id} = params, _session) do
+    with {:ok, context} <- TeachingLabs.select(id, params["view"]),
+         {:ok, json} <- TeachingLabs.export(context, :json) do
+      item = %{context.item | receiver_id: context.run["receiver"]}
+
+      {:ok,
+       %{
+         settings: item.settings,
+         item: item,
+         draft: nil,
+         local_session: nil,
+         teaching: %{context: context, result: json |> IO.iodata_to_binary() |> Jason.decode!()}
+       }}
     end
   end
 
@@ -304,6 +337,9 @@ defmodule ChronosWeb.SimLive do
       when is_map(session),
       do: {:noreply, socket}
 
+  def handle_params(_params, _url, %{assigns: %{live_action: :teaching_lab}} = socket),
+    do: {:noreply, socket}
+
   def handle_params(params, _url, %{assigns: %{live_action: :wall_lab}} = socket)
       when map_size(params) == 0 do
     {:noreply, socket |> assign(running: false) |> apply_run_state(wall_lab_settings(), true)}
@@ -394,6 +430,10 @@ defmodule ChronosWeb.SimLive do
             {:noreply, put_error(socket, "Could not pin the current frame.")}
         end
     end
+  end
+
+  def handle_event("toggle_teaching_guide", _params, socket) do
+    {:noreply, update(socket, :show_teaching_guide, &(!&1))}
   end
 
   def handle_event("toggle_wall_guide", _params, socket) do
@@ -1154,7 +1194,8 @@ defmodule ChronosWeb.SimLive do
               <% true -> %>Native NIF
             <% end %>
           </span>
-          <button type="button" class="button ghost small topbar-cmd-btn" data-lab-menu aria-expanded="false" title="Guided RF lab experiments">RF Labs</button>
+          <a id="bench-saved-labs" class="button ghost small" href="/studio/labs">Saved labs</a>
+          <button type="button" class="button ghost small topbar-cmd-btn" data-lab-menu aria-expanded="false" title="Quick RF scenarios (not saved cases)">RF presets</button>
           <details :if={@bench_workspace} class="bench-exports">
             <summary class="button ghost small">Export</summary>
             <div>
@@ -1172,6 +1213,9 @@ defmodule ChronosWeb.SimLive do
       </header>
 
       <p :if={@error} class="banner banner-error" role="alert"><%= @error %></p>
+      <p :if={@teaching && @teaching.context.run["experiment"] && !@show_teaching_guide} class="teaching-lab-preview">
+        Live raw preview. Reopen the guide for the saved experiment policy and evidence.
+      </p>
       <.live_component
         :if={@local_project_session && (@local_project_ready || @local_project_draft)}
         module={LocalProjectPanel}
@@ -1213,6 +1257,17 @@ defmodule ChronosWeb.SimLive do
             phx-click="toggle_wall_guide"
             aria-controls="wall-lab-guide"
             aria-expanded={to_string(@show_wall_guide)}
+          >
+            Guide
+          </button>
+          <button
+            :if={@teaching}
+            id="teaching-guide-toggle"
+            type="button"
+            class="button ghost small"
+            phx-click="toggle_teaching_guide"
+            aria-controls="teaching-lab-guide"
+            aria-expanded={to_string(@show_teaching_guide)}
           >
             Guide
           </button>
@@ -1284,6 +1339,13 @@ defmodule ChronosWeb.SimLive do
                     </div>
                 <% end %>
               </section>
+            </:caption>
+            <:caption :if={@teaching}>
+              <TeachingLabPanel.guide
+                context={@teaching.context}
+                result={@teaching.result}
+                shown={@show_teaching_guide}
+              />
             </:caption>
           </.scene_stage>
           <.stats_strip frame={@frame} baseline={@baseline} compact={@bench_workspace} />
@@ -2107,6 +2169,9 @@ defmodule ChronosWeb.SimLive do
 
   defp patch_run_state_url(%{assigns: %{local_project_session: session}} = socket, _url, _opts)
        when is_map(session), do: socket
+
+  defp patch_run_state_url(%{assigns: %{live_action: :teaching_lab}} = socket, _url, _opts),
+    do: socket
 
   defp patch_run_state_url(socket, url, opts) do
     params = URI.decode_query(URI.parse(url).query || "")
