@@ -409,11 +409,22 @@ defmodule Chronos.ModemTest do
     # The default (:qpsk) stays out of the URL, exactly as before.
     assert RunState.to_query(%RunState{}) == %{}
     assert RunState.from_query(%{}) == {:ok, %RunState{modulation: :qpsk}}
-    assert RunState.from_text("modulation=qam16\n") == {:ok, %RunState{modulation: :qam16}}
-    assert RunState.from_query(%{"modulation" => "auto"}) == {:ok, %RunState{modulation: :auto}}
-    assert RunState.from_query(%{"modulation" => :auto}) == {:ok, %RunState{modulation: :auto}}
-    assert RunState.from_text("modulation=auto\n") == {:ok, %RunState{modulation: :auto}}
-    assert RunState.from_text(~s({"modulation":"auto"})) == {:ok, %RunState{modulation: :auto}}
+
+    assert RunState.from_text("modulation=qam16\n") ==
+             {:ok, %RunState{modulation: :qam16, model_version: "chronos-propagation-1"}}
+
+    assert RunState.from_query(%{"modulation" => "auto"}) ==
+             {:ok, %RunState{modulation: :auto, model_version: "chronos-propagation-1"}}
+
+    assert RunState.from_query(%{"modulation" => :auto}) ==
+             {:ok, %RunState{modulation: :auto, model_version: "chronos-propagation-1"}}
+
+    assert RunState.from_text("modulation=auto\n") ==
+             {:ok, %RunState{modulation: :auto, model_version: "chronos-propagation-1"}}
+
+    assert RunState.from_text(~s({"modulation":"auto"})) ==
+             {:ok, %RunState{modulation: :auto, model_version: "chronos-propagation-1"}}
+
     assert {:error, _reason} = RunState.from_query(%{"modulation" => "ofdm"})
     assert {:error, _reason} = RunState.from_query(%{"modulation" => 64})
   end

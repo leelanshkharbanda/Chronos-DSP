@@ -295,9 +295,15 @@ defmodule Chronos.CarrierFreqTest do
       state = %RunState{carrier_freq_hz: 28_000_000_000}
       query = RunState.to_query(state)
 
-      assert query == %{"carrier_freq_hz" => "28000000000"}
+      assert query == %{
+               "carrier_freq_hz" => "28000000000",
+               "model_version" => "chronos-propagation-2"
+             }
+
       assert RunState.from_query(query) == {:ok, state}
-      assert RunState.from_query(%{"carrier_freq_hz" => 28_000_000_000}) == {:ok, state}
+
+      assert RunState.from_query(%{"carrier_freq_hz" => 28_000_000_000}) ==
+               {:ok, %{state | model_version: "chronos-propagation-1"}}
     end
 
     test "every preset round-trips through the query map" do
