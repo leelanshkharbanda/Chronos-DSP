@@ -4,6 +4,7 @@ defmodule ChronosWeb.SimComponents do
   """
   use Phoenix.Component
 
+  alias Chronos.Channel.Physics
   alias Chronos.Scenario
   alias Chronos.Timestep
 
@@ -106,7 +107,7 @@ defmodule ChronosWeb.SimComponents do
         <% health = link_health(@frame) %>
         <span class={["link-hud-dot", "is-#{health.status}"]} data-status={health.status} data-hud-dot>
         </span>
-        <span>SNR <strong data-hud-snr><%= format_db(health.snr_db) %> dB</strong></span>
+        <span>Est. SNR <strong data-hud-snr><%= format_db(health.snr_db) %> dB</strong></span>
         <span>Margin <strong data-hud-margin><%= format_db(health.margin_db) %> dB</strong></span>
         <span data-hud-mod><%= health.modulation_label %></span>
         <span><strong data-hud-capacity><%= format_capacity(health.capacity_mbps) %></strong></span>
@@ -179,13 +180,13 @@ defmodule ChronosWeb.SimComponents do
           />
         </div>
         <span :if={@frame.metrics.link_budget_mode == "absolute"} class="muted">
-          SNR <%= format_db(sample_snr_db(@frame.metrics)) %> dB · noise <%= format_db(
+          Est. SNR <%= format_db(get_in(@frame.metrics, [:radio, :estimated_snr_db])) %> dB · noise <%= format_db(
             Map.get(@frame.metrics, :noise_power_dbm)
           ) %> dBm
         </span>
       </div>
       <div class="stat">
-        <span>RX power</span>
+        <span title="Mean power of the rendered block, including any injected noise">RX power</span>
         <strong>
           <%= rx_power_value(@frame.metrics) %><span class="stat-unit"><%= rx_power_unit(
             @frame.metrics.link_budget_mode
@@ -363,9 +364,13 @@ defmodule ChronosWeb.SimComponents do
           <div><dt>TX power</dt><dd data-lb-tx>—</dd></div>
           <div><dt>Free-space (FSPL)</dt><dd data-lb-fspl>—</dd></div>
           <div><dt>Excess / wall loss</dt><dd data-lb-excess>—</dd></div>
-          <div><dt>RX power (RSSI)</dt><dd data-lb-rx>—</dd></div>
+          <div><dt>Observed RX block</dt><dd data-lb-rx>—</dd></div>
+          <div><dt>Path power sum</dt><dd data-lb-path-power>—</dd></div>
+          <div><dt>Expected clean signal</dt><dd data-lb-clean>—</dd></div>
           <div><dt>Noise floor</dt><dd data-lb-noise>—</dd></div>
-          <div><dt>Link SNR</dt><dd data-lb-snr>—</dd></div>
+          <div><dt>Estimated SNR</dt><dd data-lb-snr>—</dd></div>
+          <div><dt>Auto selection SNR</dt><dd data-lb-selection>—</dd></div>
+          <div><dt title="Expected power averages that many received samples, including time before a path arrives">Estimate window</dt><dd data-lb-window>—</dd></div>
           <div><dt>Required SNR</dt><dd data-lb-req>—</dd></div>
           <div><dt>Fade margin</dt><dd data-lb-margin>—</dd></div>
         </dl>
@@ -470,9 +475,9 @@ defmodule ChronosWeb.SimComponents do
         <p class="muted link-budget-readout">
           TX <%= format_gain(@tx_gain_dbi) %> dBi · RX <%= format_gain(@rx_gain_dbi) %> dBi
           <%= if @frame.metrics.link_budget_mode == "absolute" do %>
-            · RX <%= format_db(health.rx_dbm) %> dBm · Noise <%= format_db(
+            · Observed RX <%= format_db(health.rx_dbm) %> dBm · Noise <%= format_db(
               health.noise_dbm
-            ) %> dBm · SNR <%= format_db(health.snr_db) %> dB
+            ) %> dBm · Est. SNR <%= format_db(health.snr_db) %> dB
           <% end %>
         </p>
         <dl class="link-budget-breakdown" data-link-budget-breakdown>
@@ -482,9 +487,11 @@ defmodule ChronosWeb.SimComponents do
           <div><dt>RX Gain</dt><dd><%= format_gain(Map.get(@frame.metrics, :rx_gain_dbi)) %> dBi</dd></div>
           <div><dt>FSPL</dt><dd><%= format_db(Map.get(@frame.metrics, :fspl_db)) %> dB</dd></div>
           <div><dt>Shadow Loss</dt><dd><%= format_db(Map.get(@frame.metrics, :shadow_loss_db)) %> dB</dd></div>
-          <div><dt>Coherent RX</dt><dd><%= rx_power_value(@frame.metrics) %> <%= rx_power_unit(@frame.metrics.link_budget_mode) %></dd></div>
-          <div><dt>Noise Floor</dt><dd><%= format_db(health.noise_dbm) %> dBm</dd></div>
-          <div><dt>Coherent SNR</dt><dd><%= format_db(health.snr_db) %> dB</dd></div>
+          <div><dt>Observed RX block</dt><dd><%= rx_power_value(@frame.metrics) %> <%= rx_power_unit(@frame.metrics.link_budget_mode) %></dd></div>
+          <div :if={@frame.metrics.link_budget_mode == "absolute"}>
+            <dt>Thermal noise floor</dt><dd><%= format_db(health.noise_dbm) %> dBm</dd>
+          </div>
+          <div><dt>Estimated SNR</dt><dd><%= format_db(health.snr_db) %> dB</dd></div>
           <div><dt>Shannon Capacity</dt><dd><%= format_capacity(health.capacity_mbps) %></dd></div>
           <div><dt>Link Margin</dt><dd><%= format_db(health.margin_db) %> dB</dd></div>
         </dl>
@@ -985,11 +992,12 @@ defmodule ChronosWeb.SimComponents do
   # incoherent dBm aggregate when present, else the coherent sample power.
   defp rx_power_delta_db(metrics, baseline) do
     current =
-      Map.get(metrics, :rx_power_dbm) || sample_power_dbm(Map.get(metrics, :received_power))
+      Map.get(metrics, :rx_power_dbm) ||
+        Physics.sample_power_dbm(Map.get(metrics, :received_power))
 
     base =
       Map.get(baseline, :rx_power_dbm) ||
-        sample_power_dbm(Map.get(baseline, :received_power))
+        Physics.sample_power_dbm(Map.get(baseline, :received_power))
 
     cond do
       is_number(current) and is_number(base) ->
@@ -1030,7 +1038,7 @@ defmodule ChronosWeb.SimComponents do
   # row and its sub-line do not present them as a competing headline: coherent
   # multipath fading can separate the complex sample sum from the mW sum.
   defp rx_power_value(%{link_budget_mode: "absolute"} = metrics) do
-    format_db(sample_power_dbm(metrics.received_power))
+    format_db(get_in(metrics, [:radio, :observed_block_power]))
   end
 
   defp rx_power_value(%{link_budget_mode: "physical"} = metrics) do
@@ -1043,52 +1051,15 @@ defmodule ChronosWeb.SimComponents do
   defp rx_power_unit("physical"), do: "dB"
   defp rx_power_unit(_mode), do: "linear"
 
-  # Coherent sample power in dBm. The sample chain is calibrated to the link
-  # budget's transmit reference: a unit-amplitude symbol is 10 dBm, so a mean
-  # complex sample power P is 10 + 10 log10(P) dBm -- the same calibration
-  # `Physics.path_power_dbm/2` applies per path. Returns nil for no signal so
-  # the tile renders the same em dash as a missing readout.
-  defp sample_power_dbm(power) when is_number(power) and power > 0,
-    do: 10.0 + 10.0 * :math.log10(power)
-
-  defp sample_power_dbm(_), do: nil
-
-  # Coherent sample-derived SNR for the absolute sub-line: the coherent RX
-  # power above minus the thermal noise the renderer injects (the same
-  # `noise_power_dbm` source the A2 unification aligned the chain on). This is
-  # the coherent counterpart of the incoherent aggregate `snr_db`; the tile
-  # and the sub-line both bind to these sample-derived headline values, so the
-  # two displays are literally the same number rather than two aggregates.
-  defp sample_snr_db(metrics) do
-    rx_dbm = sample_power_dbm(Map.get(metrics, :received_power))
-    noise_dbm = Map.get(metrics, :noise_power_dbm)
-
-    if is_number(rx_dbm) and is_number(noise_dbm), do: rx_dbm - noise_dbm, else: nil
-  end
-
-  # Coherent link-health helper used by the RF breakdown and the HUD pill.
-  # Built only from coherent sample-derived values (sample_power_dbm/1,
-  # sample_snr_db/1) and the thermal noise floor -- never the incoherent
-  # metrics aggregate -- so SSR and the JS patch agree. The modulation
-  # label and required SNR come from the frame metrics (falling back to
-  # the QPSK defaults) so the margin tracks the selected scheme.
-  defp link_health(nil) do
-    %{
-      rx_dbm: nil,
-      noise_dbm: nil,
-      snr_db: nil,
-      margin_db: nil,
-      capacity_mbps: nil,
-      modulation_label: "QPSK",
-      required_snr_db: 10.0,
-      status: "neutral"
-    }
-  end
-
+  # The HUD and RF breakdown show the clean estimate divided by the modelled
+  # noise, not the observed (signal + noise) block divided by the noise.
   defp link_health(%{metrics: metrics}) when is_map(metrics) do
-    rx_dbm = sample_power_dbm(Map.get(metrics, :received_power))
+    rx_dbm =
+      if metrics.link_budget_mode == "absolute",
+        do: get_in(metrics, [:radio, :observed_block_power])
+
     noise_dbm = Map.get(metrics, :noise_power_dbm)
-    snr_db = sample_snr_db(metrics)
+    snr_db = get_in(metrics, [:radio, :estimated_snr_db])
     bandwidth_hz = Map.get(metrics, :bandwidth_hz)
     modulation_label = Map.get(metrics, :modulation_label, "QPSK")
     required_snr_db = Map.get(metrics, :required_snr_db, 10.0)
@@ -1097,15 +1068,8 @@ defmodule ChronosWeb.SimComponents do
 
     capacity_mbps =
       if is_number(noise_dbm) and is_number(bandwidth_hz) and bandwidth_hz > 0 and
-           is_number(Map.get(metrics, :received_power)) do
-        received_power = Map.get(metrics, :received_power)
-        noise_linear = :math.pow(10.0, (noise_dbm - 10.0) / 10.0)
-        signal_linear = max(received_power - noise_linear, 0.0)
-
-        if noise_linear > 0.0 do
-          snr_linear = signal_linear / noise_linear
-          bandwidth_hz / 1.0e6 * :math.log2(1.0 + snr_linear)
-        end
+           is_number(snr_db) do
+        bandwidth_hz / 1.0e6 * :math.log2(1.0 + :math.pow(10.0, snr_db / 10.0))
       end
 
     status =

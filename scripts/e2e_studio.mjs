@@ -1997,6 +1997,36 @@ async function main() {
     }
 
     {
+      let observed = null;
+      try {
+        const select = page.locator("#modulation-select").first();
+        await select.selectOption("auto", { timeout: 5000 });
+        observed = await waitFor(() => page.evaluate(() => {
+          const radio = window.lastFrame?.metrics?.radio;
+          if (radio?.requested_modulation !== "auto" || radio.power_unit !== "dBm") return null;
+          const read = (selector) => document.querySelector(selector)?.textContent?.trim();
+          const observed = read("[data-lb-rx]");
+          const estimate = read("[data-lb-clean]");
+          const paths = read("[data-lb-path-power]");
+          const selection = read("[data-lb-selection]");
+          const windowText = read("[data-lb-window]");
+          if (selection !== `${radio.selection_snr_db?.toFixed(2)} dB`) return null;
+          if (observed !== `${radio.observed_block_power?.toFixed(2)} dBm`) return null;
+          if (estimate !== `${radio.expected_clean_signal_power?.toFixed(2)} dBm`) return null;
+          if (paths !== `${radio.path_power_sum?.toFixed(2)} dBm`) return null;
+          if (!windowText?.startsWith("128 samples")) return null;
+          return { observed, estimate, paths, selection, windowText };
+        }), 5000, 100);
+        await select.selectOption("qpsk", { timeout: 5000 });
+      } catch {}
+      check(
+        "rf.separate-measurements",
+        observed !== null,
+        observed ? JSON.stringify(observed) : "Link Budget did not show the model's separate power and Auto SNR values"
+      );
+    }
+
+    {
       let addTx = null;
       try {
         await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});

@@ -224,40 +224,23 @@ export function buildHfData(paths, carrierHz, bandwidthHz) {
   return { items, bcHz, sigmaTau, notch };
 }
 
-// QPSK reference SNR threshold (10 dB). Mirrored as @req_snr_db in
-// lib/chronos_web/live/sim_components.ex; keep the two in sync.
 const REQ_SNR_DB = 10.0;
 
 export function linkHealth(frame) {
-  const metrics = (frame && frame.metrics) || {};
-  const receivedPower = Number(metrics.received_power);
-  const rxDbm =
-    Number.isFinite(receivedPower) && receivedPower > 0
-      ? 10.0 + 10.0 * Math.log10(receivedPower)
-      : null;
-  const noiseDbm = Number(metrics.noise_power_dbm);
-  const noise = Number.isFinite(noiseDbm) ? noiseDbm : null;
-  const snrDb = rxDbm != null && noise != null ? rxDbm - noise : null;
-  const bandwidthHz = Number(metrics.bandwidth_hz);
-  const bandwidth =
-    Number.isFinite(bandwidthHz) && bandwidthHz > 0 ? bandwidthHz : null;
+  const metrics = frame?.metrics || {};
+  const radio = metrics.radio || {};
+  const absolute = radio.power_unit === "dBm";
+  const rxDbm = absolute ? radio.observed_block_power ?? null : null;
+  const noise = absolute ? radio.expected_noise_power ?? null : null;
+  const snrDb = radio.estimated_snr_db ?? null;
+  const bandwidth = metrics.bandwidth_hz;
 
-  const reqSnrDb = Number.isFinite(Number(metrics.required_snr_db)) ? Number(metrics.required_snr_db) : REQ_SNR_DB;
+  const reqSnrDb = metrics.required_snr_db ?? REQ_SNR_DB;
   const marginDb = snrDb != null ? snrDb - reqSnrDb : null;
-  let capacityMbps = null;
-  const noiseLinear =
-    noise != null ? Math.pow(10.0, (noise - 10.0) / 10.0) : null;
-  if (
-    Number.isFinite(receivedPower) &&
-    noiseLinear != null &&
-    noiseLinear > 0 &&
-    bandwidth != null
-  ) {
-    const signalLinear = Math.max(receivedPower - noiseLinear, 0.0);
-    const snrLinear = signalLinear / noiseLinear;
-    capacityMbps =
-      (bandwidth / 1.0e6) * Math.log2(1.0 + snrLinear);
-  }
+  const capacityMbps =
+    absolute && bandwidth > 0 && snrDb != null
+      ? (bandwidth / 1.0e6) * Math.log2(1.0 + Math.pow(10.0, snrDb / 10.0))
+      : null;
 
   let status = "neutral";
   if (marginDb != null) {

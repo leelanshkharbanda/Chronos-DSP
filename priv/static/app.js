@@ -2,7 +2,7 @@
 
 import { SimCanvas } from "./js/sim_canvas.js";
 import { ThreeScene } from "./js/three_scene.js";
-import { DspCharts } from "./js/dsp_charts.js";
+import { DspCharts, linkHealth } from "./js/dsp_charts.js";
 
 // Undo shortcut (#37): Ctrl/Cmd+Z pushes the same "undo" event as the Undo
 // button. Text inputs keep their native undo.
@@ -1292,67 +1292,73 @@ function lbSet(el, text, statusClass) {
   }
 }
 
-// Coherent link-budget components for one frame. `excessDb` is the residual
-// vs the full free-space budget (tx + txGain + rxGain − cableLoss − fspl):
-// positive means wall/multipath attenuation (loss), negative means
-// constructive multipath gain.
+// Display the model's named, like-unit quantities without deriving SNR
+// from the observed (noisy) samples or relabelling relative power as dBm.
 function linkBudgetBreakdownValues(metrics) {
   const m = metrics || {};
-  const mode = m.link_budget_mode != null ? String(m.link_budget_mode) : "";
-  const isAbsolute = mode === "absolute";
+  const radio = m.radio || {};
+  const isAbsolute = radio.power_unit === "dBm";
   const txDbm = isAbsolute ? lbFinite(m.tx_power_dbm) : null;
-  const txGainDbi = lbFinite(m.tx_gain_dbi);
-  const rxGainDbi = lbFinite(m.rx_gain_dbi);
-  const cableLossDb = lbFinite(m.cable_loss_db);
   const fsplDb = lbFinite(m.fspl_db);
-  const received = lbFinite(m.received_power);
-  const rxDbm =
-    isAbsolute && received !== null && received > 0 ? 10 + 10 * Math.log10(received) : null;
+  const health = linkHealth({ metrics: m });
+  const cleanDbm = isAbsolute ? lbFinite(radio.expected_clean_signal_power) : null;
   let excessDb = null;
   if (
-    rxDbm !== null && txDbm !== null && fsplDb !== null &&
-    txGainDbi !== null && rxGainDbi !== null && cableLossDb !== null
+    cleanDbm !== null && txDbm !== null && fsplDb !== null &&
+    [m.tx_gain_dbi, m.rx_gain_dbi, m.cable_loss_db].every((v) => lbFinite(v) !== null)
   ) {
-    const fsRefDbm = txDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb;
-    excessDb = fsRefDbm - rxDbm;
+    excessDb = txDbm + m.tx_gain_dbi + m.rx_gain_dbi - m.cable_loss_db - fsplDb - cleanDbm;
   }
-  const noiseDbm = isAbsolute ? lbFinite(m.noise_power_dbm) : null;
-  let snrDb = null;
-  if (rxDbm !== null && noiseDbm !== null) snrDb = rxDbm - noiseDbm;
-  else if (!isAbsolute) snrDb = lbFinite(m.snr_db);
-  const requiredSnrDb = lbFinite(m.required_snr_db);
-  const modulationLabel = m.modulation_label ? String(m.modulation_label) : null;
-  const marginDb = snrDb !== null && requiredSnrDb !== null ? snrDb - requiredSnrDb : null;
-  return { mode, isAbsolute, txDbm, fsplDb, rxDbm, excessDb, noiseDbm, snrDb, requiredSnrDb, modulationLabel, marginDb };
+  return { radio, txDbm, fsplDb, excessDb, health };
+}
+
+function rfPowerText(value, unit) {
+  const power = lbFinite(value);
+  if (power === null) return "—";
+  return unit === "dBm" ? `${lbPlain(power, 2)} dBm` : `${Number(power.toPrecision(5))} relative linear`;
+}
+
+function rfSelectionSNR(radio) {
+  if (radio.requested_modulation !== "auto") return "Fixed mode";
+  const snr = lbFinite(radio.selection_snr_db);
+  if (snr !== null) return `${lbPlain(snr, 2)} dB`;
+  return { no_signal: "No signal", noise_free: "No noise", no_receiver: "No receiver" }[radio.snr_state] || "—";
+}
+
+function rfEstimateWindow(radio) {
+  return radio.sample_count > 0
+    ? `${radio.sample_count} samples · ${lbPlain(radio.interval_s * 1000, 3)} ms`
+    : "—";
 }
 
 function updateLinkBudgetBreakdown(frame) {
   const grid = document.getElementById("link-budget-grid");
   if (!grid || !frame) return;
-  const v = linkBudgetBreakdownValues(frame.metrics || {});
+  const { radio, txDbm, fsplDb, excessDb, health } = linkBudgetBreakdownValues(frame.metrics);
   const set = (sel, text, statusClass) => lbSet(grid.querySelector(sel), text, statusClass);
-  set("[data-lb-tx]", v.txDbm !== null ? `${lbPlain(v.txDbm, 1)} dBm` : "—");
-  set("[data-lb-fspl]", v.fsplDb !== null ? `${lbPlain(v.fsplDb, 1)} dB` : "—");
-  set("[data-lb-excess]", v.excessDb !== null ? `${lbSigned(v.excessDb, 1)} dB` : "—");
-  set("[data-lb-rx]", v.rxDbm !== null ? `${lbPlain(v.rxDbm, 1)} dBm` : "—");
-  set("[data-lb-noise]", v.noiseDbm !== null ? `${lbPlain(v.noiseDbm, 1)} dBm` : "—");
-  set("[data-lb-snr]", v.snrDb !== null ? `${lbPlain(v.snrDb, 1)} dB` : "—");
+  set("[data-lb-tx]", txDbm !== null ? `${lbPlain(txDbm, 1)} dBm` : "—");
+  set("[data-lb-fspl]", fsplDb !== null ? `${lbPlain(fsplDb, 1)} dB` : "—");
+  set("[data-lb-excess]", excessDb !== null ? `${lbSigned(excessDb, 1)} dB` : "—");
+  set("[data-lb-rx]", rfPowerText(radio.observed_block_power, radio.power_unit));
+  set("[data-lb-path-power]", rfPowerText(radio.path_power_sum, radio.power_unit));
+  set("[data-lb-clean]", rfPowerText(radio.expected_clean_signal_power, radio.power_unit));
+  set("[data-lb-noise]", rfPowerText(radio.expected_noise_power, radio.power_unit));
+  set("[data-lb-snr]", health.snr_db !== null ? `${lbPlain(health.snr_db, 2)} dB` : "—");
+  set("[data-lb-selection]", rfSelectionSNR(radio));
+  set("[data-lb-window]", rfEstimateWindow(radio));
+  const required = lbFinite(frame.metrics?.required_snr_db);
   set(
     "[data-lb-req]",
-    v.requiredSnrDb !== null
-      ? `${lbPlain(v.requiredSnrDb, 1)} dB${v.modulationLabel ? ` (${v.modulationLabel})` : ""}`
-      : "—"
+    required !== null ? `${lbPlain(required, 1)} dB (${health.modulation_label})` : "—"
   );
-  const marginClass =
-    v.marginDb === null ? "" : v.marginDb >= 10 ? "is-good" : v.marginDb >= 0 ? "is-warn" : "is-bad";
-  set("[data-lb-margin]", v.marginDb !== null ? `${lbSigned(v.marginDb, 1)} dB` : "—", marginClass);
+  const marginClass = health.margin_db === null ? "" : health.margin_db >= 10 ? "is-good" : health.margin_db >= 0 ? "is-warn" : "is-bad";
+  set("[data-lb-margin]", health.margin_db !== null ? `${lbSigned(health.margin_db, 1)} dB` : "—", marginClass);
 }
 window.updateLinkBudgetBreakdown = updateLinkBudgetBreakdown;
 
 // --- 1-click copy of the link-budget grid as Markdown ----------------------
-// Reads the client-patched #link-budget-grid readouts (TX Power, FSPL,
-// Excess / wall loss, RX Power, Noise Floor, Link SNR, Required SNR, Fade
-// Margin), copies a clean Markdown table, and stashes the exact text on
+// Copies the client-patched #link-budget-grid readouts as a Markdown table,
+// and stashes the exact text on
 // window.__chronosLastCopiedBudget for tests/automation. The capture-phase
 // listener prevents the <details> toggle, so Copy never collapses the panel.
 
@@ -1376,9 +1382,13 @@ function buildLinkBudgetMarkdown() {
     ["Noise Figure", gainCell(metrics.noise_figure_db, "dB")],
     ["FSPL", read("[data-lb-fspl]")],
     ["Excess / wall loss", read("[data-lb-excess]")],
-    ["RX Power", read("[data-lb-rx]")],
+    ["Observed RX block", read("[data-lb-rx]")],
+    ["Path power sum", read("[data-lb-path-power]")],
+    ["Expected clean signal", read("[data-lb-clean]")],
     ["Noise Floor", read("[data-lb-noise]")],
-    ["Link SNR", read("[data-lb-snr]")],
+    ["Estimated SNR", read("[data-lb-snr]")],
+    ["Auto selection SNR", read("[data-lb-selection]")],
+    ["Estimate window", read("[data-lb-window]")],
     ["Required SNR", read("[data-lb-req]")],
     ["Fade Margin", read("[data-lb-margin]")]
   ];
@@ -2353,55 +2363,9 @@ function buildRfReportMarkdown() {
       ? String(metrics.link_budget_mode)
       : config.link_budget || "—";
 
-  const receivedPower = rfReportFinite(metrics.received_power);
-  const noiseDbm = rfReportFinite(metrics.noise_power_dbm);
-  const bandwidthHz = rfReportFinite(metrics.bandwidth_hz);
-  const rxDbm =
-    receivedPower !== null && receivedPower > 0
-      ? 10.0 + 10.0 * Math.log10(receivedPower)
-      : null;
-  const coherentSnrDb = rxDbm !== null && noiseDbm !== null ? rxDbm - noiseDbm : null;
+  const { radio, excessDb, health } = linkBudgetBreakdownValues(metrics);
   const requiredSnrDb = metrics.required_snr_db ?? 10;
-  const modulationLabel = metrics.modulation_label || "QPSK";
-  const linkMarginDb = coherentSnrDb !== null ? coherentSnrDb - requiredSnrDb : null;
-  let capacityMbps = null;
-  const noiseLinear = noiseDbm !== null ? Math.pow(10.0, (noiseDbm - 10.0) / 10.0) : null;
-  if (
-    receivedPower !== null &&
-    noiseLinear !== null &&
-    noiseLinear > 0 &&
-    bandwidthHz !== null &&
-    bandwidthHz > 0
-  ) {
-    const signalLinear = Math.max(receivedPower - noiseLinear, 0.0);
-    const snrLinear = signalLinear / noiseLinear;
-    capacityMbps = (bandwidthHz / 1.0e6) * Math.log2(1.0 + snrLinear);
-  }
-  const coherentRx =
-    linkBudgetMode === "absolute"
-      ? rxDbm !== null
-        ? `${rxDbm.toFixed(2)} dBm`
-        : "—"
-      : linkBudgetMode === "physical"
-        ? receivedPower !== null && receivedPower > 0
-          ? `${(10.0 * Math.log10(receivedPower)).toFixed(2)} dB`
-          : "—"
-        : receivedPower !== null
-          ? receivedPower.toFixed(4)
-          : "—";
-  const txPowerDbm = rfReportFinite(metrics.tx_power_dbm);
-  const txGainDbi = rfReportFinite(metrics.tx_gain_dbi) ?? rfReportFinite(config.tx_gain_dbi);
-  const rxGainDbi = rfReportFinite(metrics.rx_gain_dbi) ?? rfReportFinite(config.rx_gain_dbi);
-  const cableLossDb = rfReportFinite(metrics.cable_loss_db) ?? rfReportFinite(config.cable_loss_db);
-  const fsplDb = rfReportFinite(metrics.fspl_db);
-  let excessDb = null;
-  if (
-    linkBudgetMode === "absolute" && rxDbm !== null && txPowerDbm !== null && fsplDb !== null &&
-    txGainDbi !== null && rxGainDbi !== null && cableLossDb !== null
-  ) {
-    const fsRefDbm = txPowerDbm + txGainDbi + rxGainDbi - cableLossDb - fsplDb;
-    excessDb = fsRefDbm - rxDbm;
-  }
+  const modulationLabel = health.modulation_label;
   const ber = rfReportFinite(metrics.ber);
 
   const paths = (frame && frame.paths) || [];
@@ -2503,6 +2467,11 @@ function buildRfReportMarkdown() {
     `| Sample Rate | ${rfReportCell(sampleRateText)} |`,
     `| Link Budget Mode | ${rfReportCell(linkBudgetMode)} |`,
     `| Modulation | ${rfReportCell(modulationLabel)} |`,
+    `| Receiver | ${rfReportCell(metrics.rx_id || "—")} |`,
+    `| DSP paths used | ${rfReportFmt(metrics.path_count, 0)} |`,
+    `| DSP engine | ${rfReportCell(radio.engine || "—")} |`,
+    `| Effective noise seed | ${rfReportFmt(radio.noise_seed, 0)} |`,
+    `| Signal estimate method | ${rfReportCell(radio.estimator || "—")} |`,
     `| Required SNR (dB) | ${rfReportFmt(requiredSnrDb, 2)} |`,
     `| Share URL | ${rfReportCell(shareUrl)} |`,
     "",
@@ -2520,11 +2489,15 @@ function buildRfReportMarkdown() {
     ...(excessDb !== null
       ? [`| Excess / Multipath Loss (dB) | ${excessDb >= 0 ? "+" : ""}${excessDb.toFixed(2)} |`]
       : []),
-    `| Coherent RX | ${rfReportCell(coherentRx)} |`,
-    `| Noise Floor (dBm) | ${rfReportFmt(noiseDbm, 2)} |`,
-    `| Coherent SNR (dB) | ${rfReportFmt(coherentSnrDb, 2)} |`,
-    `| Link Margin (dB) | ${rfReportFmt(linkMarginDb, 2)} |`,
-    `| Shannon Capacity (Mbps) | ${rfReportFmt(capacityMbps, 2)} |`,
+    `| Observed RX block | ${rfPowerText(radio.observed_block_power, radio.power_unit)} |`,
+    `| Path power sum | ${rfPowerText(radio.path_power_sum, radio.power_unit)} |`,
+    `| Expected clean signal | ${rfPowerText(radio.expected_clean_signal_power, radio.power_unit)} |`,
+    `| Expected noise | ${rfPowerText(radio.expected_noise_power, radio.power_unit)} |`,
+    `| Estimated SNR (dB) | ${rfReportFmt(health.snr_db, 2)} |`,
+    `| Auto selection SNR | ${rfSelectionSNR(radio)} |`,
+    `| Estimate window | ${rfEstimateWindow(radio)} |`,
+    `| Link Margin (dB) | ${rfReportFmt(health.margin_db, 2)} |`,
+    `| Shannon Capacity (Mbps) | ${rfReportFmt(health.capacity_mbps, 2)} |`,
     `| BER | ${ber !== null ? ber.toFixed(4) : "—"} |`,
     `| RMS Delay Spread (στ) | ${sigmaTauLabel} |`,
     `| Coherence Bandwidth (Bc) | ${bcLabel} |`,
