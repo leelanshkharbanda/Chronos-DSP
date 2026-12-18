@@ -156,12 +156,87 @@ and receipt hashes are distinct:
 | Apple silicon [app build 4](MACOS-TRIAL-INSTALL.md#successor-with-csv-safeguards-and-the-screen-reader-repair) | Outer manifest `25eb9e90ee11a1fb20e61e42921e69a43f7cf8033bc4c215871dab5cd181e66f`; inventory `239815cd8843b6da1d798e2b0286d3692aa9ed7b687d41078d27f601d8e13831`. 60 components, 95 notice texts, 23 native objects, no unresolved inventory entries. This reports the exact unsigned local stage. |
 | Debian x86-64 [notice-bearing archive](LINUX-TRIAL-INSTALL.md#notice-bearing-successor) | Archive `1f906ca63ec1834124b39192b71160d448a9a89ef7d3079d9c573c7935cd1378`; inventory `d4f2af8d647a30e2e51256d4f3b67139a4b82d65297d13c2d279e950965aa85b`. 66 components, 103 notice texts, 24 ELF hashes, no unresolved inventory entries. The clean consumer read and verified the exact installed additions. |
 
-### Other packages
+### Audit an actual Windows stage
 
-Run the gate for each new Linux and Mac candidate and separately on an
-actual staged Windows bundle. For Windows, document the exact Microsoft VC
-runtime DLL versions, Authenticode identity and redistribution terms if they
-are copied into ERTS; a valid signature alone is not a notice or permission.
-Its package and support shim still need a native target trial. None of these
-collection results certifies compliance, a physical clean-device minimum,
-signed upgrades, or publication.
+Run this offline on a protected, already-built x64 candidate. The current
+trial stages the Chronos license and two lockfiles, not complete notices.
+A passing lifecycle does not close the notice or distribution gate.
+
+1. Record the exact product Git revision and the archive SHA-256 from a
+   trusted build record outside the ZIP. For an existing ZIP, load
+   [Security.ps1](../priv/windows/Security.ps1) and
+   [Package.ps1](../windows/Package.ps1) in Windows PowerShell. Run
+   `Initialize-PrivateDirectory $stage` on a new scratch path, then
+   `$meta = Read-Package $zip $trustedSha256 $stage`. Check `$meta.source`
+   against that revision. This verifies every
+   payload hash and checks every EXE and DLL for x64 PE. Use `$stage` as
+   both `--release` and `--bundle-root`. For a pre-archive stage, bind the
+   stage to the exact build source and its payload receipt.
+2. For the platform JSON, set `target` to `windows-x86_64`. Check ERTS 16.2
+   against `releases/start_erl.data`, and use OTP 28.3.1's pinned source
+   license and supplemental `LICENSES`. Bind the packaged BEAM and both
+   crypto DLL hashes to `chronos-crypto-qa.json` and the approved native
+   [packaged crypto test](../windows/Test-PackagedOtpCrypto.ps1). Require
+   the packaged runtime's OpenSSL 3.5.10 test and exact static-library
+   notices. Use the [crypto build pins](WINDOWS-OTP-CRYPTO-BUILD-TRIAL.md)
+   for the OTP ZIP, source, backport, and OpenSSL source. Take Elixir
+   1.19.5 notices from the OTP-28 ZIP pinned in
+   [Verify-Hosted.ps1](../windows/Verify-Hosted.ps1). Take Rust's notices
+   from the exact 1.89.0 x64 MSVC toolchain. Do not qualify stock OpenSSL
+   3.1.0 using maintained-runtime receipts.
+3. Record the build's active VS2026 x64 VC145 kit and its
+   `bin/Hostx64/x64/cl.exe` file version and Authenticode result separately.
+   The managed helpers use the x64 .NET C# compiler. Include each copied
+   CRT DLL in the platform JSON at its observed version. Keep its hash in
+   the PE receipt. Copied DLLs are not `external`. Keep applicable Microsoft and
+   third-party terms in `unresolved` until the distributor reviews them.
+   See the [VS2026 REDIST list][vs2026-redist] and [Microsoft C++
+   distribution guidance][vc-redist]. A valid signature is not permission
+   to distribute. Do not commit proprietary binaries or license texts.
+
+From the exact builder environment used above, read the three bundled
+files and compare each to the selected x64 redist source. If offline
+Authenticode cannot verify a signature, stop; do not change trust settings.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$redist = Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC145.CRT'
+foreach ($name in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') {
+    $path = "erts-16.2/bin/$name"
+    $file = Join-Path $stage $path
+    $source = Join-Path $redist $name
+    Assert-NormalPath $file
+    Assert-NormalPath $source
+    Assert-PeX64 $file
+    $sha = Get-Hash $file
+    $sig = Get-AuthenticodeSignature -LiteralPath $file
+    if ($sha -cne (Get-Hash $source) -or $sig.Status -ne 'Valid' -or
+        $sig.SignerCertificate.Subject -notmatch '(^|, *)O=Microsoft Corporation(,|$)') {
+        throw "Unverified app-local CRT: $name"
+    }
+    $v = [Diagnostics.FileVersionInfo]::GetVersionInfo($file)
+    [pscustomobject]@{ path = $path; sha256 = $sha
+        version = "$($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart).$($v.FilePrivatePart)"
+        authenticode = [string] $sig.Status
+        signer = $sig.SignerCertificate.Subject; thumbprint = $sig.SignerCertificate.Thumbprint }
+}
+```
+
+Run the [existing collector](#run-the-gate) from the exact source checkout
+with the matching local Hex sources and Cargo registry source directory.
+Require `collected` and no `unresolved` entries. Match every
+`native_paths` path and hash to the manifest or pre-archive receipt and
+independent PE audit. Check x64 PE on every row regardless of extension. Review ordinary and
+delay-loaded imports with the matching `dumpbin /imports`. Confirm the
+actual loaded paths for the rebuilt crypto pair and app-local CRT.
+Reject unexpected binaries, a stock test engine, an external OpenSSL DLL,
+or a copied build tool. Do not use a different package's counts.
+
+Retain the exact package SHA, source revision, inventory SHA, CRT receipt,
+native audit, and runtime test result together. Once the distributor
+clears the notice and terms review, add the completed notices to a fresh
+stage before rebuilding its manifest and ZIP digest. This does not
+authorize signing, publishing, or claiming clean-device support.
+
+[vs2026-redist]: https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution
+[vc-redist]: https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-180
