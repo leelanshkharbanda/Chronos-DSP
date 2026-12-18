@@ -17,6 +17,7 @@ defmodule ChronosWeb.SimLive do
   alias Chronos.FloorReference
   alias Chronos.Material
   alias Chronos.PanelEdit
+  alias Chronos.PlaybackCadence
   alias Chronos.Project.Case, as: ProjectCase
   alias Chronos.RunState
   alias Chronos.Scenario
@@ -104,6 +105,7 @@ defmodule ChronosWeb.SimLive do
         materials: Material.list(),
         panel: panel_view(frame, initial_run_state.tx_power, initial_run_state.carrier_freq_hz),
         running: false,
+        playback_cadence: %PlaybackCadence{},
         # Canvas projection: 3D is the default; the toggle pushes the mode
         # to the hooks, which own the drawing.
         view_mode: "three_d",
@@ -155,7 +157,7 @@ defmodule ChronosWeb.SimLive do
       case start_opening(context, frame) do
         {:ok, pid, opened_frame} ->
           ref = Process.monitor(pid)
-          Process.send_after(self(), :tick, Timestep.tick_ms())
+          schedule_playback(System.monotonic_time(:millisecond) + Timestep.tick_ms())
 
           {:ok,
            socket
@@ -246,27 +248,24 @@ defmodule ChronosWeb.SimLive do
   end
 
   @impl true
-  def handle_info(:tick, socket) do
-    socket =
-      if socket.assigns.sim && socket.assigns.running do
-        case safe_step(socket.assigns.sim) do
-          {:ok, frame} ->
-            socket
-            |> put_frame(frame)
-            |> push_studio_frame(frame, "advance")
+  def handle_info({:playback_tick, due}, socket) do
+    started = System.monotonic_time(:millisecond)
+    socket = play_one_frame(socket)
+    completed = System.monotonic_time(:millisecond)
 
-          {:error, reason} ->
-            socket
-            |> assign(running: false)
-            |> put_error("Simulation error: #{reason}")
-        end
-      else
-        socket
-      end
+    if socket.assigns.running do
+      {next, cadence} =
+        PlaybackCadence.next(socket.assigns.playback_cadence, due, started, completed)
 
-    Process.send_after(self(), :tick, Timestep.tick_ms())
-    {:noreply, socket}
+      schedule_playback(next)
+      {:noreply, assign(socket, playback_cadence: cadence)}
+    else
+      schedule_playback(completed + Timestep.tick_ms())
+      {:noreply, assign(socket, playback_cadence: %PlaybackCadence{})}
+    end
   end
+
+  def handle_info(:tick, socket), do: {:noreply, play_one_frame(socket)}
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{assigns: %{sim_ref: ref}} = socket) do
     message =
@@ -332,6 +331,26 @@ defmodule ChronosWeb.SimLive do
 
   def handle_info(_message, socket), do: {:noreply, socket}
 
+  defp schedule_playback(due) do
+    Process.send_after(self(), {:playback_tick, due}, due, abs: true)
+  end
+
+  defp play_one_frame(%{assigns: %{sim: sim, running: true}} = socket) when is_pid(sim) do
+    case safe_step(sim) do
+      {:ok, frame} ->
+        socket
+        |> put_frame(frame)
+        |> push_studio_frame(frame, "advance")
+
+      {:error, reason} ->
+        socket
+        |> assign(running: false)
+        |> put_error("Simulation error: #{reason}")
+    end
+  end
+
+  defp play_one_frame(socket), do: socket
+
   @impl true
   def handle_params(_params, _url, %{assigns: %{local_project_session: session}} = socket)
       when is_map(session),
@@ -367,7 +386,7 @@ defmodule ChronosWeb.SimLive do
   def handle_event("toggle", _params, socket) do
     if socket.assigns.sim do
       paused? = socket.assigns.running
-      socket = assign(socket, running: !paused?, error: nil)
+      socket = assign(socket, running: !paused?, error: nil, playback_cadence: %PlaybackCadence{})
       {:noreply, if(paused?, do: sync_selected_run_state(socket), else: socket)}
     else
       {:noreply, restart_simulation(socket, true)}
@@ -1179,9 +1198,18 @@ defmodule ChronosWeb.SimLive do
         </div>
         <div class="topbar-right">
           <a :if={!@bench_workspace || @bench_comparing} class="button ghost small" href="/studio">Start</a>
-          <span class={["status", @running && "is-live"]}>
+          <span
+            id="playback-status"
+            class={["status", @running && "is-live"]}
+            role="status"
+          >
             <span class="status-dot" aria-hidden="true"></span>
-            <%= if @running, do: "Live", else: "Paused" %>
+            <%= cond do %>
+              <% @running && @playback_cadence.slow? -> %>Live · running slower
+              <% @running -> %>Live
+              <% !@sim && @error -> %>Stopped
+              <% true -> %>Paused
+            <% end %>
           </span>
           <span
             class={["engine-badge", @nif_loaded && "is-native"]}
