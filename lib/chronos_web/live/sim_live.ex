@@ -26,6 +26,7 @@ defmodule ChronosWeb.SimLive do
   alias Chronos.Timestep
   alias Chronos.World
   alias ChronosWeb.ApiParams
+  alias ChronosWeb.BenchComparison
 
   # Undo history depth (#37): pre-edit worlds, newest first; the oldest entry
   # drops once the stack exceeds the cap.
@@ -84,6 +85,9 @@ defmodule ChronosWeb.SimLive do
         # world and is replaced on restore/reset/import.
         scene_dirty: false,
         baseline: nil,
+        bench_comparison: nil,
+        bench_comparing: false,
+        bench_inspection_revision: nil,
         undo_stack: [],
         run_state: initial_run_state,
         share_url: share_url_for(initial_run_state),
@@ -227,10 +231,11 @@ defmodule ChronosWeb.SimLive do
               socket.assigns.frame
               |> baseline_snapshot(snapshot, selected_run_state(socket, snapshot))
               |> Map.put(:frame_revision, revision)
+              |> Map.put(:bench_case, maybe_bench_case(socket))
 
             {:noreply,
              socket
-             |> assign(baseline: baseline)
+             |> assign(baseline: baseline, bench_comparison: nil, bench_inspection_revision: nil)
              |> push_event("baseline_pinned", %{frame_revision: revision, tick: tick})}
 
           _not_current ->
@@ -244,7 +249,81 @@ defmodule ChronosWeb.SimLive do
   end
 
   def handle_event("clear_baseline", _params, socket) do
-    {:noreply, socket |> assign(baseline: nil) |> push_event("baseline_cleared", %{})}
+    {:noreply,
+     socket
+     |> assign(baseline: nil, bench_comparison: nil, bench_comparing: false)
+     |> push_event("baseline_cleared", %{})}
+  end
+
+  def handle_event("bench_compare", _params, %{assigns: %{live_action: :wall_lab}} = socket) do
+    cond do
+      socket.assigns.running ->
+        {:noreply, put_error(socket, "Pause before comparing frames.")}
+
+      socket.assigns.bench_comparison &&
+          socket.assigns.bench_inspection_revision == socket.assigns.frame_revision ->
+        {:noreply,
+         socket |> assign(bench_comparing: true) |> push_event("bench_comparison_opened", %{})}
+
+      true ->
+        with %{bench_case: %{} = baseline} <- socket.assigns.baseline,
+             %{} = variant <- maybe_bench_case(socket) do
+          {:noreply,
+           socket
+           |> assign(
+             bench_comparison: %{baseline: baseline, variant: variant},
+             bench_comparing: true
+           )
+           |> push_event("bench_comparison_opened", %{})}
+        else
+          _missing ->
+            {:noreply, put_error(socket, "Pin a frame with a receiver before comparing.")}
+        end
+    end
+  end
+
+  def handle_event("bench_close_compare", _params, socket) do
+    {:noreply,
+     socket |> assign(bench_comparing: false) |> push_event("bench_comparison_closed", %{})}
+  end
+
+  def handle_event(
+        "bench_open_case",
+        %{"side" => side},
+        %{assigns: %{bench_comparing: true, bench_comparison: %{} = comparison}} = socket
+      )
+      when side in ["baseline", "variant"] do
+    selected = if side == "baseline", do: comparison.baseline, else: comparison.variant
+
+    case start_bench_case(selected) do
+      {:ok, pid, frame} ->
+        SimSupervisor.stop_sim(socket.assigns.sim)
+        if socket.assigns.sim_ref, do: Process.demonitor(socket.assigns.sim_ref, [:flush])
+
+        next =
+          socket
+          |> assign_run_settings(selected.settings)
+          |> assign(
+            sim: pid,
+            sim_ref: Process.monitor(pid),
+            running: false,
+            view_mode: selected.view_mode,
+            undo_stack: selected.undo_stack,
+            scene_dirty: selected.scene_dirty,
+            bench_comparing: false
+          )
+          |> put_frame(frame)
+          |> push_event("view_mode", %{mode: selected.view_mode})
+          |> push_start_frame(frame)
+          |> sync_selected_run_state()
+          |> push_event("bench_case_opened", %{side: side})
+
+        {:noreply, assign(next, bench_inspection_revision: next.assigns.frame_revision)}
+
+      {:error, _reason} ->
+        {:noreply,
+         put_error(socket, "Could not reopen this frame. The current session was kept.")}
+    end
   end
 
   def handle_event("undo", _params, socket) do
@@ -797,7 +876,7 @@ defmodule ChronosWeb.SimLive do
       <p :if={@error} class="banner banner-error" role="alert"><%= @error %></p>
 
       <.transport_controls
-        :if={@live_action == :wall_lab}
+        :if={@live_action == :wall_lab && !@bench_comparing}
         bench
         tick={@frame.tick}
         running={@running}
@@ -807,6 +886,15 @@ defmodule ChronosWeb.SimLive do
         scene_dirty={@scene_dirty}
       >
         <:actions>
+          <button
+            id="bench-open-compare"
+            type="button"
+            class="button ghost small"
+            phx-click="bench_compare"
+            disabled={@running || is_nil(@baseline) || @bench_comparing}
+          >
+            Compare
+          </button>
           <button
             id="bench-guide-toggle"
             type="button"
@@ -820,7 +908,9 @@ defmodule ChronosWeb.SimLive do
         </:actions>
       </.transport_controls>
 
-      <section class="workspace">
+      <BenchComparison.panel :if={@bench_comparing} comparison={@bench_comparison} />
+
+      <section class="workspace" hidden={@bench_comparing}>
         <nav :if={@live_action == :wall_lab} class="bench-spine" aria-label="Workbench cases">
           <a href="/studio" aria-label="Studio start"><span aria-hidden="true">←</span> <span class="bench-spine-label">Studio start</span></a>
           <h2 class="bench-spine-label">Case</h2>
@@ -865,7 +955,10 @@ defmodule ChronosWeb.SimLive do
                     <button id="wall-lab-add" type="button" class="button primary small" phx-click="add_wall">Add concrete wall</button>
                   <% true -> %>
                     <p>Read the transmission and diffraction paths. Undo restores the original geometry at this tick.</p>
-                    <button id="wall-lab-undo" type="button" class="button small" phx-click="undo" disabled={@undo_stack == []}>Undo wall</button>
+                    <div class="bench-guide-actions">
+                      <button id="wall-lab-undo" type="button" class="button small" phx-click="undo" disabled={@undo_stack == []}>Undo wall</button>
+                      <button id="wall-lab-compare" type="button" class="button primary small" phx-click="bench_compare">Compare</button>
+                    </div>
                 <% end %>
               </section>
             </:caption>
@@ -943,6 +1036,47 @@ defmodule ChronosWeb.SimLive do
       </footer>
     </main>
     """
+  end
+
+  defp maybe_bench_case(%{assigns: %{live_action: :wall_lab, sim: pid}} = socket)
+       when is_pid(pid) do
+    with {:ok, {settings, checkpoint, receiver, %{frame: frame}}} <-
+           SimServer.capture_project(pid, socket.assigns.frame.metrics.rx_id),
+         true <- frame == socket.assigns.frame,
+         {:ok, scene_baseline} <- SimServer.scene_baseline(pid) do
+      %{
+        settings: settings,
+        checkpoint: checkpoint,
+        receiver: receiver,
+        frame: frame,
+        scene_baseline: scene_baseline,
+        view_mode: socket.assigns.view_mode,
+        undo_stack: socket.assigns.undo_stack,
+        scene_dirty: socket.assigns.scene_dirty
+      }
+    else
+      _missing -> nil
+    end
+  catch
+    :exit, _reason -> nil
+  end
+
+  defp maybe_bench_case(_socket), do: nil
+
+  defp start_bench_case(selected) do
+    with {:ok, pid} <-
+           SimSupervisor.start_case(selected.settings, selected.checkpoint, selected.receiver,
+             scene_baseline: selected.scene_baseline
+           ) do
+      case safe_current_frame(pid) do
+        {:ok, frame} ->
+          {:ok, pid, frame}
+
+        {:error, reason} ->
+          SimSupervisor.stop_sim(pid)
+          {:error, reason}
+      end
+    end
   end
 
   defp wall_lab_settings do

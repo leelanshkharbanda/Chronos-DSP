@@ -63,6 +63,14 @@ defmodule Chronos.SimSupervisor do
     DynamicSupervisor.start_child(supervisor, child_spec)
   end
 
+  @doc "Starts a supervised, server-owned session at a captured experiment checkpoint."
+  def start_case(%Chronos.RunState{} = settings, checkpoint, receiver, opts \\ []) do
+    supervisor = Keyword.get(opts, :supervisor, __MODULE__)
+    args = {:studio_case, settings, checkpoint, receiver, self(), opts[:scene_baseline]}
+    child_spec = Supervisor.child_spec({SimServer, args}, restart: :temporary)
+    DynamicSupervisor.start_child(supervisor, child_spec)
+  end
+
   @doc "Stops a session if it is still running."
   @spec stop_sim(pid(), Supervisor.supervisor()) :: :ok
   def stop_sim(pid, supervisor \\ __MODULE__) when is_pid(pid) do

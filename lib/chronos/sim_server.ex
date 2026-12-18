@@ -264,6 +264,11 @@ defmodule Chronos.SimServer do
     init({:project, settings, checkpoint, receiver_id, owner})
   end
 
+  def init({:studio_case, settings, checkpoint, receiver_id, owner, scene_baseline}) do
+    {:ok, state} = init({:project, settings, checkpoint, receiver_id, owner})
+    {:ok, if(scene_baseline, do: %{state | scene_baseline: scene_baseline}, else: state)}
+  end
+
   def init({:project, settings, checkpoint, receiver_id, owner}) do
     opts =
       RunState.session_opts(%{settings | world: checkpoint.world}) ++
