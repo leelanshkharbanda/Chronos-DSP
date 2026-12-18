@@ -270,7 +270,10 @@ defmodule Chronos.Sweep.Plan do
   defp add_power_target(preview, nil), do: preview
 
   defp add_power_target(preview, target),
-    do: preview |> Map.put(:power_target, target) |> put_in([:units, :tx_power_dbm], "dBm")
+    do:
+      preview
+      |> Map.put(:power_target, target)
+      |> put_in([:units, :tx_power_dbm], Options.units().tx_power)
 
   defp add_experiment(preview, %{experiment: nil}), do: preview
 

@@ -4,9 +4,9 @@ defmodule ChronosWeb.LocalSweeps.Input do
   alias Chronos.{Material, Project}
   alias Chronos.Sweep.Plan
 
-  @number_fields ~w(carrier_hz ticks seeds repetitions)
+  @number_fields ~w(carrier_hz tx_power_dbm ticks seeds repetitions)
   @list_fields ~w(materials receiver_ids)
-  @blank %{"wall_id" => "", "materials" => [], "receiver_ids" => []}
+  @blank %{"wall_id" => "", "tx_source_key" => "", "materials" => [], "receiver_ids" => []}
 
   def cases(project), do: [project.baseline | project.variants]
 
@@ -26,7 +26,7 @@ defmodule ChronosWeb.LocalSweeps.Input do
 
   def form(params) when is_map(params) do
     scalars =
-      Map.new(["wall_id" | @number_fields], fn key ->
+      Map.new(["wall_id", "tx_source_key" | @number_fields], fn key ->
         value = Map.get(params, key)
         {key, if(is_binary(value), do: String.slice(value, 0, 512), else: "")}
       end)
@@ -42,6 +42,7 @@ defmodule ChronosWeb.LocalSweeps.Input do
 
   def spec(item, form) do
     with {:ok, carriers} <- integers(form["carrier_hz"], "carrier_hz", "integer Hz"),
+         {:ok, powers} <- integers(Map.get(form, "tx_power_dbm", ""), "tx_power_dbm", "whole dBm"),
          {:ok, ticks} <- integers(form["ticks"], "ticks", "integer tick numbers"),
          {:ok, seeds} <- seeds(form, item.settings.seed) do
       spec =
@@ -50,6 +51,8 @@ defmodule ChronosWeb.LocalSweeps.Input do
         |> put_present("materials", form["materials"])
         |> put_present("receiver_ids", form["receiver_ids"])
         |> put_present("carrier_hz", carriers)
+        |> put_present("tx_power_dbm", powers)
+        |> put_present("tx_source_key", form["tx_source_key"])
         |> put_present("ticks", ticks)
         |> put_present("seeds", seeds)
 

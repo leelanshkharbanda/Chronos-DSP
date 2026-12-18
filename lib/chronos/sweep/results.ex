@@ -223,6 +223,13 @@ defmodule Chronos.Sweep.Results do
   defp csv(fields), do: [Enum.map_intersperse(fields, ",", &Export.escape_field/1), "\r\n"]
 
   defp row_header(plan, input) do
+    input
+    |> stringify_keys()
+    |> Map.put("differences_from_source", differences_from_source(plan, input))
+  end
+
+  @doc "Compares planned inputs with the saved source, even before a row renders."
+  def differences_from_source(plan, input) do
     plan_inputs = %{
       carrier_hz: plan.source.settings.carrier_freq_hz,
       receiver_id: plan.source.receiver_id,
@@ -236,14 +243,11 @@ defmodule Chronos.Sweep.Results do
         do: Map.put(plan_inputs, :tx_power_dbm, plan.power_target.saved_dbm),
         else: plan_inputs
 
-    differences =
-      for {key, source_value} <- plan_inputs,
-          next = Map.fetch!(input, key),
-          source_value !== next,
-          into: %{},
-          do: {to_string(key), %{"from" => source_value, "to" => next}}
-
-    input |> stringify_keys() |> Map.put("differences_from_source", differences)
+    for {key, source_value} <- plan_inputs,
+        next = Map.fetch!(input, key),
+        source_value !== next,
+        into: %{},
+        do: {to_string(key), %{"from" => source_value, "to" => next}}
   end
 
   @doc "Summarizes matched groups from the supplied measured rows."
