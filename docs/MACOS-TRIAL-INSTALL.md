@@ -198,6 +198,54 @@ that syscall even after granting the loopback TCP connection. Otherwise
 HTML loaded but the packaged JavaScript and stylesheets arrived empty.
 The public deployment server settings are unchanged.
 
+### Successor with visible keyboard comparison focus
+
+Unsigned local Apple silicon trial build 5 uses exact product source
+`5ac5f5b4261900adae5906c6a3b337990a0ae1a7`. It was staged separately from
+builds 3 and 4. Both earlier apps and the build 4 participant kit still
+match their original manifests.
+
+The standard .app builder reused the verified pinned build 4 runtime
+and incorporated the exact new `priv/static/app.js`. The final app was
+byte-identical to build 4 except for that asset and its two trial
+metadata files. The packaged app served JavaScript SHA-256
+`3f94955d88651dd4c5b1bb46bf1723e101ea27827003b3fb1dbcec00d46767ad`.
+
+| Receipt | Value |
+| --- | --- |
+| Bundle file count and logical bytes | 1,681 files, 45,922,676 bytes |
+| Detached bundle manifest SHA-256 | `be71be6feff1f6dcfa20ceca85629199840da136d30955c07cd86439bc316fee` |
+| Notice inventory SHA-256 | `239815cd8843b6da1d798e2b0286d3692aa9ed7b687d41078d27f601d8e13831` |
+| Native wall replay, 2,816 binary32 I/Q pairs | `b3523cf6127111d805eced503ee3119e5b79af34ae7ed5ff1adb2d07ca43408d` |
+
+The fresh inventory found 60 components, 95 notice texts, and 23 native
+hashes without unresolved entries. All 23 arm64 Mach-O load audits passed.
+The bundled OTP 28.3.1 / ERTS 16.2 and Elixir 1.19.5 boot reported static
+OpenSSL 3.5.10 and passed its SHA-256 known-answer check. The staged
+build 4 to build 5 upgrade and rollback preserved private project and
+launch-key bytes, and a candidate missing its native DSP library was
+rejected. The app at the final path passed native readiness with
+disposable data.
+
+Pinned Mac Chromium 159.0.8154.6 completed 27 private checks with no page
+errors. In a 690 × 418 CSS-pixel viewport, the keyboard comparison heading
+and return control were unobscured in both themes. Pinned and active
+frame returns also passed. The wide comparison preserved scroll and the
+3D camera. This is distinct from the [real Firefox 200% zoom
+check](RELEASE-GATES.md#studio-comparison-focus-at-real-firefox-zoom) on
+Linux using the same JavaScript.
+
+The adjacent **One Wall Lab** contains only the public participant
+worksheet, fixture, instructions, and relative replay command. The
+actual `./replay.sh` in that folder ran with all networking denied and
+produced eight exports and the matching native wall digest without a
+source checkout. Test outputs were kept out of the participant folder.
+
+No new signing step or Applications install occurred. The outer app is
+not sealed for distribution or notarized. Normal Finder and default
+browser handoff, a separate physical Mac, and independent human
+qualification are still untested.
+
 [desktop]: https://github.com/leelanshkharbanda/Chronos-DSP/issues/107
 [updates]: https://github.com/leelanshkharbanda/Chronos-DSP/issues/118
 [eef]: https://github.com/erlef/otp_builds/releases/tag/OTP-28.3.1

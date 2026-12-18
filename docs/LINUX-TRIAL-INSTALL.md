@@ -152,6 +152,38 @@ owner's browser profile changed. This is evidence for the named virtual
 graphical setup only, not stock desktop defaults, a physical laptop, a
 shipped menu entry, or a signed installer.
 
+### Linux package after the keyboard-focus fix
+
+The unsigned x64 package built offline on Debian 13.7 from
+[exact product source `5ac5f5b`](https://github.com/leelanshkharbanda/Chronos-DSP/commit/5ac5f5b4261900adae5906c6a3b337990a0ae1a7)
+has SHA-256 `1e6f15c28dfbc985d612c17d35f042731999c40ec8a0b700871d2922b87ec9b6`.
+The installed notice inventory
+(`456aa552ece3a2f82f0c0e677683ea3a60f885afa51af2fa6d9082937939b615`)
+accounted for 66 components, 103 verified texts, and 24 native binaries,
+with no unresolved entries. The native server served the focus-fix
+`app.js` byte for byte with the source and installed copy (SHA-256
+`3f94955d88651dd4c5b1bb46bf1723e101ea27827003b3fb1dbcec00d46767ad`).
+
+A fresh digest-pinned Debian 13.8 x86-64 consumer (OCI manifest
+`sha256:e123d49d13f666b842ae2b925bf30703910481c67c89edc0a6b42e09d2b2168d`)
+ran as UID/GID 1000 with no effective capabilities, developer tools,
+browser, or network beyond loopback. It installed the previous
+notice-bearing `930ecc` package, upgraded to `5ac5f5b` at the same app
+version, and reopened the synthetic saved scene through authenticated
+native Studio. An archive with valid checksums but a broken NIF was
+rejected before activation. Rollback and uninstall preserved the scene
+and launch identity byte for byte.
+
+The unchanged One Wall Lab companion ran with the relocated packaged
+runner. Its two cases yielded eight files (JSON, metrics CSV, I/Q CSV,
+and Markdown per case), and all 2,816 native binary32 I/Q pairs matched
+the golden SHA-256
+`b3523cf6127111d805eced503ee3119e5b79af34ae7ed5ff1adb2d07ca43408d`,
+with zero component difference at the saved tick. The virtual XDG/Firefox
+handoff above was tested on `930ecc`; it was not repeated for this
+archive. This is an unsigned local package test, not a stock browser
+setup, physical-device qualification, or minimum-OS claim.
+
 The source-only lifecycle script `scripts/test_linux_trial_install.py`
 consumes those two real trial archives and the public wall fixture; run it
 as a non-root user in a loopback-only network namespace. The virtual browser
