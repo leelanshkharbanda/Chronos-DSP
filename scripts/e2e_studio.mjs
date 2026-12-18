@@ -2419,29 +2419,25 @@ async function main() {
         await row.click({ timeout: 5000 });
         const locked = await waitFor(
           () =>
-            page.evaluate(
-              (expected) =>
-                document.documentElement.dataset.chronosHighlightedRay === expected,
-              idx
-            ),
+            page.evaluate(() => {
+              const selected = document.querySelector('[data-ray-rows] tr[aria-selected="true"]');
+              return selected && document.documentElement.dataset.chronosHighlightedRay === selected.dataset.rayIdx;
+            }),
           2000,
           100
         );
-        const rowAgain = page
-          .locator(`[data-ray-rows] tr[data-ray-idx="${idx}"]`)
-          .first();
-        await rowAgain.scrollIntoViewIfNeeded().catch(() => {});
-        await rowAgain.click({ timeout: 5000 });
+        const selectedRow = page.locator('[data-ray-rows] tr[aria-selected="true"]').first();
+        await selectedRow.click({ timeout: 5000 });
+        const menu = page.locator("[data-lab-menu]").first();
+        await menu.hover({ timeout: 5000 });
+        await menu.focus();
         const unlocked = await waitFor(
           () =>
-            page.evaluate(
-              () => document.documentElement.dataset.chronosHighlightedRay === ""
-            ),
+            page.evaluate(() => !document.querySelector('[data-ray-rows] tr[aria-selected="true"]') &&
+              document.documentElement.dataset.chronosHighlightedRay === ""),
           2000,
           100
         );
-        const menu = page.locator("[data-lab-menu]").first();
-        await menu.scrollIntoViewIfNeeded().catch(() => {});
         await menu.click({ timeout: 5000 });
         const labExists = await waitFor(
           () =>
