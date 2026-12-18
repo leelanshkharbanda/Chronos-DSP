@@ -21,8 +21,9 @@ defmodule Chronos.CLI.SweepCommand do
          [--format json|rows-csv|summary-csv] [--output PATH|-]
          chronos-run sweep PROJECT --plan SPEC --checkpoint DIRECTORY --inspect
 
-  Sweeps one saved case across material, carrier (Hz), receiver, tick and base
-  seed axes, keeping any RF policy embedded in the saved case.
+  Sweeps one saved case across material, carrier (Hz), transmitter power (dBm),
+  receiver, tick and base seed. Power uses the saved common setting unless
+  the RF policy binds named transmitters; then the plan needs tx_source_key.
   --dry-run previews case count and estimated work without running.
   --inspect exports only the rows already committed to a matching checkpoint.
   The project and plan are never modified. Progress goes to standard error.

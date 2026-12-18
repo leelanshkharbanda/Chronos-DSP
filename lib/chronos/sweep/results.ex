@@ -112,7 +112,10 @@ defmodule Chronos.Sweep.Results do
         ~w(plan_id source_case_id_json sweep_status engine) ++
           List.replace_at(fields, 4, "receiver_id_json") ++
           measures ++
-          ~w(differences_json error_json) ++ rf_row_headers(result) ++ studio_headers(result)
+          ~w(differences_json error_json) ++
+          rf_row_headers(result) ++
+          studio_headers(result) ++
+          power_headers(result)
       ),
       for row <- result.rows do
         values =
@@ -128,7 +131,7 @@ defmodule Chronos.Sweep.Results do
             [
               Jason.encode!(row["differences_from_source"]),
               if(row["error"], do: Jason.encode!(row["error"]))
-            ] ++ rf_row_values(result, row) ++ studio_values(result)
+            ] ++ rf_row_values(result, row) ++ studio_values(result) ++ power_values(result, row)
         )
       end
     ]
@@ -140,7 +143,7 @@ defmodule Chronos.Sweep.Results do
         ~w(plan_id sweep_status engine material carrier_hz receiver_id_json tick requested_seeds_json
         successful_seeds_json failed_seeds_json complex_sample_count sample_power_linear_mean
         sample_power_linear_sample_sd block_ber_mean block_ber_sample_sd) ++
-          rf_summary_headers(result) ++ studio_headers(result)
+          rf_summary_headers(result) ++ studio_headers(result) ++ power_headers(result)
       ),
       for row <- result.summaries do
         csv(
@@ -160,7 +163,8 @@ defmodule Chronos.Sweep.Results do
             row.sample_power_linear.sample_sd,
             row.block_ber.mean,
             row.block_ber.sample_sd
-          ] ++ rf_summary_values(result, row) ++ studio_values(result)
+          ] ++
+            rf_summary_values(result, row) ++ studio_values(result) ++ power_values(result, row)
         )
       end
     ]
@@ -191,7 +195,7 @@ defmodule Chronos.Sweep.Results do
   defp rf_summary_headers(_), do: []
 
   defp rf_summary_values(%{schema_version: 2, plan: %{experiment: %{sha256: sha}}}, row) do
-    [sha] ++
+    [Map.get(row, :experiment_sha256, sha)] ++
       Enum.map(@rf_summary, &Jason.encode!(Map.fetch!(row, &1))) ++
       [row.bits_evaluated, row.bits_discarded, row.bit_errors]
   end
@@ -207,6 +211,14 @@ defmodule Chronos.Sweep.Results do
     do: Enum.map(@studio_fields, &Map.fetch!(snapshot, &1)) ++ [plan.model_version]
 
   defp studio_values(_), do: []
+
+  defp power_headers(%{plan: %{power_target: _}}), do: ~w(tx_power_dbm tx_source_key_json)
+  defp power_headers(_), do: []
+
+  defp power_values(%{plan: %{power_target: target}}, row),
+    do: [row["tx_power_dbm"] || row[:tx_power_dbm], Jason.encode!(target.source_key)]
+
+  defp power_values(_, _), do: []
 
   defp csv(fields), do: [Enum.map_intersperse(fields, ",", &Export.escape_field/1), "\r\n"]
 
@@ -255,11 +267,17 @@ defmodule Chronos.Sweep.Results do
         block_ber: stats(Enum.filter(good, &is_number(&1["measurement"]["ber"])), "ber")
       })
       |> add_rf_summary(plan, good)
+      |> add_power_policy(plan.power_target, hd(runs))
     end
   end
 
   defp add_rf_summary(summary, %{experiment: nil}, _good), do: summary
   defp add_rf_summary(summary, _plan, good), do: Map.merge(summary, RFResult.summary(good))
+
+  defp add_power_policy(summary, %{source_key: key}, run) when is_binary(key),
+    do: Map.put(summary, :experiment_sha256, run.experiment_sha256)
+
+  defp add_power_policy(summary, _target, _run), do: summary
 
   defp stats([], _key), do: %{n: 0, mean: nil, sample_sd: nil}
 
