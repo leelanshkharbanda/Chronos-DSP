@@ -52,6 +52,9 @@ unreadable subtree. This test uses synthetic release files.
 
 ### Initial evidence
 
+The later [Apple silicon app trial](MACOS-TRIAL-INSTALL.md) records the
+pinned, statically linked crypto build and cross-build local rollback.
+
 | Target | Evidence | What remains |
 | --- | --- | --- |
 | Apple silicon macOS | A Homebrew OTP 29.0.2 / Elixir 1.20.1 / Rust 1.89.0 build on macOS 27.2.1 passed the relocated smoke. The 23-binary audit failed on two OTP loads. | Repeat with the supported toolchain and establish the minimum OS, developer-free launch, clean install, signed upgrade and rollback. The unpacked developer-host CLI completed the native wall trial with networking denied. |

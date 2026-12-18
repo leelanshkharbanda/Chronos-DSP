@@ -82,7 +82,51 @@ different bundle build number but identical application code exercises a
 staged replacement. A missing NIF must stop activation. The old bundle
 must reopen the same project after rollback. Removing only the bundles
 must leave the private project and launch key intact. This does not test
-data migration across versions or interruption during replacement.
+data migration across versions or interruption during replacement. For two
+real local builds, use `--upgrade '/path/to/Updated Chronos Studio.app'`.
+Build the second app with a distinct `CHRONOS_TRIAL_BUILD` and source
+revision; the test will verify both, rather than editing bundle metadata.
+
+## Recorded local evidence
+
+Apple silicon macOS **27.2.1 (26B131)** developer host, exact toolchains
+above, standard user, disposable home:
+
+- First candidate: `db5651610140e39df00e197502662bc643f1c7d2`, build 1.
+  Maintained Studio candidate: `cc7e40b808fa66013eff9043c5709ec742ca8961`,
+  build 2, based on `91afd62a4c20b302bfb44b4e36f0bb1b65182315`.
+- Full bundle audit: 23 Mach-O entries for the maintained bundle. The AppKit
+  launcher and BEAM are arm64 executables; the DSP is an arm64 dylib with
+  `@loader_path/chronos_dsp.so` as its ID; OTP crypto is an arm64 Mach-O
+  bundle loading only system `libSystem.B.dylib`. No external machine
+  library, RPATH, or embedded dyld environment entry was needed.
+  Both bundles' OTP crypto binary SHA-256 was
+  `fce6b0ba88e48e6072aed7497a45c3270434751d4aa4e6869f0db52ac9c1942d`.
+- Independent relocated asset test matched the served files byte for byte.
+  Both apps completed native startup, actual loopback HTTP authentication,
+  busy-port/second-launch checks and shutdown using a recording opener.
+  An external route probe was denied by the test profile.
+- The first app imported an actual project into its private project store.
+  Build 2 opened and exported the same project after the staged replacement.
+  A missing-NIF candidate failed before activation. Rollback to build 1 and
+  program-only removal left the private project and launch key byte for byte
+  unchanged. JSON export equality was checked after decoding, independent
+  of object key order.
+- Each app's bundled CLI produced all four formats for each wall case and
+  the same **2,816 native I/Q pairs** in the documented binary32 order:
+  `b3523cf6127111d805eced503ee3119e5b79af34ae7ed5ff1adb2d07ca43408d`.
+  Each saved tick 7 block had zero component error. A separate run of the
+  maintained CLI under a policy denying all networking matched the hash.
+
+The launcher metadata, native DSP and crypto declare macOS 15.0, and the
+EEF BEAM declares 14.0. These are binary declarations, **not** tested
+minimum OS support. No Finder GUI handoff, normal browser callback,
+Developer ID signing, notarization or Gatekeeper approval was performed.
+For offline first launch on an unrelated Mac, use an
+[Apple Developer ID-signed, notarized build with a stapled ticket][apple],
+then test a quarantined download, offline launch, approved upgrade and
+rollback without development tools, and normal Quit on that clean target.
+This developer-host proof does not qualify Intel Macs, Windows or Linux.
 
 For macOS desktop launches, Cowboy reads and writes static files in
 chunks rather than using `sendfile`: the test's Seatbelt profile denied
@@ -100,3 +144,4 @@ The public deployment server settings are unchanged.
 [openssl]: https://openssl-library.org/source/
 [lifecycle]: https://www.openssl-library.org/roadmap/
 [rust]: https://static.rust-lang.org/dist/
+[apple]: https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution
