@@ -36,7 +36,7 @@ defmodule Chronos.MixProject do
       {:rustler, "~> 0.37"},
       {:phoenix, "~> 1.7"},
       {:phoenix_pubsub, "~> 2.1"},
-      {:phoenix_live_view, "~> 0.20"},
+      {:phoenix_live_view, "~> 1.0.22"},
       {:phoenix_html, "~> 3.3"},
       {:plug_cowboy, "~> 2.6"},
       {:jason, "~> 1.4"},
