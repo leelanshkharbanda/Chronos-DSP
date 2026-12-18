@@ -2,16 +2,17 @@
 
 This is a **verification-only build trial**, not an install procedure, a
 signed package or permission to distribute. The
-[existing standard hosted verification](https://github.com/leelanshkharbanda/Chronos-DSP/actions/runs/50322358118)
-ran its protected driver at `4bf3ca8` without changing workflow triggers
-or permissions. A functioning stock debug branch, if reached, is not a
-pass for the maintained OpenSSL rebuild. The [stock Windows trial](WINDOWS-TRIAL-INSTALL.md)
+existing standard hosted verification ran its protected driver at
+`4bf3ca8` and `7a2b62e` without changing workflow triggers or permissions.
+A functioning stock debug branch, if reached, is not a pass for the
+maintained OpenSSL rebuild. The [stock Windows trial](WINDOWS-TRIAL-INSTALL.md)
 remains blocked for distribution. Do not replace a system OTP installation
 or a previously approved package.
 
 ## Observed hosted result
 
-The hosted run completed with failure. The maintained path stopped
+[Run 50322358118](https://github.com/leelanshkharbanda/Chronos-DSP/actions/runs/50322358118)
+(`4bf3ca8`) completed with failure. The maintained path stopped
 before fetching or building source because the VM lacked the required
 MSYS2 GNU `make`. The separate, deliberately failing stock diagnostic
 confirmed the Windows PowerShell 5.1/C# x64 and NTFS/ZIP checks, the
@@ -21,6 +22,33 @@ OTP/Elixir/Rust startup, and locked native Cargo tests. It failed at
 It did not produce a staged package, run private native DSP or exercise
 an installed lifecycle. No artifacts were uploaded. Do not infer a
 specific cause for the Mix failure from the named stage alone.
+
+[Run 50329278180](https://github.com/leelanshkharbanda/Chronos-DSP/actions/runs/50329278180)
+at `7a2b62e667e1976c30842487ccc04251eba7eacb` failed after 17m20s of
+Windows job time with no uploaded artifacts. The standard-user host gate
+passed PowerShell 5.1, x64 C# PE, ZIP cases, and the ordinary ACL/NTFS
+checks. The isolated optional private support-storage trial was blocked
+without identifying a narrower phase. The protected early tool check
+built the pinned Hex 2.8.0 from official source, loaded `Hex.State`, ran
+native Rebar 3.25.1 on OTP 28.3.1, and resolved production dependencies
+with the exact unchanged lock.
+
+The maintained branch reached x64 VS2026/VC145 selection, then stopped
+before source transfer. It did not report which remaining preflight
+check failed. The single stock diagnostic passed signed VC145 CRTs,
+pinned native inputs, locked native Cargo tests, and exact locked
+production dependency resolution. It stopped at the named
+`mix tokens.check` stage; the job never passed the production
+compilation or package gates, and no staged native DSP or installed
+lifecycle ran. Stock OTP is not approved for distribution.
+
+A separate check on pinned Mac OTP 28.3.1 and Elixir 1.19.5 found that the
+production `mix tokens.check` alias loads `config/runtime.exs` and fails
+with “environment variable SECRET_KEY_BASE is missing” in an isolated
+environment before the token generator runs. The same generator passed
+on canonical sources with pinned `elixir`, compiled locked Jason, and
+no server configuration. The hosted Windows failure identified only
+the token-check stage; the Mac result does not establish its cause.
 
 ## Keep the headers, ERTS and Erlang modules on one pin
 
