@@ -1597,7 +1597,12 @@ defmodule ChronosWeb.SimLive do
                tick: tick,
                case_name:
                  if(socket.assigns.bench_workspace,
-                   do: bench_case_name(socket.assigns.frame, socket.assigns.scenario, socket.assigns.authored_world)
+                   do:
+                     bench_case_name(
+                       socket.assigns.frame,
+                       socket.assigns.scenario,
+                       socket.assigns.authored_world
+                     )
                  )
              })}
 

@@ -71,7 +71,9 @@ defmodule ChronosWeb.SimComponents do
 
   def scene_stage(assigns) do
     kinds = if assigns.frame, do: Enum.map(assigns.frame.paths, & &1.kind), else: []
-    assigns = assign(assigns, :blocked_line_of_sight, "los" not in kinds and "transmission" in kinds)
+
+    assigns =
+      assign(assigns, :blocked_line_of_sight, "los" not in kinds and "transmission" in kinds)
 
     ~H"""
     <section class="panel scene-panel">
