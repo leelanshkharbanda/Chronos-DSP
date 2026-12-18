@@ -38,6 +38,8 @@ defmodule ChronosWeb.Router do
 
   scope "/", ChronosWeb do
     pipe_through(:browser)
+    get("/studio", StudioController, :show)
+    live("/studio/labs/one-wall", SimLive, :wall_lab)
     live("/", SimLive, :index)
   end
 end

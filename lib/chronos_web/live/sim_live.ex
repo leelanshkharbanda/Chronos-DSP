@@ -30,6 +30,7 @@ defmodule ChronosWeb.SimLive do
   # Undo history depth (#37): pre-edit worlds, newest first; the oldest entry
   # drops once the stack exceeds the cap.
   @undo_depth 50
+  @wall_lab_path "/studio/labs/one-wall"
 
   @noise_levels [
     %{label: "Off", value: 0.0},
@@ -42,7 +43,8 @@ defmodule ChronosWeb.SimLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    initial_run_state = RunState.new()
+    guided? = socket.assigns.live_action == :wall_lab
+    initial_run_state = if(guided?, do: wall_lab_settings(), else: RunState.new())
     scenario = initial_run_state.scenario
     initial_opts = RunState.render_opts(initial_run_state)
 
@@ -67,7 +69,7 @@ defmodule ChronosWeb.SimLive do
         # Canvas projection: 3D is the default; the toggle pushes the mode
         # to the hooks, which own the drawing.
         view_mode: "three_d",
-        show_first_run_cue: true,
+        show_first_run_cue: !guided?,
         sim: nil,
         sim_ref: nil,
         error: nil,
@@ -97,7 +99,7 @@ defmodule ChronosWeb.SimLive do
 
           {:ok,
            socket
-           |> assign(sim: pid, sim_ref: ref, running: true)
+           |> assign(sim: pid, sim_ref: ref, running: !guided?)
            |> set_scene_baseline()
            |> push_start_frame(frame)}
 
@@ -151,6 +153,11 @@ defmodule ChronosWeb.SimLive do
   def handle_info(_message, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_params(params, _url, %{assigns: %{live_action: :wall_lab}} = socket)
+      when map_size(params) == 0 do
+    {:noreply, socket |> assign(running: false) |> apply_run_state(wall_lab_settings(), true)}
+  end
+
   def handle_params(params, _url, socket) do
     local_patch? = socket.assigns.local_patch_params == params
     socket = assign(socket, local_patch_params: nil)
@@ -442,7 +449,7 @@ defmodule ChronosWeb.SimLive do
           |> apply_render_option([cable_loss_db: loss], &SimServer.set_cable_loss_db(&1, loss))
 
         {:noreply,
-         push_patch(updated_socket, to: updated_socket.assigns.share_url, replace: true)}
+         patch_run_state_url(updated_socket, studio_patch_url(updated_socket), replace: true)}
 
       {:error, message} ->
         {:noreply, put_field_error(socket, "cable_loss_db", message)}
@@ -465,7 +472,7 @@ defmodule ChronosWeb.SimLive do
           |> apply_render_option([noise_figure_db: nf], &SimServer.set_noise_figure_db(&1, nf))
 
         {:noreply,
-         push_patch(updated_socket, to: updated_socket.assigns.share_url, replace: true)}
+         patch_run_state_url(updated_socket, studio_patch_url(updated_socket), replace: true)}
 
       {:error, message} ->
         {:noreply, put_field_error(socket, "noise_figure_db", message)}
@@ -687,7 +694,7 @@ defmodule ChronosWeb.SimLive do
       url ->
         {:noreply,
          socket
-         |> patch_run_state_url(url)
+         |> patch_run_state_url(studio_patch_url(socket))
          |> push_event("copy_share_url", %{url: url})}
     end
   end
@@ -696,7 +703,7 @@ defmodule ChronosWeb.SimLive do
     case RunState.from_text(text) do
       {:ok, state} ->
         socket = socket |> assign(running: false) |> apply_run_state(state, true)
-        {:noreply, patch_run_state_url(socket, socket.assigns.share_url)}
+        {:noreply, patch_run_state_url(socket, studio_patch_url(socket))}
 
       {:error, reason} ->
         {:noreply, put_field_error(socket, "config", "Invalid config: #{reason}")}
@@ -750,6 +757,7 @@ defmodule ChronosWeb.SimLive do
           </div>
         </div>
         <div class="topbar-right">
+          <a class="button ghost small" href="/studio">Start</a>
           <span class={["status", @running && "is-live"]}>
             <span class="status-dot" aria-hidden="true"></span>
             <%= if @running, do: "Live", else: "Paused" %>
@@ -767,6 +775,14 @@ defmodule ChronosWeb.SimLive do
       </header>
 
       <p :if={@error} class="banner banner-error" role="alert"><%= @error %></p>
+
+      <section :if={@live_action == :wall_lab} class="studio-lab-intro" aria-labelledby="wall-lab-title">
+        <h2 id="wall-lab-title">One wall, same tick</h2>
+        <p>
+          Keep the clock paused. Pin in Controls, add a concrete wall in Scene &amp; Walls,
+          then use Undo to check that the original frame returns.
+        </p>
+      </section>
 
       <section class="workspace">
         <div class="workspace-main">
@@ -839,6 +855,19 @@ defmodule ChronosWeb.SimLive do
     </main>
     """
   end
+
+  defp wall_lab_settings do
+    {:ok, settings} = RunState.resolve_settings(%{scenario: "open_field", tick: 7, seed: 1})
+    %{settings | model_version: Chronos.Channel.Version.legacy()}
+  end
+
+  defp studio_patch_url(%{assigns: %{share_url: "/", live_action: :wall_lab}}),
+    do: @wall_lab_path
+
+  defp studio_patch_url(%{assigns: %{share_url: "/?" <> query, live_action: :wall_lab}}),
+    do: @wall_lab_path <> "?" <> query
+
+  defp studio_patch_url(socket), do: socket.assigns.share_url
 
   defp baseline_snapshot(frame, snapshot, run_state) do
     metrics = frame.metrics
@@ -1314,9 +1343,9 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
-  defp patch_run_state_url(socket, url) do
+  defp patch_run_state_url(socket, url, opts \\ []) do
     params = URI.decode_query(URI.parse(url).query || "")
-    socket |> assign(local_patch_params: params) |> push_patch(to: url)
+    socket |> assign(local_patch_params: params) |> push_patch(Keyword.put(opts, :to, url))
   end
 
   defp share_url_for(%RunState{} = state, selected? \\ false) do
