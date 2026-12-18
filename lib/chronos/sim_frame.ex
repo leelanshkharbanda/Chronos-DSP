@@ -19,6 +19,7 @@ defmodule Chronos.SimFrame do
   alias Chronos.Material
   alias Chronos.Modem
   alias Chronos.Packing
+  alias Chronos.Receiver.{Packet, Report}
   alias Chronos.SampleRate
   alias Chronos.Scene
   alias Chronos.Sim
@@ -77,6 +78,8 @@ defmodule Chronos.SimFrame do
       delays (default `1.0`, accepted range `0.1..1000.0`); illustrative time
       scaling, not a calibration
     * `:bounds` - fixed viewport bounds; derived from the world when absent
+    * `:receiver_mode` - `:timing_aligned` for explicit offline training;
+      otherwise the unchanged legacy block
 
   Metrics carry the link-budget readout alongside the rendered values:
   `link_budget_mode` (string), `fspl_db` (free-space path loss at the
@@ -161,8 +164,10 @@ defmodule Chronos.SimFrame do
       {:empty, metrics, render_opts, cache} ->
         {metrics, empty_dsp(), [], render_opts, cache}
 
-      {:ok, metrics, samples, render_opts, cache} ->
-        {metrics, build_dsp(samples), samples, render_opts, cache}
+      {:ok, metrics, samples, capture, render_opts, cache} ->
+        dsp = build_dsp(samples)
+        dsp = if capture, do: Map.put(dsp, :raw_receiver_capture, capture), else: dsp
+        {metrics, dsp, samples, render_opts, cache}
     end
   end
 
@@ -181,7 +186,7 @@ defmodule Chronos.SimFrame do
 
     case render_metrics(world, opts, %{}) do
       {:empty, metrics, _render_opts, _cache} -> metrics
-      {:ok, metrics, _samples, _render_opts, _cache} -> metrics
+      {:ok, metrics, _samples, _capture, _render_opts, _cache} -> metrics
     end
   end
 
@@ -196,7 +201,7 @@ defmodule Chronos.SimFrame do
 
     case render_metrics(world, opts, %{}) do
       {:empty, _metrics, _render_opts, _cache} -> []
-      {:ok, _metrics, samples, _render_opts, _cache} -> samples
+      {:ok, _metrics, samples, _capture, _render_opts, _cache} -> samples
     end
   end
 
@@ -228,6 +233,7 @@ defmodule Chronos.SimFrame do
       ] ++
         Keyword.take(opts, [
           :model_version,
+          :receiver_mode,
           :channel_model,
           :delay_scale,
           :carrier_freq_hz,
@@ -286,6 +292,8 @@ defmodule Chronos.SimFrame do
     opts = Physics.validate_opts!(opts)
     link = link_metrics(world, opts)
     requested = Keyword.get(opts, :modulation, :qpsk)
+    receiver_mode = Keyword.get(opts, :receiver_mode, :legacy)
+    seed = Keyword.fetch!(opts, :seed)
 
     case nodes_of_type(world, :rx) do
       [] ->
@@ -298,6 +306,7 @@ defmodule Chronos.SimFrame do
          |> Map.merge(absolute_metrics([], opts))
          |> Map.merge(modulation_metrics(requested, empty_effective))
          |> Map.put(:dsp_path_set, nil)
+         |> put_empty_receiver(receiver_mode, empty_effective, seed)
          |> Map.put(:radio, LinkMeasurement.describe(estimate, nil, nil, requested, opts)), opts,
          cache}
 
@@ -310,50 +319,20 @@ defmodule Chronos.SimFrame do
         estimate = LinkMeasurement.estimate(paths, @constellation_points, opts)
         effective_mod = effective_modulation(requested, estimate)
 
-        bits_count = @constellation_points * Modem.bits_per_symbol(effective_mod)
-        {bits, tx_block} = default_tx_block(bits_count, effective_mod)
-
+        {bits, tx_block} = tx_block(receiver_mode, effective_mod, seed)
         {rx_block, engine, dsp_path_set} = Sim.render_selected(rx.id, tx_block, opts, selection)
+        raw = Packing.unpack_complex!(rx_block)
 
-        samples = Packing.unpack_complex!(rx_block)
+        {report, samples, capture} =
+          receive_block(receiver_mode, tx_block, raw, bits, effective_mod, seed)
+
         observed_power = Metrics.received_power(samples)
-
-        # 1-tap complex AGC + carrier phase recovery before QAM slicing:
-        # estimate dominant channel gain h_hat = <rx, tx> / <tx, tx> and
-        # divide rx by h_hat so unit-average-power QAM thresholds align with
-        # the received constellation. Raw samples stay untouched for power
-        # measurements and constellation display.
-        demod_rx =
-          if effective_mod in [:qam16, :qam64] do
-            tx_samples = Packing.unpack_complex!(tx_block)
-
-            {num_re, num_im, den} =
-              Enum.zip(samples, tx_samples)
-              |> Enum.reduce({0.0, 0.0, 0.0}, fn {{ri, rq}, {ti, tq}}, {nr, ni, d} ->
-                {nr + ri * ti + rq * tq, ni + rq * ti - ri * tq, d + ti * ti + tq * tq}
-              end)
-
-            h_re = if den > 1.0e-12, do: num_re / den, else: 0.0
-            h_im = if den > 1.0e-12, do: num_im / den, else: 0.0
-            h_sq = h_re * h_re + h_im * h_im
-
-            if h_sq > 1.0e-12 do
-              Enum.map(samples, fn {i, q} ->
-                {(i * h_re + q * h_im) / h_sq, (q * h_re - i * h_im) / h_sq}
-              end)
-            else
-              samples
-            end
-          else
-            samples
-          end
-
-        rx_bits = Modem.demodulate(demod_rx, effective_mod)
 
         metrics =
           link
           |> Map.merge(%{
-            ber: Modem.ber(bits, rx_bits),
+            ber: report.ber,
+            receiver: report,
             path_count: dsp_path_set.count,
             dsp_path_set: dsp_path_set,
             received_power: observed_power,
@@ -366,9 +345,65 @@ defmodule Chronos.SimFrame do
             LinkMeasurement.describe(estimate, observed_power, engine, requested, opts)
           )
 
-        {:ok, metrics, samples, opts, cache}
+        {:ok, metrics, samples, capture, opts, cache}
     end
   end
+
+  defp put_empty_receiver(metrics, mode, scheme, seed) do
+    report = Report.no_receiver(mode, scheme, seed)
+    metrics |> Map.put(:receiver, report) |> Map.put(:ber, if(mode == :legacy, do: 0.0))
+  end
+
+  defp tx_block(:legacy, scheme, _seed),
+    do: default_tx_block(@constellation_points * Modem.bits_per_symbol(scheme), scheme)
+
+  defp tx_block(:timing_aligned, scheme, seed),
+    do: Packet.encode(scheme, @constellation_points, seed)
+
+  defp receive_block(:legacy, tx_block, raw, bits, scheme, seed),
+    do: {Report.legacy(bits, legacy_decisions(tx_block, raw, scheme), scheme, seed), raw, nil}
+
+  defp receive_block(:timing_aligned, _tx_block, raw, bits, scheme, seed) do
+    report = Report.aligned(raw, scheme, bits, seed)
+
+    capture = %{
+      payload_offset_samples: Packet.payload_offset(),
+      payload_symbols: @constellation_points,
+      amplitude_unit: "renderer_amplitude",
+      samples: Enum.map(raw, &Tuple.to_list/1)
+    }
+
+    {report, Packet.payload_window(raw, @constellation_points), capture}
+  end
+
+  # This existing QAM demo uses payload circularly for its one-tap estimate.
+  # The legacy raw QPSK/BPSK path never enters this correction.
+  defp legacy_decisions(tx_block, samples, scheme) when scheme in [:qam16, :qam64] do
+    tx_samples = Packing.unpack_complex!(tx_block)
+
+    {num_re, num_im, den} =
+      Enum.zip(samples, tx_samples)
+      |> Enum.reduce({0.0, 0.0, 0.0}, fn {{ri, rq}, {ti, tq}}, {nr, ni, d} ->
+        {nr + ri * ti + rq * tq, ni + rq * ti - ri * tq, d + ti * ti + tq * tq}
+      end)
+
+    h_re = if den > 1.0e-12, do: num_re / den, else: 0.0
+    h_im = if den > 1.0e-12, do: num_im / den, else: 0.0
+    h_sq = h_re * h_re + h_im * h_im
+
+    corrected =
+      if h_sq > 1.0e-12 do
+        Enum.map(samples, fn {i, q} ->
+          {(i * h_re + q * h_im) / h_sq, (q * h_re - i * h_im) / h_sq}
+        end)
+      else
+        samples
+      end
+
+    Modem.demodulate(corrected, scheme)
+  end
+
+  defp legacy_decisions(_tx_block, samples, scheme), do: Modem.demodulate(samples, scheme)
 
   # Absolute-power readout (#69): only the :absolute mode adds these fields, so
   # the :normalized and :physical metrics maps stay unchanged. Per-path

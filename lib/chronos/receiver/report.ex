@@ -20,8 +20,12 @@ defmodule Chronos.Receiver.Report do
     |> aligned_trial(symbols, scheme, seed)
   end
 
-  def no_receiver(scheme, configured_seed) do
-    aligned_trial({:error, :no_receiver}, 0, scheme, configured_seed) |> Map.put(:trials, 0)
+  def no_receiver(:timing_aligned, scheme, seed),
+    do: aligned_trial({:error, :no_receiver}, 0, scheme, seed) |> Map.put(:trials, 0)
+
+  def no_receiver(:legacy, scheme, seed) do
+    legacy([], [], scheme, seed)
+    |> Map.merge(%{trials: 0, sync_failure: "no_receiver", bit_errors: nil})
   end
 
   def legacy(truth, sliced, scheme, seed) do

@@ -4,6 +4,15 @@ defmodule Chronos.CLI.Result do
   alias Chronos.{DSP, Export, Project, RunState}
 
   @schema_version 1
+  @aligned_schema_version 2
+  @aligned_fields ~w(receiver_version sync_status sync_failure trials symbols_evaluated symbols_discarded bits_evaluated bits_discarded bit_errors first_significant_lag_samples dominant_lag_samples fractional_delay_samples phase_rad)a
+  @aligned_limitations [
+    "Illustrative propagation and noise models, not field calibration.",
+    "Raw I/Q uses renderer amplitude units, not dBm. The nominal payload window is not timing-corrected.",
+    "One preamble-trained static, uncoded demonstration per tick; one block cannot establish an underlying error probability.",
+    "Empty BER means payload symbols could not be evaluated. It does not mean zero errors.",
+    "Frame paths are for display; the radio measurements use the selected receiver's bounded DSP path set."
+  ]
   @limitations [
     "Illustrative propagation and noise models, not field calibration.",
     "Raw I/Q uses renderer amplitude units in every link-budget mode; it is not dBm.",
@@ -30,8 +39,11 @@ defmodule Chronos.CLI.Result do
   ]
 
   def new(project, digest, selected, observations) do
+    observations = Enum.map(observations, &observation/1)
+    aligned = Enum.any?(observations, &aligned?/1)
+
     %{
-      schema_version: @schema_version,
+      schema_version: if(aligned, do: @aligned_schema_version, else: @schema_version),
       project: %{
         schema_version: Project.schema_version(),
         sha256: digest,
@@ -50,8 +62,8 @@ defmodule Chronos.CLI.Result do
         sample_serialization: "round-trip decimal numbers"
       },
       units: %{time_s: "s", ber: "fraction", sample_amplitude: "renderer_amplitude"},
-      limitations: @limitations,
-      observations: Enum.map(observations, &observation/1)
+      limitations: if(aligned, do: @aligned_limitations, else: @limitations),
+      observations: observations
     }
   end
 
@@ -86,6 +98,14 @@ defmodule Chronos.CLI.Result do
         Enum.map(@radio_fields, &to_string/1) ++
         ~w(display_path_count link_budget_mode checkpoint_tick settings_json limitations_json dsp_path_set_json display_path_sets_json)
 
+    header =
+      if aligned_result?(result) do
+        header ++
+          Enum.map(@aligned_fields, &to_string/1) ++ ~w(receiver_report_json experiment_sha256)
+      else
+        header
+      end
+
     limitations = Jason.encode!(result.limitations)
 
     [
@@ -106,20 +126,47 @@ defmodule Chronos.CLI.Result do
               limitations,
               Jason.encode!(metrics.dsp_path_set),
               Jason.encode!(run.frame.display_path_sets)
-            ]
+            ] ++ aligned_metrics(result, run)
         )
       end
     ]
   end
 
   def encode(result, :samples_csv) do
+    aligned = aligned_result?(result)
+    header = @identity_columns ++ ~w(sample_index re im amplitude_unit)
+
+    header =
+      if aligned,
+        do: header ++ ~w(receiver_version nominal_payload_offset_samples experiment_sha256),
+        else: header
+
     [
-      csv_row(@identity_columns ++ ~w(sample_index re im amplitude_unit)),
+      csv_row(header),
       for run <- result.observations do
         identity = identity(result, run)
 
-        for {{re, im}, index} <- Enum.with_index(run.samples) do
-          csv_row(identity ++ [index, re, im, "renderer_amplitude"])
+        if aligned do
+          capture = run.frame.dsp.raw_receiver_capture
+
+          for {[re, im], index} <- Enum.with_index(capture.samples) do
+            csv_row(
+              identity ++
+                [
+                  index,
+                  re,
+                  im,
+                  capture.amplitude_unit,
+                  run.frame.metrics.receiver.receiver_version,
+                  capture.payload_offset_samples,
+                  experiment_digest(result)
+                ]
+            )
+          end
+        else
+          for {{re, im}, index} <- Enum.with_index(run.samples) do
+            csv_row(identity ++ [index, re, im, "renderer_amplitude"])
+          end
         end
       end
     ]
@@ -148,6 +195,9 @@ defmodule Chronos.CLI.Result do
       "- Receiver: ",
       inline(first.receiver_id),
       "\n",
+      "- Receiver model: ",
+      inline(first.frame.metrics.receiver.receiver_version),
+      "\n",
       "- Transmitters: ",
       Enum.map_intersperse(first.source_ids, ", ", &inline/1),
       "\n",
@@ -174,6 +224,7 @@ defmodule Chronos.CLI.Result do
       "| Tick | Time (s) | Noise seed | DSP paths | Display paths | Modulation | BER (fraction) | Path power sum | Clean signal estimate | Noisy block power | Noise reference | Power unit | Estimated SNR (dB) | Auto selection SNR (dB) | SNR state |\n",
       "|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---|---:|---:|---|\n",
       Enum.map(result.observations, &markdown_observation/1),
+      aligned_markdown(result),
       "\n## Path attribution\n\n",
       "DSP paths below are in render order. Paths are from the shared demo waveform, not independently configured interferers. ",
       "The display search uses a separate cap. Unknown means the search stopped before it could count all omissions.\n\n",
@@ -188,6 +239,65 @@ defmodule Chronos.CLI.Result do
       Enum.map(result.limitations, &["- ", &1, "\n"]),
       "\nUse the JSON or samples CSV export for exact I/Q values. Blank cells are unavailable.\n"
     ]
+  end
+
+  defp aligned_result?(result), do: result.schema_version == @aligned_schema_version
+
+  defp aligned?(%{frame: %{metrics: %{receiver: %{receiver_version: version}}}}),
+    do: version == Chronos.Receiver.Aligned.version()
+
+  defp aligned?(_run), do: false
+
+  defp experiment_digest(result), do: get_in(result, [:experiment, :sha256])
+
+  defp aligned_metrics(result, run) do
+    if aligned_result?(result) do
+      receiver = run.frame.metrics.receiver
+
+      Enum.map(@aligned_fields, &Map.get(receiver, &1)) ++
+        [Jason.encode!(receiver), experiment_digest(result)]
+    else
+      []
+    end
+  end
+
+  defp aligned_markdown(result) do
+    if aligned_result?(result) do
+      [
+        "\n## Timing-aligned receiver\n\n",
+        if(digest = experiment_digest(result),
+          do: ["- Experiment policy SHA-256: ", inline(digest), "\n"],
+          else: []
+        ),
+        "- One trial per selected tick (effective noise seed = base seed + tick). ",
+        "Do not combine different worlds/ticks into one confidence interval.\n",
+        "- Full pre-correction I/Q is in the samples CSV and JSON raw receiver capture. ",
+        "The ordinary I/Q view is the uncorrected nominal payload window.\n\n",
+        "| Tick | Sync | Reason | Trials | Symbols evaluated | Symbols discarded | Bits evaluated | Bit errors | First lag (samples) | Fractional estimate (samples) | Phase (rad) | Timing fit | Uncertainty |\n",
+        "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|\n",
+        for run <- result.observations do
+          receiver = run.frame.metrics.receiver
+
+          md_row([
+            run.tick,
+            receiver.sync_status,
+            receiver.sync_failure,
+            receiver.trials,
+            receiver.symbols_evaluated,
+            receiver.symbols_discarded,
+            receiver.bits_evaluated,
+            receiver.bit_errors,
+            Map.get(receiver, :first_significant_lag_samples),
+            Map.get(receiver, :fractional_delay_samples),
+            Map.get(receiver, :phase_rad),
+            Map.get(receiver, :timing_model),
+            receiver.uncertainty.status
+          ])
+        end
+      ]
+    else
+      []
+    end
   end
 
   defp identity(result, run) do
