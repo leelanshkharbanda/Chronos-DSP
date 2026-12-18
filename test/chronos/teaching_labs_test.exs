@@ -210,7 +210,7 @@ defmodule Chronos.TeachingLabsTest do
     late = rows[{"timing", "late"}]
     mixed = rows[{"mixed-packet", "mixed"}]
 
-    assert raw.report["sync_status"] == "not_attempted"
+    assert is_nil(raw.report)
     assert length(raw.raw) == 128
     assert_in_delta hd(trained.paths)["delay_s"] * 1000, 512 / @c * 1000, 2.0e-12
     assert_in_delta hd(late.paths)["delay_s"] * 1.0e8, 512 / @c * 1.0e8, 2.0e-5

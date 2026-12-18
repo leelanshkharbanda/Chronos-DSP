@@ -62,7 +62,7 @@ defmodule Chronos.SceneEdit do
          true <- Enum.all?([x, y, z], &in_range?/1) do
       position = {x * 1.0, y * 1.0, z * 1.0}
 
-      if position == node.pos do
+      if position == node.pos and node.vel == {0.0, 0.0, 0.0} and is_nil(node.waypoints) do
         {:ok, world}
       else
         {:ok,
@@ -150,6 +150,8 @@ defmodule Chronos.SceneEdit do
     * `:snap` - round to the grid when true (default `false`)
     * `:grid_step` - grid spacing supplied by the client; ignored unless
       finite and in `0 < step <= 1000`
+    * `:rectangular_endpoint` - move both coincident wall vertices together
+      only when an authored project opted in; legacy scene drags move one
 
   Returns `{:ok, world}` or `{:error, :invalid_payload | :unknown_entity}`.
   """
@@ -202,7 +204,12 @@ defmodule Chronos.SceneEdit do
       requested = maybe_snap({x, y}, opts)
       clamped = clamp_point(requested, bounds)
 
-      case wall_dimensions(wall) do
+      dimensions =
+        if Keyword.get(opts, :rectangular_endpoint, false),
+          do: wall_dimensions(wall),
+          else: {:error, :not_rectangular}
+
+      case dimensions do
         {:ok, %{a: a, b: b, bottom: bottom, top: top}} ->
           {vx, vy, _} = Enum.at(wall.vertices, index)
           {p1, p2} = if {vx, vy} == a, do: {clamped, b}, else: {a, clamped}

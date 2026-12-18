@@ -1152,7 +1152,7 @@ defmodule ChronosWeb.SimLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <main id="app-shell" class={["shell", @bench_workspace && "measurement-shell"]} phx-hook="UndoKeys">
+    <main id="app-shell" class={["shell", @bench_workspace && "measurement-shell"]} data-authored-world={is_map(@local_project_session)} phx-hook="UndoKeys">
       <header class="topbar">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true">
@@ -1884,7 +1884,8 @@ defmodule ChronosWeb.SimLive do
          {:ok, updated} <-
            SceneEdit.apply(snapshot.world, snapshot.bounds, params,
              snap: false,
-             grid_step: params["grid_step"]
+             grid_step: params["grid_step"],
+             rectangular_endpoint: is_map(socket.assigns.local_project_session)
            ) do
       commit_world(socket, pid, snapshot, updated, [])
     else

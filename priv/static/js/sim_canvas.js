@@ -2135,7 +2135,8 @@ export const SimCanvas = {
       }
       [x, y] = editXY(x, y, bounds);
       const vertices = this.drag.wall.vertices;
-      const rectangle = rectangularPreview(vertices, target.index, x, y);
+      const authored = this.el.closest?.('#app-shell[data-authored-world="true"]');
+      const rectangle = authored ? rectangularPreview(vertices, target.index, x, y) : null;
       if (!rectangle) [x, y] = guardWallVertex(x, y, vertices, target.index);
       preview = {
         kind: "wall_vertex",
