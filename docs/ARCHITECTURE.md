@@ -139,6 +139,16 @@ tick are UI-local state.
 - Scene drawing, path hover and ray tables present the latest geometry, not a
   sample history. Stage pulses are a wall-clock visualization, not observations.
 
+### Spatial scene model
+
+Both stages draw the same endpoint grid from `spatial_coverage.js`; only their
+texture/raster adapters handle orientation. `spatial_stage.js` publishes the
+active, current revision and checks compatible baseline units. `SpatialProbe`
+renders a temporary point using the actual receiver pipeline and an immutable
+selection from the supervised session. `spatial_walk.js` handles accepted tick
+transitions and segmented observations before any plot or export. These
+measurements have a [separate model and verification contract](SPATIAL.md).
+
 ## Channel model
 
 `Chronos.Channel` composes four path models that share the conventions in

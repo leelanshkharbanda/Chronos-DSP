@@ -42,7 +42,9 @@ export function renderSpatialProbe(payload, frame) {
   const desired = describe(full.expected_signal_power, unit);
   add("Full receiver · expected desired signal", desired);
   add("Full receiver · measured noisy block", describe(full.observed_block_power, unit));
-  add("Full receiver · expected interference", describe(full.expected_interference_power, unit, "no explicit interference policy"));
+  const emptyInterference = full.source_mode === "synchronized_shared" ? "none (shared waveform)"
+    : full.source_mode === "independent" ? "no independent interference in retained paths" : "no explicit interference policy";
+  add("Full receiver · expected interference", describe(full.expected_interference_power, unit, emptyInterference));
   add("Full receiver · expected noise", describe(full.expected_noise_power, unit) +
     (full.noise_model === "configured_awgn" ? " (configured AWGN; no absolute thermal floor)" : " (illustrative thermal model)"));
   add("Full receiver · SNR / SINR", describe(full.snr_db, "dB", full.snr_state) + " / " +

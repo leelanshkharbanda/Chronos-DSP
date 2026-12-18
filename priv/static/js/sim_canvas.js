@@ -966,6 +966,7 @@ export const SimCanvas = {
   },
 
   buildHeatmap(grid) {
+    if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
     const canvas = document.createElement("canvas");
     canvas.width = COVERAGE_SIZE;
     canvas.height = COVERAGE_SIZE;

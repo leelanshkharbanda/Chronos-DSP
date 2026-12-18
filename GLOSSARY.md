@@ -250,3 +250,13 @@ _Avoid_: random test (unqualified)
 A shallow boot-and-serve check of a fresh release: readiness with the NIF
 loaded, the dashboard HTML, and static assets.
 _Avoid_: sanity check, integration test (for the release check)
+
+### Spatial measurements
+
+- **Floor estimate:** direct-path teaching calculation on the Z = 0 m endpoint grid.
+- **Selected-point probe:** one full receiver calculation at a temporary XYZ
+  coordinate and a fixed selected tick, not a grid reading.
+- **Strongest-source boundary:** change of direct-field winner between cells,
+  not an automatic assignment of the serving transmitter.
+- **Walk segment:** consecutive newer tick observations with compatible
+  receiver, source, power unit and model provenance.

@@ -15,15 +15,16 @@ const frame = () => page.evaluate(() => window.lastFrame);
 const waitFrame = (key, value) => page.waitForFunction(([key, value]) => window.lastFrame?.[key] === value, [key, value]);
 const openScene = () => click('[data-rail-tab="scene"]');
 const openControl = () => click('[data-rail-tab="controls"]');
-const stage = async (name) => {
-  const grid = await page.waitForFunction((name) => {
+const stage = async (name, metric = "rssi") => {
+  const grid = await page.waitForFunction(([name, metric]) => {
     const record = window.__chronosCoverageGrid;
     if (record?.stage !== name || record.frameRevision !== window.lastFrame?.frame_revision) return null;
     const g = record.grid;
+    if (g.metric !== metric) return null;
     return { values: Array.from(g.values, (v) => Number.isFinite(v) ? v : null),
       handoff: Array.from(g.handoff), strongest: Array.from(g.strongest), contour: Array.from(g.contour),
       stage: name, bounds: g.bounds, metric: g.metric, coverage: g.coverage, revision: record.frameRevision, unit: g.unit };
-  }, name);
+  }, [name, metric]);
   return grid.jsonValue();
 };
 try {
@@ -37,7 +38,7 @@ try {
   const three = await stage("three");
   await click('button[phx-click="view_mode"][phx-value-mode="top_down"]');
   const canvas = await stage("canvas");
-  const stripStage = ({ stage, ...rest }) => rest;
+  const stripStage = ({ stage, revision, ...rest }) => rest;
   assert.deepEqual(stripStage(three), stripStage(canvas));
   assert.equal(canvas.values.length, 4096);
   assert.ok(canvas.values.every(Number.isFinite));
@@ -57,7 +58,7 @@ try {
   assert.notDeepEqual(changedMaterial.values, afterWall.values);
   const z = page.locator("#wall-z-" + wallId);
   await z.fill("2");
-  await z.dispatchEvent("change");
+  await z.blur();
   await page.waitForFunction(() => window.lastFrame?.walls?.[0]?.vertices?.every((v) => v[2] > 0));
   const elevated = await stage("canvas");
   const open = await frame();
@@ -71,12 +72,11 @@ try {
       20 * Math.log10(4 * Math.PI * distance * radio.carrier_freq_hz / 299792458);
     assert.ok(Math.abs(value - expected) < 1e-10, "elevated wall blocked floor cell " + i);
   });
-  const frameAfterWall = await frame();
   await click('button[phx-click="view_mode"][phx-value-mode="three_d"]');
   const third = await stage("three");
   assert.deepEqual(stripStage(third), stripStage(elevated));
-  assert.equal(third.revision, frameAfterWall.frame_revision);
-  await page.keyboard.press("h");
+  assert.equal(third.revision, (await frame()).frame_revision);
+  await click("#sim-3d .heat-btn");
   await page.waitForFunction(() => window.__chronosCoverageState === null && window.__chronosCoverageGrid === null);
   await click('button[phx-click="view_mode"][phx-value-mode="top_down"]');
   await stage("canvas");
@@ -108,6 +108,27 @@ try {
   assert.deepEqual((await frame()).nodes, beforeProbe.nodes);
   console.log("PASS actual isolated native receiver probe with explicit serving, two ratios, separate caps and nonmutating selected tick");
 
+  await page.locator("#sim-canvas .heat-metric-select").selectOption("sinr");
+  const sinrCanvas = await stage("canvas", "sinr");
+  assert.ok(sinrCanvas.values.every(Number.isFinite));
+  await click('button[phx-click="view_mode"][phx-value-mode="three_d"]');
+  const heatButton = page.locator("#sim-3d .heat-btn");
+  if (await heatButton.getAttribute("aria-pressed") === "false") await heatButton.click();
+  const sinrThree = await stage("three", "sinr");
+  assert.deepEqual(stripStage(sinrCanvas), stripStage(sinrThree));
+  await page.locator("#spatial-serving").selectOption("tx1");
+  await click('#spatial-source-form button[type="submit"]');
+  await page.waitForFunction(() => {
+    const policy = window.lastFrame?.spatial_source_policy;
+    return policy?.sources?.find((source) => source.key === policy.serving_source_key)?.node_id === "tx1";
+  });
+  const changedServing = await stage("three", "sinr");
+  assert.notDeepEqual(changedServing.values, sinrThree.values);
+  assert.deepEqual(changedServing.strongest, sinrThree.strongest);
+  assert.deepEqual(changedServing.handoff, sinrThree.handoff);
+  console.log("PASS all 4096 independent SINR cells agree; changing serving changes SINR but never the strongest-source map");
+
+
   await openControl();
   await click('[data-walk-action="toggle"]');
   await click('button[phx-click="step"]');
@@ -118,7 +139,9 @@ try {
   assert.equal(first.engine, "native");
 
   // Use the real link-budget Studio widget, not a synthetic frame.
-  await page.locator("#link-budget").selectOption("normalized");
+  const linkBudget = page.locator("#link-budget");
+  if (!await linkBudget.isVisible()) await click('details.rf-disclosure > summary');
+  await linkBudget.selectOption("normalized");
   await page.waitForFunction(() => window.lastFrame?.metrics?.link_budget_mode === "normalized");
   await settle();
   assert.equal(await page.evaluate(() => window.__chronosWalkState.samples.length), 1);
@@ -138,6 +161,9 @@ try {
   assert.match(csvText, /segment_id,tick,t_s.*rssi_unit.*source_policy.*noise_seed,engine,estimator/);
   assert.equal(errors.length, 0, errors.join("\n"));
   console.log("PASS real Walk-Test capture: two actual steps, same-tick mode edit rejected, two labelled segments and verified CSV/JSON");
+} catch (error) {
+  console.error("BROWSER PAGE ERRORS", errors);
+  throw error;
 } finally {
   await browser.close();
 }

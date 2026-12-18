@@ -101,7 +101,7 @@ dBm table is descriptive, not an external calibration or confidence interval.
 | Beside a wall | dBm | -45.6070 | -45.6477 | -45.1209 | -0.0407 |
 | Independent, serving differs from strongest | dBm | -43.6258 | -43.6652 | -28.9389 | -0.0393 |
 | Synchronized shared | dBm | -30.3985 | -30.4330 | -30.3934 | -0.0344 |
-| Relative independent, no noise | relative linear | see fixture | see fixture | see fixture | -0.0393 |
+| Relative independent, no noise | relative linear | 6.87730e-6 | 6.81529e-6 | 1.99862e-4 | -0.0393 |
 
 At the independent absolute point, the explicit transmitter is tx_west, but
 tx_east is strongest. Full SNR is 10.33 dB while SINR is −14.50 dB. At the
