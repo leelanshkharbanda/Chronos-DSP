@@ -549,20 +549,22 @@ async function qualifyWalkCsvText(page, origin) {
   const fixture = resolve("examples/projects/open-field-wall.chronos.json");
   const content = await readFile(fixture, "utf8");
   const label = "-west receiver";
-  const portable = JSON.parse(content, (key, value) => {
-    if (value?.builtin === "rx1" && Object.keys(value).length === 1) return label;
-    return key !== "builtin" && value === "rx1" ? label : value;
-  });
-  portable.active_variant = "baseline";
-  for (const item of [portable.baseline, ...portable.variants]) {
-    item.checkpoint.edited_world = true;
-    item.checkpoint.motion = "linear";
-  }
-  assert.equal(portable.baseline.receiver_id, label);
+  const portable = content
+    .replace(/\{\s*"builtin"\s*:\s*"rx1"\s*\}/g, JSON.stringify(label))
+    .replaceAll('"rx1"', JSON.stringify(label))
+    .replace(/"active_variant":\s*"concrete-wall"/, '"active_variant": "baseline"')
+    .replace(/"edited_world":\s*false/g, '"edited_world": true')
+    .replace(/"motion":\s*"scenario"/g, '"motion": "linear"');
+  // Keep numeric tokens byte-for-byte; re-encoding in JS erases typed floats like 0.0.
+  assert.equal(JSON.parse(portable).baseline.receiver_id, label);
   const project = "Imported Walk CSV test";
   const copy = join(scratch, "renamed-receiver.chronos.json");
-  await writeFile(copy, JSON.stringify(portable));
-  execFileSync(join(release, "bin", "chronos-run"), [copy, "--variant", "baseline", "--range", "8:8", "--format", "json"]);
+  await writeFile(copy, portable);
+  const cli = JSON.parse(execFileSync(join(release, "bin", "chronos-run"),
+    [copy, "--variant", "baseline", "--range", "8:8", "--format", "json"], { encoding: "utf8" }));
+  const [rendered] = cli.observations;
+  assert.equal(rendered.receiver_id, label);
+  assert.equal(rendered.tick, 8);
 
   await page.goto(origin + "/studio");
   await link(page, "Open projects").press("Enter");
@@ -593,6 +595,7 @@ async function qualifyWalkCsvText(page, origin) {
   assert.equal(sample.engine, "native");
   assert.equal(sample.rssi_unit, "dBm");
   assert(sample.rssi < 0);
+  assert.equal(sample.rssi, rendered.frame.metrics.radio.observed_block_power);
 
   const [header, row] = (await download("CSV")).split("\r\n");
   const columns = header.split(",");
