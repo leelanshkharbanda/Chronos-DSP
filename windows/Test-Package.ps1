@@ -20,7 +20,7 @@ try {
     $names = @('bin/ChronosStudio.exe','bin/ChronosRun.exe','releases/start_erl.data',
         'erts-x/bin/erl.exe','erts-x/bin/beam.dll','erts-x/bin/erlexec.dll',
         'lib/chronos-x/priv/native/chronos_dsp.dll','lib/chronos-x/priv/static/app.js',
-        'lib/chronos-x/priv/windows/Platform.ps1','examples/open-field-wall.chronos.json',
+        'lib/chronos-x/priv/windows/Platform.ps1','lib/chronos-x/priv/windows/ChronosStorage.exe','examples/open-field-wall.chronos.json',
         'notices/Chronos-LICENSE.txt')
     foreach ($name in $names) {
         $file = Join-Path $fixture $name

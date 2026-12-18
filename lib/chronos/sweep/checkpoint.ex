@@ -5,7 +5,7 @@ defmodule Chronos.Sweep.Checkpoint do
   replace an earlier row. Incomplete temporary files are not read on resume.
   """
 
-  alias Chronos.{Project, SimFrame, Sweep}
+  alias Chronos.{PrivateFS, Project, SimFrame, Sweep}
 
   @row_bytes 64 * 1024
   @manifest_filename "manifest.json"
@@ -96,7 +96,7 @@ defmodule Chronos.Sweep.Checkpoint do
     do: publish(store, retry_filename(run), bytes)
 
   defp publish_retry(store, run, _failure, bytes),
-    do: publish(store, retry_error_filename(run), bytes, &File.rename/2)
+    do: publish(store, retry_error_filename(run), bytes, &PrivateFS.replace_file/2)
 
   defp record(row) do
     payload = Jason.encode!(row)
@@ -108,10 +108,9 @@ defmodule Chronos.Sweep.Checkpoint do
   end
 
   defp prepare(%{mode: :create, directory: directory} = store, manifest) do
-    case File.mkdir(directory) do
+    case PrivateFS.mkdir(directory) do
       :ok ->
-        with :ok <- File.chmod(directory, 0o700),
-             :ok <- publish(store, @manifest_filename, Jason.encode!(manifest)) do
+        with :ok <- publish(store, @manifest_filename, Jason.encode!(manifest)) do
           :ok
         else
           {:error, reason} -> write_error(reason)
@@ -127,6 +126,8 @@ defmodule Chronos.Sweep.Checkpoint do
 
   defp prepare(%{mode: :resume, directory: directory}, manifest) do
     with {:ok, %File.Stat{type: :directory}} <- File.lstat(directory),
+         :ok <- PrivateFS.check_windows(Path.dirname(directory), :directory),
+         :ok <- PrivateFS.check_windows(directory, :directory),
          {:ok, bytes} <- read_file(Path.join(directory, @manifest_filename)),
          {:ok, ^manifest} <- Jason.decode(bytes) do
       :ok
@@ -212,6 +213,7 @@ defmodule Chronos.Sweep.Checkpoint do
 
   defp read_file(path) do
     with {:ok, %File.Stat{type: :regular, size: size}} when size <= @row_bytes <- File.lstat(path),
+         :ok <- PrivateFS.check_windows(path, :file),
          {:ok, bytes} when is_binary(bytes) and byte_size(bytes) <= @row_bytes <-
            File.open(path, [:read, :binary], &IO.binread(&1, @row_bytes + 1)) do
       {:ok, bytes}
@@ -221,13 +223,14 @@ defmodule Chronos.Sweep.Checkpoint do
     end
   end
 
-  defp publish(store, destination, bytes, commit \\ &File.ln/2) do
+  defp publish(store, destination, bytes, commit \\ &PrivateFS.publish_file/2) do
     temp = Path.join(store.directory, ".pending-" <> Base.encode16(:crypto.strong_rand_bytes(12)))
     final = Path.join(store.directory, destination)
 
-    with {:ok, device} <- File.open(temp, [:write, :binary, :exclusive]) do
+    with :ok <- PrivateFS.check_windows(store.directory, :directory),
+         {:ok, device} <- File.open(temp, [:write, :binary, :exclusive]) do
       try do
-        with :ok <- File.chmod(temp, 0o600),
+        with :ok <- PrivateFS.secure_created(temp),
              :ok <- :file.write(device, bytes),
              :ok <- :file.sync(device),
              :ok <- File.close(device) do
@@ -240,19 +243,7 @@ defmodule Chronos.Sweep.Checkpoint do
     end
   end
 
-  defp sync_dir(path) do
-    if match?({:unix, _}, :os.type()) do
-      with {:ok, dir} <- :file.open(path, [:directory, :read, :raw]) do
-        try do
-          :file.sync(dir)
-        after
-          :file.close(dir)
-        end
-      end
-    else
-      :ok
-    end
-  end
+  defp sync_dir(path), do: PrivateFS.sync_dir(path)
 
   defp sha256(bytes), do: Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
   defp row_filename(run), do: "case-#{run.index}.json"

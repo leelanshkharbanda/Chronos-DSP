@@ -69,7 +69,8 @@ try {
         $sourceDll = Join-Path $VcRedist $item
         Assert-NormalPath $sourceDll
         Assert-PeX64 $sourceDll
-        if ((Get-AuthenticodeSignature -LiteralPath $sourceDll).Status -ne 'Valid') {
+        $signature = Get-AuthenticodeSignature -LiteralPath $sourceDll
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, *)O=Microsoft Corporation(,|$)') {
             throw 'Use Microsoft-signed x64 VC runtime DLLs from the approved VS redist directory.'
         }
         [IO.File]::Copy($sourceDll, (Join-Path $bin $item), $true)
@@ -79,6 +80,10 @@ try {
     Run-Native $compiler @('/nologo', '/target:exe', '/platform:x64', '/optimize+', ('/out:' + $exe),
         (Join-Path $PSScriptRoot 'Launcher.cs'))
     Assert-PeX64 $exe
+    $storage = Join-Path $app[0].FullName 'priv/windows/ChronosStorage.exe'
+    Run-Native $compiler @('/nologo', '/target:exe', '/platform:x64', '/optimize+', ('/out:' + $storage),
+        (Join-Path $PSScriptRoot 'Storage.cs'))
+    Assert-PeX64 $storage
     [IO.File]::Copy($exe, (Join-Path $stage 'bin/ChronosRun.exe'))
     [IO.File]::Copy((Join-Path $PSScriptRoot 'Test-Release.ps1'), (Join-Path $stage 'Test-Release.ps1'))
     $examples = Join-Path $stage 'examples'

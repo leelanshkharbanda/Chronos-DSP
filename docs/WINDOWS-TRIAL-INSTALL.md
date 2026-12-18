@@ -90,8 +90,13 @@ $LASTEXITCODE
 ```
 
 The CLI uses the same project decoder, native DSP and outputs as Unix.
-Success is 0. Invalid input is 2; incompatible versions are 3; output
-errors are 4; runtime errors are 5; cooperative cancellation is 130.
+On Windows, choose an existing output directory on local NTFS that your
+account owns and that grants no access to other regular users. The same
+requirement applies to the parent of a new sweep checkpoint directory.
+For example, create a directory within your private Windows profile rather
+than using a public or network folder. Success is 0. Invalid input is 2;
+incompatible versions are 3; output errors are 4; runtime errors are 5;
+cooperative cancellation is 130.
 Windows shell signal delivery and preservation of checkpoints on Ctrl+C
 are acceptance checks, not confirmed results.
 
@@ -114,12 +119,14 @@ autosave, forcibly close the console, then reopen and recover. Compare the
 selected frame and next ten ticks; compare cross-machine results using the
 units and precision declarations, not a raw JSON hash. Test failed writes
 to an unwritable location and repeated atomic overwrite on NTFS. Project
-storage relies on the private inherited ACL, but explicit per-file privacy,
-rename/flush semantics and sweep checkpoint recovery still need Windows
-tests. In particular, port POSIX-mode checks in the local sweep store to
-the Windows ACL helper before calling Studio sweeps supported. Then test
-resume after cancellation, untrusted directory refusal and retention of
-the previous checkpoint.
+and sweep storage now use Windows ACL and link checks in place of POSIX
+mode bits. The Windows helper checks actual file IDs before CLI overwrite
+and publishes within the same NTFS directory without a copy fallback.
+The tests still need a real Windows system. OTP flushes regular file
+contents through FlushFileBuffers. Chronos requests write-through
+publication, but does not promise a directory fsync equivalent or survival
+of arbitrary power loss on Windows. Test resume after cancellation,
+untrusted directory refusal and retention of the previous checkpoint.
 
 Also attempt two launches, a reserved alternate port, and exit with both
 Ctrl+C and window-close. Verify no remaining listener or Erlang process.

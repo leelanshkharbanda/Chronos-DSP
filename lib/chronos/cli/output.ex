@@ -1,7 +1,7 @@
 defmodule Chronos.CLI.Output do
   @moduledoc false
 
-  alias Chronos.CLI
+  alias Chronos.{CLI, PrivateFS}
 
   def validate("-", _input), do: :ok
 
@@ -23,14 +23,14 @@ defmodule Chronos.CLI.Output do
   defp validate_file(output, input, overwrite_message) do
     case File.lstat(output) do
       {:ok, %File.Stat{type: :regular} = stat} ->
-        case File.stat(input) do
-          {:ok, input_stat} ->
-            if file_identity(stat) == file_identity(input_stat),
-              do: CLI.error(:output_failed, "output", overwrite_message),
-              else: :ok
-
-          {:error, reason} ->
-            failure(input, reason)
+        with {:ok, input_stat} <- File.stat(input),
+             {:ok, original} <- file_identity(input, input_stat),
+             {:ok, proposed} <- file_identity(output, stat) do
+          if original == proposed,
+            do: CLI.error(:output_failed, "output", overwrite_message),
+            else: :ok
+        else
+          {:error, reason} -> failure(output, reason)
         end
 
       {:ok, _} ->
@@ -60,29 +60,28 @@ defmodule Chronos.CLI.Output do
         ".chronos-run-" <> Base.encode16(:crypto.strong_rand_bytes(12))
       )
 
-    case File.open(temp, [:write, :binary, :exclusive]) do
-      {:ok, device} ->
-        try do
-          with :ok <- stage(temp, device, bytes),
-               :ok <- validate(output, input),
-               :ok <- CLI.check_cancelled(cancelled?) do
-            finish(File.rename(temp, output), output)
-          else
-            {:error, reason} when is_atom(reason) -> failure(output, reason)
-            error -> error
-          end
-        after
-          File.rm(temp)
+    with :ok <- PrivateFS.check_windows(Path.dirname(output), :directory),
+         {:ok, device} <- File.open(temp, [:write, :binary, :exclusive]) do
+      try do
+        with :ok <- stage(temp, device, bytes),
+             :ok <- validate(output, input),
+             :ok <- CLI.check_cancelled(cancelled?) do
+          finish(PrivateFS.replace_file(temp, output), output)
+        else
+          {:error, reason} when is_atom(reason) -> failure(output, reason)
+          error -> error
         end
-
-      {:error, reason} ->
-        failure(output, reason)
+      after
+        File.rm(temp)
+      end
+    else
+      {:error, reason} -> failure(output, reason)
     end
   end
 
   defp stage(temp, device, bytes) do
     result =
-      with :ok <- File.chmod(temp, 0o600),
+      with :ok <- PrivateFS.secure_created(temp),
            :ok <- :file.write(device, bytes) do
         :file.sync(device)
       end
@@ -104,5 +103,9 @@ defmodule Chronos.CLI.Output do
         "Could not write #{inspect(output)}: #{:file.format_error(reason)}."
       )
 
-  defp file_identity(stat), do: {stat.major_device, stat.minor_device, stat.inode}
+  defp file_identity(path, stat) do
+    if PrivateFS.windows?(),
+      do: PrivateFS.windows_identity(path),
+      else: {:ok, {stat.major_device, stat.minor_device, stat.inode}}
+  end
 end

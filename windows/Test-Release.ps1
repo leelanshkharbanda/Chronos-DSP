@@ -37,3 +37,38 @@ if ('los' -notin $open -or 'los' -in $wall -or 'diffraction' -notin $wall -or 't
 & $runner $project --not-a-chronos-option 2>$null | Out-Null
 if ($LASTEXITCODE -ne 2) { throw 'The packaged CLI did not preserve invalid-input exit 2.' }
 Write-Output 'Windows x64 native DSP loaded; packaged wall pair replayed at tick 7; invalid input returned exit 2.'
+$app = @(Get-ChildItem -LiteralPath (Join-Path $Release 'lib') -Directory -Filter 'chronos-*')
+$helper = Join-Path $app[0].FullName 'priv/windows/Platform.ps1'
+$storage = Join-Path $app[0].FullName 'priv/windows/ChronosStorage.exe'
+$powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell/v1.0/powershell.exe'
+$scratch64 = & $powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $helper 'runtime-dir'
+if ($LASTEXITCODE -ne 0) { throw 'Could not create private storage acceptance fixture.' }
+$scratch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($scratch64))
+try {
+    $outDir = Join-Path $scratch 'results with spaces'
+    & $storage mkdir $outDir
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create a Windows private output directory.' }
+    $output = Join-Path $outDir 'wall output.json'
+    $path = Join-Path $outDir 'wall exercise.chronos.json'
+    [IO.File]::Copy($project, $path)
+    $sourceDigest = (Get-FileHash -LiteralPath $path).Hash
+    & $runner $path --variant baseline --receiver rx1 --tick 7 --output $output
+    if ($LASTEXITCODE -ne 0) { throw 'The packaged CLI could not write a Windows output file.' }
+    $before = (Get-FileHash -LiteralPath $output).Hash
+    & $runner $path --variant concrete-wall --receiver rx1 --tick 7 --output $output
+    if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $output).Hash -eq $before) {
+        throw 'The packaged CLI could not replace a distinct existing Windows output safely.'
+    }
+    & $runner $path --variant baseline --receiver rx1 --tick 7 --output $path 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 4 -or (Get-FileHash -LiteralPath $path).Hash -ne $sourceDigest) {
+        throw 'The packaged CLI did not refuse to overwrite its input project.'
+    }
+
+    $pending = Join-Path $outDir 'pending'
+    [IO.File]::WriteAllText($pending, 'new')
+    & $storage publish $pending $output
+    if ($LASTEXITCODE -ne 11 -or [IO.File]::ReadAllText($pending) -cne 'new') {
+        throw 'Exclusive publication did not preserve both the candidate and known-good destination.'
+    }
+    Write-Output 'Windows private folder, existing output replacement, and exclusive known-good preservation passed.'
+} finally { [IO.Directory]::Delete($scratch, $true) }

@@ -1,9 +1,7 @@
 defmodule ChronosWeb.LocalSweeps.Store do
   @moduledoc false
 
-  import Bitwise, only: [band: 2]
-
-  alias Chronos.{Project, Sweep}
+  alias Chronos.{PrivateFS, Project, Sweep}
   alias Chronos.Project.Store, as: Projects
   alias Chronos.Sweep.{Checkpoint, Plan}
   alias ChronosWeb.LocalProjects
@@ -131,7 +129,7 @@ defmodule ChronosWeb.LocalSweeps.Store do
 
     try do
       with :ok <- write_new(temp, Jason.encode!(data)),
-           :ok <- File.rename(temp, path),
+           :ok <- PrivateFS.replace_file(temp, path),
            do: sync_dir(job.directory)
     after
       File.rm(temp)
@@ -200,7 +198,7 @@ defmodule ChronosWeb.LocalSweeps.Store do
            :ok <- write_new(Path.join(temp, @source), bytes),
            :ok <- write_new(Path.join(temp, @ledger), Jason.encode!(metadata)),
            :ok <- sync_dir(temp),
-           :ok <- File.rename(temp, directory),
+           :ok <- PrivateFS.publish_dir(temp, directory),
            :ok <- sync_dir(root) do
         :ok
       else
@@ -229,40 +227,37 @@ defmodule ChronosWeb.LocalSweeps.Store do
   defp checked_dir(path, :read), do: existing_dir(path)
 
   defp ensure_dir(path) do
-    case File.mkdir(path) do
+    case PrivateFS.mkdir(path) do
       :ok ->
-        case File.chmod(path, 0o700) do
-          :ok ->
-            with :ok <- existing_dir(path),
-                 :ok <- sync_dir(Path.dirname(path)) do
-              :ok
-            else
-              _ -> failure("The local sweep folder could not be verified or synced.")
-            end
-
-          _ ->
-            failure("The local sweep folder could not be made private.")
+        with :ok <- existing_dir(path),
+             :ok <- sync_dir(Path.dirname(path)) do
+          :ok
+        else
+          _ -> failure("The local sweep folder could not be verified or synced.")
         end
 
       {:error, :eexist} ->
         existing_dir(path)
 
       _ ->
-        failure("The local sweep folder could not be created.")
+        failure("The local sweep folder could not be created privately.")
     end
   end
 
   defp existing_dir(path) do
-    case File.lstat(path) do
-      {:ok, %File.Stat{type: :directory, mode: mode}} when band(mode, 0o077) == 0 -> :ok
+    with {:ok, %File.Stat{type: :directory} = stat} <- File.lstat(path),
+         :ok <- PrivateFS.check(path, stat, :directory) do
+      :ok
+    else
       {:error, :enoent} -> :missing
       _ -> failure("The local sweep folder is not a private directory.")
     end
   end
 
   defp read(path, limit) do
-    with {:ok, %File.Stat{type: :regular, size: size, mode: mode}}
-         when size <= limit and band(mode, 0o077) == 0 <- File.lstat(path),
+    with {:ok, %File.Stat{type: :regular, size: size} = stat} when size <= limit <-
+           File.lstat(path),
+         :ok <- PrivateFS.check(path, stat, :file),
          {:ok, bytes} when is_binary(bytes) and byte_size(bytes) <= limit <-
            File.open(path, [:read, :binary], &IO.binread(&1, limit + 1)) do
       {:ok, bytes}
@@ -274,7 +269,7 @@ defmodule ChronosWeb.LocalSweeps.Store do
 
   defp write_new(path, bytes) do
     File.open(path, [:write, :exclusive, :binary], fn file ->
-      with :ok <- File.chmod(path, 0o600),
+      with :ok <- PrivateFS.secure_created(path),
            :ok <- :file.write(file, bytes),
            do: :file.sync(file)
     end)
@@ -284,15 +279,7 @@ defmodule ChronosWeb.LocalSweeps.Store do
     end
   end
 
-  defp sync_dir(path) do
-    with {:ok, dir} <- :file.open(path, [:directory, :read, :raw]) do
-      try do
-        :file.sync(dir)
-      after
-        :file.close(dir)
-      end
-    end
-  end
+  defp sync_dir(path), do: PrivateFS.sync_dir(path)
 
   defp job_id(id) when is_binary(id) do
     if Regex.match?(@job_pattern, id), do: {:ok, id}, else: not_found()
