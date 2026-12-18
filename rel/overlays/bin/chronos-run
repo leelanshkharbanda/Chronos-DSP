@@ -14,7 +14,12 @@ stop() {
   # Let the offline VM finish and durably checkpoint the active case. Sending
   # TERM to BEAM also runs Erlang's default shutdown, which can exit 0 before
   # the CLI observes its signal callback.
-  : > "$scratch/cancel" || { kill -TERM "$child" 2>/dev/null || :; }
+  if ! ( : > "$scratch/cancel" ) 2>/dev/null; then
+    kill -TERM "$child" 2>/dev/null || :
+    wait "$child"
+    echo "chronos-run: cancelled (signal): Could not record cooperative cancellation." >&2
+    exit 130
+  fi
   wait "$child"
   case $? in
     0) exit 0 ;;   # The output had already been committed.

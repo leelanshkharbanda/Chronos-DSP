@@ -18,7 +18,9 @@ def verify(runner, project, scratch, shutdown):
     home.mkdir(exist_ok=True)
     env = {"PATH": os.defpath, "HOME": str(home), "TMPDIR": str(scratch), "PORT": "disabled"}
     command = [str(runner), str(project), "--range", "99937:100000", "--output", str(output)]
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as run:
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True
+    ) as run:
         try:
             deadline = time.monotonic() + 10
             while not any(scratch.glob("chronos-run.*")) and run.poll() is None:
@@ -33,7 +35,7 @@ def verify(runner, project, scratch, shutdown):
             stdout, stderr = run.communicate(timeout=15)
         finally:
             if run.poll() is None:
-                run.kill()
+                os.killpg(run.pid, signal.SIGKILL)
                 run.communicate()
     assert (run.returncode, stdout) == (130, b""), (run.returncode, stdout, stderr)
     assert b"cancelled" in stderr, stderr
