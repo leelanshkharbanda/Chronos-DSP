@@ -125,7 +125,12 @@ retains the successful result and exit status.
 ## Verify a local build
 
 Build with `MIX_ENV=prod mix release --overwrite`, then execute the example
-with the bundled command, not `mix run`. The Apple silicon developer-host
-smoke does not qualify a clean installer. Follow the
+with the bundled command, not `mix run`. Check packaged cancellation with:
+
+```sh
+python3 scripts/verify_replay_signals.py "$runner" "$project"
+```
+
+The Apple silicon developer-host smoke does not qualify a clean installer. Follow the
 [desktop trial](DESKTOP-TRIAL.md) for supported targets, native libraries,
 network-disconnected use, and clean-machine installation.
