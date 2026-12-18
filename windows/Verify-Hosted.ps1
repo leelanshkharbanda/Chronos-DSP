@@ -62,6 +62,11 @@ function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) 
         } | Write-Output
         if ($process.ExitCode -ne 0) {
             $reason = @(Get-Content -LiteralPath $err | Where-Object { $_ -cmatch '\ABLOCKED: [A-Za-z0-9_ ,.+:()/-]+\z' })
+            if ($Mode -ceq 'Maintained' -and $process.ExitCode -eq 78 -and
+                'BLOCKED: maintained prerequisites before source transfer' -cin $reason) {
+                Write-Output ($reason -join ' ')
+                throw 'Windows maintained crypto prerequisites blocked.'
+            }
             throw ("Windows proof failed at " + $Mode + '. ' + ($reason -join ' '))
         }
     } finally {
@@ -130,20 +135,40 @@ try {
     $env:CHRONOS_VERIFY_HEX = $hex
     $env:CHRONOS_VERIFY_REBAR = $rebar
     $env:CHRONOS_VERIFY_REPO = $repo
+    $env:CHRONOS_VERIFY_OTP_ROOT = $erl[0].Directory.Parent.FullName
     $env:MIX_HOME = Join-Path $tools 'mix'
     $env:HEX_HOME = Join-Path $tools 'hex'
     $env:RUSTUP_TOOLCHAIN = '1.89.0-x86_64-pc-windows-msvc'
     # The isolated user has read-only access to the fixture, no access to build tools.
-    $phase = 'protected build process'
-    Invoke-Proof (Join-Path $PSScriptRoot 'Test-Hosted.ps1') Build
-    $phase = 'fixture package handoff'
-    Copy-Item -LiteralPath (Join-Path $tools 'trial-a.zip') -Destination $fixture
+    $stockDebug = $false
+    $phase = 'protected maintained crypto and unsigned Windows package'
+    try {
+        Invoke-Proof (Join-Path $PSScriptRoot 'Test-Hosted.ps1') Maintained
+    } catch {
+        if ($_.Exception.Message -cne 'Windows maintained crypto prerequisites blocked.') { throw }
+        # A classified preflight exit occurred before source transfer or any package build.
+        # Diagnose the app using known stock OTP once, never as a maintained-runtime fallback.
+        $stockDebug = $true
+        Write-Output 'BLOCKED: maintained crypto prerequisites. Continuing stock app-only diagnostics. Do not distribute.'
+        $phase = 'protected stock app-only Windows package'
+        Invoke-Proof (Join-Path $PSScriptRoot 'Test-Hosted.ps1') StockDebug
+    }
+
+    $phase = 'verified package fixture handoff'
+    $archiveName = if ($stockDebug) { 'stock-debug-trial.zip' } else { 'maintained-trial.zip' }
+    Copy-Item -LiteralPath (Join-Path $tools $archiveName) -Destination (Join-Path $fixture 'trial-a.zip')
 
     $phase = 'standard-user package lifecycle'
     Invoke-Proof $proof Lifecycle -StandardUser
+    if ($stockDebug) {
+        Write-Output 'PASS: stock app-only synthetic lifecycle. Maintained crypto remains blocked. Do not distribute.'
+        throw 'Windows maintained crypto prerequisites blocked.'
+    }
+    Write-Output 'PASS: maintained unsigned package completed the standard-user synthetic lifecycle'
 } catch {
     $reason = $_.Exception.Message
-    if ($reason -cmatch '\AWindows proof failed at (Host|Build|Lifecycle)\. ([A-Za-z0-9_ ,.+:()/-]*)\z') { throw $reason }
+    if ($reason -ceq 'Windows maintained crypto prerequisites blocked.') { throw $reason }
+    if ($reason -cmatch '\AWindows proof failed at (Host|Lifecycle|Maintained|StockDebug)\. ([A-Za-z0-9_ ,.+:()/-]*)\z') { throw $reason }
     $safe = if ($reason -cmatch '\APinned download exit code [0-9]{1,3}\.\z' -or
         $reason -in @('Official distribution checksum mismatch.', 'Unexpected pinned OTP or Elixir archive layout.',
             'The tool pin manifest must be reviewed when .tool-versions changes.')) { ' ' + $reason } else { '' }

@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Host','Build','Lifecycle')][string] $Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Host','Lifecycle','Maintained','StockDebug')][string] $Mode,
     [string] $BuildRoot
 )
 $ErrorActionPreference = 'Stop'
@@ -61,7 +61,7 @@ function Raw-Replay([string] $Run, [string] $Project) {
 try {
     Require ($PSVersionTable.PSVersion.Major -eq 5 -and $PSVersionTable.PSVersion.Minor -eq 1) 'Windows PowerShell 5.1 is required.'
     $profile = Get-LocalProfile
-    if ($Mode -ne 'Build') {
+    if ($Mode -in @('Host','Lifecycle')) {
         $work = Join-Path $profile 'Chronos CI Proof'
         Initialize-PrivateDirectory $work
         $env:TEMP = $work
@@ -103,7 +103,7 @@ try {
             } finally { [IO.Directory]::Delete($scratch, $true) }
             Pass 'Windows PowerShell 5.1, x64 C sharp PE, ZIP negative cases, user ACL and NTFS identity/replacement'
         }
-        'Build' {
+        { $_ -in @('Maintained','StockDebug') } {
             $phase = 'Visual C++ x64 compiler discovery and environment'
             $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
             $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -115,7 +115,7 @@ try {
             $settings = & $env:ComSpec /d /c ('"' + $batch + '"')
             Require ($LASTEXITCODE -eq 0) 'MSVC setup failed.'
             foreach ($setting in $settings) {
-                if ($setting -match '\A(PATH|INCLUDE|LIB|LIBPATH|VCToolsRedistDir|VCToolsInstallDir)=(.*)\z') {
+                if ($setting -match '\A(PATH|INCLUDE|LIB|LIBPATH|VCToolsRedistDir|VCToolsInstallDir|VSCMD_VER|VSCMD_ARG_TGT_ARCH|WindowsSdkDir|WindowsSDKVersion)=(.*)\z') {
                     [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2])
                 }
             }
@@ -142,6 +142,27 @@ try {
             Assert-NormalPath $crt
             Require ([IO.Directory]::Exists($crt)) 'The selected toolset has no matching x64 CRT directory.'
             Pass ('Visual Studio active x64 toolset ' + $kitName + ' uses ' + $family)
+            $maintained = $Mode -ceq 'Maintained'
+            $candidate = $env:CHRONOS_VERIFY_OTP_ROOT
+            if ($maintained) {
+                $phase = 'maintained crypto preflight before source transfer'
+                $builder = Join-Path $PSScriptRoot 'Build-MaintainedOtpCrypto.ps1'
+                $candidate = Join-Path $BuildRoot 'maintained-otp'
+                $otpSource = Join-Path $BuildRoot 'otp_src_28.3.1.tar.gz'
+                $sslSource = Join-Path $BuildRoot 'openssl-3.5.10.tar.gz'
+                $params = @{
+                    OtpRoot = $env:CHRONOS_VERIFY_OTP_ROOT
+                    OtpSourceArchive = $otpSource
+                    OpenSslSourceArchive = $sslSource
+                    OutputRoot = $candidate
+                    VcRedist = $crt
+                }
+                try { & $builder @params -PreflightOnly -WorkRoot (Join-Path $BuildRoot 'crypto-preflight') }
+                catch {
+                    [Console]::Error.WriteLine('BLOCKED: maintained prerequisites before source transfer')
+                    exit 78
+                }
+            }
             foreach ($name in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')) {
                 $dll = Join-Path $crt $name
                 $phase = $name + ' staged PE x64'
@@ -163,14 +184,42 @@ try {
                 Require ($meta.FileMajorPart -eq 14 -and $meta.FileMinorPart -ge $compilerVersion.Minor) 'The CRT predates the active toolset.'
                 Pass ($name + ' version ' + $meta.FileMajorPart + '.' + $meta.FileMinorPart + '.' + $meta.FileBuildPart + '.' + $meta.FilePrivatePart + ' Microsoft Authenticode Valid')
             }
+            if ($maintained) {
+                $curl = Join-Path ([Environment]::SystemDirectory) 'curl.exe'
+                $phase = 'pinned OTP source HTTPS and SHA-256'
+                & $curl --disable --proto '=https' --proto-redir '=https' --fail --silent --location --connect-timeout 15 --max-time 100 --output $otpSource 'https://github.com/erlang/otp/releases/download/OTP-28.3.1/otp_src_28.3.1.tar.gz'
+                Require ($LASTEXITCODE -eq 0 -and (Get-Hash $otpSource) -ceq
+                    'faf7293df4aaf13ae297508597d3f758353b952dcc99dd88483993cd0548ea12') 'OTP source transfer or digest failed.'
+                $phase = 'pinned maintained OpenSSL source HTTPS and SHA-256'
+                & $curl --disable --proto '=https' --proto-redir '=https' --fail --silent --location --connect-timeout 15 --max-time 100 --output $sslSource 'https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz'
+                Require ($LASTEXITCODE -eq 0 -and (Get-Hash $sslSource) -ceq
+                    '809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03') 'OpenSSL source transfer or digest failed.'
+                $phase = 'native maintained OpenSSL and OTP build and KAT'
+                & $builder @params -WorkRoot (Join-Path $BuildRoot 'crypto-build')
+            }
             $phase = 'pinned Rust 1.89.0 install'
             Invoke-Native rustup @('toolchain','install',$env:RUSTUP_TOOLCHAIN,'--profile','minimal','--no-self-update')
-            $phase = 'pinned Hex and Rebar setup'
-            Invoke-Native mix @('archive.install',$env:CHRONOS_VERIFY_HEX,'--force')
-            Invoke-Native mix @('local.rebar','rebar3',$env:CHRONOS_VERIFY_REBAR,'--force')
-            $phase = 'official OTP, Elixir, Rust build and native staged self-test'
-            & (Join-Path $env:CHRONOS_VERIFY_REPO 'windows/Build-Trial.ps1') -Id trial-a -Output (Join-Path $BuildRoot 'trial-a.zip') -VcRedist $crt | Out-Null
-            Pass 'Actual unsigned Windows package built and staged native release self-test passed'
+            $phase = 'pinned Hex and Rebar setup for selected OTP'
+            $oldPath = $env:PATH
+            $archiveName = if ($maintained) { 'maintained-trial.zip' } else { 'stock-debug-trial.zip' }
+            $builtArchive = Join-Path $BuildRoot $archiveName
+            try {
+                $env:PATH = (Join-Path $candidate 'bin') + ';' + $oldPath
+                Invoke-Native mix @('archive.install',$env:CHRONOS_VERIFY_HEX,'--force')
+                Invoke-Native mix @('local.rebar','rebar3',$env:CHRONOS_VERIFY_REBAR,'--force')
+                $phase = if ($maintained) { 'single maintained unsigned package build' } else { 'stock app-only unsigned package build' }
+                & (Join-Path $env:CHRONOS_VERIFY_REPO 'windows/Build-Trial.ps1') -Id trial-a -Output $builtArchive -VcRedist $crt -VerificationMarkers | Out-Null
+            } finally { $env:PATH = $oldPath }
+            if (-not $maintained) {
+                Pass 'Stock app-only package passed staged native checks. Unsupported crypto blocks distribution'
+                break
+            }
+            $phase = 'maintained package private extraction and native KAT'
+            $releaseRoot = Join-Path $BuildRoot 'maintained-release'
+            Initialize-PrivateDirectory $releaseRoot
+            [void] (Read-Package $builtArchive (Get-Hash $builtArchive) $releaseRoot)
+            & (Join-Path $PSScriptRoot 'Test-PackagedOtpCrypto.ps1') -ReleaseRoot $releaseRoot -OtpRoot $candidate -ProbeRoot (Join-Path $BuildRoot 'crypto-package-probe')
+            Pass 'Maintained unsigned package passed staged native checks and actual packaged crypto KAT'
         }
         'Lifecycle' {
             $phase = 'standard-user host isolation and real unsigned install'

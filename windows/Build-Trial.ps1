@@ -1,21 +1,45 @@
 param(
     [Parameter(Mandatory=$true)][string] $Id,
     [Parameter(Mandatory=$true)][string] $Output,
-    [Parameter(Mandatory=$true)][string] $VcRedist
+    [Parameter(Mandatory=$true)][string] $VcRedist,
+    [switch] $VerificationMarkers
 )
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-. (Join-Path $repo 'priv/windows/Security.ps1')
-. (Join-Path $PSScriptRoot 'Package.ps1')
-[void] (Get-LocalProfile)
-Assert-Id $Id
-$Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
-$VcRedist = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VcRedist)
-if ([IO.Path]::GetExtension($Output) -ine '.zip' -or [IO.File]::Exists($Output)) {
-    throw 'Choose a new .zip output file in an existing directory.'
+$script:BuildTrialPhase = $null
+function Complete-BuildPhase {
+    if ($VerificationMarkers -and $script:BuildTrialPhase) {
+        [Console]::WriteLine(('PASS: Windows package ' + $script:BuildTrialPhase))
+    }
+    $script:BuildTrialPhase = $null
 }
-Assert-NormalPath $Output
-Assert-NormalPath $VcRedist
+function Start-BuildPhase([string] $Name) {
+    Complete-BuildPhase
+    $script:BuildTrialPhase = $Name
+}
+function Write-BuildBlocker {
+    if ($VerificationMarkers -and $script:BuildTrialPhase) {
+        [Console]::Error.WriteLine(('BLOCKED: Windows package ' + $script:BuildTrialPhase))
+    }
+}
+
+Start-BuildPhase 'initial x64 host and private input paths'
+try {
+    . (Join-Path $repo 'priv/windows/Security.ps1')
+    . (Join-Path $PSScriptRoot 'Package.ps1')
+    [void] (Get-LocalProfile)
+    Assert-Id $Id
+    $Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+    $VcRedist = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VcRedist)
+    if ([IO.Path]::GetExtension($Output) -ine '.zip' -or [IO.File]::Exists($Output)) {
+        throw 'Choose a new .zip output file in an existing directory.'
+    }
+    Assert-NormalPath $Output
+    Assert-NormalPath $VcRedist
+} catch {
+    Write-BuildBlocker
+    throw
+}
 
 function Run-Native([string] $Command, [string[]] $Arguments) {
     & $Command @Arguments
@@ -27,11 +51,13 @@ $stage = Join-Path $repo ('_build/windows trial ' + [Guid]::NewGuid().ToString('
 $priorMix = $env:MIX_ENV
 $priorTarget = $env:CARGO_BUILD_TARGET
 try {
+    Start-BuildPhase 'clean Git source'
     $source = & git rev-parse HEAD
     if ($LASTEXITCODE -ne 0 -or $source -cnotmatch '\A[0-9a-f]{40}\z' -or
         @(& git status --porcelain).Count -ne 0 -or $LASTEXITCODE -ne 0) {
         throw 'Build from a clean Git checkout.'
     }
+    Start-BuildPhase 'official pinned OTP Elixir Rust and x64 target'
     $toolVersions = @{}
     foreach ($line in (Get-Content -LiteralPath '.tool-versions')) {
         $parts = $line -split ' ', 2
@@ -51,10 +77,15 @@ try {
     Run-Native elixir @($checkOtp, $toolVersions.erlang)
     $env:MIX_ENV = 'prod'
     $env:CARGO_BUILD_TARGET = 'x86_64-pc-windows-msvc'
+    Start-BuildPhase 'locked native Cargo tests'
     Run-Native cargo @('test', '--locked', '--target', $env:CARGO_BUILD_TARGET, '--manifest-path', 'native/chronos_dsp/Cargo.toml')
+    Start-BuildPhase 'locked production dependency resolution'
     Run-Native mix @('deps.get', '--only', 'prod', '--check-locked')
+    Start-BuildPhase 'pinned design token check'
     Run-Native mix @('tokens.check')
+    Start-BuildPhase 'production compilation'
     Run-Native mix @('compile', '--force', '--warnings-as-errors')
+    Start-BuildPhase 'Mix release assembly and Windows ERTS layout'
     Run-Native mix @('release', 'chronos', '--path', $stage)
     $app = @(Get-ChildItem -LiteralPath (Join-Path $stage 'lib') -Directory -Filter 'chronos-*')
     $vm = @(Get-ChildItem -LiteralPath $stage -Directory -Filter 'erts-*')
@@ -64,6 +95,7 @@ try {
     # A developer OTP installation can contain an absolute install path here.
     # erl.exe derives its bindir from its own location when no INI is present.
     if ([IO.File]::Exists($ertsIni)) { [IO.File]::Delete($ertsIni) }
+    Start-BuildPhase 'signed x64 Microsoft CRT staging'
     $redist = @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')
     foreach ($item in $redist) {
         $sourceDll = Join-Path $VcRedist $item
@@ -75,6 +107,7 @@ try {
         }
         [IO.File]::Copy($sourceDll, (Join-Path $bin $item), $true)
     }
+    Start-BuildPhase 'x64 launcher and private NTFS helper compilation'
     $exe = Join-Path $stage 'bin/ChronosStudio.exe'
     $compiler = Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     Run-Native $compiler @('/nologo', '/target:exe', '/platform:x64', '/optimize+', ('/out:' + $exe),
@@ -89,6 +122,7 @@ try {
     [IO.File]::Copy($exe, $support)
     Assert-PeX64 $support
     [IO.File]::Copy((Join-Path $PSScriptRoot 'Test-Release.ps1'), (Join-Path $stage 'Test-Release.ps1'))
+    Start-BuildPhase 'public example and dependency inventory staging'
     $examples = Join-Path $stage 'examples'
     $notices = Join-Path $stage 'notices'
     [void] [IO.Directory]::CreateDirectory($examples)
@@ -101,9 +135,38 @@ try {
     $namedScenes = Join-Path $app[0].FullName 'priv/scenes'
     if ([IO.Directory]::Exists($namedScenes)) { throw 'Refusing to bundle local named scenes; use a pristine build clone.' }
 
-    & (Join-Path $PSScriptRoot 'Test-Release.ps1') -Release $stage
+    Start-BuildPhase 'native staged NIF loopback replay and support self-test'
+    try { & (Join-Path $PSScriptRoot 'Test-Release.ps1') -Release $stage }
+    catch {
+        if ($VerificationMarkers) {
+            $known = @{
+                'Windows native DSP/listener check failed.' = 'native DSP and listener startup'
+                'Windows native wall-pair replay failed.' = 'native wall replay process'
+                'Windows replay did not report the expected native tick-7 result.' = 'native wall frame contract'
+                'The packaged wall exercise did not produce the expected path changes.' = 'wall propagation path changes'
+                'The packaged CLI did not preserve invalid-input exit 2.' = 'invalid headless input exit code'
+                'The packaged read-only support preview failed.' = 'read-only support preview'
+                'Support preview was not the expected redacted native result.' = 'support preview allowlist'
+                'The packaged support command accepted an untrusted update.' = 'unsigned update refusal exit code'
+                'Unexpected support trust result.' = 'unsigned update refusal status'
+                'Could not create private storage acceptance fixture.' = 'private NTFS fixture setup'
+                'The packaged CLI could not write a Windows output file.' = 'native private CLI output'
+                'The packaged CLI could not replace a distinct existing Windows output safely.' = 'native CLI replacement'
+                'The packaged CLI did not refuse to overwrite its input project.' = 'source project overwrite refusal'
+                'Exclusive publication did not preserve both the candidate and known-good destination.' = 'exclusive NTFS publication'
+            }
+            $detail = $known[$_.Exception.Message]
+            if ($detail) { [Console]::Error.WriteLine(('BLOCKED: Windows staged check ' + $detail)) }
+        }
+        throw
+    }
+    Start-BuildPhase 'verified manifest and unsigned ZIP writing'
     $digest = Write-Package $stage $Output $Id $source
+    Complete-BuildPhase
     Write-Output "Unsigned local Windows trial $Id. SHA-256 (integrity only): $digest"
+} catch {
+    Write-BuildBlocker
+    throw
 } finally {
     $env:MIX_ENV = $priorMix
     $env:CARGO_BUILD_TARGET = $priorTarget
