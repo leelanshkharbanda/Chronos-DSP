@@ -151,20 +151,21 @@ try {
     Write-Output 'PASS: pinned native tool layout with one OTP launcher and one Mix entry'
     $env:PATH = $erl[0].Directory.FullName + ';' + $mix[0].Directory.FullName + ';' + $env:PATH
 
-    $hex = Join-Path $tools 'hex-2.8.0.ez'
-    $rebar = Join-Path $tools 'rebar3-3.22.0'
-    $phase = 'pinned Hex archive download and checksum'
-    Receive-Pinned 'https://builds.hex.pm/installs/1.16.0/hex-2.8.0.ez' $hex 'eebc19185a25541c5c6e99130a023d393ae3b414fad3f72ee49b86ac260c4c6f618c5271c6a0ac2a58dc315c78350958acb735c3bc53476c3099a2aef19d7ec8'
-    $phase = 'pinned Rebar archive download and checksum'
-    Receive-Pinned 'https://builds.hex.pm/installs/1.15.0-rc.0/rebar3-3.22.0' $rebar '7e000ef1ba7f827e6dbae120aa3a19cf25d277d00fc280a142ff19e9b11f378423122cba475a2b6735ffbf80d011e9b5dbccb720afb0dc07c5ad5cd5d20cdb8b'
-    Write-Output 'PASS: pinned Hex and Rebar SHA-512'
-    $env:CHRONOS_VERIFY_HEX = $hex
-    $env:CHRONOS_VERIFY_REBAR = $rebar
+    $hexSource = Join-Path $tools 'hex-source.tar.gz'
+    $rebar = Join-Path $tools 'rebar3'
+    $phase = 'official immutable Hex 2.8.0 source download and checksum'
+    Receive-Pinned 'https://codeload.github.com/hexpm/hex/tar.gz/a0e90d9519aebef0bc49b679a8caa9869e76b1e3' $hexSource 'f8325b410131753aba91b28b341cac0b375a3f8f48db6560f58804135f8fa963'
+    $phase = 'official Rebar 3.25.1 OTP28 compatible download and checksum'
+    Receive-Pinned 'https://github.com/erlang/rebar3/releases/download/3.25.1/rebar3' $rebar '924576737f0d3098e1fa4691e6f542bf61036d234c61ebdc18aafef8e2bccf67'
+    Write-Output 'PASS: immutable official Hex source and Rebar 3.25.1 SHA-256'
     $env:CHRONOS_VERIFY_REPO = $repo
     $env:CHRONOS_VERIFY_OTP_ROOT = $erl[0].Directory.Parent.FullName
     $env:MIX_HOME = Join-Path $tools 'mix'
     $env:HEX_HOME = Join-Path $tools 'hex'
     $env:RUSTUP_TOOLCHAIN = '1.89.0-x86_64-pc-windows-msvc'
+
+    $phase = 'isolated Windows BEAM tool and dependency preflight'
+    Invoke-Proof (Join-Path $PSScriptRoot 'Test-PinnedBeamBootstrap.ps1') BeamTools
     # The isolated user has read-only access to the fixture, no access to build tools.
     $stockDebug = $false
     $phase = 'protected maintained crypto and unsigned Windows package'
@@ -198,7 +199,7 @@ try {
 } catch {
     $reason = $_.Exception.Message
     if ($reason -ceq 'Windows maintained crypto prerequisites blocked.') { throw $reason }
-    if ($reason -cmatch '\AWindows proof failed at (Host|Lifecycle|Maintained|StockDebug)\. ([A-Za-z0-9_ ,.+:()/-]*)\z') { throw $reason }
+    if ($reason -cmatch '\AWindows proof failed at (Host|Lifecycle|Maintained|StockDebug|BeamTools)\. ([A-Za-z0-9_ ,.+:()/-]*)\z') { throw $reason }
     $safe = if ($reason -cmatch '\APinned download exit code [0-9]{1,3}\.\z' -or
         $reason -in @('Official distribution checksum mismatch.', 'Unexpected pinned OTP or Elixir archive layout.',
             'The tool pin manifest must be reviewed when .tool-versions changes.')) { ' ' + $reason } else { '' }

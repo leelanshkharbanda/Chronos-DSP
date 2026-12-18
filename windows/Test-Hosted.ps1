@@ -206,14 +206,11 @@ try {
             }
             $phase = 'pinned Rust 1.89.0 install'
             Invoke-Native rustup @('toolchain','install',$env:RUSTUP_TOOLCHAIN,'--profile','minimal','--no-self-update')
-            $phase = 'pinned Hex and Rebar setup for selected OTP'
             $oldPath = $env:PATH
             $archiveName = if ($maintained) { 'maintained-trial.zip' } else { 'stock-debug-trial.zip' }
             $builtArchive = Join-Path $BuildRoot $archiveName
             try {
                 $env:PATH = (Join-Path $candidate 'bin') + ';' + $oldPath
-                Invoke-Native mix @('archive.install',$env:CHRONOS_VERIFY_HEX,'--force')
-                Invoke-Native mix @('local.rebar','rebar3',$env:CHRONOS_VERIFY_REBAR,'--force')
                 $phase = if ($maintained) { 'single maintained unsigned package build' } else { 'stock app-only unsigned package build' }
                 & (Join-Path $env:CHRONOS_VERIFY_REPO 'windows/Build-Trial.ps1') -Id trial-a -Output $builtArchive -VcRedist $crt -VerificationMarkers | Out-Null
             } finally { $env:PATH = $oldPath }
