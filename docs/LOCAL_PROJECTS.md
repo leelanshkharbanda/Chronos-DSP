@@ -73,7 +73,22 @@ On Windows the trusted launcher must select a private directory with an
 appropriate inherited ACL. Windows and Linux behavior, power-loss durability,
 and long-running storage use still need qualification.
 
-The store does not schedule writes or add Studio controls. The desktop adapter
-still needs a debounced autosave trigger after committed edits, a write-status
-indicator, a project picker, and explicit recovery and Save As actions. Do not
-schedule an autosave for every simulation tick.
+## Using projects in Studio
+
+The authenticated desktop launcher opens **Projects**. New starts a paused
+workbench; Open shows the manual save and any backup or recovery copy. Recent
+saves are ordered by the saved snapshot's modification time. The public site
+does not expose project routes.
+
+**Save** commits the current project, including its cases and notes.
+**Save As** writes a new local project. To store a particular playback frame,
+use **Capture frame as new case**; walking the timeline alone does not edit or
+autosave the project. Confirmed input changes and notes schedule a debounced
+recovery write without replacing the manual save. If another tab wrote the
+same project, reopen the saved version or use Save As instead of overwriting it.
+
+**Recover as copy** compares the newest autosave with the manual save and
+opens a new ID, keeping both originals. **Restore backup as copy** follows
+the same rule. Import makes a new project; Export saved JSON exports the
+offered manual revision only and leaves local names and notes on this computer.
+The first portable format has no older schema to migrate.

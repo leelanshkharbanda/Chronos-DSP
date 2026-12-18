@@ -95,6 +95,7 @@ def smoke(original, root):
     assert not listening(port) and not opened.exists()
     assert_mode(data, 0o700)
     assert_mode(data / "scenes", 0o700)
+    assert_mode(data / "projects", 0o700)
     assert_mode(data / "launch.key", 0o600)
     assert not (root / "Wrong Scene Folder").exists()
     assert not any(temp.iterdir()), "check left temporary release state"
@@ -147,7 +148,7 @@ def smoke(original, root):
             grant = parts.fragment
             assert grant and grant not in stdout_path.read_text()
 
-            for path in ("/", "/readyz", "/api/scenes"):
+            for path in ("/", "/readyz", "/api/scenes", "/studio/projects"):
                 assert request(port, path)[0] == 403, f"anonymous access to {path}"
             assert request(port, "/desktop", headers={"Host": f"localhost:{port}"})[0] == 403
             assert check_upgrade(port, "/live/websocket", origin) == 403
@@ -175,6 +176,9 @@ def smoke(original, root):
             cookie = cookie_header.split(";", 1)[0]
             status, headers, html = request(port, "/", headers={"Cookie": cookie})
             assert status == 200 and '/assets/app.js' in html
+            status, private_headers, projects = request(port, "/studio/projects", headers={"Cookie": cookie})
+            assert status == 200 and 'id="project-new"' in projects, projects
+            assert private_headers["cache-control"] == "no-store"
             assert request(port, "/readyz", headers={"Cookie": cookie})[0] == 200
             assert request(port, "/api/scenes", headers={"Cookie": cookie})[0] == 200
             assert request(port, "/api/scenes", "POST", {"Cookie": cookie, "Origin": "https://example.test"}, "{}")[0] == 403

@@ -17,6 +17,7 @@ defmodule ChronosWeb.LocalProjects.Components do
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="csrf-token" content={@csrf} />
         <title>Projects · Chronos Studio</title>
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="stylesheet" href="/assets/app.css" />
@@ -174,7 +175,7 @@ defmodule ChronosWeb.LocalProjects.Components do
         <div><dt>Case</dt><dd><%= @item.id %></dd></div>
         <div><dt>Scenario</dt><dd><%= @item.settings.scenario %></dd></div>
         <div><dt>Checkpoint</dt><dd>Tick <%= @item.settings.tick %> · receiver <%= @item.receiver_id %></dd></div>
-        <div><dt>Walls</dt><dd><%= length(@item.checkpoint.world.walls) %></dd></div>
+        <div><dt>Walls</dt><dd><%= map_size(@item.checkpoint.world.walls) %></dd></div>
         <div><dt>Effective seed</dt><dd><%= @item.expected["effective_seed"] %></dd></div>
         <div><dt>Notes</dt><dd class="project-notes-preview"><%= empty_notes(@version.snapshot.notes) %></dd></div>
       </dl>
