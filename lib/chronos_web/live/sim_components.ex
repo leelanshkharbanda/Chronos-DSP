@@ -243,6 +243,16 @@ defmodule ChronosWeb.SimComponents do
         </div>
       </div>
 
+      <div class="bench-wave-controls" data-bench-wave-controls hidden>
+        <span data-bench-wave-status></span>
+        <span data-bench-wave-baseline></span>
+        <label for="bench-wave-cursor">Sample</label>
+        <input type="range" id="bench-wave-cursor" min="0" max="0" value="0" disabled />
+        <span data-bench-wave-value></span>
+        <button type="button" class="button ghost small" data-bench-wave-table aria-controls="bench-wave-numerical" aria-pressed="false">Waveform table</button>
+        <button type="button" class="button ghost small" data-bench-wave-export disabled>Export waveform CSV</button>
+      </div>
+
       <div id="dsp-charts" phx-hook="DspCharts" phx-update="ignore" class="chart-grid" data-telemetry-mode="overview">
         <figure class="chart-card" data-chart="constellation">
           <figcaption><span>Constellation</span><span class="chart-badge" data-chart-badge="constellation">QPSK</span></figcaption>
@@ -251,6 +261,13 @@ defmodule ChronosWeb.SimComponents do
         <figure class="chart-card" data-chart="waveform">
           <figcaption><span>Waveform</span><span class="chart-badge" data-chart-badge="waveform">time</span></figcaption>
           <div id="chart-waveform" class="chart"></div>
+          <div id="bench-wave-numerical" class="bench-wave-numerical" tabindex="0" role="region" aria-label="Waveform data" hidden>
+            <table>
+              <caption>I samples · renderer amplitude</caption>
+              <thead><tr><th scope="col">Sample</th><th scope="col">Displayed I</th><th scope="col">Pinned I</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </figure>
         <figure class="chart-card" data-chart="spectrum">
           <figcaption><span>Spectrum</span><button type="button" class="button ghost small" data-waterfall-toggle aria-pressed="false">Waterfall</button><span class="chart-badge" data-chart-badge="spectrum">dB</span></figcaption>

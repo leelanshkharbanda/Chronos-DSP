@@ -2,6 +2,7 @@
 
 import { pathHexColor } from "./shared.js";
 import { mountWaterfall } from "./waterfall.js";
+import { BenchWaveEvidence } from "./bench_wave_evidence.js";
 
 // ECharts theme, generated from scripts/tokens.json by `mix tokens`.
 // <generated: tokens>
@@ -383,11 +384,18 @@ export const DspCharts = {
 
     const telemetryRoot = this.el.closest(".telemetry") || this.el;
     this._telemetryRoot = telemetryRoot;
+    this.waveEvidence = this.el.closest(".measurement-shell") ? new BenchWaveEvidence(telemetryRoot, {
+      showWaveform: () => telemetryRoot.querySelector('[data-telemetry-tab="waveform"]')?.click(),
+      paint: () => this.paintBenchWaveform(),
+      announce: (message) => window.toast?.(message)
+    }) : null;
+    this.waveEvidence?.setMode(this.el.dataset.telemetryMode);
     this._boundDockClick = (event) => {
       const tabBtn = event.target.closest("button[data-telemetry-tab]");
       if (tabBtn) {
         const tab = tabBtn.dataset.telemetryTab;
         this.el.dataset.telemetryMode = tab;
+        this.waveEvidence?.setMode(tab);
         telemetryRoot.querySelectorAll("button[data-telemetry-tab]").forEach((btn) => {
           const isActive = btn === tabBtn;
           btn.classList.toggle("is-active", isActive);
@@ -401,6 +409,10 @@ export const DspCharts = {
       }
       const freezeBtn = event.target.closest("button[data-telemetry-freeze]");
       if (freezeBtn) {
+        if (this.waveEvidence) {
+          this.waveEvidence.toggleFreeze();
+          return;
+        }
         const isFrozen = freezeBtn.getAttribute("aria-pressed") === "true";
         if (!isFrozen) {
           const dspF = (this._lastFrame && this._lastFrame.dsp) || {};
@@ -534,6 +546,16 @@ export const DspCharts = {
     };
     window.addEventListener("chronos:path-hover", this._boundPathHover);
 
+    this.handleEvent("sim_history_reset", () => {
+      this.clearHistory();
+      this.waveEvidence?.invalidate("missing");
+    });
+    this.handleEvent("bench_measurement_stale", () => this.waveEvidence?.invalidate());
+    this.handleEvent("sim_frame", (frame) => {
+      this.waveEvidence?.observe(frame);
+      this.onFrame(frame);
+    });
+
     if (!window.echarts) {
       this.el.querySelectorAll(".chart").forEach((el) => {
         el.textContent = "Chart library failed to load.";
@@ -593,9 +615,6 @@ export const DspCharts = {
     if (pdpChart) {
       this._pdpMouseout = () => {};
     }
-
-    this.handleEvent("sim_history_reset", () => this.clearHistory());
-    this.handleEvent("sim_frame", (frame) => this.onFrame(frame));
 
     if (typeof ResizeObserver !== "undefined") {
       this.observers = [];
@@ -721,7 +740,9 @@ export const DspCharts = {
 
     const dsp = frame.dsp || {};
     const constellation = dsp.constellation || [];
-    const waveform = (dsp.waveform || []).map((value, index) => [index, value]);
+    const waveform = this.waveEvidence
+      ? this.waveEvidence.trace?.points || []
+      : (dsp.waveform || []).map((value, index) => [index, value]);
     const spectrumRaw = dsp.spectrum || [];
     const sampleRate = this.resolveSampleRate(frame);
     // SimFrame.spectrum/2 returns a full N-point DFT in bin order (0..N-1);
@@ -865,7 +886,9 @@ export const DspCharts = {
       });
     }
     const waveformEl = document.getElementById("chart-waveform");
-    if (this.charts.waveform && waveformEl && waveformEl.clientWidth >= 8) {
+    if (this.waveEvidence) {
+      this.paintBenchWaveform();
+    } else if (this.charts.waveform && waveformEl && waveformEl.clientWidth >= 8) {
       this.charts.waveform.setOption({ series: [{ data: waveform }, { data: this._frozen ? this._frozen.waveform : [] }] });
     }
     // Spectrum peak for markPoint and badge.
@@ -1065,6 +1088,34 @@ export const DspCharts = {
     return 48000;
   },
 
+  paintBenchWaveform() {
+    const evidence = this.waveEvidence;
+    const chart = this.charts?.waveform;
+    const element = document.getElementById("chart-waveform");
+    if (!evidence || !chart || !element || element.clientWidth < 8) return;
+    chart.setOption({
+      series: [
+        {
+          name: "V · Displayed",
+          smooth: false,
+          data: evidence.trace?.points || [],
+          markLine: {
+            silent: true,
+            symbol: "none",
+            label: { show: false },
+            lineStyle: { color: ECHARTS_THEME.axis.label, type: "dotted" },
+            data: evidence.trace ? [{ xAxis: evidence.index }] : []
+          }
+        },
+        { name: "B · Pinned", smooth: false, data: evidence.reference?.points || [] }
+      ]
+    });
+  },
+
+  disconnected() {
+    this.waveEvidence?.invalidate();
+  },
+
   optionsFor(id) {
     const base = {
       animation: 0,
@@ -1185,7 +1236,7 @@ export const DspCharts = {
             const pair = Array.isArray(d) ? d : params.value;
             const x = pair ? pair[0] : null;
             const y = pair ? pair[1] : null;
-            const liveRate = this.currentSampleRate;
+            const liveRate = this.waveEvidence?.trace?.rate || this.currentSampleRate;
             const timeMs = x != null && liveRate ? (Number(x) / liveRate) * 1000 : null;
             const head = timeMs != null && Number.isFinite(timeMs) ? `t ${fmtNum(timeMs, 3)} ms<br/>` : "";
             return `${head}amp ${fmtNum(y, 4)}`;
@@ -1193,7 +1244,7 @@ export const DspCharts = {
         },
         xAxis: {
           type: "value",
-          name: "",
+          name: this.waveEvidence ? "Sample index" : "",
           nameLocation: "end",
           nameGap: 8,
           nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
@@ -1209,7 +1260,7 @@ export const DspCharts = {
         yAxis: {
           type: "value",
           scale: true,
-          name: "",
+          name: this.waveEvidence ? "I amplitude" : "",
           splitNumber: 2,
           axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }
@@ -1576,6 +1627,8 @@ export const DspCharts = {
   },
 
   destroyed() {
+    this.waveEvidence?.destroy();
+    this.waveEvidence = null;
     this._frozen = null;
     if (this.observers && this.observers.length) {
       this.observers.forEach((obs) => obs.disconnect());

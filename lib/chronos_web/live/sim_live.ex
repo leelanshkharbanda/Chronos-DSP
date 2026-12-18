@@ -152,7 +152,11 @@ defmodule ChronosWeb.SimLive do
         other -> "Simulation stopped: #{inspect(other)}"
       end
 
-    socket = assign(socket, sim: nil, sim_ref: nil, running: false)
+    socket =
+      socket
+      |> assign(sim: nil, sim_ref: nil, running: false)
+      |> push_event("bench_measurement_stale", %{})
+
     {:noreply, if(message, do: put_error(socket, message), else: socket)}
   end
 

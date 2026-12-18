@@ -3526,3 +3526,31 @@ html[data-bench-inspector="closed"] .measurement-shell .rail-splitter { display:
     grid-template-columns: var(--bench-spine-width) minmax(0, 1fr);
   }
 }
+
+.bench-wave-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 11px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-divider);
+}
+
+.bench-wave-controls[hidden], .bench-wave-numerical[hidden] { display: none; }
+
+.bench-wave-controls [data-bench-wave-status] { color: var(--text-primary); }
+.bench-wave-controls label { margin-inline-start: auto; }
+.bench-wave-controls [data-bench-wave-value] { font: 12px var(--font-mono); }
+.bench-wave-controls input { width: 70px; }
+.bench-wave-controls[data-wave-state="frozen"] { border-left: 2px solid var(--accent-primary); }
+.bench-wave-controls[data-wave-state="stale"] { border-left: 2px solid var(--accent-warm); }
+
+#dsp-charts[data-bench-wave-table="true"] #chart-waveform { display: none; }
+.bench-wave-numerical { min-height: 0; overflow: auto; padding: 3px 8px; }
+.bench-wave-numerical table { width: 100%; border-collapse: collapse; text-align: start; font-size: 13px; }
+.bench-wave-numerical caption { text-align: start; color: var(--text-secondary); font-size: 12px; }
+.bench-wave-numerical th, .bench-wave-numerical td { padding: 3px 8px; text-align: start; border-bottom: 1px solid var(--border-divider); }
+.bench-wave-numerical td { font-variant-numeric: tabular-nums; font-family: var(--font-mono); }
+.bench-wave-numerical tr[data-current-sample] { background: var(--cyan-a14); outline: 1px solid var(--accent-primary); }

@@ -18,6 +18,7 @@ const UndoKeys = {
       pendingBaseline = null;
       publishBaselineCoverage(accepted?.coverage ?? null);
       benchViews.baseline = accepted?.view ?? null;
+      window.dispatchEvent(new CustomEvent("chronos:bench-baseline", { detail: accepted?.frame ?? null }));
       benchViews.variant = null;
       if (accepted?.view?.focusId === "wall-lab-pin") focusBench("wall-lab-add");
       toast(accepted?.coverage ? "Baseline pinned" : "Baseline pinned (link metrics only)");
@@ -30,6 +31,7 @@ const UndoKeys = {
       pendingBaseline = null;
       benchViews.baseline = null;
       benchViews.variant = null;
+      window.dispatchEvent(new CustomEvent("chronos:bench-baseline", { detail: null }));
       publishBaselineCoverage(null);
       toast("Baseline cleared");
     });
@@ -1329,6 +1331,7 @@ document.addEventListener("click", (event) => {
       pendingBaseline = {
         revision,
         coverage: current?.frameRevision === revision ? { ...current } : null,
+        frame: window.lastFrame?.frame_revision === revision ? window.lastFrame : null,
         view: captureBenchView(phxEl)
       };
     } else if (value === "bench_compare") {
