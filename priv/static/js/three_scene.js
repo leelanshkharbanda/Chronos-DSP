@@ -239,11 +239,9 @@ export const ThreeScene = {
     this.active = false;
     this.wanted = null;
     this.loading = false;
-    this.failed = false;
+    this.fallbackReason = null;
     this.hasFramed = false;
     this.userOrbited = false;
-    this.previousMode =
-      this.el.dataset.view && this.el.dataset.view !== "three_d" ? this.el.dataset.view : "top_down";
     this.pixelRatio = clamp(window.devicePixelRatio || 1, 1, 2.5);
     this.reducedMotion =
       typeof window.matchMedia === "function" &&
@@ -288,7 +286,7 @@ export const ThreeScene = {
     this.raycaster = null;
     this.materials = {};
     this.geometries = new Set();
-    this.note = this.el.querySelector(".scene-3d-note");
+    this.note = document.getElementById("stage-renderer-status");
     this.hint = this.el.querySelector(".scene-3d-hint");
     this.hudEl = this.el.querySelector(".scene-3d-hud");
     this.loadingEl = this.el.querySelector(".scene-3d-loading");
@@ -458,29 +456,17 @@ export const ThreeScene = {
     if (mode === "three_d") {
       this.activate();
     } else {
-      this.previousMode = mode;
       this.deactivate();
     }
   },
 
-  pushBackMode() {
-    this.pushEvent("view_mode", { mode: this.previousMode || "top_down" });
-  },
-
   activate() {
     this.wanted = "three_d";
-    if (this.failed) {
-      this.showFallback();
-      this.pushBackMode();
+    if (this.fallbackReason) {
+      this.showFallback(this.fallbackReason);
       return;
     }
     if (this.active) return;
-    if (!isWebGL2Available()) {
-      this.failed = true;
-      this.showFallback();
-      this.pushBackMode();
-      return;
-    }
     if (this.renderer) {
       this.active = true;
       this.show();
@@ -490,6 +476,10 @@ export const ThreeScene = {
       return;
     }
     if (this.loading) return;
+    if (!isWebGL2Available()) {
+      this.showFallback("WebGL2 is unavailable.");
+      return;
+    }
     this.loading = true;
     this.showLoading();
 
@@ -498,9 +488,7 @@ export const ThreeScene = {
         this.loading = false;
         if (this.wanted !== "three_d") return;
         if (!isWebGL2Available()) {
-          this.failed = true;
-          this.showFallback();
-          this.pushBackMode();
+          this.showFallback("WebGL2 is unavailable.");
           return;
         }
         this.THREE = THREE;
@@ -519,16 +507,14 @@ export const ThreeScene = {
         this.loading = false;
         console.error("3D scene failed to load:", error);
         if (this.wanted === "three_d") {
-          this.showFallback();
-          this.pushBackMode();
+          this.showFallback("The 3D view could not start.");
         }
       });
   },
 
   show() {
     this.el.hidden = false;
-    this.el.classList.remove("is-fallback");
-    if (this.note) this.note.hidden = true;
+    if (this.note) this.note.textContent = "";
     if (this.loadingEl) this.loadingEl.hidden = true;
     if (this.resetButton) this.resetButton.hidden = false;
     if (this.hudEl) this.hudEl.hidden = false;
@@ -539,8 +525,6 @@ export const ThreeScene = {
 
   showLoading() {
     this.el.hidden = false;
-    this.el.classList.remove("is-fallback");
-    if (this.note) this.note.hidden = true;
     if (this.loadingEl) this.loadingEl.hidden = false;
     if (this.resetButton) this.resetButton.hidden = true;
     if (this.hudEl) this.hudEl.hidden = true;
@@ -548,20 +532,15 @@ export const ThreeScene = {
     if (canvas2d) canvas2d.hidden = true;
   },
 
-  showFallback() {
-    this.el.hidden = false;
-    this.el.classList.add("is-fallback");
-    if (this.loadingEl) this.loadingEl.hidden = true;
-    if (this.resetButton) this.resetButton.hidden = true;
-    if (this.hudEl) this.hudEl.hidden = true;
-    const canvas2d = document.getElementById("sim-canvas");
-    if (canvas2d) canvas2d.hidden = false;
-    if (this.note) {
-      this.note.hidden = false;
-      this.note.textContent = isWebGL2Available()
-        ? "3D view failed to load — showing the Canvas 2D view."
-        : "3D view needs WebGL2, which this browser does not provide — showing the Canvas 2D view.";
-    }
+  showFallback(reason) {
+    const fromStage = this.el.contains(document.activeElement);
+    this.deactivate();
+    this.cancelCameraTween();
+    this.dragState = null;
+    if (this.note) this.note.textContent = reason + " Now showing the height-aware top-down view.";
+    const plan = document.querySelector("#sim-canvas canvas");
+    if (fromStage && plan?.tabIndex >= 0) plan.focus({ preventScroll: true });
+    this.pushEvent("view_mode", { mode: "top_down" });
   },
 
   deactivate() {
@@ -570,8 +549,6 @@ export const ThreeScene = {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = null;
     this.el.hidden = true;
-    this.el.classList.remove("is-fallback");
-    if (this.note) this.note.hidden = true;
     if (this.loadingEl) this.loadingEl.hidden = true;
     if (this.resetButton) this.resetButton.hidden = true;
     if (this.hudEl) this.hudEl.hidden = true;
@@ -590,6 +567,19 @@ export const ThreeScene = {
     this.renderer.setClearColor(SCENE3D_COLORS.background, 1);
     this.renderer.autoClear = false;
     this.el.appendChild(this.renderer.domElement);
+
+    this.onContextLost = () => {
+      this.fallbackReason = "The 3D graphics connection was lost.";
+      if (this.wanted === "three_d") this.showFallback(this.fallbackReason);
+    };
+    this.onContextRestored = () => {
+      this.fallbackReason = null;
+      if (this.note?.textContent.startsWith("The 3D graphics connection was lost.")) {
+        this.note.textContent = "3D is available again. Choose 3D when ready; the top-down view is unchanged.";
+      }
+    };
+    this.renderer.domElement.addEventListener("webglcontextlost", this.onContextLost);
+    this.renderer.domElement.addEventListener("webglcontextrestored", this.onContextRestored);
 
     this.labelRenderer = new this.CSS2DRenderer();
     this.labelRenderer.domElement.className = "scene-3d-labels";
@@ -3154,9 +3144,11 @@ export const ThreeScene = {
     Object.values(this.materials).forEach((material) => material.dispose());
     this.materials = {};
     if (this.renderer) {
+      const canvas = this.renderer.domElement;
+      canvas.removeEventListener("webglcontextlost", this.onContextLost);
+      canvas.removeEventListener("webglcontextrestored", this.onContextRestored);
       this.renderer.dispose();
       this.renderer.forceContextLoss();
-      const canvas = this.renderer.domElement;
       if (canvas && canvas.parentNode) canvas.parentNode.removeChild(canvas);
       this.renderer = null;
     }

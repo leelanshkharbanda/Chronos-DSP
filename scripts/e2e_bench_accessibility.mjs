@@ -40,7 +40,13 @@ async function openRF(page) {
   if (!(await tab.isVisible())) {
     await button(page, "Properties").press("Enter");
   }
-  await tab.press("Enter");
+  await tab.waitFor({ state: "visible" });
+  if (await tab.getAttribute("aria-selected") !== "true") {
+    const controls = page.getByRole("tab", { name: "Controls", exact: true });
+    await controls.press("Home");
+    await page.keyboard.press("End");
+  }
+  await page.locator("#rf-bench-title").waitFor({ state: "visible" });
 }
 
 async function contrast(control, property, limit, against = "self") {
@@ -105,6 +111,73 @@ async function qualifyInvalidRFContrast(page) {
     await contrast(input, "outlineColor", 3, "outside"),
   ];
   return Math.min(...ratios).toFixed(2);
+}
+
+async function tabTo(page, target, limit = 64) {
+  for (let index = 0; index < limit; index++) {
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  assert.fail("Keyboard Tab did not reach " + target);
+}
+
+const cameraOf = (stage) => stage.evaluate((element) => {
+  const data = {};
+  element.dispatchEvent(new CustomEvent("chronos:bench-view-capture", { detail: data }));
+  return data.three;
+});
+
+async function qualifyContextLoss(page, origin) {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await page.goto(origin + "/studio");
+  await tabTo(page, page.locator("#start-wall-lab"));
+  await page.keyboard.press("Enter");
+  await waitFrame(page, 7);
+
+  const stage = page.getByRole("application", { name: "Interactive 3D propagation stage" });
+  const webgl = stage.locator("canvas[data-engine]");
+  const fallback = page.getByLabel("Top-down view of the simulated scene", { exact: true });
+  await webgl.waitFor({ state: "visible" });
+  await tabTo(page, stage);
+  await page.keyboard.press("3");
+  await page.keyboard.press("]");
+  const camera = await cameraOf(stage);
+  assert(camera.selectedNode);
+  const before = await page.evaluate(() => ({
+    revision: window.lastFrame.frame_revision, tick: window.lastFrame.tick,
+    paths: window.lastFrame.paths, engine: window.lastFrame.metrics.radio.engine
+  }));
+  await webgl.evaluate((canvas) => {
+    const ctx = canvas.getContext("webgl2");
+    const extension = ctx?.getExtension("WEBGL_lose_context");
+    if (!extension) throw new Error("Browser must supply the real context loss extension");
+    window.__qaLostWebGL = { ctx, extension };
+    extension.loseContext();
+  });
+  await fallback.waitFor({ state: "visible" });
+  await page.getByRole("status").filter({ hasText: /3D graphics connection was lost/ }).waitFor();
+  assert(await fallback.evaluate((el) => el === document.activeElement));
+  assert(!await stage.isVisible());
+  assert.equal(await button(page, "Top-down").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(await page.evaluate(() => ({
+    revision: window.lastFrame.frame_revision, tick: window.lastFrame.tick,
+    paths: window.lastFrame.paths, engine: window.lastFrame.metrics.radio.engine
+  })), before, "a renderer failure must not remeasure or advance the experiment");
+  if (evidenceArg) await page.screenshot({ path: join(evidenceArg, "webgl-loss-paused-1600.png") });
+
+  await page.evaluate(() => window.__qaLostWebGL.extension.restoreContext());
+  await page.waitForFunction(() => !window.__qaLostWebGL.ctx.isContextLost());
+  assert(await fallback.isVisible(), "hardware recovery must not steal 2D focus");
+  await button(page, "3D").press("Enter");
+  await webgl.waitFor({ state: "visible" });
+  const restored = await cameraOf(stage);
+  for (const key of ["position", "target"]) {
+    assert(camera[key].every((value, index) => Math.abs(value - restored[key][index]) < 1e-9), key);
+  }
+  for (const key of ["zoom", "selectedNode", "focusedNode"]) assert.equal(restored[key], camera[key], key);
+  await waitFrame(page, 7);
+  checks.push("actual-webgl-loss-pause-focus-and-explicit-recovery");
 }
 
 async function main() {
@@ -190,6 +263,7 @@ async function main() {
     }
   }
   assert.deepEqual(failures, []);
+  await qualifyContextLoss(page, url.origin);
   assert.deepEqual(problems, []);
 }
 

@@ -120,6 +120,7 @@ defmodule ChronosWeb.SimComponents do
         <span><strong data-hud-capacity><%= format_capacity(health.capacity_mbps) %></strong></span>
       </div>
 
+      <p id="stage-renderer-status" class="stage-renderer-status" role="status" phx-update="ignore"></p>
       <div
         id="sim-canvas"
         class="scene-canvas"
@@ -145,7 +146,6 @@ defmodule ChronosWeb.SimComponents do
         </p>
         <p class="scene-3d-loading" role="status" hidden>Loading 3D...</p>
         <button type="button" class="scene-3d-reset" hidden>Reset view</button>
-        <p class="scene-3d-note" role="status" hidden></p>
       </div>
 
       <div :if={@show_tick} class="legend">

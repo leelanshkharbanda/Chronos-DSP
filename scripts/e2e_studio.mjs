@@ -132,9 +132,8 @@ async function checkThreeCanvas(page) {
     return {
       exists: true,
       hidden: el.hidden,
-      fallback: el.classList.contains("is-fallback"),
       note:
-        (el.querySelector(".scene-3d-note")?.textContent || "").trim() ||
+        (document.getElementById("stage-renderer-status")?.textContent || "").trim() ||
         (el.querySelector(".scene-3d-loading")?.textContent || "").trim() ||
         spans.join(" ").trim()
     };
@@ -153,20 +152,19 @@ async function checkThreeCanvas(page) {
           height: rect.height,
           drawingBufferWidth: canvas.width,
           drawingBufferHeight: canvas.height,
-          hidden: el.hidden,
-          fallback: el.classList.contains("is-fallback")
+          hidden: el.hidden
         };
       }),
     20000
   );
   if (!canvasInfo) {
     // No WebGL canvas: acceptable only when the stage explicitly fell back.
+    const note = await page.locator("#stage-renderer-status").textContent();
+    const fallback = note?.includes("top-down view");
     return check(
       "webgl.canvas",
-      stage.fallback,
-      stage.fallback
-        ? `fallback to Canvas 2D (${stage.note || "no canvas"})`
-        : `no 3D canvas and no fallback note (${stage.note || "empty"})`
+      fallback,
+      fallback ? `fallback to Canvas 2D (${note})` : `no 3D canvas and no fallback note (${stage.note || "empty"})`
     );
   }
 

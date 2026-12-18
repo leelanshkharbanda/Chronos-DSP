@@ -663,31 +663,17 @@ body.is-rail-dragging * {
   display: none;
 }
 
+.scene-canvas canvas:focus-visible,
+.scene-3d:focus-visible,
+.scene-3d canvas:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -3px;
+}
+
 .scene-3d canvas {
   display: block;
   width: 100%;
   height: 100%;
-}
-
-/* The fallback keeps the Canvas 2D stage and floats the explanation over it
-   as a pill, just above the legend. */
-.scene-3d.is-fallback {
-  position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: 52px;
-  z-index: 5;
-  display: flex;
-  justify-content: center;
-  border: 0;
-  background: transparent;
-  pointer-events: none;
-}
-
-.scene-3d.is-fallback .scene-3d-hint,
-.scene-3d.is-fallback .scene-3d-loading,
-.scene-3d.is-fallback .scene-3d-reset {
-  display: none;
 }
 
 .scene-3d-hint {
@@ -762,25 +748,18 @@ body.is-rail-dragging * {
   display: none;
 }
 
-.scene-3d-note {
-  position: absolute;
-  left: 50%;
-  bottom: 12px;
-  transform: translateX(-50%);
-  max-width: calc(100% - 24px);
+.stage-renderer-status {
   margin: 0;
-  padding: 7px 12px;
-  border: 1px solid var(--border-divider);
-  border-radius: 999px;
-  background: var(--bg-a88);
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-label);
-  line-height: 1.5;
+  padding: 5px 8px;
+  color: var(--text-primary);
+  border-inline-start: 2px solid var(--accent-warm);
+  background: var(--surface-panel);
+  font-size: 13px;
 }
-
-.scene-3d-note[hidden] {
-  display: none;
+.stage-renderer-status:empty {
+  position: absolute;
+  clip-path: inset(50%);
+  padding: 0;
 }
 
 /* 3D craft HUD (L4): quiet overlay controls inside the 3D stage. */
@@ -1006,15 +985,6 @@ body.is-rail-dragging * {
 
 .scene-3d-heat-probe[hidden] {
   display: none;
-}
-
-/* The fallback floats over the stage, so the note is the pill itself. */
-.scene-3d.is-fallback .scene-3d-note {
-  position: static;
-  transform: none;
-  max-width: 100%;
-  border-radius: 999px;
-  background: var(--bg-a88);
 }
 
 .legend {
@@ -3008,12 +2978,6 @@ textarea {
     min-height: 280px;
   }
 
-  .scene-3d.is-fallback {
-    left: 12px;
-    right: 12px;
-    bottom: 46px;
-  }
-
   .stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -3741,6 +3705,7 @@ html[data-bench-inspector="closed"] .measurement-shell .rail-splitter { display:
   html[data-bench-inspector="open"] .measurement-shell .scene-3d,
   html[data-bench-inspector="open"] .measurement-shell .scene-panel .panel-head,
   html[data-bench-inspector="open"] .measurement-shell .bench-path-legend,
+  html[data-bench-inspector="open"] .measurement-shell .stage-renderer-status,
   html[data-bench-inspector="open"] .measurement-shell .studio-lab-intro {
     margin-inline-end: var(--bench-drawer-occlusion);
   }
