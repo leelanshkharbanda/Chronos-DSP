@@ -6,7 +6,7 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 if [[ $# -ne 2 || ( $1 != --audit && $1 != --smoke ) ]]; then
-  printf 'Usage: %s {--audit|--smoke} RELEASE_DIR\n' "${0##*/}" >&2
+  printf 'Usage: %s {--audit|--smoke} RELEASE_DIR_OR_APP\n' "${0##*/}" >&2
   exit 2
 fi
 [[ $(uname -s) == Darwin ]] || fail "Run this check on macOS."
@@ -14,7 +14,17 @@ mode=$1
 input=$2
 while [[ $input == */ && $input != / ]]; do input=${input%/}; done
 [[ ! -L $input ]] || fail "Staged release root is a symlink."
-release=$(cd -- "$input" && pwd -P) || fail "Release directory is missing."
+package=$(cd -- "$input" && pwd -P) || fail "Release directory is missing."
+release=$package
+launcher=
+case "$package" in
+  *.app)
+    release="$package/Contents/Resources/chronos"
+    launcher="$package/Contents/MacOS/ChronosStudio"
+    [[ -x $launcher && -f $package/Contents/Info.plist ]] || fail "Incomplete Chronos Studio app bundle."
+    plutil -lint "$package/Contents/Info.plist" >/dev/null || fail "Invalid app bundle Info.plist."
+    ;;
+esac
 [[ -x $release/bin/chronos ]] || fail "Missing executable bin/chronos."
 [[ -r $release/releases/start_erl.data ]] || fail "Missing release version data."
 read -r erts version extra <<< "$(cat "$release/releases/start_erl.data")"
@@ -70,11 +80,12 @@ phoenix=$(check_framework phoenix.js "$release"/lib/phoenix-*/priv/static/phoeni
 live_view=$(check_framework phoenix_live_view.js "$release"/lib/phoenix_live_view-*/priv/static/phoenix_live_view.js) || exit 1
 
 # Validate the inputs before inspecting Mach-O files or copying the release.
-find "$release" \( -type f -o -type l \) -print0 > "$scratch/release-entries" ||
+find "$package" ! -type d -print0 > "$scratch/release-entries" ||
   fail "Could not traverse the entire staged release."
 while IFS= read -r -d '' entry; do
-  [[ ! -L $entry ]] || fail "Staged release contains a symlink: ${entry#"$release"/}."
-  [[ -r $entry ]] || fail "Staged release file is not readable: ${entry#"$release"/}."
+  [[ ! -L $entry ]] || fail "Staged release contains a symlink: ${entry#"$package"/}."
+  [[ -f $entry ]] || fail "Staged entry is not a regular file: ${entry#"$package"/}."
+  [[ -r $entry ]] || fail "Staged release file is not readable: ${entry#"$package"/}."
 done < "$scratch/release-entries"
 
 arch=arm64
@@ -88,6 +99,7 @@ is_arm64_macho() {
       END { exit !(headers == 1 && valid) }' <<< "$header"
 }
 
+[[ -z $launcher ]] || is_arm64_macho "$launcher" '^EXECUTE$' || fail "Studio launcher is not an arm64 Mach-O executable."
 is_arm64_macho "$release/$beam" '^EXECUTE$' || fail "ERTS is not an arm64 Mach-O executable."
 is_arm64_macho "$release/$nif" '^(DYLIB|BUNDLE)$' || fail "Rust DSP is not an arm64 Mach-O dylib or bundle."
 
@@ -105,16 +117,20 @@ if [[ $mode == --audit ]]; then
   count=0
   failures=0
   while IFS= read -r -d '' binary; do
-    [[ ! -L $binary ]] || fail "Staged release contains a symlink: ${binary#"$release"/}."
-    kind=$(file -b -- "$binary") || fail "Cannot inspect ${binary#"$release"/}."
+    [[ ! -L $binary ]] || fail "Staged release contains a symlink: ${binary#"$package"/}."
+    kind=$(file -b -- "$binary") || fail "Cannot inspect ${binary#"$package"/}."
     [[ $kind == *Mach-O* ]] || continue
     count=$((count + 1))
     if ! lipo "$binary" -verify_arch "$arch" 2>/dev/null; then
-      printf 'Wrong architecture: %s\n' "${binary#"$release"/}" >&2
+      printf 'Wrong architecture: %s\n' "${binary#"$package"/}" >&2
       failures=$((failures + 1))
       continue
     fi
     commands=$(otool -arch "$arch" -l "$binary") || fail "Cannot read Mach-O commands."
+    if grep -qE '^[[:space:]]*cmd LC_(RPATH|DYLD_ENVIRONMENT)$' <<< "$commands"; then
+      printf 'Unexpected runtime search path or embedded loader environment: %s\n' "${binary#"$package"/}" >&2
+      failures=$((failures + 1))
+    fi
     loads=$(awk '
       $1 == "cmd" { load = $2 ~ /^LC_(LOAD|LOAD_WEAK|LAZY_LOAD|REEXPORT|LOAD_UPWARD)_DYLIB$/ }
       load && $1 == "name" {
@@ -129,17 +145,17 @@ if [[ $mode == --audit ]]; then
           bundled="${binary%/*}/${path#@loader_path/}"
           if [[ -f $bundled && ! -L $bundled ]] &&
                dir=$(cd -- "${bundled%/*}" && pwd -P) &&
-               [[ $dir == "$release" || $dir == "$release/"* ]]; then
+               [[ $dir == "$package" || $dir == "$package/"* ]]; then
             if is_arm64_macho "$dir/${bundled##*/}" '^DYLIB$'; then
               continue
             fi
-            printf 'Expected bundled arm64 Mach-O dylib: %s -> %s\n' "${binary#"$release"/}" "$path" >&2
+            printf 'Expected bundled arm64 Mach-O dylib: %s -> %s\n' "${binary#"$package"/}" "$path" >&2
             failures=$((failures + 1))
             continue
           fi
           ;;
       esac
-      printf 'External or unresolved load: %s -> %s\n' "${binary#"$release"/}" "$path" >&2
+      printf 'External or unresolved load: %s -> %s\n' "${binary#"$package"/}" "$path" >&2
       failures=$((failures + 1))
     done <<< "$loads"
   done < "$scratch/release-entries"
@@ -173,7 +189,8 @@ trial='
   {:ok, _} = Application.ensure_all_started(:plug_cowboy)
   endpoint = ChronosWeb.Endpoint
   settings = Application.fetch_env!(:chronos, endpoint)
-  settings = settings |> Keyword.put(:server, true) |> Keyword.put(:http, ip: {127, 0, 0, 1}, port: 0)
+  settings = settings |> Keyword.put(:server, true) |> Keyword.put(:http,
+    ip: {127, 0, 0, 1}, port: 0, protocol_options: [sendfile: false])
   Application.put_env(:chronos, endpoint, settings)
   {:ok, _} = Application.ensure_all_started(:chronos)
   {:ok, {{127, 0, 0, 1}, port}} = endpoint.server_info(:http)

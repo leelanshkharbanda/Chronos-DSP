@@ -2,8 +2,10 @@
 
 This is a builder and qualification procedure for
 [the desktop installation decision](https://github.com/leelanshkharbanda/Chronos-DSP/issues/107).
-It does not create an installer or implement a desktop launcher. The release
-and deployment workflow still publishes Linux containers, not desktop builds.
+The release workflow still publishes Linux containers, not desktop builds.
+For local, unsigned app and install evidence, see the
+[Apple silicon trial](MACOS-TRIAL-INSTALL.md) and the
+[Linux x86-64 trial](LINUX-TRIAL-INSTALL.md).
 
 ## macOS builder checks
 

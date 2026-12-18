@@ -132,4 +132,23 @@ clang -arch arm64 -dynamiclib "$scratch/probe.c" \
   -install_name '/usr/lib/../lib/chronos-fixture.dylib' -o "$target"
 clang -arch arm64 "$scratch/main.c" "$target" -o "$release/bin/probe"
 expect_failure "External or unresolved load: bin/probe -> /usr/lib/../lib/chronos-fixture.dylib"
+clang -arch arm64 -dynamiclib "$scratch/probe.c" \
+  -install_name '@loader_path/Probe Framework.framework/Probe Framework' -o "$target"
+clang -arch arm64 "$scratch/main.c" "$target" -Wl,-rpath,/opt/chronos-fixture -o "$release/bin/probe"
+expect_failure "Unexpected runtime search path or embedded loader environment: bin/probe"
+rm "$release/bin/probe"
+
+bundle="$scratch/Chronos Studio.app"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+ditto "$release" "$bundle/Contents/Resources/chronos"
+cp "$root/scripts/macos/Info.plist" "$bundle/Contents/Info.plist"
+cp "$beam" "$bundle/Contents/MacOS/ChronosStudio"
+audit=("$source_tree/bin/verify-macos-release" --audit "$bundle")
+"${audit[@]}"
+cp "$nif" "$bundle/Contents/MacOS/ChronosStudio"
+expect_failure "Studio launcher is not an arm64 Mach-O executable."
+cp "$beam" "$bundle/Contents/MacOS/ChronosStudio"
+mkfifo "$bundle/Contents/Resources/Not An Asset"
+expect_failure "Staged entry is not a regular file: Contents/Resources/Not An Asset."
+
 echo "PASS: macOS release verifier checked missing, changed, inaccessible and wrong-kind dependencies."
