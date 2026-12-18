@@ -18,8 +18,10 @@ image with SHA-256
 Its strings include `OpenSSL 3.1.0 14 Mar 2023`; its PE import table lists
 Windows system and Universal CRT DLLs plus `VCRUNTIME140.dll`, with no
 external OpenSSL DLL. The sibling `lib/crypto-5.8/priv/lib/crypto_callback.dll`
-has SHA-256 `03cdb4c23de437b614365580308e5bea6c1d53738264acd937681a234da015d5`
-in the same stock archive. The evidence suggests that the old OpenSSL is
+has SHA-256 `30496a40a6d7cea4f4a2cdd5cade09b5c7ca82fe86ad0dae107a8552e3cb0b3b`
+in the same stock archive. Its separate optional `otp_test_engine.dll` has
+SHA-256 `03cdb4c23de437b614365580308e5bea6c1d53738264acd937681a234da015d5`. The evidence
+suggests that the old OpenSSL is
 statically embedded, not an external DLL the launcher can swap. It is archive evidence,
 not a runtime result from installed `crypto:info_lib/0`, nor a finding of
 exploitability. [OpenSSL's roadmap](https://openssl-library.org/roadmap/)
