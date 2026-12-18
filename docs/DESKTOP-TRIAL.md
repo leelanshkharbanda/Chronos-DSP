@@ -58,7 +58,7 @@ pinned, statically linked crypto build and cross-build local rollback.
 | Target | Evidence | What remains |
 | --- | --- | --- |
 | Apple silicon macOS | A Homebrew OTP 29.0.2 / Elixir 1.20.1 / Rust 1.89.0 build on macOS 27.2.1 passed the relocated smoke. The 23-binary audit failed on two OTP loads. | Repeat with the supported toolchain and establish the minimum OS, developer-free launch, clean install, signed upgrade and rollback. The unpacked developer-host CLI completed the native wall trial with networking denied. |
-| Windows x64 | The current Mix release only generates Unix launch scripts. The Rust artifact name check recognizes Windows; no Windows native release was executed. | Build ERTS, the NIF and a Windows launcher on x64, audit DLL dependencies and qualify on a clean Windows target. |
+| Windows x64 | The initial trial generated Unix launch scripts only. Later [Windows x64 launcher and installer sources](WINDOWS-TRIAL-INSTALL.md) exist; this trial did not execute a Windows native release. | Build ERTS, the NIF and a Windows launcher on x64, audit DLL dependencies and qualify on a clean Windows target. |
 | Linux x64 | A pinned source-built release at `45dc2a2` passed native, relocated, offline replay and loopback startup on a Debian 13.7 x86-64 VM (glibc 2.41). All 25 ELF entries resolved on that host. | Choose a supported minimum OS and glibc, qualify the real launcher and signed installer, then verify clean-user install, upgrade, and rollback. |
 
 ### Second-host native replay
