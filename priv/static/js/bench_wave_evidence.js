@@ -1,5 +1,7 @@
 "use strict";
 
+import { csvCell } from "./csv_cell.js";
+
 const UNIT = "renderer_amplitude";
 
 function waveform(frame) {
@@ -24,11 +26,6 @@ function aligned(left, right) {
   return left && right && ["tick", "receiver", "rate", "seed", "powerUnit", "engine", "model"].every(
     (key) => left[key] === right[key]
   );
-}
-
-function csvCell(value) {
-  const text = String(value ?? "");
-  return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
 }
 
 function display(value) {

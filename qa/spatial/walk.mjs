@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { csvCell } from "../../priv/static/js/csv_cell.js";
 import { createWalkRecorder, walkCsv, walkSegments } from "../../priv/static/js/spatial_walk.js";
 
 function frame(tick, revision, overrides = {}) {
@@ -75,4 +76,32 @@ test("position edits and a resume start separated paths without teleport distanc
   r.setRecording(true, frame(2, 5, { position: [101, 0, 0] }));
   r.accept(frame(3, 6, { position: [102, 0, 0] }));
   assert.deepEqual(r.samples.map((s) => [s.segment_id, s.segment_distance_m, s.dist_m]), [[2, 0, 1], [3, 0, 1]]);
+});
+
+test("protect text labels in spreadsheet CSV without altering measurements or JSON identity", () => {
+  const recorder = createWalkRecorder();
+  const receiver = " -west receiver";
+  recorder.setRecording(true, frame(0, 1, { receiver }));
+  assert.equal(recorder.accept(frame(1, 2, { receiver, power: -53.75, position: [-1.25, 0, 0] })), true);
+
+  const [header, data] = walkCsv(recorder.samples).split("\r\n");
+  const fields = Object.fromEntries(header.split(",").map((key, index) => [key, data.split(",")[index]]));
+  assert.equal(fields.receiver_id, "'" + receiver);
+  assert.equal(fields.receiver_key, "'" + receiver);
+  assert.equal(fields.rx_x, "-1.25");
+  assert.equal(fields.rssi, "-53.75");
+  assert.equal(fields.rssi_unit, "dBm");
+  assert.equal(JSON.parse(JSON.stringify(recorder.samples))[0].receiver_id, receiver);
+  assert.equal(walkSegments(recorder.samples)[0].receiver_id, receiver);
+});
+
+test("keep signed scientific numbers, JSON objects, missing values and CSV quoting distinct", () => {
+  assert.equal(csvCell(-0.125), "-0.125");
+  assert.equal(csvCell(-2e-12), "-2e-12");
+  assert.equal(csvCell(null), "");
+  assert.equal(csvCell(NaN), "");
+  assert.equal(csvCell("West, 2"), '"West, 2"');
+  assert.equal(csvCell(' -west, "desk"'), `"' -west, ""desk"""`);
+  assert.equal(csvCell({ receiver: "-west" }), '"{""receiver"":""-west""}"');
+  assert.equal(csvCell(JSON.stringify("-west")), '"""-west"""');
 });

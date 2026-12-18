@@ -1,3 +1,5 @@
+import { csvCell } from "./csv_cell.js";
+
 const LEGACY = "legacy_shared_block";
 const finite = (x) => Number.isFinite(x) ? x : null;
 const average = (xs) => xs.length ? xs.reduce((total, value) => total + value, 0) / xs.length : null;
@@ -178,14 +180,9 @@ const csvFields = [
 ];
 
 export function walkCsv(samples) {
-  const field = (value) => {
-    if (value == null) return "";
-    const text = typeof value === "object" ? JSON.stringify(value) : String(value);
-    return /[,"\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-  };
-  return [csvFields.join(","), ...samples.map((row) => csvFields.map((key) => field(row[key])).join(","))].join("\r\n") + "\r\n";
+  const rows = samples.map((row) => csvFields.map((key) => csvCell(row[key])).join(","));
+  return [csvFields.join(","), ...rows].join("\r\n") + "\r\n";
 }
-
 
 // Per-segment relative normalization for spatial trails. An absolute dBm
 // threshold never becomes a relative sample's scale.

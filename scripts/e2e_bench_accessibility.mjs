@@ -545,6 +545,57 @@ async function qualifyWalkUnits(page) {
   checks.push("actual-walk-json-distinct-dBm-and-relative-linear-segments-no-pooled-average");
 }
 
+async function qualifyWalkCsvText(page, origin) {
+  const fixture = resolve("examples/projects/open-field-wall.chronos.json");
+  const content = await readFile(fixture, "utf8");
+  const label = "-west receiver";
+  const renamed = content.replaceAll('"rx1"', JSON.stringify(label));
+  assert.notEqual(renamed, content);
+  const project = "Imported Walk CSV test";
+  const copy = join(scratch, "renamed-receiver.chronos.json");
+  await writeFile(copy, renamed);
+
+  await page.goto(origin + "/studio");
+  await link(page, "Open projects").press("Enter");
+  await page.getByRole("textbox", { name: "Project name", exact: true }).fill(project);
+  await page.locator('input[type="file"]').setInputFiles(copy);
+  await button(page, "Import copy").press("Enter");
+  await page.getByRole("heading", { name: project, exact: true }).waitFor();
+  await link(page, "Open saved project").press("Enter");
+  await waitFrame(page, 7);
+  assert.equal(await page.evaluate(() => window.lastFrame.metrics.rx_id), label);
+
+  const walk = page.locator("#walk-test");
+  await page.locator("[data-bench-walk-toggle]").press("Enter");
+  await walk.getByRole("button", { name: "Walk-Test", exact: true }).press("Enter");
+  await page.locator("#bench-transport").getByRole("button", { name: "Step", exact: true }).press("Enter");
+  await page.waitForFunction(() => window.__chronosWalkState.samples.at(-1)?.tick === 8);
+  const download = async (name) => {
+    const saved = page.waitForEvent("download");
+    await walk.getByRole("button", { name, exact: true }).press("Enter");
+    return readFile(await (await saved).path(), "utf8");
+  };
+
+  const json = JSON.parse(await download("JSON"));
+  const [sample] = json.samples;
+  assert.equal(json.samples.length, 1);
+  assert.equal(sample.receiver_id, label);
+  assert.equal(sample.receiver_key, label);
+  assert.equal(sample.engine, "native");
+  assert.equal(sample.rssi_unit, "dBm");
+  assert(sample.rssi < 0);
+
+  const [header, row] = (await download("CSV")).split("\r\n");
+  const columns = header.split(",");
+  const cells = row.split(",");
+  const cell = (key) => cells[columns.indexOf(key)];
+  assert.equal(cell("receiver_id"), "'" + label);
+  assert.equal(cell("receiver_key"), "'" + label);
+  assert.equal(cell("rssi"), String(sample.rssi));
+  assert.equal(cell("rssi_unit"), sample.rssi_unit);
+  checks.push("native-imported-receiver-walk-csv-safe-text-and-exact-signed-dbm-json");
+}
+
 async function qualifySeedMismatch(page, origin) {
   await page.goto(origin + "/studio");
   await page.locator("#start-wall-lab").press("Enter");
@@ -693,6 +744,7 @@ async function main() {
   await qualifyAuthoredPair(page, url.origin);
   await qualifyDenseEdit(page);
   await qualifyWalkUnits(page);
+  await qualifyWalkCsvText(page, url.origin);
   await qualifyCompactWallLab(page, url.origin);
   await qualifySeedMismatch(page, url.origin);
   await qualifyCompactReflow(page, url.origin);

@@ -83,6 +83,11 @@ the RF report summarize each segment separately; no arithmetic mixes power
 units. The RSSI mean is descriptive for the displayed unit (for dBm, it is the
 mean of logged readings, not a linear energy average expressed back in dBm).
 
+`receiver_id` and other textual CSV cells use a protective apostrophe when
+a leading character could be treated as a spreadsheet formula. Signed
+measurement values stay numeric. For exact imported IDs or stored source-policy
+data, use the corresponding JSON export, which preserves both unchanged.
+
 ## Fixed local reference results
 
 Eight illustrative selected-point probes were run through both the actual native

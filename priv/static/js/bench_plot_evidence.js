@@ -1,3 +1,5 @@
+import { csvCell } from "./csv_cell.js";
+
 const PLOTS = {
   constellation: ["Constellation", "I (renderer amplitude)", "Q (renderer amplitude)", "Raw preview constellation points"],
   spectrum: ["Spectrum", "Frequency (Hz)", "Magnitude (dB, renderer reference)", "One-sided raw spectrum bins"],
@@ -5,11 +7,6 @@ const PLOTS = {
   pdp: ["Power delay profile", "Excess delay", "Path power (dB, renderer reference)", "Modeled paths binned at the sample interval"],
   hf: ["Channel response", "Frequency offset (Hz)", "Relative magnitude (dB)", "Modeled response, normalized to its peak"]
 };
-const csvCell = (value) => {
-  const text = String(value ?? "");
-  return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
-};
-
 export class BenchPlotEvidence {
   constructor(root, { chart, repaint, announce }) {
     this.root = root;
