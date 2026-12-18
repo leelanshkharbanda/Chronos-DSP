@@ -539,6 +539,13 @@ and samples as the studio and JSON. Keep `X-Chronos-Settings` with the CSV if
 you need the effective settings. Unversioned requests keep their historical
 behavior. Edited-world portable replay remains a follow-up.
 
+## Offline project replay
+
+Use the bundled `bin/chronos-run` to replay a portable project and export
+JSON, metrics CSV, complex samples, or a Markdown report without starting a
+browser. See the [offline command guide](docs/HEADLESS.md) for the wall
+example, formats and exit statuses.
+
 ## Named scenes
 
 `GET/POST/DELETE /api/scenes` stores named scenes as JSON files (one per scene)

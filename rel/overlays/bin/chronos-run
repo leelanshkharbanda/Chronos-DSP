@@ -1,0 +1,32 @@
+#!/bin/sh
+
+# Only the fixed expression is evaluated; user input follows it as argv.
+release_bin=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 5
+umask 077
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/chronos-run.XXXXXXXX") || {
+  echo "chronos-run: run_failed (runtime): Cannot create a runtime directory." >&2
+  exit 5
+}
+trap 'rm -rf -- "$scratch"' 0
+
+stop() {
+  trap '' INT TERM
+  kill -TERM "$child" 2>/dev/null || :
+  wait "$child"
+  case $? in
+    0) exit 0 ;;   # The output had already been committed.
+    130) exit 130 ;;
+    *) echo "chronos-run: cancelled (signal): Run interrupted." >&2; exit 130 ;;
+  esac
+}
+
+CHRONOS_HEADLESS=1 RELEASE_DISTRIBUTION=none RELEASE_TMP="$scratch" \
+  "$release_bin/chronos" eval 'Chronos.CLI.main(System.argv())' "$@" &
+child=$!
+trap stop INT TERM
+wait "$child"
+status=$?
+case "$status" in
+  0|2|3|4|5|130) exit "$status" ;;
+  *) echo "chronos-run: run_failed (runtime): The bundled runtime did not start or exited unexpectedly." >&2; exit 5 ;;
+esac

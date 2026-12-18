@@ -17,7 +17,14 @@ case System.get_env("SCENE_DIR") do
     end
 end
 
-if config_env() == :prod do
+headless? = System.get_env("CHRONOS_HEADLESS") == "1"
+
+if headless? do
+  config :chronos, :require_nif, config_env() == :prod
+  config :chronos, ChronosWeb.Endpoint, server: false
+end
+
+if config_env() == :prod and not headless? do
   # ---------------------------------------------------------------------------
   # Environment helpers
   #
@@ -316,7 +323,9 @@ if config_env() == :prod do
     end
 
   config :logger, level: log_level
-else
+end
+
+if config_env() != :prod and not headless? do
   config :chronos, :require_nif, false
 
   # Never force TLS outside production.

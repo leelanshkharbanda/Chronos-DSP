@@ -1,0 +1,276 @@
+defmodule Chronos.CLI do
+  @moduledoc "Offline project replay entry point for the bundled Chronos runtime."
+
+  alias Chronos.{DSP, Project, RunState}
+  alias Chronos.CLI.{Output, Result}
+
+  @max_range_ticks 64
+  @advance_batch 1_000
+  @switches [
+    variant: :string,
+    receiver: :string,
+    tick: :integer,
+    range: :string,
+    format: :string,
+    output: :string
+  ]
+
+  @switches_with_duplicates Enum.map(@switches, fn {key, type} -> {key, [type, :keep]} end)
+
+  @help """
+  Usage: chronos-run PROJECT [--variant ID] [--receiver ID] [--tick N | --range FIRST:LAST]
+         [--format json|metrics-csv|samples-csv|markdown] [--output PATH|-]
+         chronos-run --help
+
+  Replays a saved Chronos project without starting the Studio or a web server.
+  Defaults: active variant, saved receiver and tick, JSON to standard output.
+  Ranges include both endpoints and are limited to #{@max_range_ticks} ticks.
+  Earlier ticks cannot be reconstructed from an edited checkpoint.
+  Files are replaced only after a successful run; the project is never overwritten.
+  """
+
+  @doc false
+  def main(args) do
+    owner = self()
+    cancellation = make_ref()
+
+    System.trap_signal(:sigterm, __MODULE__, fn ->
+      send(owner, cancellation)
+      :ok
+    end)
+
+    status =
+      case run(args, cancelled?: fn -> cancelled?(cancellation) end) do
+        :ok ->
+          0
+
+        {:error, error} ->
+          IO.puts(:stderr, "chronos-run: #{error.code} (#{error.field}): #{error.message}")
+          error.status
+      end
+
+    System.halt(status)
+  end
+
+  @doc false
+  def run(args, opts \\ []) do
+    cancelled? = Keyword.get(opts, :cancelled?, fn -> false end)
+    stdout = Keyword.get(opts, :stdout, :stdio)
+
+    case args do
+      [help] when help in ["--help", "-h"] ->
+        Output.write("-", nil, @help, cancelled?, stdout)
+
+      _ ->
+        with :ok <- check_cancelled(cancelled?),
+             {:ok, command} <- parse(args),
+             :ok <- regular_input(command.input),
+             {:ok, %{project: project, sha256: sha256}} <- Project.read_with_digest(command.input),
+             {:ok, selected} <- Project.case_for(project, command.variant),
+             {:ok, ticks} <- selected_ticks(command, selected.settings.tick),
+             :ok <- Output.validate(command.output, command.input),
+             :ok <- start_runtime(),
+             {:ok, frames} <- render(project, selected, command.receiver, ticks, cancelled?),
+             :ok <- check_cancelled(cancelled?),
+             result <- Result.new(project, sha256, selected, frames),
+             bytes <- Result.encode(result, command.format) do
+          Output.write(command.output, command.input, bytes, cancelled?, stdout)
+        else
+          {:error, error} -> {:error, normalize_error(error)}
+        end
+    end
+  end
+
+  @doc false
+  def check_cancelled(cancelled?) do
+    if cancelled?.(),
+      do: error(:cancelled, "signal", "Run cancelled. The destination was not replaced."),
+      else: :ok
+  end
+
+  @doc false
+  def error(code, field, message),
+    do: {:error, normalize_error(%{code: code, field: field, message: message})}
+
+  defp parse(args) do
+    case OptionParser.parse(args, strict: @switches_with_duplicates) do
+      {_opts, _positions, [{flag, _value} | _]} ->
+        error(:invalid_input, flag, "Unknown option or invalid value. See --help.")
+
+      {opts, [input], []} ->
+        with :ok <- unique_options(opts),
+             {:ok, selection} <- parse_selection(opts),
+             {:ok, format} <- parse_format(opts[:format] || "json") do
+          {:ok,
+           %{
+             input: input,
+             variant: opts[:variant],
+             receiver: opts[:receiver],
+             selection: selection,
+             format: format,
+             output: opts[:output] || "-"
+           }}
+        end
+
+      {_opts, _positions, []} ->
+        error(:invalid_input, "project", "Pass exactly one project file. See --help.")
+    end
+  end
+
+  defp unique_options(opts) do
+    case opts |> Keyword.keys() |> Enum.frequencies() |> Enum.find(fn {_, n} -> n > 1 end) do
+      nil -> :ok
+      {key, _} -> error(:invalid_input, "--#{key}", "Option must appear at most once.")
+    end
+  end
+
+  defp regular_input(path) do
+    case File.stat(path) do
+      {:ok, %File.Stat{type: :regular}} ->
+        :ok
+
+      {:ok, _} ->
+        error(:invalid_input, "project", "Expected a regular project file.")
+
+      {:error, reason} ->
+        error(
+          :read_failed,
+          "project",
+          "Could not open #{inspect(path)}: #{:file.format_error(reason)}."
+        )
+    end
+  end
+
+  defp parse_selection(opts) do
+    case {opts[:tick], opts[:range]} do
+      {nil, nil} -> {:ok, :checkpoint}
+      {tick, nil} -> {:ok, {tick, tick}}
+      {nil, range} -> parse_range(range)
+      {_, _} -> error(:invalid_input, "tick", "Use --tick or --range, not both.")
+    end
+  end
+
+  defp parse_range(range) do
+    with [first, last] <- String.split(range, ":", parts: 2),
+         {first, ""} <- Integer.parse(first),
+         {last, ""} <- Integer.parse(last),
+         true <- first <= last and last - first < @max_range_ticks do
+      {:ok, {first, last}}
+    else
+      _ ->
+        error(
+          :invalid_input,
+          "range",
+          "Use FIRST:LAST in ascending order, with at most #{@max_range_ticks} ticks."
+        )
+    end
+  end
+
+  defp parse_format("json"), do: {:ok, :json}
+  defp parse_format("metrics-csv"), do: {:ok, :metrics_csv}
+  defp parse_format("samples-csv"), do: {:ok, :samples_csv}
+  defp parse_format("markdown"), do: {:ok, :markdown}
+
+  defp parse_format(_),
+    do: error(:invalid_input, "format", "Choose json, metrics-csv, samples-csv or markdown.")
+
+  defp selected_ticks(%{selection: :checkpoint}, checkpoint), do: {:ok, checkpoint..checkpoint}
+
+  defp selected_ticks(%{selection: {first, last}}, checkpoint) do
+    cond do
+      first < 0 or last > RunState.max_tick() ->
+        error(:invalid_input, "tick", "Use ticks between 0 and #{RunState.max_tick()}.")
+
+      first < checkpoint ->
+        error(
+          :invalid_input,
+          "tick",
+          "This case starts at saved tick #{checkpoint}. Select that tick or a later one."
+        )
+
+      true ->
+        {:ok, first..last}
+    end
+  end
+
+  defp start_runtime do
+    with {:ok, _} <- Application.ensure_all_started(:telemetry),
+         true <-
+           not Application.get_env(:chronos, :require_nif, false) or DSP.nif_loaded?() do
+      :ok
+    else
+      false ->
+        error(:run_failed, "engine", "Native DSP is unavailable. Reinstall the matching release.")
+
+      {:error, reason} ->
+        error(:run_failed, "engine", "Could not start the simulation runtime: #{inspect(reason)}")
+    end
+  end
+
+  defp render(project, selected, receiver, ticks, cancelled?) do
+    with :ok <- check_cancelled(cancelled?),
+         {:ok, pid} <- Project.open_session(project, selected.id) do
+      Process.unlink(pid)
+      receiver = receiver || selected.receiver_id
+
+      try do
+        with :ok <-
+               advance_to_range(pid, selected.settings.tick, ticks.first, receiver, cancelled?) do
+          ticks
+          |> Enum.reduce_while({:ok, []}, fn tick, {:ok, acc} ->
+            with :ok <- check_cancelled(cancelled?),
+                 {:ok, frame} <- Project.observe(pid, tick, receiver) do
+              {:cont, {:ok, [frame | acc]}}
+            else
+              error -> {:halt, error}
+            end
+          end)
+          |> case do
+            {:ok, frames} -> {:ok, Enum.reverse(frames)}
+            error -> error
+          end
+        end
+      catch
+        :exit, _ -> error(:run_failed, "engine", "The simulation stopped before it finished.")
+      after
+        Project.close_session(pid)
+      end
+    end
+  end
+
+  defp advance_to_range(pid, current, first, receiver, cancelled?)
+       when first - current > @advance_batch do
+    # Unexported jumps cap the work between cancellation checks.
+    with :ok <- check_cancelled(cancelled?),
+         {:ok, _} <- Project.observe(pid, current + @advance_batch, receiver) do
+      advance_to_range(pid, current + @advance_batch, first, receiver, cancelled?)
+    end
+  end
+
+  defp advance_to_range(_pid, _current, _first, _receiver, _cancelled?), do: :ok
+
+  defp normalize_error(%{status: _} = error), do: error
+
+  defp normalize_error(%{code: code, field: field, message: message}) do
+    status =
+      case code do
+        :incompatible_version -> 3
+        :output_failed -> 4
+        :run_failed -> 5
+        :cancelled -> 130
+        _ -> 2
+      end
+
+    %{code: code, field: field || "project", message: message, status: status}
+  end
+
+  defp cancelled?(signal) do
+    receive do
+      ^signal ->
+        send(self(), signal)
+        true
+    after
+      0 -> false
+    end
+  end
+end
