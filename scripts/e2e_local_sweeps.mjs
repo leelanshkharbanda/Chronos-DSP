@@ -181,7 +181,7 @@ try {
   await previewButton.focus();
   await page.keyboard.press("Enter");
   await page.locator("#sweep-case-count").filter({ hasText: "192 / 256" }).waitFor();
-  assert.equal(await page.evaluate(() => document.activeElement.id), "sweep-preview");
+  await page.waitForFunction(() => document.activeElement?.id === "sweep-preview", null, { timeout: 4000 });
   await capture(page, "preview");
   await button(page, "Start study").click();
   await liveReady(page);
