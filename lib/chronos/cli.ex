@@ -26,7 +26,8 @@ defmodule Chronos.CLI do
 
   Replays a saved Chronos project without starting the Studio or a web server.
   Defaults: active variant, saved receiver and tick, JSON to standard output.
-  Use --experiment for versioned source and receiver policies; the project is unchanged.
+  Cases with embedded RF policies replay them by default. Use --experiment only for a
+  case without an embedded policy. The project is unchanged.
   Ranges include both endpoints and are limited to #{@max_range_ticks} ticks.
   Earlier ticks cannot be reconstructed from an edited checkpoint.
   Files are replaced only after a successful run; the project is never overwritten.

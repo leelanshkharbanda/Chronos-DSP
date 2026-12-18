@@ -45,7 +45,7 @@ defmodule Chronos.CLI.Result do
     %{
       schema_version: if(aligned, do: @aligned_schema_version, else: @schema_version),
       project: %{
-        schema_version: Project.schema_version(),
+        schema_version: Project.schema_version(project),
         sha256: digest,
         active_case_id: project.active_variant,
         case_ids: Enum.map([project.baseline | project.variants], & &1.id)

@@ -20,13 +20,8 @@ defmodule Chronos.CLI.SourceResult do
     %{
       format: @format,
       schema_version: @schema_version,
-      project: %{schema_version: Project.schema_version(), sha256: digest},
-      experiment: %{
-        schema_version: 1,
-        sha256: experiment.sha256,
-        source_policy: experiment.canonical,
-        receiver_policy: experiment.receiver_policy
-      },
+      project: %{schema_version: Project.schema_version(project), sha256: digest},
+      experiment: experiment_identity(experiment),
       propagation_model: Project.model_version(project),
       case_id: selected.id,
       checkpoint_tick: selected.settings.tick,
@@ -43,6 +38,19 @@ defmodule Chronos.CLI.SourceResult do
       limitations: @limitations ++ receiver_limitations(experiment.mode),
       observations: Enum.map(frames, &observation/1)
     }
+  end
+
+  defp experiment_identity(experiment) do
+    identity = %{
+      schema_version: 1,
+      sha256: experiment.sha256,
+      source_policy: experiment.canonical,
+      receiver_policy: experiment.receiver_policy
+    }
+
+    if experiment[:embedded],
+      do: Map.put(identity, :digest_basis, "canonical_embedded_experiment_json"),
+      else: identity
   end
 
   defp receiver_limitations(:timing_aligned) do

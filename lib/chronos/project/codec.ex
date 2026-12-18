@@ -1,14 +1,26 @@
 defmodule Chronos.Project.Codec do
   @moduledoc false
 
-  alias Chronos.{FloorReference, Geometry, Material, Project, RunState, SimFrame, Timestep, World}
+  alias Chronos.{
+    Experiment,
+    FloorReference,
+    Geometry,
+    Material,
+    Project,
+    RunState,
+    SimFrame,
+    Timestep,
+    World
+  }
+
   alias Chronos.Channel.Version
   alias Chronos.Project.{Case, Error}
   alias Chronos.WaypointMotion
   alias Chronos.World.{Node, Wall}
 
   @format "chronos-project"
-  @version 1
+  @legacy_version 1
+  @version 2
   @max_bytes 8 * 1024 * 1024
   @max_cases 32
   @max_nodes 64
@@ -43,7 +55,14 @@ defmodule Chronos.Project.Codec do
     "path_count" => "count"
   }
 
-  def schema_version, do: @version
+  def schema_version, do: @legacy_version
+
+  def schema_version(%Project{} = project) do
+    if Enum.any?([project.baseline | project.variants], & &1.experiment),
+      do: @version,
+      else: @legacy_version
+  end
+
   def max_bytes, do: @max_bytes
 
   def encode(%Project{} = project) do
@@ -58,7 +77,7 @@ defmodule Chronos.Project.Codec do
 
     doc = %{
       "format" => @format,
-      "version" => @version,
+      "version" => schema_version(project),
       "model_version" => model_version,
       "step_s" => Timestep.dt_seconds(),
       "geometry_units" => @geometry_units,
@@ -91,7 +110,11 @@ defmodule Chronos.Project.Codec do
     |> encode_case()
     |> Jason.encode!()
     |> parse_json!()
-    |> parse_case!("case", model_version)
+    |> parse_case!(
+      "case",
+      model_version,
+      if(item.experiment, do: @version, else: @legacy_version)
+    )
 
     {:ok, item}
   rescue
@@ -104,7 +127,7 @@ defmodule Chronos.Project.Codec do
 
   def decode(binary) when is_binary(binary) and byte_size(binary) <= @max_bytes do
     doc = parse_json!(binary)
-    version!(doc)
+    version = version!(doc)
 
     object!(
       doc,
@@ -130,7 +153,7 @@ defmodule Chronos.Project.Codec do
       "Invalid precision declaration."
     )
 
-    baseline = parse_case!(doc["baseline"], "baseline", model_version)
+    baseline = parse_case!(doc["baseline"], "baseline", model_version, version)
 
     variants =
       collect!(
@@ -138,14 +161,18 @@ defmodule Chronos.Project.Codec do
         1,
         @max_cases - 1,
         "variants",
-        &parse_case!(&1, &2, model_version)
+        &parse_case!(&1, &2, model_version, version)
       )
 
     ids = Enum.map([baseline | variants], & &1.id)
     unique!(ids, "variants")
     active_variant = id!(doc["active_variant"], "active_variant")
     require!(active_variant in ids, "active_variant", "Select a case present in this project.")
-    {:ok, %Project{baseline: baseline, variants: variants, active_variant: active_variant}}
+    project = %Project{baseline: baseline, variants: variants, active_variant: active_variant}
+
+    compatible!(schema_version(project) === version, "version")
+
+    {:ok, project}
   rescue
     error in Error -> {:error, error}
   end
@@ -185,8 +212,10 @@ defmodule Chronos.Project.Codec do
 
   defp read_bytes(_path), do: fail_reply(:invalid_input, "project", "Expected a file path.")
 
-  defp version!(%{"format" => @format, "version" => version}),
-    do: compatible!(version === @version, "version")
+  defp version!(%{"format" => @format, "version" => version}) do
+    compatible!(version in [@legacy_version, @version], "version")
+    version
+  end
 
   defp version!(_doc), do: invalid!("format", "Expected a versioned Chronos project.")
 
@@ -211,7 +240,7 @@ defmodule Chronos.Project.Codec do
   defp plain!(value, _depth, _field), do: value
 
   defp encode_case(%Case{} = item) do
-    %{
+    doc = %{
       "id" => item.id,
       "settings" =>
         item.settings
@@ -222,6 +251,8 @@ defmodule Chronos.Project.Codec do
       "provenance" => item.provenance,
       "expected" => item.expected
     }
+
+    if item.experiment, do: Map.put(doc, "experiment", item.experiment), else: doc
   end
 
   defp encode_checkpoint(checkpoint) do
@@ -289,8 +320,10 @@ defmodule Chronos.Project.Codec do
   defp encode_bounds(%{min: min, max: max}),
     do: %{"min" => Tuple.to_list(min), "max" => Tuple.to_list(max)}
 
-  defp parse_case!(item, field, model_version) do
-    object!(item, ~w(id settings receiver_id checkpoint provenance expected), field)
+  defp parse_case!(item, field, model_version, version) do
+    fields = ~w(id settings receiver_id checkpoint provenance expected)
+    fields = if version == @version, do: fields ++ optional(item, "experiment"), else: fields
+    object!(item, fields, field)
     settings = parse_settings!(item["settings"], field <> ".settings")
     settings = %{settings | model_version: model_version}
     checkpoint = parse_checkpoint!(item["checkpoint"], settings, field <> ".checkpoint")
@@ -313,8 +346,18 @@ defmodule Chronos.Project.Codec do
       checkpoint: checkpoint,
       receiver_id: receiver_id,
       expected: expected,
-      provenance: provenance
+      provenance: provenance,
+      experiment: parse_experiment!(item, checkpoint.world, settings.channel_model, field)
     }
+  end
+
+  defp parse_experiment!(item, world, channel_model, field) do
+    if Map.has_key?(item, "experiment") do
+      case Experiment.parse(item["experiment"], world, channel_model) do
+        {:ok, parsed} -> parsed.document
+        {:error, error} -> invalid!(field <> "." <> error.field, error.message)
+      end
+    end
   end
 
   defp parse_settings!(doc, field) do

@@ -5,7 +5,7 @@ defmodule Chronos.Sweep.Checkpoint do
   replace an earlier row. Incomplete temporary files are not read on resume.
   """
 
-  alias Chronos.{Project, SimFrame, Sweep}
+  alias Chronos.{SimFrame, Sweep}
 
   @row_bytes 64 * 1024
   @manifest_filename "manifest.json"
@@ -32,7 +32,7 @@ defmodule Chronos.Sweep.Checkpoint do
       "version" => 1,
       "plan_id" => plan.id,
       "project_sha256" => plan.project_sha256,
-      "project_schema_version" => Project.schema_version(),
+      "project_schema_version" => plan.project_schema_version,
       "source_case_id" => plan.source.id,
       "model_version" => plan.source.settings.model_version,
       "case_count" => length(plan.runs),

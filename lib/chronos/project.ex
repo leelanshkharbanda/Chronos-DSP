@@ -7,13 +7,13 @@ defmodule Chronos.Project do
   session. A case can be replayed at its checkpoint or continued forward.
   """
 
-  alias Chronos.{Channel, DSP, RunState, SimServer}
+  alias Chronos.{Channel, DSP, Experiment, RunState, SimServer}
   alias Chronos.Project.Codec
 
   defmodule Case do
     @moduledoc "One checkpoint and its observed output for a selected receiver."
     @enforce_keys [:id, :settings, :receiver_id, :checkpoint, :provenance, :expected]
-    defstruct @enforce_keys
+    defstruct @enforce_keys ++ [:experiment]
   end
 
   defmodule Error do
@@ -30,8 +30,11 @@ defmodule Chronos.Project do
   @doc "Propagation revision shared by every case in this project."
   def model_version(%__MODULE__{baseline: baseline}), do: baseline.settings.model_version
 
-  @doc "Current portable file schema version."
+  @doc "Schema version used for legacy projects without RF experiments."
   defdelegate schema_version(), to: Codec
+
+  @doc "Schema version used when this project is written."
+  defdelegate schema_version(project), to: Codec
 
   @doc "Maximum project file size in bytes."
   defdelegate max_bytes(), to: Codec
@@ -146,14 +149,29 @@ defmodule Chronos.Project do
     with {:ok, item} <- case_for(project, id),
          {:ok, pid} <- open_session(project, id) do
       try do
-        observe(
-          pid,
-          Keyword.get(opts, :tick, item.settings.tick),
-          Keyword.get(opts, :receiver_id)
-        )
+        render_case(pid, item, opts)
       after
         close_session(pid)
       end
+    end
+  end
+
+  defp render_case(pid, %Case{experiment: nil} = item, opts) do
+    observe(pid, Keyword.get(opts, :tick, item.settings.tick), Keyword.get(opts, :receiver_id))
+  end
+
+  defp render_case(pid, item, opts) do
+    tick = Keyword.get(opts, :tick, item.settings.tick)
+    receiver = Keyword.get(opts, :receiver_id, item.receiver_id)
+
+    with {:ok, experiment} <-
+           Experiment.parse(item.experiment, item.checkpoint.world, item.settings.channel_model),
+         {:ok, {world, selected_receiver, render_opts}} <-
+           SimServer.observe_world_project(pid, tick, receiver) do
+      Experiment.render(experiment, world, selected_receiver, render_opts)
+    else
+      {:error, %Error{}} = error -> error
+      {:error, reason} -> runtime_error(reason)
     end
   end
 

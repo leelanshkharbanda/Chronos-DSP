@@ -16,7 +16,16 @@ defmodule Chronos.Sweep.Plan do
   @fields ~w(version case_id wall_id materials carrier_hz receiver_ids ticks seeds)
   @seed_policy "Explicit base seeds reused across every combination; the renderer adds the selected tick for noise. Compare like ticks and seeds. No independence is assumed across ticks or receivers."
 
-  @enforce_keys [:id, :project_sha256, :source, :wall, :axes, :estimate, :runs]
+  @enforce_keys [
+    :id,
+    :project_sha256,
+    :project_schema_version,
+    :source,
+    :wall,
+    :axes,
+    :estimate,
+    :runs
+  ]
   defstruct @enforce_keys
 
   @doc "Maximum size of an encoded sweep specification."
@@ -41,6 +50,7 @@ defmodule Chronos.Sweep.Plan do
   def new(%Project{} = project, spec) when is_map(spec) do
     with :ok <- validate_fields(spec),
          {:ok, source} <- Project.case_for(project, spec["case_id"]),
+         :ok <- supported_source(source),
          {:ok, project_bytes} <- Project.encode(project),
          {:ok, wall} <- selected_wall(source, spec),
          {:ok, axes} <- axes(source, wall, spec),
@@ -90,6 +100,7 @@ defmodule Chronos.Sweep.Plan do
        %__MODULE__{
          id: id,
          project_sha256: project_sha256,
+         project_schema_version: Project.schema_version(project),
          source: source,
          wall: wall,
          axes: axes,
@@ -100,6 +111,15 @@ defmodule Chronos.Sweep.Plan do
   end
 
   def new(_, _), do: invalid("sweep", "Choose a valid project and sweep specification.")
+
+  defp supported_source(%{experiment: nil}), do: :ok
+
+  defp supported_source(_source),
+    do:
+      invalid(
+        "case_id",
+        "Sweeps do not yet run explicit RF experiment policies. Replay this case with chronos-run, or select a raw preview case."
+      )
 
   @doc "Reports explicit dimensions, estimated work and the seed policy without simulation."
   def preview(%__MODULE__{} = plan) do
