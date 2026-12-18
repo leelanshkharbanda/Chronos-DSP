@@ -85,3 +85,8 @@ For the same unversioned Absolute seed-1 request at tick 0, the original
 rounded floors are −122.19 dBm (JSON), −87.19 dBm (stream), and −54 dBm (CSV).
 Changing these under old callers would silently change their results. Use the
 versioned path for comparable omitted defaults.
+
+A copied studio link selects a paused frame, including tick zero. Fresh
+versioned studio URLs without a `tick` also select tick zero. The bare studio
+and legacy unversioned settings URLs keep autoplay. Copying while playing
+does not pause or rewind the original tab.

@@ -138,6 +138,15 @@ defmodule Chronos.RunState do
     |> put_world(state)
   end
 
+  @doc "Encodes a selected studio frame as a versioned query, including tick zero."
+  @spec to_selected_query(t()) :: %{String.t() => String.t()}
+  def to_selected_query(%__MODULE__{} = state) do
+    state
+    |> to_query()
+    |> Map.put("tick", Integer.to_string(state.tick))
+    |> Map.put("settings_version", @settings_version_text)
+  end
+
   defp mark_selected_tick(query, %__MODULE__{tick: 0, bounds: nil}), do: query
 
   defp mark_selected_tick(query, _state),
