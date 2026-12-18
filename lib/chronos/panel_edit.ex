@@ -34,6 +34,7 @@ defmodule Chronos.PanelEdit do
 
   alias Chronos.Channel.Physics
   alias Chronos.Material
+  alias Chronos.SceneEdit
   alias Chronos.SceneStore
   alias Chronos.World
 
@@ -50,6 +51,7 @@ defmodule Chronos.PanelEdit do
   # keeps the pushed frame and the path search bounded; the minimum keeps a
   # scene with at least one transmitter to link against.
   @max_txs 4
+  @max_rxs 16
 
   @doc "The attenuation-override bounds in dB (`0..40`), per the design lock."
   @spec attenuation_range() :: {float(), float()}
@@ -66,6 +68,34 @@ defmodule Chronos.PanelEdit do
   @doc "Maximum transmitters (access points, TX) in an edited world."
   @spec max_txs() :: pos_integer()
   def max_txs, do: @max_txs
+
+  @doc "Adds one stationary radio at an exact authored position."
+  def add_node(%World{} = world, type, {x, y, z}) when type in [:tx, :rx] do
+    limit = if type == :tx, do: @max_txs, else: @max_rxs
+
+    cond do
+      length(World.nodes_by_type(world, type)) >= limit ->
+        {:error, :radio_cap_reached}
+
+      Enum.all?([x, y, z], &SceneEdit.in_range?/1) ->
+        node = %World.Node{
+          id: next_radio_id(world, type),
+          type: type,
+          pos: {x * 1.0, y * 1.0, z * 1.0},
+          vel: {0.0, 0.0, 0.0}
+        }
+
+        {:ok, World.add_node(world, node)}
+
+      true ->
+        {:error, :invalid_value}
+    end
+  end
+
+  @doc "Removes an authored radio; a work in progress may have no live link."
+  def remove_node(%World{} = world, id) do
+    with {:ok, node} <- World.fetch_node(world, id), do: World.remove_node(world, node.id)
+  end
 
   @doc """
   Sets a wall's reflection-loss override, or clears it with `nil` (Auto).
@@ -143,7 +173,7 @@ defmodule Chronos.PanelEdit do
     if length(txs) >= @max_txs do
       {:error, :tx_cap_reached}
     else
-      id = next_tx_id(world)
+      id = next_radio_id(world, :tx)
       {x, y} = next_tx_position(txs, x0, y0, x1, y1)
       node = %World.Node{id: id, type: :tx, pos: {x, y, 0.0}, vel: {0.0, 0.0, 0.0}}
       {:ok, World.add_node(world, node)}
@@ -158,11 +188,11 @@ defmodule Chronos.PanelEdit do
   # `World.fetch_node/2` use). The scan is unbounded (`tx1`, `tx2`, ...), so
   # it always finds a free id even when `tx1`..`tx4` are all taken by
   # receivers.
-  defp next_tx_id(world) do
+  defp next_radio_id(world, type) do
     existing = MapSet.new(world.nodes, fn {id, _node} -> to_string(id) end)
 
     Stream.iterate(1, &(&1 + 1))
-    |> Stream.map(&"tx#{&1}")
+    |> Stream.map(&"#{type}#{&1}")
     |> Enum.find(fn id -> not MapSet.member?(existing, id) end)
   end
 

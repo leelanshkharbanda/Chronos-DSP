@@ -38,6 +38,61 @@ defmodule Chronos.SceneEdit do
   @translation_tolerance 1.0e-6
   @max_grid_step 1_000.0
   @max_coordinate 1.0e6
+  @coordinate_limit 5.0
+  @min_wall_height 0.1
+
+  @doc "Limit for authored coordinates in metres, independent of camera zoom."
+  def coordinate_limit, do: @coordinate_limit
+
+  @doc "Whether a world coordinate is finite and in the authoring range."
+  def in_range?(value) when is_number(value) and abs(value) <= @coordinate_limit,
+    do: Physics.finite?(value)
+
+  def in_range?(_value), do: false
+
+  @doc "Moves a node to an exact XYZ location and stops its motion."
+  def set_node_position(%World{} = world, id, {x, y, z}) do
+    with {:ok, node} <- World.fetch_node(world, id),
+         true <- Enum.all?([x, y, z], &in_range?/1) do
+      position = {x * 1.0, y * 1.0, z * 1.0}
+
+      if position == node.pos do
+        {:ok, world}
+      else
+        {:ok, World.add_node(world, %{node | pos: position, vel: {0.0, 0.0, 0.0}})}
+      end
+    else
+      false -> {:error, :invalid_value}
+      error -> error
+    end
+  end
+
+  @doc "Reads the two floor endpoints and vertical span of a rectangular wall."
+  def wall_dimensions(%World.Wall{vertices: vertices}), do: wall_dimensions(vertices)
+
+  def wall_dimensions(vertices) do
+    case Enum.uniq(Enum.map(vertices, fn {x, y, _z} -> {x, y} end)) do
+      [{ax, ay}, {bx, by}] when length(vertices) == 4 ->
+        {bottom, top} = vertices |> Enum.map(&elem(&1, 2)) |> Enum.min_max()
+        corners = [{ax, ay, bottom}, {bx, by, bottom}, {bx, by, top}, {ax, ay, top}]
+
+        if top > bottom and Enum.sort(corners) == Enum.sort(vertices),
+          do: {:ok, %{a: {ax, ay}, b: {bx, by}, bottom: bottom, top: top}},
+          else: {:error, :not_rectangular}
+
+      _ ->
+        {:error, :not_rectangular}
+    end
+  end
+
+  @doc "Sets exact wall dimensions, preserving its ID and reflection override."
+  def set_wall_at(%World{} = world, id, p1, p2, opts) do
+    with {:ok, wall} <- World.fetch_wall(world, id),
+         {:ok, _current} <- wall_dimensions(wall),
+         {:ok, replacement} <- rectangular_wall(wall, p1, p2, opts) do
+      {:ok, put_wall(world, replacement)}
+    end
+  end
 
   @doc "World-unit margin added around the viewport bounds when clamping drags."
   @spec bounds_margin() :: float()
@@ -69,8 +124,7 @@ defmodule Chronos.SceneEdit do
       {x, y} = maybe_snap({x, y}, opts)
       {x, y} = clamp_point({x, y}, bounds)
       {_, _, z} = node.pos
-      node = %{node | pos: {x, y, z}, vel: {0.0, 0.0, 0.0}}
-      {:ok, %{world | nodes: Map.put(world.nodes, node.id, node)}}
+      set_node_position(world, id, {x, y, z})
     end
   end
 
@@ -102,15 +156,27 @@ defmodule Chronos.SceneEdit do
       requested = maybe_snap({x, y}, opts)
       clamped = clamp_point(requested, bounds)
 
-      case place_vertex(clamped, requested, wall.vertices, index, bounds) do
-        {:ok, {x, y}} ->
-          vertices =
-            List.replace_at(wall.vertices, index, {x, y, elem(Enum.at(wall.vertices, index), 2)})
+      case wall_dimensions(wall) do
+        {:ok, %{a: a, b: b, bottom: bottom, top: top}} ->
+          {vx, vy, _} = Enum.at(wall.vertices, index)
+          {p1, p2} = if {vx, vy} == a, do: {clamped, b}, else: {a, clamped}
+          set_wall_at(world, id, p1, p2, bottom: bottom, top: top, material: wall.material)
 
-          {:ok, put_wall(world, %{wall | vertices: vertices})}
+        {:error, :not_rectangular} ->
+          case place_vertex(clamped, requested, wall.vertices, index, bounds) do
+            {:ok, {px, py}} ->
+              vertices =
+                List.replace_at(
+                  wall.vertices,
+                  index,
+                  {px, py, elem(Enum.at(wall.vertices, index), 2)}
+                )
 
-        :error ->
-          {:error, :invalid_payload}
+              {:ok, put_wall(world, %{wall | vertices: vertices})}
+
+            :error ->
+              {:error, :invalid_payload}
+          end
       end
     end
   end
@@ -141,24 +207,32 @@ defmodule Chronos.SceneEdit do
           {:ok, World.t(), String.t()}
           | {:error, :invalid_payload | :too_short | :wall_cap_reached | :invalid_value}
   def add_wall_at(world, p1, p2, opts \\ []) do
+    with :ok <- validate_wall_cap(world),
+         {:ok, wall} <-
+           rectangular_wall(%World.Wall{id: World.next_wall_id(world)}, p1, p2, opts) do
+      {:ok, World.add_wall(world, wall), wall.id}
+    end
+  end
+
+  defp rectangular_wall(wall, p1, p2, opts) do
+    bottom = Keyword.get(opts, :bottom, -1.0)
+    top = Keyword.get(opts, :top, 1.0)
+
     with {:ok, x1, y1} <- parse_point(p1),
          {:ok, x2, y2} <- parse_point(p2),
-         :ok <- validate_finite(x1, y1, x2, y2),
-         :ok <- validate_wall_cap(world),
          {x1, y1, x2, y2} <- maybe_clamp_points({x1, y1, x2, y2}, Keyword.get(opts, :bounds)),
+         true <- Enum.all?([x1, y1, x2, y2, bottom, top], &in_range?/1),
+         :ok <- if(top - bottom >= @min_wall_height, do: :ok, else: {:error, :wall_height}),
          {:ok, dx, dy, len} <- drawn_length(x1, y1, x2, y2),
          {:ok, material} <- validate_drawn_material(opts) do
-      wall_id = World.next_wall_id(world)
-
-      wall = %World.Wall{
-        id: wall_id,
-        vertices: [{x1, y1, -1.0}, {x2, y2, -1.0}, {x2, y2, 1.0}, {x1, y1, 1.0}],
-        normal: {-dy / len, dx / len, 0.0},
-        material: material,
-        attenuation_db: nil
-      }
-
-      {:ok, World.add_wall(world, wall), wall_id}
+      {:ok,
+       %{wall |
+         vertices: [{x1, y1, bottom}, {x2, y2, bottom}, {x2, y2, top}, {x1, y1, top}],
+         normal: {-dy / len, dx / len, 0.0},
+         material: material}}
+    else
+      false -> {:error, :invalid_value}
+      error -> error
     end
   end
 
@@ -186,16 +260,6 @@ defmodule Chronos.SceneEdit do
   end
 
   defp valid_coordinate?(_value), do: false
-
-  defp validate_finite(x1, y1, x2, y2) do
-    if Physics.finite?(x1) and Physics.finite?(y1) and Physics.finite?(x2) and Physics.finite?(y2) do
-      :ok
-    else
-      {:error, :invalid_payload}
-    end
-  rescue
-    _ -> {:error, :invalid_payload}
-  end
 
   defp validate_wall_cap(world) do
     if map_size(world.walls) >= PanelEdit.max_walls() do
@@ -241,8 +305,7 @@ defmodule Chronos.SceneEdit do
 
   defp put_wall(world, wall), do: %{world | walls: Map.put(world.walls, wall.id, wall)}
 
-  defp parse_xy([x, y]) when is_number(x) and is_number(y), do: {:ok, x * 1.0, y * 1.0}
-  defp parse_xy(_pos), do: {:error, :invalid_payload}
+  defp parse_xy(pos), do: parse_point(pos)
 
   defp parse_vertices(vertices, expected)
        when is_list(vertices) and length(vertices) == expected do
@@ -309,16 +372,19 @@ defmodule Chronos.SceneEdit do
 
   defp clamp_point({x, y}, %{min: {min_x, min_y}, max: {max_x, max_y}}) do
     {
-      clamp(x, min_x - @bounds_margin, max_x + @bounds_margin),
-      clamp(y, min_y - @bounds_margin, max_y + @bounds_margin)
+      clamp(x, edited_lower(min_x), edited_upper(max_x)),
+      clamp(y, edited_lower(min_y), edited_upper(max_y))
     }
   end
+
+  defp edited_lower(value), do: clamp(value - @bounds_margin, -@coordinate_limit, @coordinate_limit)
+  defp edited_upper(value), do: clamp(value + @bounds_margin, -@coordinate_limit, @coordinate_limit)
 
   # Clamp a shared translation so EVERY vertex stays inside bounds + margin.
   defp clamp_translation(vertices, {dx, dy}, %{min: {min_x, min_y}, max: {max_x, max_y}}) do
     {
-      clamp_axis(dx, vertices, 0, min_x - @bounds_margin, max_x + @bounds_margin),
-      clamp_axis(dy, vertices, 1, min_y - @bounds_margin, max_y + @bounds_margin)
+      clamp_axis(dx, vertices, 0, edited_lower(min_x), edited_upper(max_x)),
+      clamp_axis(dy, vertices, 1, edited_lower(min_y), edited_upper(max_y))
     }
   end
 
