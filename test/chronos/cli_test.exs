@@ -66,7 +66,7 @@ defmodule Chronos.CLITest do
     zero = export(tmp, options, "json") |> Jason.decode!()
     settings = zero["case"]["settings"]["values"]
     assert settings["modulation"] == "qam64"
-    assert settings["carrier_freq_hz"] == 3_700_000_000
+    assert settings["carrier_freq_hz"] == 5_800_000_000
     assert settings["delay_scale"] == 8.75
     assert [sample] = zero["observations"]
     assert sample["tick"] == 0
@@ -195,7 +195,7 @@ defmodule Chronos.CLITest do
                "seed" => 23,
                "link_budget" => "normalized",
                "modulation" => "qam64",
-               "carrier_freq_hz" => 3_700_000_000,
+               "carrier_freq_hz" => 5_800_000_000,
                "sample_rate" => 2_400_000.0,
                "delay_scale" => 8.75
              })

@@ -11,7 +11,8 @@ CSV, and WebSocket behavior is unchanged.
 
 The repository includes
 [`open-field-wall.chronos.json`](../examples/projects/open-field-wall.chronos.json).
-Use the same file in Studio and in the runner.
+The file captures the Studio session's wall edit and settings. The runner
+opens it directly. The Studio's project file picker is not yet implemented.
 
 ```sh
 runner=_build/prod/rel/chronos/bin/chronos-run

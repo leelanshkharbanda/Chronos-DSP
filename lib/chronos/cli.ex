@@ -251,6 +251,9 @@ defmodule Chronos.CLI do
 
   defp normalize_error(%{status: _} = error), do: error
 
+  defp normalize_error(%{code: :render_failed} = error),
+    do: normalize_error(%{error | code: :run_failed})
+
   defp normalize_error(%{code: code, field: field, message: message}) do
     status =
       case code do
