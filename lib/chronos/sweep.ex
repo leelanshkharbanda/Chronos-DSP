@@ -46,19 +46,32 @@ defmodule Chronos.Sweep do
     end
   end
 
+  @doc "Reads verified rows while identifying damaged entries to the local Studio."
+  def inspect_partial(%Plan{} = plan, %Checkpoint{mode: :resume} = store) do
+    engine = Project.engine_provenance()
+
+    with {:ok, saved, issues} <- Checkpoint.inspect(store, plan, engine),
+         {:ok, result} <- build_result(plan, engine, counts(plan, saved), saved, :partial) do
+      {:ok, result, Enum.reverse(issues)}
+    end
+  end
+
   defp execute(plan, opts) do
-    cancelled? = Keyword.get(opts, :cancelled?, fn -> false end)
-    report = Keyword.get(opts, :on_progress, fn _, _ -> :ok end)
-    store = Keyword.get(opts, :checkpoint)
+    tools = %{
+      cancelled?: Keyword.get(opts, :cancelled?, fn -> false end),
+      report: Keyword.get(opts, :on_progress, fn _, _ -> :ok end),
+      on_case: Keyword.get(opts, :on_case, fn _ -> :ok end),
+      retry?: Keyword.get(opts, :retry_failed?, false),
+      store: Keyword.get(opts, :checkpoint)
+    }
 
     with {:ok, _} <- Application.ensure_all_started(:telemetry),
          :ok <- check_required_engine(),
          engine = Project.engine_provenance(),
-         {:ok, saved} <- Checkpoint.open(store, plan, engine) do
+         {:ok, saved} <- Checkpoint.open(tools.store, plan, engine) do
       progress = counts(plan, saved)
-
-      report.(progress, nil)
-      run_cases(plan, engine, store, cancelled?, report, progress, saved)
+      tools.report.(progress, nil)
+      run_cases(plan, engine, tools, progress, saved)
     end
   end
 
@@ -70,19 +83,32 @@ defmodule Chronos.Sweep do
     end
   end
 
-  defp run_cases(plan, engine, store, cancelled?, report, progress, saved) do
-    plan.runs
-    |> Enum.reject(&Map.has_key?(saved, &1.id))
-    |> Enum.reduce_while({progress, saved}, fn run, {counts, rows} ->
-      if cancelled?.() do
-        {:halt, {counts, rows}}
+  defp run_cases(plan, engine, tools, progress, saved) do
+    pending =
+      Enum.filter(plan.runs, fn run ->
+        if tools.retry?,
+          do: match?(%{"status" => "error"}, saved[run.id]),
+          else: not Map.has_key?(saved, run.id)
+      end)
+
+    Enum.reduce_while(pending, {progress, saved}, fn run, {progress, rows} ->
+      if tools.cancelled?.() do
+        {:halt, {progress, rows}}
       else
-        case Checkpoint.save(store, run, run_case(plan, run, engine), engine) do
+        tools.on_case.(run.id)
+        row = run_case(plan, run, engine)
+
+        outcome =
+          if tools.retry?,
+            do: Checkpoint.save_retry(tools.store, run, row, engine),
+            else: Checkpoint.save(tools.store, run, row, engine)
+
+        case outcome do
           {:ok, row} ->
-            counts = count_row(row, counts)
-            report.(counts, row)
-            if counts.completed < counts.total, do: Process.sleep(@pause_ms)
-            {:cont, {counts, Map.put(rows, run.id, row)}}
+            progress = replace_count(progress, rows[run.id], row)
+            tools.report.(progress, row)
+            Process.sleep(@pause_ms)
+            {:cont, {progress, Map.put(rows, run.id, row)}}
 
           error ->
             {:halt, error}
@@ -93,15 +119,30 @@ defmodule Chronos.Sweep do
       {:error, _} = failure ->
         failure
 
-      {counts, rows} ->
-        build_result(plan, engine, counts, rows, :cancelled)
+      {progress, rows} ->
+        status = if tools.cancelled?.(), do: :cancelled, else: :partial
+        build_result(plan, engine, progress, rows, status, tools.cancelled?.())
     end
   end
 
-  defp build_result(plan, engine, counts, rows, incomplete_status) do
+  defp replace_count(progress, nil, row), do: count_row(row, progress)
+
+  defp replace_count(progress, previous, row) do
+    metrics = if previous["status"] == "ok", do: :succeeded, else: :failed
+
+    progress
+    |> Map.update!(:completed, &(&1 - 1))
+    |> Map.update!(metrics, &(&1 - 1))
+    |> count_replaced(row)
+  end
+
+  defp count_replaced(progress, row), do: count_row(row, progress)
+
+  defp build_result(plan, engine, counts, rows, incomplete_status, cancelled? \\ false) do
     status =
       cond do
         counts.completed < counts.total -> incomplete_status
+        cancelled? and counts.failed > 0 -> :cancelled
         counts.failed > 0 -> :completed_with_errors
         true -> :completed
       end

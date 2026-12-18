@@ -19,6 +19,14 @@ defmodule Chronos.Sweep.Checkpoint do
   def open(nil, _plan, _engine), do: {:ok, %{}}
 
   def open(%__MODULE__{} = store, plan, engine) do
+    with {:ok, rows, []} <- read(store, plan, engine), do: {:ok, rows}
+  end
+
+  @doc "Reads verified rows, including earlier successes if another row is damaged."
+  def inspect(%__MODULE__{mode: :resume} = store, plan, engine),
+    do: read(store, plan, engine, true)
+
+  defp read(store, plan, engine, tolerate? \\ false) do
     manifest = %{
       "format" => "chronos-sweep-checkpoint",
       "version" => 1,
@@ -32,10 +40,11 @@ defmodule Chronos.Sweep.Checkpoint do
     }
 
     with :ok <- prepare(store, manifest) do
-      Enum.reduce_while(plan.runs, {:ok, %{}}, fn run, {:ok, rows} ->
+      Enum.reduce_while(plan.runs, {:ok, %{}, []}, fn run, {:ok, rows, errors} ->
         case read_row(store, run, engine) do
-          {:ok, row} -> {:cont, {:ok, Map.put(rows, run.id, row)}}
-          :missing -> {:cont, {:ok, rows}}
+          {:ok, row} -> {:cont, {:ok, Map.put(rows, run.id, row), errors}}
+          :missing -> {:cont, {:ok, rows, errors}}
+          {:error, issue} when tolerate? -> {:cont, {:ok, rows, [issue | errors]}}
           error -> {:halt, error}
         end
       end)
@@ -45,16 +54,10 @@ defmodule Chronos.Sweep.Checkpoint do
   def save(nil, _run, row, _engine), do: {:ok, row}
 
   def save(%__MODULE__{} = store, run, row, engine) do
-    payload = Jason.encode!(row)
-    record = Jason.encode!(%{"payload" => payload, "sha256" => sha256(payload)})
-
-    with true <- byte_size(record) <= @row_bytes,
-         :ok <- publish(store, row_filename(run), record) do
+    with {:ok, bytes} <- record(row),
+         :ok <- publish(store, row_filename(run), bytes) do
       {:ok, row}
     else
-      false ->
-        failure("A result row exceeded the checkpoint limit.")
-
       {:error, :eexist} ->
         # Never overwrite an already published row, even if a second CLI
         # process requested the same resume concurrently.
@@ -63,9 +66,38 @@ defmodule Chronos.Sweep.Checkpoint do
           outcome -> outcome
         end
 
+      {:error, issue} when is_map(issue) ->
+        {:error, issue}
+
       {:error, reason} ->
         write_error(reason)
     end
+  end
+
+  # The original failure is immutable. A separately published retry may
+  # supersede it; a successful observation is never eligible for retry.
+  def save_retry(nil, _run, row, _engine), do: {:ok, row}
+
+  def save_retry(%__MODULE__{} = store, run, row, engine) do
+    with {:ok, %{"status" => "error"}} <- read_row(store, run, engine),
+         {:ok, bytes} <- record(row),
+         :ok <- publish(store, retry_filename(run), bytes, &File.rename/2) do
+      {:ok, row}
+    else
+      {:ok, row} -> {:ok, row}
+      :missing -> failure("Cannot retry a case without a recorded failure.")
+      {:error, issue} when is_map(issue) -> {:error, issue}
+      {:error, reason} -> write_error(reason)
+    end
+  end
+
+  defp record(row) do
+    payload = Jason.encode!(row)
+    record = Jason.encode!(%{"payload" => payload, "sha256" => sha256(payload)})
+
+    if byte_size(record) <= @row_bytes,
+      do: {:ok, record},
+      else: failure("A result row exceeded the checkpoint limit.")
   end
 
   defp prepare(%{mode: :create, directory: directory} = store, manifest) do
@@ -98,7 +130,20 @@ defmodule Chronos.Sweep.Checkpoint do
   end
 
   defp read_row(store, run, engine) do
-    case read_file(Path.join(store.directory, row_filename(run))) do
+    case read_record(store, row_filename(run), run, engine) do
+      {:ok, %{"status" => "error"} = original} ->
+        case read_record(store, retry_filename(run), run, engine) do
+          :missing -> {:ok, original}
+          outcome -> outcome
+        end
+
+      outcome ->
+        outcome
+    end
+  end
+
+  defp read_record(store, filename, run, engine) do
+    case read_file(Path.join(store.directory, filename)) do
       {:ok, bytes} ->
         with {:ok, %{"payload" => payload, "sha256" => digest}} when is_binary(payload) <-
                Jason.decode(bytes),
@@ -163,7 +208,7 @@ defmodule Chronos.Sweep.Checkpoint do
     end
   end
 
-  defp publish(store, destination, bytes) do
+  defp publish(store, destination, bytes, commit \\ &File.ln/2) do
     temp = Path.join(store.directory, ".pending-" <> Base.encode16(:crypto.strong_rand_bytes(12)))
     final = Path.join(store.directory, destination)
 
@@ -173,7 +218,7 @@ defmodule Chronos.Sweep.Checkpoint do
              :ok <- :file.write(device, bytes),
              :ok <- :file.sync(device),
              :ok <- File.close(device) do
-          File.ln(temp, final)
+          commit.(temp, final)
         end
       after
         File.close(device)
@@ -184,6 +229,7 @@ defmodule Chronos.Sweep.Checkpoint do
 
   defp sha256(bytes), do: Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
   defp row_filename(run), do: "case-#{run.index}.json"
+  defp retry_filename(run), do: "retry-#{run.index}.json"
 
   defp write_error(reason),
     do: failure("Cannot write the checkpoint: #{:file.format_error(reason)}.")
