@@ -177,6 +177,14 @@ async function verifyConfigured(context, page, server) {
     await page.locator("#sweep-selected-id").filter({ hasText: row.id }).waitFor();
     assert.equal(await text(page, "#sweep-selected-samples"), "336");
     assert.equal(row.samples.length, 336);
+    const delta = page.locator("#sweep-power-delta");
+    const referenceId = await delta.getAttribute("data-reference-id");
+    const reference = complete.rows.find((candidate) => candidate.id === referenceId);
+    assert(reference && reference.id !== row.id);
+    for (const field of ["receiver_id", "tick", "seed"]) assert.equal(reference[field], row[field]);
+    assert.equal(reference.measurement.power_unit, row.measurement.power_unit);
+    assert.equal(Number(await delta.getAttribute("data-value")),
+      row.measurement.observed_block_power - reference.measurement.observed_block_power);
     const detail = await text(page, ".sweep-detail");
     assert.match(detail, /Serving source\s*west \(tx-west; fixed\)/s);
     assert.match(detail, /Expected SNR\s*Unavailable \(no noise\)/s);

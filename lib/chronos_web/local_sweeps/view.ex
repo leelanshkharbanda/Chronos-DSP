@@ -158,7 +158,7 @@ defmodule ChronosWeb.LocalSweeps.View do
     view = assigns.view
     job = assigns.job
     selected = Enum.find(job.plan.runs, &(&1.id == assigns.selected))
-    reference = Enum.find_value(job.plan.runs, &successful(view.rows[&1.id]))
+    reference = reference(job.plan, selected, view.rows)
 
     assigns =
       assign(assigns,
@@ -300,7 +300,11 @@ defmodule ChronosWeb.LocalSweeps.View do
       <div><dt>Engine</dt><dd><%= if @row["engine_state"] == "not_exercised", do: "Not exercised (zero capture)", else: "#{@row["engine"]["engine"]} #{@row["engine"]["engine_version"]}" %></dd></div>
       <div :if={@reference && @row["id"] != @reference["id"]}>
         <dt>Power vs case <%= @reference["index"] %></dt>
-        <dd><%= comparable_power(@row, @reference) %></dd>
+        <dd id="sweep-power-delta" data-reference-id={@reference["id"]} data-value={power_delta(@row, @reference)}><%= comparable_power(@row, @reference) %></dd>
+      </div>
+      <div :if={@plan.experiment}>
+        <dt>Comparison basis</dt>
+        <dd><%= if @reference, do: "Same receiver, tick and base seed", else: "No other recorded case at the same receiver, tick and base seed" %></dd>
       </div>
     </dl>
     """
@@ -358,6 +362,20 @@ defmodule ChronosWeb.LocalSweeps.View do
     end
   end
 
+  defp reference(%{experiment: nil, runs: runs}, _selected, rows),
+    do: Enum.find_value(runs, &successful(rows[&1.id]))
+
+  defp reference(%{runs: runs}, selected, rows) when not is_nil(selected) do
+    Enum.find_value(runs, fn run ->
+      if run.id != selected.id and run.receiver_id == selected.receiver_id and
+           run.tick == selected.tick and run.seed == selected.seed do
+        successful(rows[run.id])
+      end
+    end)
+  end
+
+  defp reference(_, _, _), do: nil
+
   defp successful(%{"status" => "ok"} = row), do: row
   defp successful(_), do: nil
 
@@ -396,16 +414,26 @@ defmodule ChronosWeb.LocalSweeps.View do
   defp measure(row, key), do: number(value(row, key))
   defp value(row, key), do: get_in(row, ["measurement", key])
 
+  defp power_delta(row, reference) do
+    current = value(row, "observed_block_power")
+    base = value(reference, "observed_block_power")
+
+    if unit(row) == unit(reference) and is_number(current) and is_number(base),
+      do: current - base
+  end
+
   defp comparable_power(row, reference) do
     unit = unit(row)
-    current = get_in(row, ["measurement", "observed_block_power"])
-    base = get_in(reference, ["measurement", "observed_block_power"])
 
     cond do
-      unit != unit(reference) -> "Incomparable units (#{unit} / #{unit(reference)})"
-      not (is_number(current) && is_number(base)) -> "Unavailable"
-      unit == "dBm" -> "#{number(current - base)} dB"
-      true -> "#{number(current - base)} #{unit}"
+      unit != unit(reference) ->
+        "Incomparable units (#{unit} / #{unit(reference)})"
+
+      delta = power_delta(row, reference) ->
+        "#{number(delta)} #{if(unit == "dBm", do: "dB", else: unit)}"
+
+      true ->
+        "Unavailable"
     end
   end
 

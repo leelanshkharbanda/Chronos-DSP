@@ -175,8 +175,10 @@ The receiver report supplies the number of evaluated and discarded payload
 bits and the synchronization status. Acquiring timing and scoring zero
 errors is not the same as failing to acquire: a lock failure has zero
 evaluated bits, null BER/errors, and a retained raw capture. A source-only
-case marks BER as unsupported and does not report evaluated bits. The
-summary averages BER only over scored seeds, counts failed synchronization
+case marks BER as unsupported and does not report evaluated bits. The Studio
+power delta uses the first other recorded case with the same receiver, tick
+and base seed. It does not show a delta against an unrelated receiver or draw.
+The summary averages BER only over scored seeds, counts failed synchronization
 separately, and includes the raw sample and bit counts. This descriptive
 summary is not an independent-trials confidence interval.
 
