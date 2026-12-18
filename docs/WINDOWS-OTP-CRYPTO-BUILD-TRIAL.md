@@ -1,0 +1,160 @@
+# Windows OTP crypto-only rebuild trial
+
+This is a **review-only, unexecuted Windows recipe**, not a CI change,
+install procedure, signed package or permission to distribute. The
+[stock Windows crypto gate](WINDOWS-CRYPTO-AUDIT.md) stays blocked until
+a Windows-native build, verification and clean target qualify it. Do not
+replace a system OTP installation or a previously approved package.
+
+## Keep the headers, ERTS and Erlang modules on one pin
+
+Verify the public archives before extracting them into a new disposable
+path without spaces. Do not use the image's preinstalled OpenSSL.
+
+| Exact release input | SHA-256 |
+| --- | --- |
+| [OTP 28.3.1 Windows x64 ZIP][otp], `otp_win64_28.3.1.zip` | `dc01617f3b076aeab6e64eb2738ec82399f7716957337b6c8317aa5f74e18df4` |
+| [OTP 28.3.1 source][otp], `otp_src_28.3.1.tar.gz` | `faf7293df4aaf13ae297508597d3f758353b952dcc99dd88483993cd0548ea12` |
+| [OpenSSL 3.5.10 LTS source][openssl], `openssl-3.5.10.tar.gz` | `809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03` |
+
+The pinned OTP source already detects OpenSSL 3.5's Windows layout.
+It checks for static files with the `_static.lib` suffix but selects
+names without that suffix. Apply only the two name changes from
+[OTP #10732][fix] to the two matching blocks in the generated
+`configure` and one in `configure.ac`. The Python backport script
+checks the exact input and output bytes of both files before writing
+either. No crypto C source, Erlang module, package version or emulator
+changes. The post-edit SHA-256 values are:
+
+- `lib/crypto/configure`:
+  `c2b0ef707aa4cb1be1bdde10c71c7ba12ae905935f7c9d207cdf18ecf499d15f`.
+- `lib/crypto/configure.ac`:
+  `9b9db9d219af9aa145c560628ff145c960357ea2785caefd8d61f3eac8da16df`.
+
+The original Windows OTP make rules produce both `crypto.dll` and
+`crypto_callback.dll`: even with OpenSSL statically linked, the former
+loads the sibling callback DLL. It exports `nif_init`, which receives
+the callback table declared in the pinned Windows `erl_nif.h`. It
+does not require a BEAM import library. Keep the matching callback DLL
+and its `get_crypto_callbacks` export. Drop the optional
+`otp_test_engine.dll`; the stock copy embeds old OpenSSL too. Do not
+replace just one of the two live DLLs or build against different OTP
+headers.
+
+## Preflight, then build the libraries only
+
+On the already approved standard Windows runner image, preflight the
+preinstalled x64 Visual Studio 2022 developer environment
+(`vcvars64.bat`), Windows SDK, `cl.exe`, `link.exe`, `dumpbin.exe`,
+`nmake.exe`, native Perl and NASM. The
+[image inventory][image] lists Visual Studio, Perl and MSYS2. That
+listing alone does not prove NASM, native Perl module compatibility,
+GNU make, or usable wrappers on the job. Check for Bash, `cygpath`,
+GNU make and the OTP MSYS wrapper commands. OTP's
+[`otp_build env_msys64`][env] uses its MSVC/MSYS wrappers when the x64
+developer command environment is already initialized.
+
+If the required preinstalled tool is absent, stop there. Do not enable
+WSL or install a distro; the documented full
+[upstream Windows bootstrap][win] uses WSL. Do not use MinGW-produced
+archives in the MSVC attempt or swap to a different runner. Keep the
+experiment to one reviewed job with a 15-minute crypto build budget;
+the estimate (not a measurement) is 3–10 minutes with inputs already
+present, mostly for OpenSSL. If it exceeds the budget or requires
+building ERTS, stop and report the exact failed prerequisite.
+
+In the x64 developer environment, from the verified OpenSSL source
+tree, use its [official VC procedure][vc]:
+
+```text
+perl Configure VC-WIN64A no-module no-engine no-legacy no-autoload-config no-tests no-docs no-makedepend --prefix=C:/chronos-crypto-unused --openssldir=C:/chronos-crypto-unused
+nmake /nologo build_libs
+```
+
+Do **not** pass `no-shared` here. In this exact OpenSSL
+[configuration][crt], `no-shared` changes the compile flags from
+`/MD` to `/MT /Zl`. Normal VC mode emits both import libraries
+and `_static.lib` archives built with `/MD`. Copy only the generated
+headers and `libcrypto_static.lib` / `libssl_static.lib` into a private
+builder prefix: `include/openssl` and `lib/VC/x64/MD`, respectively.
+Do not run the installer, copy an import library, or put any OpenSSL DLL
+on the experiment's runtime PATH. Verify both static archives using
+`dumpbin /directives` and the compile flags; don't suppress a CRT
+mismatch. This OpenSSL avoids external provider modules, legacy engines
+and host config autoload. It is not a FIPS build.
+
+In the existing MSYS2 shell inheriting the same VC developer environment,
+the proposed native C-only build is:
+
+```sh
+# OTP_SOURCE, CRYPTO_PREFIX and CHRONOS_SOURCE are absolute MSYS paths.
+# Use native Python on the disposable, checksum-verified OTP extraction.
+python "$CHRONOS_SOURCE/windows/Apply-OtpCryptoStaticBackport.py" "$OTP_SOURCE"
+cd "$OTP_SOURCE"
+export ERL_TOP="$PWD" SHELL=/usr/bin/bash
+setup=$(./otp_build env_msys64) && eval "$setup" || exit 1
+test "$OVERRIDE_TARGET" = win32 && test "$CONFIG_SUBTYPE" = win64 || exit 1
+./otp_build configure --without-wx --without-javac --without-odbc \
+  --with-ssl="$CRYPTO_PREFIX" --disable-dynamic-ssl-lib --disable-otp-test-engine
+rules=lib/crypto/c_src/win32/Makefile
+grep -qx 'SSL_CRYPTO_LIBNAME = libcrypto_static' "$rules" || exit 1
+grep -qx 'SSL_SSL_LIBNAME = libssl_static' "$rules" || exit 1
+grep -qx 'DISABLE_OTP_TEST_ENGINE = yes' "$rules" || exit 1
+make -j2 -C lib/crypto/c_src TARGET=win32 TYPE=opt opt
+```
+
+Do not run `otp_build boot`, `release` or `installer_win32` on a
+subset failure. The likely early failure points are MSYS path conversion
+around the VC executable, configure-cache selection, or generated ERTS
+headers. Confirm the Windows NIF headers selected by the compiler match
+the ZIP's `erts-16.2/include` (including `erl_int_sizes_config.h` and
+`erl_nif_api_funcs.h`). If building the pair needs a different ABI,
+a different OTP patch or a full bootstrap, keep the existing block and
+return to an explicitly reviewed native build plan.
+
+## Reject on any disagreement before staging
+
+1. Require exactly the two x64 PE32+ DLLs under
+   `lib/crypto/priv/lib/win32`. Inspect `dumpbin /headers /imports
+   /exports` for both. Compare exports against the stock exact pair;
+   require `nif_init` and `get_crypto_callbacks`, respectively.
+   Fail on an external libcrypto/libssl/provider import, POSIX runtime
+   DLL, unexpected CRT import, old OpenSSL bytes, or personal path.
+   Confirm that all runtime DLLs resolve to stock Windows or the reviewed
+   Microsoft-signed x64 app-local CRT. Do not use the builder PATH as
+   proof of clean dependency resolution.
+2. Only after inspection, stage both DLLs as a unit in a **fresh**
+   disposable copy of the exact pinned OTP layout. Remove only that
+   copy's optional old test engine. Verify no stale crypto/test engine
+   binaries remain. Preserve OTP source, patch and output hashes, and
+   the OpenSSL license and tooling receipt.
+3. Execute the native staged `bin/escript.exe` by absolute path, with
+   a system-only PATH and isolated temp/home. Clear inherited
+   `ERL_FLAGS`, `ERL_AFLAGS`, `ERL_ZFLAGS` and `ERL_LIBS` first. Supply
+   `windows/Probe-MaintainedOtpCrypto.escript` and the absolute staged
+   root. It rejects the wrong OS/word size, Erlang tree, OTP/ERTS version
+   and loaded OpenSSL version. It verifies public SHA-256, HMAC and
+   Ed25519 vectors, altered-message rejection and RNG availability.
+   It does not ask for a signing key or inspect one. Repeat after a
+   fresh process restart; apply the same check to the actual packaged
+   runtime before running the approved private Windows lifecycle tests.
+4. A maintainer still needs Windows-native private launch, wall replay
+   and rollback evidence, exact dependency notices, unrelated clean
+   laptop and signed installer verification. A working smoke test or
+   embedded version string is not enough to remove the distribution
+   block. This recipe does not edit or trigger CI, sign, publish or upload.
+
+The backport was locally verified against the exact archived source
+files, including repeat application and a modified input rejection.
+The Windows probe compiled and rejected the macOS platform. Its public
+crypto vectors also passed against the independently rebuilt macOS
+3.5.10 runtime. None of those checks built or ran a Windows DLL.
+
+[otp]: https://github.com/erlang/otp/releases/tag/OTP-28.3.1
+[openssl]: https://github.com/openssl/openssl/releases/tag/openssl-3.5.10
+[fix]: https://github.com/erlang/otp/pull/10732
+[image]: https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md
+[env]: https://github.com/erlang/otp/blob/OTP-28.3.1/otp_build
+[win]: https://github.com/erlang/otp/blob/OTP-28.3.1/HOWTO/INSTALL-WIN32.md
+[vc]: https://github.com/openssl/openssl/blob/openssl-3.5.10/NOTES-WINDOWS.md
+[crt]: https://github.com/openssl/openssl/blob/openssl-3.5.10/Configurations/10-main.conf
