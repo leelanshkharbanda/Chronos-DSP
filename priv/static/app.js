@@ -13,7 +13,7 @@ const UndoKeys = {
       window.dispatchEvent(new CustomEvent("chronos:frame", { detail: frame }));
     };
     this.handleEvent("sim_frame", this.onFrame);
-    this.handleEvent("baseline_pinned", ({ frame_revision: revision }) => {
+    this.handleEvent("baseline_pinned", ({ frame_revision: revision, case_name: caseName, tick }) => {
       const accepted = pendingBaseline?.revision === revision ? pendingBaseline : null;
       pendingBaseline = null;
       publishBaselineCoverage(accepted?.coverage ?? null);
@@ -21,7 +21,7 @@ const UndoKeys = {
       window.dispatchEvent(new CustomEvent("chronos:bench-baseline", { detail: accepted?.frame ?? null }));
       benchViews.variant = null;
       if (accepted?.view?.focusId === "wall-lab-pin") focusBench("wall-lab-add");
-      toast(accepted?.coverage ? "Baseline pinned" : "Baseline pinned; no coverage overlay.");
+      toast(caseName ? "Pinned " + caseName + " at tick " + tick + "." : "Baseline pinned.");
     });
     this.handleEvent("baseline_pin_rejected", ({ frame_revision: revision }) => {
       if (pendingBaseline?.revision === revision) pendingBaseline = null;

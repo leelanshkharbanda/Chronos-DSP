@@ -355,7 +355,14 @@ defmodule ChronosWeb.SimLive do
             {:noreply,
              socket
              |> assign(baseline: baseline, bench_comparison: nil, bench_inspection_revision: nil)
-             |> push_event("baseline_pinned", %{frame_revision: revision, tick: tick})}
+             |> push_event("baseline_pinned", %{
+               frame_revision: revision,
+               tick: tick,
+               case_name:
+                 if(socket.assigns.live_action == :wall_lab,
+                   do: bench_case_name(socket.assigns.frame, socket.assigns.scenario)
+                 )
+             })}
 
           _not_current ->
             {:noreply, put_error(socket, "Could not pin the current frame.")}
