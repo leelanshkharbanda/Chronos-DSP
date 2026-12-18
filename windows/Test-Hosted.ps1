@@ -64,6 +64,8 @@ try {
     if ($Mode -ne 'Build') {
         $work = Join-Path $profile 'Chronos CI Proof'
         Initialize-PrivateDirectory $work
+        $env:TEMP = $work
+        $env:TMP = $work
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
         $user = [Security.Principal.WindowsPrincipal]::new($identity)
         Require (-not $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -and
@@ -102,7 +104,7 @@ try {
             Pass 'Windows PowerShell 5.1, x64 C sharp PE, ZIP negative cases, user ACL and NTFS identity/replacement'
         }
         'Build' {
-            $phase = 'Visual C++ x64 setup and Microsoft staged CRT'
+            $phase = 'Visual C++ x64 compiler discovery and environment'
             $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
             $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
             Require ($LASTEXITCODE -eq 0 -and [bool]$vs) 'Visual Studio is not available.'
@@ -117,6 +119,7 @@ try {
                     [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2])
                 }
             }
+            $phase = 'Microsoft staged CRT PE and Authenticode'
             $crt = Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC143.CRT'
             foreach ($name in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')) {
                 $dll = Join-Path $crt $name
@@ -170,7 +173,8 @@ try {
             Require ($projectDigest -ceq (Get-Hash $example)) 'Private project fixture is not exact.'
             $document = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($project))
             Require ($document.format -ceq 'chronos-project' -and $document.version -eq 1 -and
-                $document.active_variant -ceq 'concrete-wall' -and $document.variants.Count -eq 2) 'Wrong fixture format.'
+                $document.active_variant -ceq 'concrete-wall' -and $document.baseline.id -ceq 'baseline' -and
+                @($document.variants).Count -eq 1 -and $document.variants[0].id -ceq 'concrete-wall') 'Wrong fixture format.'
             Raw-Replay (Join-Path $a 'bin/ChronosRun.exe') $project
             $record = Private-Hash $projectDir
             Pass '2816 real native binary32 I/Q pairs match documented SHA-256 from a private project file'

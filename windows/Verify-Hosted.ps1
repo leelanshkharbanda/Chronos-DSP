@@ -1,5 +1,6 @@
 # This driver refuses to build anywhere other than the disposable public Windows job.
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
     $env:GITHUB_REPOSITORY -cne 'leelanshkharbanda/Chronos-DSP' -or
     $env:GITHUB_REF -cne 'refs/heads/wayfinder/implementation' -or $env:GITHUB_EVENT_NAME -cne 'push' -or
@@ -18,13 +19,17 @@ $psExe = Join-Path $system 'WindowsPowerShell/v1.0/powershell.exe'
 $fixture = Join-Path ([IO.Path]::GetPathRoot($system)) ('Chronos CI ' + [Guid]::NewGuid().ToString('N'))
 $signIn = 'ChronosCI' + [Guid]::NewGuid().ToString('N').Substring(0, 10)
 $password = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N') + 'A2!') -AsPlainText -Force
-$credential = [Management.Automation.PSCredential]::new(('.\' + $signIn), $password)
+$credential = [System.Management.Automation.PSCredential]::new(('.\' + $signIn), $password)
 $account = $null
 $tools = $null
 $phase = 'isolated Windows fixture'
 
 function Receive-Pinned([string] $Url, [string] $File, [string] $Digest) {
-    Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $File -TimeoutSec 90
+    # The inbox executable avoids Windows PowerShell's heavy per-chunk progress
+    # callback on the large OTP asset. Only its numeric exit code can be logged.
+    $curl = Join-Path $system 'curl.exe'
+    & $curl --disable --proto '=https' --proto-redir '=https' --fail --silent --location --retry 2 --retry-max-time 240 --connect-timeout 15 --max-time 180 --output $File $Url
+    if ($LASTEXITCODE -ne 0) { throw ('Pinned download exit code ' + $LASTEXITCODE + '.') }
     $actual = (Get-FileHash -LiteralPath $File -Algorithm ('SHA' + (4 * $Digest.Length))).Hash
     if ($actual -ine $Digest) { throw 'Official distribution checksum mismatch.' }
 }
@@ -89,8 +94,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $fixture
     $proof = Join-Path $fixture 'windows/Test-Hosted.ps1'
     Invoke-Proof $proof Host -StandardUser
-    $phase = 'pinned build prerequisites'
-
+    $phase = 'tool manifest'
     $versions = @(Get-Content -LiteralPath (Join-Path $repo '.tool-versions'))
     if (($versions -join ';') -cne 'erlang 28.3.1;elixir 1.19.5-otp-28;rust 1.89.0') {
         throw 'The tool pin manifest must be reviewed when .tool-versions changes.'
@@ -99,21 +103,30 @@ try {
     $elixirZip = Join-Path $tools 'elixir.zip'
     $otpDir = Join-Path $tools 'otp'
     $elixirDir = Join-Path $tools 'elixir'
+    $phase = 'official OTP ZIP download and checksum'
     Receive-Pinned 'https://github.com/erlang/otp/releases/download/OTP-28.3.1/otp_win64_28.3.1.zip' $otpZip 'dc01617f3b076aeab6e64eb2738ec82399f7716957337b6c8317aa5f74e18df4'
+    Write-Output 'PASS: official OTP Windows x64 ZIP SHA-256'
+    $phase = 'official Elixir ZIP download and checksum'
     Receive-Pinned 'https://github.com/elixir-lang/elixir/releases/download/v1.19.5/elixir-otp-28.zip' $elixirZip 'ca481510feb6dabc875bba43e44b25c7abafa53bd7a103639851b7aeace8a022'
-    Expand-Archive -LiteralPath $otpZip -DestinationPath $otpDir
-    Expand-Archive -LiteralPath $elixirZip -DestinationPath $elixirDir
+    Write-Output 'PASS: official Elixir OTP28 ZIP SHA-256'
+    $phase = 'checked ZIP extraction and native tool layout'
+    [IO.Compression.ZipFile]::ExtractToDirectory($otpZip, $otpDir)
+    [IO.Compression.ZipFile]::ExtractToDirectory($elixirZip, $elixirDir)
     $erl = @(Get-ChildItem -LiteralPath $otpDir -Recurse -File -Filter 'erl.exe' | Where-Object {
         $_.Directory.Name -eq 'bin' -and $_.Directory.Parent.Name -notlike 'erts-*'
     })
     $mix = @(Get-ChildItem -LiteralPath $elixirDir -Recurse -File -Filter 'mix.bat')
     if ($erl.Count -ne 1 -or $mix.Count -ne 1) { throw 'Unexpected pinned OTP or Elixir archive layout.' }
+    Write-Output 'PASS: pinned native tool layout with one OTP launcher and one Mix entry'
     $env:PATH = $erl[0].Directory.FullName + ';' + $mix[0].Directory.FullName + ';' + $env:PATH
 
     $hex = Join-Path $tools 'hex-2.8.0.ez'
     $rebar = Join-Path $tools 'rebar3-3.22.0'
+    $phase = 'pinned Hex archive download and checksum'
     Receive-Pinned 'https://builds.hex.pm/installs/1.16.0/hex-2.8.0.ez' $hex 'eebc19185a25541c5c6e99130a023d393ae3b414fad3f72ee49b86ac260c4c6f618c5271c6a0ac2a58dc315c78350958acb735c3bc53476c3099a2aef19d7ec8'
+    $phase = 'pinned Rebar archive download and checksum'
     Receive-Pinned 'https://builds.hex.pm/installs/1.15.0-rc.0/rebar3-3.22.0' $rebar '7e000ef1ba7f827e6dbae120aa3a19cf25d277d00fc280a142ff19e9b11f378423122cba475a2b6735ffbf80d011e9b5dbccb720afb0dc07c5ad5cd5d20cdb8b'
+    Write-Output 'PASS: pinned Hex and Rebar SHA-512'
     $env:CHRONOS_VERIFY_HEX = $hex
     $env:CHRONOS_VERIFY_REBAR = $rebar
     $env:CHRONOS_VERIFY_REPO = $repo
@@ -121,14 +134,20 @@ try {
     $env:HEX_HOME = Join-Path $tools 'hex'
     $env:RUSTUP_TOOLCHAIN = '1.89.0-x86_64-pc-windows-msvc'
     # The isolated user has read-only access to the fixture, no access to build tools.
+    $phase = 'protected build process'
     Invoke-Proof (Join-Path $PSScriptRoot 'Test-Hosted.ps1') Build
+    $phase = 'fixture package handoff'
     Copy-Item -LiteralPath (Join-Path $tools 'trial-a.zip') -Destination $fixture
 
     $phase = 'standard-user package lifecycle'
     Invoke-Proof $proof Lifecycle -StandardUser
 } catch {
-    if ($_.Exception.Message -cmatch '\AWindows proof failed at [A-Za-z0-9 .:/()-]+\z') { throw $_.Exception.Message }
-    throw ('Windows verification failed during ' + $phase + '. No artifacts were published.')
+    $reason = $_.Exception.Message
+    if ($reason -cmatch '\AWindows proof failed at (Host|Build|Lifecycle)\. ([A-Za-z0-9 ,.+:()/-]*)\z') { throw $reason }
+    $safe = if ($reason -cmatch '\APinned download exit code [0-9]{1,3}\.\z' -or
+        $reason -in @('Official distribution checksum mismatch.', 'Unexpected pinned OTP or Elixir archive layout.',
+            'The tool pin manifest must be reviewed when .tool-versions changes.')) { ' ' + $reason } else { '' }
+    throw ('Windows verification failed during ' + $phase + '.' + $safe + ' No artifacts were published.')
 } finally {
     if ($null -ne $account) {
         # The entire VM, including this account's generated user profile, is discarded by GitHub.
