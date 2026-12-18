@@ -128,6 +128,34 @@ then test a quarantined download, offline launch, approved upgrade and
 rollback without development tools, and normal Quit on that clean target.
 This developer-host proof does not qualify Intel Macs, Windows or Linux.
 
+### Final local product artifact
+
+Trial build 3 used exact product source
+`7b7417091fda885320f862085ea0a56a1fe8e979`. Its frozen manifest lists
+1,680 files totaling 45,921,560 bytes; the manifest SHA-256 is
+`a0b5ac9752d7aef2d8f17691e8ba37f7ab5c570a93c047e148e514180970f2e5`.
+It identifies the local artifact, not a signed update.
+
+A fresh release directory contained only the pinned OTP and Elixir
+applications. The staged app booted from a new path on the same Apple
+silicon Mac and reported ERTS 16.2, Elixir 1.19.5, OpenSSL 3.5.10, and
+a loaded Rust NIF. All 23 Mach-O objects passed the bundle audit.
+The license collector copied 95 notices for 60 component records and
+hashed the 23 native objects, with no unresolved entries. Its inventory
+SHA-256 is
+`239815cd8843b6da1d798e2b0286d3692aa9ed7b687d41078d27f601d8e13831`.
+
+The previous actual app (build 2) installed in a disposable user
+directory, imported a project, upgraded to build 3, rejected a candidate
+missing the NIF, then rolled back to build 2. Each valid build reopened
+the same project. Removing just the program kept all private project and
+launch-key bytes unchanged. The loopback-only test checked authenticated
+native readiness and every served static asset. Each build replayed both
+wall cases in all four CLI formats; build 3 also matched the same 2,816
+pair digest with all networking denied. These are still local trial
+results, not a signed installer, normal Finder/browser handoff, or clean
+target qualification.
+
 For macOS desktop launches, Cowboy reads and writes static files in
 chunks rather than using `sendfile`: the test's Seatbelt profile denied
 that syscall even after granting the loopback TCP connection. Otherwise
