@@ -15,6 +15,7 @@ import {
 } from "./shared.js";
 import { COVERAGE_SIZE, coverageGrid, coverageModel, coveragePixelIndex, floorPoint, floorProbeText, formatCoverage } from "./spatial_coverage.js";
 import { clearCoverage, coverageFraction, publishCoverage, stageVisible } from "./spatial_stage.js";
+import { walkPowerRanges } from "./spatial_walk.js";
 
 // Drag editing constants matching Chronos.SceneEdit server-side.
 const HIT_RADIUS_PX = 12;
@@ -464,7 +465,7 @@ export const SimCanvas = {
       this.walkSamples = window.__chronosWalkState.samples || [];
       this.walkMetric = window.__chronosWalkState.metric || "rssi";
     }
-    this._onWalkTest = (e) => { const d = e.detail || {}; this.walkSamples = Array.isArray(d.samples) ? d.samples : []; this.walkMetric = d.metric === "snr" ? "snr" : "rssi"; if (this.lastFrame) this.scheduleDraw(); };
+    this._onWalkTest = (e) => { const d = e.detail || {}; this.walkSamples = Array.isArray(d.samples) ? d.samples : []; this.walkMetric = ["snr", "sinr"].includes(d.metric) ? d.metric : "rssi"; if (this.lastFrame) this.scheduleDraw(); };
     if (typeof window !== "undefined" && window.addEventListener) {
       window.addEventListener("chronos:walktest", this._onWalkTest);
     }
@@ -1317,24 +1318,17 @@ export const SimCanvas = {
       return;
     }
 
-    // Unit-aware range over finite sample.rssi in validSamples,
-    // used to normalize physical (dB) and normalized (lin) RSSI.
-    let rssiMin = null;
-    let rssiMax = null;
-    validSamples.forEach(({ sample }) => {
-      if (!Number.isFinite(sample.rssi)) return;
-      const value = sample.rssi;
-      if (rssiMin === null || value < rssiMin) rssiMin = value;
-      if (rssiMax === null || value > rssiMax) rssiMax = value;
-    });
+    const ranges = walkPowerRanges(validSamples.map(({ sample }) => sample));
 
     const qualityFor = (sample) => {
       if (!sample) return { tier: "neutral", score: 0.5 };
-      if (this.walkMetric === "snr") {
-        if (!Number.isFinite(sample.snr_db)) return { tier: "neutral", score: 0.5 };
-        const tier = sample.snr_db >= 20 ? "good" : sample.snr_db >= 10 ? "warn" : "bad";
-        return { tier, score: clamp((sample.snr_db - 3) / 19, 0, 1) };
+      if (this.walkMetric === "snr" || this.walkMetric === "sinr") {
+        const ratio = this.walkMetric === "sinr" ? sample.sinr_db : sample.snr_db;
+        if (!Number.isFinite(ratio)) return { tier: "neutral", score: 0.5 };
+        const tier = ratio >= 20 ? "good" : ratio >= 10 ? "warn" : "bad";
+        return { tier, score: clamp((ratio - 3) / 19, 0, 1) };
       }
+      const { minVal: rssiMin = null, maxVal: rssiMax = null } = ranges.get(sample.segment_id ?? sample.segment) ?? {};
       const raw = Number.isFinite(sample.rssi) ? sample.rssi : Number.isFinite(sample.rssi_dbm) ? sample.rssi_dbm : null;
       if (raw === null) return { tier: "neutral", score: 0.5 };
       if (sample.rssi_unit === "dBm") {

@@ -24,12 +24,14 @@ defmodule ChronosWeb.SimLive do
   alias Chronos.SimFrame
   alias Chronos.SimServer
   alias Chronos.SimSupervisor
+  alias Chronos.SpatialProbe
   alias Chronos.Timestep
   alias Chronos.World
   alias ChronosWeb.ApiParams
   alias ChronosWeb.BenchComparison
   alias ChronosWeb.LocalProjects
   alias ChronosWeb.LocalProjects.Panel, as: LocalProjectPanel
+  alias ChronosWeb.SpatialControls
 
   # Undo history depth (#37): pre-edit worlds, newest first; the oldest entry
   # drops once the stack exceeds the cap.
@@ -115,7 +117,12 @@ defmodule ChronosWeb.SimLive do
         config_text: RunState.to_text(initial_run_state),
         config_export_error: nil,
         config_input: "",
-        local_patch_params: nil
+        local_patch_params: nil,
+        spatial_config: %{mode: "legacy", receiver: nil, serving: nil, policy: nil},
+        spatial_revision: nil,
+        spatial_timeline_id: nil,
+        spatial_walking: false,
+        spatial_error: nil
       )
 
     if connected?(socket) do
@@ -195,7 +202,7 @@ defmodule ChronosWeb.SimLive do
           {:ok, frame} ->
             socket
             |> put_frame(frame)
-            |> push_studio_frame(frame)
+            |> push_studio_frame(frame, "advance")
 
           {:error, reason} ->
             socket
@@ -319,7 +326,7 @@ defmodule ChronosWeb.SimLive do
           {:noreply,
            socket
            |> put_frame(frame)
-           |> push_studio_frame(frame)
+           |> push_studio_frame(frame, "advance")
            |> sync_selected_run_state()}
 
         {:error, reason} ->
@@ -522,6 +529,49 @@ defmodule ChronosWeb.SimLive do
      socket
      |> assign(view_mode: mode, show_first_run_cue: false)
      |> push_event("view_mode", %{mode: mode})}
+  end
+
+  def handle_event("spatial_config", params, socket) do
+    with {:ok, {world, opts}} <- spatial_selected(socket),
+         {:ok, receiver} <- SpatialProbe.resolve_receiver(world, params["receiver"]),
+         {:ok, policy} <-
+           SpatialProbe.studio_policy(world, params["mode"], params["serving"], opts) do
+      config = %{
+        mode: params["mode"],
+        receiver: to_string(receiver.id),
+        serving: params["serving"],
+        policy: policy
+      }
+
+      {:noreply,
+       socket
+       |> assign(spatial_config: config, spatial_error: nil)
+       |> push_studio_frame(socket.assigns.frame)}
+    else
+      {:error, reason} -> {:noreply, assign(socket, spatial_error: spatial_error(reason))}
+    end
+  end
+
+  def handle_event("spatial_walk_recording", %{"recording" => recording}, socket)
+      when is_boolean(recording),
+      do: {:noreply, assign(socket, spatial_walking: recording)}
+
+  def handle_event("spatial_probe", params, socket) do
+    response =
+      with false <- socket.assigns.running,
+           true <- params["revision"] == to_string(socket.assigns.spatial_revision),
+           {:ok, point} <- spatial_point(params),
+           {:ok, {world, opts}} <- spatial_selected(socket),
+           config = socket.assigns.spatial_config,
+           {:ok, result} <-
+             SpatialProbe.render(world, config.receiver, point, config.policy, opts) do
+        %{result: result, frame_revision: socket.assigns.spatial_revision}
+      else
+        {:error, reason} -> %{error: spatial_error(reason)}
+        _ -> %{error: "The selected frame changed. Pause and calculate again."}
+      end
+
+    {:noreply, push_event(socket, "spatial_probe_result", response)}
   end
 
   def handle_event("dismiss_first_run_cue", _params, socket) do
@@ -1254,6 +1304,13 @@ defmodule ChronosWeb.SimLive do
           </div>
           <div id="rail-panel-scene" class="rail-page" data-rail-page="scene" role="tabpanel" aria-labelledby="rail-tab-scene" hidden>
           <.editing_panel panel={@panel} materials={@materials} field_errors={@field_errors} />
+          <SpatialControls.controls
+            nodes={@frame.nodes}
+            config={@spatial_config}
+            revision={@spatial_revision}
+            error={@spatial_error}
+            running={@running}
+          />
           </div>
         </aside>
       </section>
@@ -1738,19 +1795,88 @@ defmodule ChronosWeb.SimLive do
 
   defp set_scene_baseline(socket), do: assign(socket, scene_dirty: false, undo_stack: [])
 
-  defp push_studio_frame(socket, frame) do
-    revision = System.unique_integer([:positive])
+  defp push_studio_frame(socket, frame, clock_event \\ "refresh") do
+    revision = System.unique_integer([:positive, :monotonic])
+    state = state_from_assigns(socket.assigns)
+    config = socket.assigns.spatial_config
+    radio = frame.metrics.radio
+    receiver = config.receiver || frame.metrics[:rx_id]
+    walk = socket.assigns.spatial_walking && clock_event == "advance"
+
+    {measurement, error} =
+      if walk && (config.policy || receiver != frame.metrics[:rx_id]) do
+        with {:ok, {world, opts}} <- spatial_selected(socket),
+             {:ok, result} <- SpatialProbe.render(world, receiver, nil, config.policy, opts) do
+          {result, nil}
+        else
+          {:error, reason} -> {nil, spatial_error(reason)}
+        end
+      else
+        {nil, nil}
+      end
+
+    payload =
+      Map.merge(frame, %{
+        frame_revision: revision,
+        sim_timeline_id: socket.assigns.spatial_timeline_id,
+        sim_clock_event: clock_event,
+        spatial_source_policy: config.policy,
+        spatial_receiver_id: receiver,
+        spatial_noise_power: state.noise_power,
+        spatial_channel_model: radio.channel_model.name,
+        spatial_model_revision: Chronos.Channel.Version.from_opts(RunState.render_opts(state)),
+        spatial_run_seed: state.seed,
+        spatial_scenario: state.scenario,
+        spatial_observation: measurement,
+        spatial_error: error
+      })
+
+    socket = if error, do: assign(socket, spatial_error: error), else: socket
 
     socket
-    |> assign(frame_revision: revision)
-    |> push_event("sim_frame", Map.put(frame, :frame_revision, revision))
+    |> assign(frame_revision: revision, spatial_revision: revision)
+    |> push_event("sim_frame", payload)
   end
 
   defp push_start_frame(socket, frame) do
     socket
+    |> assign(spatial_timeline_id: System.unique_integer([:positive, :monotonic]))
     |> push_event("sim_history_reset", %{})
     |> push_studio_frame(frame)
   end
+
+  defp spatial_selected(socket) do
+    case socket.assigns.sim do
+      pid when is_pid(pid) -> SimServer.spatial_selection(pid, socket.assigns.frame.tick)
+      _ -> {:error, :stale_spatial_selection}
+    end
+  catch
+    :exit, _ -> {:error, :stale_spatial_selection}
+  end
+
+  defp spatial_point(params) do
+    case Enum.map(~w(x y z), fn coord ->
+           case params[coord] do
+             text when is_binary(text) -> Float.parse(text)
+             n when is_number(n) -> {n, ""}
+             _ -> :error
+           end
+         end) do
+      [{x, ""}, {y, ""}, {z, ""}] -> {:ok, [x, y, z]}
+      _ -> {:error, :invalid_point}
+    end
+  end
+
+  defp spatial_error(%Chronos.SourcePolicy.Error{field: field, message: message}),
+    do: field <> ": " <> message
+
+  defp spatial_error(:point_outside_bounds),
+    do: "Choose X and Y within the scene footprint and Z between −5 and 5 m."
+
+  defp spatial_error(:unknown_receiver), do: "Choose a receiver that exists in this scene."
+  defp spatial_error(:invalid_point), do: "Enter finite X, Y and Z coordinates."
+  defp spatial_error(:stale_spatial_selection), do: "The selected tick changed. Try again."
+  defp spatial_error(_), do: "The selected source policy or receiver cannot be measured."
 
   defp revert_to_saved(socket, pid) do
     with {:ok, snapshot} <- SimServer.scene_baseline(pid),

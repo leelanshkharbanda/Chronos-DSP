@@ -3,6 +3,10 @@
 import { SimCanvas } from "./js/sim_canvas.js";
 import { ThreeScene } from "./js/three_scene.js";
 import { DspCharts, linkHealth } from "./js/dsp_charts.js";
+import { coverageCompatible } from "./js/spatial_coverage.js";
+import { currentSpatialCoverage } from "./js/spatial_stage.js";
+import { createWalkRecorder, walkCsv, walkSegments } from "./js/spatial_walk.js";
+import { clearStaleProbe, renderSpatialProbe } from "./js/spatial_probe_panel.js";
 
 // Undo shortcut (#37): Ctrl/Cmd+Z pushes the same "undo" event as the Undo
 // button. Text inputs keep their native undo.
@@ -10,6 +14,7 @@ const UndoKeys = {
   mounted() {
     this.onFrame = (frame) => {
       window.lastFrame = frame;
+      clearStaleProbe(frame);
       window.dispatchEvent(new CustomEvent("chronos:frame", { detail: frame }));
     };
     this.handleEvent("sim_frame", this.onFrame);
@@ -46,9 +51,14 @@ const UndoKeys = {
     });
     this.handleEvent("bench_comparison_closed", () => focusBench(benchCompareTrigger, "bench-open-compare"));
     this.handleEvent("bench_case_opened", ({ side }) => restoreBenchView(benchViews[side]));
+    this.handleEvent("spatial_probe_result", (payload) => renderSpatialProbe(payload, window.lastFrame));
+    this.onWalkRecording = (event) => this.pushEvent("spatial_walk_recording", { recording: event.detail === true });
+    window.addEventListener("chronos:walk-recording", this.onWalkRecording);
     this.handleEvent("sim_history_reset", () => {
       window.lastFrame = null;
+      clearStaleProbe(null);
       window.__chronosCoverageState = null;
+      window.__chronosCoverageGrid = null;
       window.dispatchEvent(new Event("chronos:timeline-reset"));
     });
     this.onKeyDown = (event) => {
@@ -65,6 +75,7 @@ const UndoKeys = {
   },
   destroyed() {
     window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("chronos:walk-recording", this.onWalkRecording);
   }
 };
 
@@ -1268,8 +1279,7 @@ function restoreBenchView(view) {
 }
 
 function currentCoverage(frame) {
-  const coverage = window.__chronosCoverageState;
-  return frame?.frame_revision != null && coverage?.frameRevision === frame.frame_revision ? coverage : null;
+  return currentSpatialCoverage(frame);
 }
 
 function publishBaselineCoverage(coverage) {
@@ -1846,141 +1856,44 @@ window.initLayoutSplitters = initLayoutSplitters;
 
 let lastFrame = null;
 let walkRecording = false;
-let walkBuffer = [];
-let walkSegmentId = 0;
-let walkDistance = 0;
-let walkPrevRx = null;
-let walkSegmentPending = false;
+const walkRecorder = createWalkRecorder();
 let walkWired = false;
 let walkMetric = "rssi";
-const WALK_CAPACITY = 6000;
 
 function emitWalkTest() {
-  window.__chronosWalkState = { samples: walkBuffer, metric: walkMetric, recording: walkRecording };
-  window.dispatchEvent(new CustomEvent("chronos:walktest", { detail: { samples: walkBuffer, metric: walkMetric, recording: walkRecording } }));
-}
-
-function walkFinite(value) {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
-}
-
-function frameRxPos(frame) {
-  const nodes = (frame && frame.nodes) || [];
-  const rx = nodes.find((node) => node.type === "rx") || nodes[1] || null;
-  if (!rx || !Array.isArray(rx.pos) || rx.pos.length < 3) return null;
-  const x = walkFinite(rx.pos[0]);
-  const y = walkFinite(rx.pos[1]);
-  const z = walkFinite(rx.pos[2]);
-  if (x === null || y === null || z === null) return null;
-  return { x, y, z };
-}
-
-// RSSI units follow the frame's link-budget mode (mirrors the server
-// readout): :absolute is calibrated dBm, :physical is a relative dB power
-// (10*log10 of the linear sample power), and :normalized carries the raw
-// linear power. Relative values must never be labeled dBm.
-function walkRssiUnit(mode) {
-  if (mode === "absolute") return "dBm";
-  if (mode === "physical") return "dB";
-  return "lin";
-}
-
-function walkSampleRssi(sample) {
-  if (!sample) return null;
-  if (sample.rssi !== null && sample.rssi !== undefined) return sample.rssi;
-  return sample.rssi_dbm !== null && sample.rssi_dbm !== undefined ? sample.rssi_dbm : null;
-}
-
-function walkCurrentUnit() {
-  for (let i = walkBuffer.length - 1; i >= 0; i -= 1) {
-    const sample = walkBuffer[i];
-    if (sample.rssi_unit) return sample.rssi_unit;
-    if (sample.link_budget_mode) return walkRssiUnit(sample.link_budget_mode);
-    if (sample.rssi_dbm !== null && sample.rssi_dbm !== undefined) return "dBm";
-  }
-  const frame = window.lastFrame || lastFrame;
-  const metrics = (frame && frame.metrics) || {};
-  return walkRssiUnit(metrics.link_budget_mode ? String(metrics.link_budget_mode) : "");
-}
-
-function formatWalkValue(value, unit) {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  return unit === "lin" ? String(parseFloat(value.toFixed(4))) : value.toFixed(1);
+  const detail = { samples: walkRecorder.samples, metric: walkMetric, recording: walkRecording };
+  window.__chronosWalkState = detail;
+  window.dispatchEvent(new CustomEvent("chronos:walktest", { detail }));
 }
 
 function activeScenarioId() {
   return document.querySelector('button[phx-click="scenario"].is-active')?.getAttribute("phx-value-id") || null;
 }
 
-function coherentWalkSample(frame) {
-  const metrics = (frame && frame.metrics) || {};
-  const received = walkFinite(metrics.received_power);
-  const noiseDbm = walkFinite(metrics.noise_power_dbm);
-  const mode = metrics.link_budget_mode ? String(metrics.link_budget_mode) : "normalized";
-  const unit = walkRssiUnit(mode);
-  let rssi = null;
-  if (received !== null && received > 0) {
-    if (mode === "absolute") rssi = 10 + 10 * Math.log10(received);
-    else if (mode === "physical") rssi = 10 * Math.log10(received);
-    else rssi = received;
-  }
-  let snrDb = null;
-  if (unit === "dBm" && rssi !== null && noiseDbm !== null) snrDb = rssi - noiseDbm;
-  else if (walkFinite(metrics.snr_db) !== null) snrDb = walkFinite(metrics.snr_db);
-  const pos = frameRxPos(frame);
-  return {
-    tick: walkFinite(frame && frame.tick) != null ? Math.round(walkFinite(frame.tick)) : 0,
-    t_s: walkFinite(frame && frame.time_s) || 0,
-    rx_x: pos ? pos.x : 0,
-    rx_y: pos ? pos.y : 0,
-    rx_z: pos ? pos.z : 0,
-    has_pos: Boolean(pos),
-    segment: walkSegmentId,
-    rssi,
-    rssi_dbm: unit === "dBm" ? rssi : null,
-    rssi_unit: unit,
-    link_budget_mode: mode,
-    snr_db: snrDb,
-    ber: walkFinite(metrics.ber),
-    path_count: walkFinite(metrics.path_count),
-    carrier_freq_hz: walkFinite(metrics.carrier_freq_hz),
-    scenario: activeScenarioId(),
-    dist_m: 0
-  };
+function formatWalkValue(value, unit) {
+  if (!Number.isFinite(value)) return "—";
+  return unit === "relative_linear" ? value.toPrecision(3) : value.toFixed(1);
 }
 
-function walkStats() {
-  const unit = walkCurrentUnit();
-  const rssis = walkBuffer
-    .map((s) => walkSampleRssi(s))
-    .filter((v) => v !== null && v !== undefined && Number.isFinite(v));
-  const snrs = walkBuffer.map((s) => s.snr_db).filter((v) => v !== null && Number.isFinite(v));
-  const outagePct = snrs.length ? (snrs.filter((v) => v < 10.0).length / snrs.length) * 100 : null;
-  const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
-  return {
-    count: walkBuffer.length,
-    unit,
-    rssiMin: rssis.length ? Math.min(...rssis) : null,
-    rssiAvg: avg(rssis),
-    rssiMax: rssis.length ? Math.max(...rssis) : null,
-    snrAvg: avg(snrs),
-    outagePct,
-    distance: walkDistance
-  };
+function lastWalkSegment() {
+  const rows = walkRecorder.samples;
+  const segment = rows.at(-1)?.segment_id;
+  let start = rows.length;
+  while (start > 0 && rows[start - 1].segment_id === segment) start -= 1;
+  return rows.slice(start);
 }
 
-function formatWalkDb(value) {
-  return value === null || value === undefined || !Number.isFinite(value)
-    ? "—"
-    : value.toFixed(1);
+function walkMetricValue(sample) {
+  if (walkMetric === "snr") return sample.snr_db;
+  if (walkMetric === "sinr") return sample.sinr_db;
+  return sample.rssi;
 }
 
 function syncWalkExportButton() {
   const exportBtn = document.querySelector('#walk-test [data-walk-action="export"]');
-  if (exportBtn) exportBtn.disabled = walkBuffer.length === 0;
+  if (exportBtn) exportBtn.disabled = walkRecorder.samples.length === 0;
   const exportJsonBtn = document.querySelector('#walk-test [data-walk-action="export-json"]');
-  if (exportJsonBtn) exportJsonBtn.disabled = walkBuffer.length === 0;
+  if (exportJsonBtn) exportJsonBtn.disabled = walkRecorder.samples.length === 0;
 }
 
 function syncWalkStripLabel() {
@@ -1990,7 +1903,7 @@ function syncWalkStripLabel() {
   if (strip) {
     strip.setAttribute(
       "aria-label",
-      walkMetric === "snr" ? "Walk-test SNR sparkline" : "Walk-test RSSI sparkline"
+      "Walk-test " + walkMetric.toUpperCase() + " sparkline (latest segment)"
     );
   }
 }
@@ -2000,24 +1913,17 @@ function updateWalkHud() {
   syncWalkExportButton();
   syncWalkStripLabel();
   if (!hud) return;
-  const stats = walkStats();
-  if (
-    walkMetric === "snr" &&
-    walkBuffer.length > 0 &&
-    !walkBuffer.some((s) => s.snr_db !== null && s.snr_db !== undefined && Number.isFinite(s.snr_db))
-  ) {
-    hud.textContent = "SNR unavailable in this link-budget mode";
+  const stats = walkSegments(lastWalkSegment())[0];
+  if (!stats) {
+    hud.textContent = "Ready · Play or Step to record";
     return;
   }
-  const unit = stats.unit || "lin";
-  hud.textContent = `RSSI ${formatWalkValue(stats.rssiMin, unit)}/${formatWalkValue(
-    stats.rssiAvg,
-    unit
-  )}/${formatWalkValue(stats.rssiMax, unit)} ${unit} · SNR avg ${formatWalkDb(
-    stats.snrAvg
-  )} dB · walked ${stats.distance.toFixed(1)}m · ${stats.count} pts${
-    stats.outagePct != null ? ` · Outage ${stats.outagePct.toFixed(1)}%` : ""
-  }`;
+  const ratio = walkMetric === "sinr" ? stats.sinr_db : stats.snr_db;
+  const label = walkMetric === "sinr" ? "SINR" : "SNR";
+  hud.textContent = "Segment " + stats.segment_id + " · " + stats.link_budget_mode + " · " +
+    stats.receiver_id + " · observed RX avg " + formatWalkValue(stats.rssi.mean, stats.power_unit) + " " +
+    stats.power_unit + " · " + label + " avg " + formatWalkValue(ratio.mean, "dB") + " dB · " +
+    stats.count + " pts (" + walkRecorder.samples.length + " total)";
 }
 
 function drawWalkSparkline() {
@@ -2027,7 +1933,7 @@ function drawWalkSparkline() {
   if (!canvas || typeof canvas.getContext !== "function") return;
   canvas.setAttribute(
     "aria-label",
-    walkMetric === "snr" ? "Walk-test SNR sparkline" : "Walk-test RSSI sparkline"
+    "Walk-test " + walkMetric.toUpperCase() + " sparkline (latest segment)"
   );
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -2057,10 +1963,9 @@ function drawWalkSparkline() {
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, width, height);
   }
-  const metricUnit = walkMetric === "snr" ? "dB" : walkCurrentUnit();
-  const values = walkBuffer
-    .map((s) => (walkMetric === "snr" ? s.snr_db : s.rssi_dbm ?? walkSampleRssi(s)))
-    .filter((v) => v !== null && v !== undefined && Number.isFinite(v));
+  const segment = lastWalkSegment();
+  const metricUnit = walkMetric === "rssi" ? segment[0]?.rssi_unit : "dB";
+  const values = segment.map(walkMetricValue).filter(Number.isFinite);
   if (!values.length) return;
   const min = Math.min(...values);
   const max = Math.max(...values);
@@ -2099,11 +2004,7 @@ function drawWalkSparkline() {
 }
 
 function clearWalkTest() {
-  walkBuffer = [];
-  walkSegmentId = 0;
-  walkDistance = 0;
-  walkPrevRx = null;
-  walkSegmentPending = false;
+  walkRecorder.clear();
   updateWalkHud();
   syncWalkExportButton();
   drawWalkSparkline();
@@ -2122,60 +2023,35 @@ function downloadBlob(blob, filename) {
 }
 
 function exportWalkCsv() {
-  if (!walkBuffer.length) {
+  if (!walkRecorder.samples.length) {
     toast("Nothing recorded yet");
     return;
   }
-  const unit = walkCurrentUnit();
-  const rssiHeader = unit === "dBm" ? "rssi_dbm" : unit === "dB" ? "rssi_db" : "rssi_lin";
-  const header = `tick,t_s,rx_x,rx_y,rx_z,${rssiHeader},snr_db,ber,path_count,dist_m`;
-  const fmt = (value) => (value === null || value === undefined || !Number.isFinite(value) ? "" : value);
-  const rows = walkBuffer.map((s) =>
-    [s.tick, s.t_s, s.rx_x, s.rx_y, s.rx_z, walkSampleRssi(s), s.snr_db, s.ber, s.path_count, s.dist_m]
-      .map(fmt)
-      .join(",")
-  );
-  const csv = [header, ...rows].join("\n") + "\n";
+  const csv = walkCsv(walkRecorder.samples);
   const tickN = lastFrame && Number.isFinite(Number(lastFrame.tick)) ? Math.round(Number(lastFrame.tick)) : 0;
   downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `chronos-walk-test-tick${tickN}.csv`);
   toast("Walk-test CSV saved");
 }
 
 function exportWalkJson() {
-  if (!walkBuffer.length) {
+  if (!walkRecorder.samples.length) {
     toast("Nothing recorded yet");
     return;
   }
   const frame = window.lastFrame || lastFrame;
   const metrics = (frame && frame.metrics) || {};
   const tickN = frame && Number.isFinite(Number(frame.tick)) ? Math.round(Number(frame.tick)) : 0;
-  const stats = walkStats();
-  const rssiUnits = new Set(
-    walkBuffer
-      .filter((s) => {
-        const v = walkSampleRssi(s);
-        return v !== null && v !== undefined && Number.isFinite(v);
-      })
-      .map((s) => s.rssi_unit)
-      .filter((u) => u !== null && u !== undefined && u !== "")
-  );
-  const mixedUnits = rssiUnits.size > 1;
-  const exportStats = mixedUnits
-    ? { ...stats, unit: "mixed", mixed_units: true, rssiMin: null, rssiAvg: null, rssiMax: null }
-    : stats;
-  const scenarios = new Set(walkBuffer.map((s) => s.scenario).filter((v) => v !== null && v !== undefined));
-  const exportScenario =
-    scenarios.size === 1 ? [...scenarios][0] : scenarios.size > 1 ? "mixed" : activeScenarioId();
+  const samples = walkRecorder.samples;
+  const scenarios = new Set(samples.map((sample) => sample.scenario).filter(Boolean));
   const payload = {
-    schema_version: 1,
+    schema_version: 2,
     exported_at: new Date().toISOString(),
-    scenario: exportScenario,
-    tick: tickN,
+    scenario: scenarios.size === 1 ? [...scenarios][0] : scenarios.size > 1 ? "mixed" : activeScenarioId(),
     export_frame_tick: tickN,
-    export_carrier_freq_hz: walkFinite(metrics.carrier_freq_hz),
-    metric: walkMetric,
-    stats: exportStats,
-    samples: walkBuffer
+    export_carrier_freq_hz: Number.isFinite(metrics.carrier_freq_hz) ? metrics.carrier_freq_hz : null,
+    display_metric: walkMetric,
+    segments: walkSegments(samples),
+    samples
   };
   downloadBlob(
     new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" }),
@@ -2185,19 +2061,15 @@ function exportWalkJson() {
 }
 
 function setWalkRecording(next) {
-  const wasRecording = walkRecording;
   walkRecording = Boolean(next);
-  if (walkRecording && !wasRecording) {
-    walkSegmentId += 1;
-    walkSegmentPending = false;
-  }
+  walkRecorder.setRecording(walkRecording, window.lastFrame ?? lastFrame);
+  window.dispatchEvent(new CustomEvent("chronos:walk-recording", { detail: walkRecording }));
   const toggle = document.querySelector('#walk-test [data-walk-action="toggle"]');
   if (toggle) {
     toggle.setAttribute("aria-pressed", walkRecording ? "true" : "false");
     toggle.textContent = walkRecording ? "Stop" : "Walk-Test";
     toggle.classList.toggle("is-active", walkRecording);
   }
-  if (walkRecording) walkPrevRx = frameRxPos(lastFrame);
   emitWalkTest();
 }
 
@@ -2206,44 +2078,14 @@ function initWalkTest() {
   walkWired = true;
   window.addEventListener("chronos:timeline-reset", () => {
     lastFrame = null;
-    if (walkRecording) walkSegmentPending = true;
+    walkRecorder.resetTimeline();
   });
   window.addEventListener("chronos:frame", (event) => {
     const frame = event.detail;
-    const previous = lastFrame;
     lastFrame = frame;
     window.lastFrame = frame;
     updateLinkBudgetBreakdown(frame);
-    if (!walkRecording || !frame) return;
-    const pos = frameRxPos(frame);
-    const advanced = previous && frame.tick > previous.tick && frame.time_s > previous.time_s;
-    const changedMode = previous?.metrics?.link_budget_mode !== frame.metrics?.link_budget_mode;
-    if (!advanced) {
-      const moved = pos?.x !== walkPrevRx?.x || pos?.y !== walkPrevRx?.y || pos?.z !== walkPrevRx?.z;
-      if (!previous || frame.tick < previous.tick || frame.time_s < previous.time_s || changedMode || moved) {
-        walkSegmentPending = true;
-      }
-      walkPrevRx = pos;
-      return;
-    }
-    if (walkSegmentPending || changedMode) {
-      walkSegmentId += 1;
-      walkSegmentPending = false;
-    }
-
-    const sample = coherentWalkSample(frame);
-    if (pos && walkPrevRx) {
-      const dx = pos.x - walkPrevRx.x;
-      const dy = pos.y - walkPrevRx.y;
-      const dz = pos.z - walkPrevRx.z;
-      walkDistance += Math.sqrt(dx * dx + dy * dy + dz * dz);
-    }
-    walkPrevRx = pos;
-    sample.dist_m = walkDistance;
-    walkBuffer.push(sample);
-    if (walkBuffer.length > WALK_CAPACITY) {
-      walkBuffer.splice(0, walkBuffer.length - WALK_CAPACITY);
-    }
+    if (!walkRecorder.accept(frame)) return;
     syncWalkExportButton();
     updateWalkHud();
     drawWalkSparkline();
@@ -2254,12 +2096,13 @@ function initWalkTest() {
     if (!root) return;
     const metricBtn = closestFrom(event.target, "[data-walk-metric]");
     if (metricBtn && root.contains(metricBtn)) {
-      walkMetric = metricBtn.getAttribute("data-walk-metric") === "snr" ? "snr" : "rssi";
+      const metric = metricBtn.getAttribute("data-walk-metric");
+      walkMetric = ["snr", "sinr"].includes(metric) ? metric : "rssi";
       const strip = root.querySelector(".walk-strip");
       if (strip) {
         strip.setAttribute(
           "aria-label",
-          walkMetric === "snr" ? "Walk-test SNR sparkline" : "Walk-test RSSI sparkline"
+          "Walk-test " + walkMetric.toUpperCase() + " sparkline (latest segment)"
         );
       }
       root.querySelectorAll("[data-walk-metric]").forEach((b) => {
@@ -2566,9 +2409,7 @@ function buildRfReportMarkdown() {
     })
     .slice(0, 12);
 
-  const walkCount = walkBuffer.length;
-  const walk = walkCount > 0 ? walkStats() : null;
-  const walkUnit = walk && walk.unit ? walk.unit : "—";
+  const walk = walkSegments(walkRecorder.samples);
 
   const lines = [
     "# Chronos-DSP RF Link Report",
@@ -2639,9 +2480,7 @@ function buildRfReportMarkdown() {
         !cur ||
         !Number.isFinite(base.pct) ||
         !Number.isFinite(cur.pct) ||
-        base.metric !== cur.metric ||
-        base.tier !== cur.tier ||
-        base.boundsKey !== cur.boundsKey ||
+        !coverageCompatible(base, cur) ||
         cur.metric === "shadow"
       ) {
         return [];
@@ -2672,20 +2511,20 @@ function buildRfReportMarkdown() {
     lines.push("_No propagation paths in the current frame._");
   }
 
-  if (walk) {
+  if (walk.length) {
     lines.push(
-      "",
-      "## Walk-Test Summary",
-      "",
-      "| Metric | Value |",
-      "| --- | --- |",
-      `| Samples | ${walk.count} |`,
-      `| Distance Walked (m) | ${rfReportFmt(walk.distance, 1)} |`,
-      `| Min RSSI (${walkUnit}) | ${walkUnit === "lin" ? (walk.rssiMin === null ? "—" : String(parseFloat(Number(walk.rssiMin).toFixed(4)))) : rfReportFmt(walk.rssiMin, 1)} |`,
-      `| Avg RSSI (${walkUnit}) | ${walkUnit === "lin" ? (walk.rssiAvg === null ? "—" : String(parseFloat(Number(walk.rssiAvg).toFixed(4)))) : rfReportFmt(walk.rssiAvg, 1)} |`,
-      `| Max RSSI (${walkUnit}) | ${walkUnit === "lin" ? (walk.rssiMax === null ? "—" : String(parseFloat(Number(walk.rssiMax).toFixed(4)))) : rfReportFmt(walk.rssiMax, 1)} |`,
-      `| Avg SNR (dB) | ${rfReportFmt(walk.snrAvg, 1)} |`,
-      `| Outage (%) | ${rfReportFmt(walk.outagePct, 1)} |`
+      "", "## Walk-test segments", "",
+      "| Segment | Tick range | Mode | RX | Source / serving | Observed RX mean | SNR mean (dB) | SINR mean (dB) | Points | Engine / estimator | Run seed | Model |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | --- |",
+      ...walk.map((s) => "| " + [
+        s.segment_id, s.first_tick + "–" + s.last_tick, s.link_budget_mode, rfReportCell(s.receiver_id),
+        rfReportCell(s.source_mode + " / " + (s.serving_transmitter_id ?? "none")),
+        formatWalkValue(s.rssi.mean, s.power_unit) + " " + s.power_unit,
+        formatWalkValue(s.snr_db.mean, "dB"), formatWalkValue(s.sinr_db.mean, "dB"), s.count,
+        rfReportCell((s.engine ?? "unknown") + " / " + (s.estimator ?? "unknown")), s.run_seed ?? "—",
+        rfReportCell(s.propagation_model_version ?? "—")
+      ].join(" | ") + " |"),
+      "", "Raw walk CSV and JSON retain per-tick coordinates, source policy, receiver, seeds, units and path provenance."
     );
   }
 

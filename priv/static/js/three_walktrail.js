@@ -1,3 +1,4 @@
+import { walkPowerRanges } from "./spatial_walk.js";
 import { COLORS, clamp } from "./shared.js";
 
 // Live 3D walk-test breadcrumb trail for the propagation stage.
@@ -183,23 +184,10 @@ function rssiUnitOf(sample) {
   return null;
 }
 
-function rssiRangeOverBuffer(samples) {
-  let minVal = null;
-  let maxVal = null;
-  const list = Array.isArray(samples) ? samples : [];
-  for (const sample of list) {
-    const value = sampleRssiValue(sample);
-    if (value === null) continue;
-    if (minVal === null || value < minVal) minVal = value;
-    if (maxVal === null || value > maxVal) maxVal = value;
-  }
-  return { minVal, maxVal };
-}
-
 function trailQualityT(sample, metric, rssiRange) {
   if (!sample) return null;
-  if (metric === "snr") {
-    const snrDb = finiteSampleValue(sample.snr_db);
+  if (metric === "snr" || metric === "sinr") {
+    const snrDb = finiteSampleValue(metric === "sinr" ? sample.sinr_db : sample.snr_db);
     if (snrDb === null) return null;
     return clamp01((snrDb - 3) / 19);
   }
@@ -446,7 +434,7 @@ export function updateWalkTrail(host, detail) {
 
   const safeDetail = detail && typeof detail === "object" ? detail : {};
   const samples = Array.isArray(safeDetail.samples) ? safeDetail.samples : [];
-  const metric = safeDetail.metric === "snr" ? "snr" : "rssi";
+  const metric = ["snr", "sinr"].includes(safeDetail.metric) ? safeDetail.metric : "rssi";
 
   if (!host.walkTrailGroup || !host.walkTrailGeometry) {
     if (host.THREE && host.world) initWalkTrail(host);
@@ -482,8 +470,7 @@ export function updateWalkTrail(host, detail) {
     samples.length > WALK_TRAIL_CAPACITY
       ? samples.length - WALK_TRAIL_CAPACITY
       : 0;
-  const rssiRange =
-    metric === "rssi" ? rssiRangeOverBuffer(samples.slice(start)) : null;
+  const ranges = metric === "rssi" ? walkPowerRanges(samples.slice(start)) : new Map();
 
   const colorForT = (t) => {
     if (t === null) return stops.neutral;
@@ -536,7 +523,7 @@ export function updateWalkTrail(host, detail) {
     positions[offset + 1] = y;
     positions[offset + 2] = zOut;
 
-    const t = trailQualityT(sample, metric, rssiRange);
+    const t = trailQualityT(sample, metric, ranges.get(sample.segment_id ?? sample.segment));
     const color = colorForT(t);
     const r = color.r;
     const g = color.g;

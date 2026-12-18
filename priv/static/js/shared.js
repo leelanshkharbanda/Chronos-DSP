@@ -62,17 +62,6 @@ export function covThresholds(tier) {
   return { rssiDbm: -75, snrDb: 10 };
 }
 
-export function heatMetricUnit(metric) {
-  return normalizeHeatMetric(metric) === "rssi" ? "dBm" : "dB";
-}
-
-export function heatMetricLabel(metric) {
-  const normalized = normalizeHeatMetric(metric);
-  if (normalized === "snr") return "SNR";
-  if (normalized === "shadow") return "Loss";
-  return "RSSI";
-}
-
 function chronosDataset() {
   try {
     if (typeof document === "undefined" || !document || !document.documentElement) return null;
@@ -134,14 +123,6 @@ export function writeChronosUiState(patch) {
     dataset.chronosCovTier = normalizeCovTier(covTierValue);
   }
   return readChronosUiState();
-}
-
-export function heatMetricValue(input, metric) {
-  const source = input || {};
-  const normalized = normalizeHeatMetric(metric);
-  if (normalized === "snr") return Number(source.rssiDbm) - Number(source.noiseDbm);
-  if (normalized === "shadow") return Number(source.fsplDb) + Number(source.wallLossDb);
-  return Number(source.rssiDbm);
 }
 
 export function clamp(value, min, max) {

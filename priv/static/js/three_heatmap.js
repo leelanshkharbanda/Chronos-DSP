@@ -167,8 +167,15 @@ export function paintHeatLegend(host, peak, floor, metric) {
     host.heatCoverageEl.dataset.covTier = normalizeCovTier(host.covTier);
     let text = !Number.isFinite(p) ? "" : activeMetric === "shadow" ? `Shadowed ${p.toFixed(1)}%`
       : `Cov ${p.toFixed(1)}% · ${grid.thresholdLabel}`;
-    if (text && delta !== null) text += ` (${delta >= 0 ? "+" : ""}${delta.toFixed(1)} pp)`;
     host.heatCoverageEl.textContent = text;
+    if (text && delta !== null) {
+      const span = document.createElement("span");
+      span.className = "heat-cov-delta " + (delta > 0.05 ? "is-good" : delta < -0.05 ? "is-bad" : "is-flat");
+      span.setAttribute("data-heat-cov-delta", "");
+      span.textContent = " (" + (delta >= 0 ? "+" : "") + delta.toFixed(1) + "%)";
+      span.title = "Change in percentage points";
+      host.heatCoverageEl.appendChild(span);
+    }
     if (host.heatmapLegendEl) {
       if (Number.isFinite(p)) host.heatmapLegendEl.dataset.heatCoveragePct = p.toFixed(1);
       else delete host.heatmapLegendEl.dataset.heatCoveragePct;

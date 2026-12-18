@@ -10,7 +10,7 @@ export function walkPosition(frame, receiverId) {
 function observation(frame) {
   const m = frame?.metrics ?? {};
   const exact = frame?.spatial_observation;
-  if (!exact && frame?.spatial_source_policy) return null;
+  if (!exact && (frame?.spatial_source_policy || (frame?.spatial_receiver_id && frame.spatial_receiver_id !== m.rx_id))) return null;
   const radio = m.radio ?? {};
   const source = exact?.source_mode ?? LEGACY;
   const receiver = exact?.receiver_id ?? m.rx_id ?? null;
@@ -184,4 +184,20 @@ export function walkCsv(samples) {
     return /[,"\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
   };
   return [csvFields.join(","), ...samples.map((row) => csvFields.map((key) => field(row[key])).join(","))].join("\r\n") + "\r\n";
+}
+
+
+// Per-segment relative normalization for spatial trails. An absolute dBm
+// threshold never becomes a relative sample's scale.
+export function walkPowerRanges(samples) {
+  const ranges = new Map();
+  for (const sample of samples) {
+    const key = sample.segment_id ?? sample.segment;
+    if (!Number.isFinite(sample.rssi)) continue;
+    const range = ranges.get(key) ?? { minVal: Infinity, maxVal: -Infinity };
+    range.minVal = Math.min(range.minVal, sample.rssi);
+    range.maxVal = Math.max(range.maxVal, sample.rssi);
+    ranges.set(key, range);
+  }
+  return ranges;
 }
