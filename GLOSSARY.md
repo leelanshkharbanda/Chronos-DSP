@@ -204,13 +204,22 @@ The capped, file-backed store of named scenes: anonymous writes, oldest-first
 eviction, ephemeral by default.
 _Avoid_: database, save library
 
+**Local project**:
+A private, named experiment with notes, a portable project snapshot, and
+independent manual and autosave revisions.
+
+**Autosave**:
+A private recovery copy of a local draft. It does not replace the manual save
+or make the draft clean.
+
 **Eviction**:
 Dropping the oldest scenes (by modification time) when a scene-store cap is
 exceeded; oldest first.
 _Avoid_: garbage collection, pruning
 
 **Dirty state**:
-The live world differs from the last saved or loaded scene snapshot.
+A named scene is dirty when its live geometry differs from the saved scene. A
+local project is dirty when its complete draft differs from the last manual save.
 _Avoid_: unsaved changes, modified flag
 
 **Undo**:

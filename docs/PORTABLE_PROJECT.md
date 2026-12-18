@@ -94,8 +94,7 @@ runs; small tolerances check the saved representation without comparing rounded
 display values. The moving edited case compares the selected frame and the
 next ten ticks against the uninterrupted session, with exact world state.
 
-This slice supplies the file and domain replay, not a studio file picker,
-autosave, backup rotation, recovery after an interrupted write, migrations, or
-an edit-history player. Clean-machine checks and the second-laptop student
-and engineer walkthrough are still needed. No cross-platform precision
-guarantee is claimed.
+The [local store](LOCAL_PROJECTS.md) keeps manual saves, autosaves, and backups
+separate. The studio does not yet have a project picker, scheduled autosaves,
+or a recovery prompt. Clean-machine checks and second-laptop walkthroughs are
+still needed. No cross-platform precision guarantee is claimed.

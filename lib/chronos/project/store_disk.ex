@@ -12,7 +12,7 @@ defmodule Chronos.Project.StoreDisk do
   @id_pattern ~r/\A[0-9a-f]{32}\z/
   @sha_pattern ~r/\A[0-9a-f]{64}\z/
   @commit_pattern ~r/\A([1-9][0-9]{0,15})\.commit\z/
-  @empty %{saved: nil, backup: nil, autosave: nil}
+  @empty %{saved: nil, backup: nil, autosave: nil, revision: 0}
 
   def id, do: :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
 
@@ -52,10 +52,16 @@ defmodule Chronos.Project.StoreDisk do
   defp read_current(dir, generation, state, fun, attempts) do
     # A parallel commit can retire a blob after this read obtained its head.
     case fun.(dir, generation, state) do
-      {:error, _} = failure when attempts > 0 ->
+      {:error, _} = failure ->
         case head(dir) do
-          {:ok, newer, latest} when newer > generation ->
+          {:ok, newer, latest} when newer > generation and attempts > 0 ->
             read_current(dir, newer, latest, fun, attempts - 1)
+
+          {:ok, newer, _} when newer > generation ->
+            conflict()
+
+          {:error, _} = refreshed_error ->
+            refreshed_error
 
           _ ->
             failure
@@ -92,37 +98,14 @@ defmodule Chronos.Project.StoreDisk do
 
   def publish(dir, generation, state, snapshot, bytes, revision, transition, before_write) do
     ref = %{blob: id(), revision: revision}
-    next = transition.(state, ref)
+    next = %{transition.(state, ref) | revision: revision}
     dest = blob_path(dir, ref)
-    commit = Path.join(dir, "#{generation + 1}.commit")
-    temporary = Path.join(dir, "#{id()}.pending")
 
     header =
       Jason.encode!(%{name: snapshot.name, notes: snapshot.notes, sha256: digest(bytes)}) <> "\n"
 
     with :ok <- write_new(dest, [header, bytes], :snapshot, before_write) do
-      result =
-        try do
-          with :ok <- write_new(temporary, manifest(next), :manifest, before_write),
-               :ok <- sync_directory(dir),
-               :ok <- checked_write(before_write.(:publish), "publish"),
-               :ok <- commit(temporary, commit) do
-            case sync_directory(dir) do
-              :ok ->
-                retire(dir, state, next)
-                {:ok, generation + 1}
-
-              {:error, _} ->
-                error(
-                  :durability_uncertain,
-                  "project",
-                  "Save may have completed but could not be synced. Reopen before retrying."
-                )
-            end
-          end
-        after
-          File.rm(temporary)
-        end
+      result = publish_state(dir, generation, state, next, before_write)
 
       case result do
         {:error, %Error{code: code}} when code != :durability_uncertain -> File.rm(dest)
@@ -133,29 +116,104 @@ defmodule Chronos.Project.StoreDisk do
     end
   end
 
+  def publish_state(dir, generation, state, next, before_write) do
+    commit = Path.join(dir, "#{generation + 1}.commit")
+    temporary = Path.join(dir, "#{id()}.pending")
+
+    try do
+      with :ok <- write_new(temporary, manifest(next), :manifest, before_write),
+           :ok <- sync_directory(dir),
+           :ok <- checked_write(before_write.(:publish), "publish"),
+           :ok <- commit(temporary, commit) do
+        case sync_directory(dir) do
+          :ok ->
+            retire(dir, state, next)
+            {:ok, generation + 1}
+
+          {:error, _} ->
+            error(
+              :durability_uncertain,
+              "project",
+              "Save may have completed but could not be synced. Reopen before retrying."
+            )
+        end
+      end
+    after
+      File.rm(temporary)
+    end
+  end
+
   defp retire(dir, state, next) do
     # A retired blob can never be referenced by a later transition. Commit
     # markers stay so an old writer can never acquire its old generation slot.
-    for ref <- Map.values(state) -- Map.values(next), ref != nil do
+    for ref <- references(state) -- references(next), ref != nil do
       File.rm(blob_path(dir, ref))
     end
 
     :ok
   end
 
+  def list(root) do
+    with :ok <- existing_directory(root),
+         {:ok, entries} <- checked_read(File.ls(root)) do
+      projects =
+        entries
+        |> Enum.filter(&valid_id?/1)
+        |> Enum.sort()
+        |> Enum.flat_map(fn id ->
+          case read(root, id, &list_project(id, &1, &2, &3)) do
+            {:ok, nil} -> []
+            {:ok, item} -> [item]
+            {:error, reason} -> [%{id: id, status: :unavailable, error: reason}]
+          end
+        end)
+
+      {:ok, projects}
+    end
+  end
+
+  defp list_project(_id, _dir, _generation, %{saved: nil, autosave: nil}), do: {:ok, nil}
+
+  defp list_project(id, dir, _generation, state) do
+    with {:ok, {header, _}} <- read_snapshot(dir, state.saved || state.autosave, :header) do
+      {:ok,
+       %{
+         id: id,
+         status: if(state.saved, do: :saved, else: :unsaved),
+         name: header.name,
+         saved_revision: revision(state.saved),
+         autosave_revision: revision(state.autosave),
+         backup_revision: revision(state.backup)
+       }}
+    end
+  end
+
+  defp revision(nil), do: nil
+  defp revision(ref), do: ref.revision
+
+  defp references(state), do: [state.saved, state.backup, state.autosave]
+
   defp read_snapshot(dir, ref, max_body) do
     read_regular(blob_path(dir, ref), fn file ->
       with {:ok, data} <- read_prefix(file, @header_bytes),
            {newline, 1} <- :binary.match(data, "\n"),
            {:ok, header} <- parse_header(binary_part(data, 0, newline)),
-           {:ok, _} <- :file.position(file, newline + 1),
-           {:ok, body} <- read_prefix(file, max_body + 1),
-           true <- byte_size(body) <= max_body do
+           {:ok, body} <- read_body(file, newline + 1, max_body) do
         {:ok, {header, body}}
       else
         _ -> damaged()
       end
     end)
+  end
+
+  defp read_body(_file, _start, :header), do: {:ok, nil}
+
+  defp read_body(file, start, max_body) do
+    with {:ok, _} <- :file.position(file, start),
+         {:ok, body} <- read_prefix(file, max_body + 1),
+         true <- byte_size(body) <= max_body do
+      {:ok, body}
+    end
   end
 
   defp parse_header(bytes) do
@@ -172,6 +230,7 @@ defmodule Chronos.Project.StoreDisk do
   defp manifest(state) do
     Jason.encode!(%{
       version: @manifest_version,
+      revision: state.revision,
       saved: encode_ref(state.saved),
       backup: encode_ref(state.backup),
       autosave: encode_ref(state.autosave)
@@ -182,23 +241,38 @@ defmodule Chronos.Project.StoreDisk do
   defp encode_ref(ref), do: [ref.blob, ref.revision]
 
   defp parse_manifest(bytes) do
-    with {:ok, %{"version" => @manifest_version} = doc} <-
-           exact_object(bytes, ~w(version saved backup autosave)),
+    case decode_object(bytes) do
+      {:ok, %{"version" => @manifest_version} = doc} -> parse_refs(doc)
+      {:ok, %{"version" => _}} -> incompatible_manifest()
+      _ -> damaged()
+    end
+  end
+
+  defp parse_refs(%{"revision" => revision} = doc)
+       when is_integer(revision) and revision in 1..@revision_limit do
+    with true <- Enum.sort(Map.keys(doc)) == ~w(autosave backup revision saved version),
          {:ok, saved} <- parse_ref(doc["saved"]),
          {:ok, backup} <- parse_ref(doc["backup"]),
-         {:ok, autosave} <- parse_ref(doc["autosave"]) do
-      {:ok, %{saved: saved, backup: backup, autosave: autosave}}
+         {:ok, autosave} <- parse_ref(doc["autosave"]),
+         true <- is_nil(backup) or (not is_nil(saved) and backup.revision < saved.revision),
+         true <- is_nil(autosave) or is_nil(saved) or autosave.revision > saved.revision,
+         refs = Enum.reject([saved, backup, autosave], &is_nil/1),
+         true <- Enum.all?(refs, &(&1.revision <= revision)),
+         true <- length(Enum.uniq_by(refs, & &1.blob)) == length(refs) do
+      {:ok, %{saved: saved, backup: backup, autosave: autosave, revision: revision}}
     else
-      {:ok, _} ->
-        error(
-          :incompatible_version,
-          "local format",
-          "This local format is unsupported. Open it with a compatible Chronos version."
-        )
-
-      _ ->
-        damaged()
+      _ -> damaged()
     end
+  end
+
+  defp parse_refs(_doc), do: damaged()
+
+  defp incompatible_manifest do
+    error(
+      :incompatible_version,
+      "local format",
+      "This local format is unsupported. Open it with a compatible Chronos version."
+    )
   end
 
   defp parse_ref(nil), do: {:ok, nil}
@@ -210,11 +284,17 @@ defmodule Chronos.Project.StoreDisk do
   defp parse_ref(_), do: :invalid
 
   defp exact_object(bytes, fields) do
+    with {:ok, doc} <- decode_object(bytes),
+         true <- Enum.sort(Map.keys(doc)) == Enum.sort(fields),
+         do: {:ok, doc}
+  end
+
+  defp decode_object(bytes) do
     with {:ok, %Jason.OrderedObject{values: entries}} <-
            Jason.decode(bytes, objects: :ordered_objects),
-         true <- Enum.sort(Enum.map(entries, &elem(&1, 0))) == Enum.sort(fields) do
-      {:ok, Map.new(entries)}
-    end
+         map = Map.new(entries),
+         true <- map_size(map) == length(entries),
+         do: {:ok, map}
   end
 
   defp head(dir) do

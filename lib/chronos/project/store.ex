@@ -13,7 +13,15 @@ defmodule Chronos.Project.Store do
   defmodule Draft do
     @moduledoc "An editable snapshot, owned by the local project adapter."
     @enforce_keys [:id, :snapshot]
-    defstruct @enforce_keys ++ [revision: 1, generation: 0, owner: nil, saved: nil]
+    defstruct @enforce_keys ++
+                [
+                  revision: 1,
+                  generation: 0,
+                  owner: nil,
+                  saved: nil,
+                  autosaved_revision: nil,
+                  pending_recovery: false
+                ]
   end
 
   @enforce_keys [:root, :before_write]
@@ -60,6 +68,12 @@ defmodule Chronos.Project.Store do
   @doc "Exports a draft to the portable format used by the offline CLI (without local notes)."
   def portable(%Draft{snapshot: %{project: project}}), do: Project.encode(project)
 
+  @doc """
+  Lists local names and revision numbers without parsing full checkpoints.
+  An autosave revision is a candidate; recover_as/4 validates the actual contents.
+  """
+  def list(%__MODULE__{} = store), do: StoreDisk.list(store.root)
+
   @doc "Opens only the manually saved copy, without applying other files."
   def open_project(%__MODULE__{} = store, id) do
     StoreDisk.read(store.root, id, fn dir, generation, state ->
@@ -69,9 +83,10 @@ defmodule Chronos.Project.Store do
            id: id,
            snapshot: snapshot,
            saved: snapshot,
-           revision: state.saved.revision,
+           revision: state.revision,
            generation: generation,
-           owner: store.root
+           owner: store.root,
+           pending_recovery: state.autosave != nil
          }}
       end
     end)
@@ -84,32 +99,130 @@ defmodule Chronos.Project.Store do
   end
 
   @doc "Saves a valid new revision, retaining the previous valid manual save as a backup."
-  def save(%__MODULE__{} = store, %Draft{} = draft), do: persist(store, draft)
+  def save(%__MODULE__{} = store, %Draft{} = draft), do: persist(store, draft, :saved)
 
-  defp persist(store, draft) do
+  @doc "Protects a committed edit locally without marking the draft manually saved."
+  def autosave(%__MODULE__{} = store, %Draft{} = draft), do: persist(store, draft, :autosave)
+
+  @doc "Validates the offered autosave revision and saves it with a fresh ID."
+  def recover_as(%__MODULE__{} = store, id, revision, name) do
+    copy_as(store, id, revision, name, :autosave)
+  end
+
+  @doc "Validates the offered backup revision and saves it with a fresh ID."
+  def backup_as(%__MODULE__{} = store, id, revision, name) do
+    copy_as(store, id, revision, name, :backup)
+  end
+
+  defp copy_as(store, id, revision, name, role) do
+    with {:ok, snapshot} <-
+           StoreDisk.read(store.root, id, fn dir, _generation, state ->
+             with {:ok, ref} <- expect_revision(Map.fetch!(state, role), revision),
+                  do: StoreDisk.load(dir, ref)
+           end),
+         {:ok, copy} <- new(snapshot.project, name, snapshot.notes),
+         do: save(store, copy)
+  end
+
+  defp expect_revision(nil, _revision),
+    do: error(:not_found, "revision", "This recovery copy is no longer available.")
+
+  defp expect_revision(ref, revision) do
+    with :ok <- same(ref.revision, revision), do: {:ok, ref}
+  end
+
+  defp persist(_store, %Draft{pending_recovery: true}, _role) do
+    error(
+      :recovery_pending,
+      "revision",
+      "A newer autosave exists. Recover it as a copy, or use Save As to keep editing the saved version."
+    )
+  end
+
+  defp persist(store, draft, role) do
     with :ok <- owned_by(draft, store.root) do
       StoreDisk.update(store.root, draft.id, draft.generation, fn dir, generation, state ->
-        with :ok <- previous_valid(dir, state.saved) do
-          if not dirty?(draft) do
-            {:ok, draft}
-          else
-            with {:ok, bytes} <- portable(draft),
-                 {:ok, next} <-
-                   StoreDisk.publish(
-                     dir,
-                     generation,
-                     state,
-                     draft.snapshot,
-                     bytes,
-                     draft.revision,
-                     fn state, ref -> %{state | saved: ref, backup: state.saved} end,
-                     store.before_write
-                   ) do
-              {:ok, %{draft | generation: next, owner: store.root, saved: draft.snapshot}}
-            end
-          end
-        end
+        persist_current(store, draft, dir, generation, state, role)
       end)
+    end
+  end
+
+  defp persist_current(store, draft, dir, generation, state, :saved) do
+    with :ok <- previous_valid(dir, state.saved) do
+      cond do
+        dirty?(draft) ->
+          with {:ok, bytes} <- portable(draft),
+               {:ok, next} <-
+                 StoreDisk.publish(
+                   dir,
+                   generation,
+                   state,
+                   draft.snapshot,
+                   bytes,
+                   draft.revision,
+                   fn state, ref ->
+                     %{state | saved: ref, backup: state.saved, autosave: nil}
+                   end,
+                   store.before_write
+                 ) do
+            {:ok,
+             %{
+               draft
+               | generation: next,
+                 owner: store.root,
+                 saved: draft.snapshot,
+                 autosaved_revision: nil
+             }}
+          end
+
+        state.autosave != nil ->
+          clear_autosave(store, draft, dir, generation, state)
+
+        true ->
+          {:ok, draft}
+      end
+    end
+  end
+
+  defp persist_current(store, draft, dir, generation, state, :autosave) do
+    cond do
+      not dirty?(draft) and state.autosave != nil ->
+        clear_autosave(store, draft, dir, generation, state)
+
+      not dirty?(draft) or draft.autosaved_revision == draft.revision ->
+        {:ok, draft}
+
+      true ->
+        with {:ok, bytes} <- portable(draft),
+             {:ok, next} <-
+               StoreDisk.publish(
+                 dir,
+                 generation,
+                 state,
+                 draft.snapshot,
+                 bytes,
+                 draft.revision,
+                 fn state, ref -> %{state | autosave: ref} end,
+                 store.before_write
+               ) do
+          {:ok,
+           %{draft | generation: next, owner: store.root, autosaved_revision: draft.revision}}
+        end
+    end
+  end
+
+  defp clear_autosave(store, draft, dir, generation, state) do
+    with {:ok, next} <-
+           StoreDisk.publish_state(
+             dir,
+             generation,
+             state,
+             %{state | autosave: nil, revision: draft.revision},
+             store.before_write
+           ) do
+      # Nothing differs from the manual save. Keep the draft's in-memory
+      # sequence for rejecting queued edit events until the next reopen.
+      {:ok, %{draft | generation: next, autosaved_revision: nil}}
     end
   end
 

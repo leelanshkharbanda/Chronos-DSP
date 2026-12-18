@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Versioned local experiment files with a baseline, variants, exact motion
   checkpoints, and observed results. Includes an Open field wall example and
   a project API for replay without the named-scene store.
+- Private local project storage with names, notes, manual-save backups, and
+  autosave recovery as a copy. No changes to the public demo scene store.
 - Bundled offline `chronos-run` replays portable checkpoints and exports
   versioned JSON, metrics and raw samples CSV, and Markdown.
 - Versioned observations identify the ordered DSP paths and their exact input
