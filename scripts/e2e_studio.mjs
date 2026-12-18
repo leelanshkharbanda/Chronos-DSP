@@ -2469,6 +2469,10 @@ async function main() {
 
     {
       let baselineCov = null;
+      let coverageError = null;
+      let resumeAfterPin = false;
+      const transport = page.getByRole("group", { name: "Simulation transport" }).first();
+      const pause = transport.getByRole("button", { name: "Pause", exact: true });
       try {
         await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
         const whBtn = page.locator('button[phx-click="scenario"][phx-value-id="warehouse"]').first();
@@ -2489,15 +2493,29 @@ async function main() {
             .evaluate(() => document.documentElement.dataset.chronosHeatMetric || "")
             .catch(() => "")) || "(current RSSI/SNR)";
         await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
+        resumeAfterPin = await pause.isVisible();
+        if (resumeAfterPin) await pause.click();
+        await transport.getByRole("button", { name: "Play", exact: true }).waitFor({ timeout: 5000 });
+        await page.waitForFunction(() => {
+          const frame = window.lastFrame;
+          const coverage = window.__chronosCoverageState;
+          const pin = document.querySelector('button[phx-click="pin_baseline"]');
+          return frame?.frame_revision && coverage?.frameRevision === frame.frame_revision &&
+            Number(pin?.getAttribute("phx-value-frame_revision")) === frame.frame_revision;
+        }, { timeout: 5000 });
         const covBefore = Number(
           await page
             .evaluate(() => document.querySelector("[data-heat-coverage-pct]")?.dataset.heatCoveragePct)
             .catch(() => NaN)
         );
-        await page.locator('button[phx-click="pin_baseline"]').first().click({ timeout: 5000 });
-        await sleep(300);
-        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 }).catch(() => {});
-        await sleep(300);
+        await transport.getByRole("button", { name: "Pin baseline", exact: true }).click({ timeout: 5000 });
+        await transport.getByRole("button", { name: "Clear baseline", exact: true })
+          .waitFor({ timeout: 5000 });
+        await page.waitForFunction(() =>
+          window.__chronosBaselineCov?.frameRevision === window.lastFrame?.frame_revision &&
+          window.lastFrame?.frame_revision != null
+        );
+        await page.locator('[data-rail-tab="scene"]').first().click({ timeout: 5000 });
         const addBtn = page.locator('button[phx-click="add_tx"]').first();
         await addBtn.scrollIntoViewIfNeeded().catch(() => {});
         await addBtn.click({ timeout: 5000 });
@@ -2544,7 +2562,7 @@ async function main() {
           5000
         );
         await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
-        await page.locator('button[phx-click="clear_baseline"]').first().click({ timeout: 5000 });
+        await transport.getByRole("button", { name: "Clear baseline", exact: true }).click({ timeout: 5000 });
         const cleared = await waitFor(
           () =>
             page.evaluate(
@@ -2567,7 +2585,15 @@ async function main() {
           removed: Boolean(removed),
           cleared: Boolean(cleared)
         };
-      } catch {}
+      } catch (error) {
+        coverageError = String(error).split("\n")[0];
+      } finally {
+        if (resumeAfterPin) {
+          await page.locator('[data-rail-tab="controls"]').first().click({ timeout: 5000 }).catch(() => {});
+          const play = transport.getByRole("button", { name: "Play", exact: true });
+          if (await play.isVisible()) await play.click({ timeout: 5000 }).catch(() => {});
+        }
+      }
       check(
         "three.baseline-cov-delta",
         Boolean(
@@ -2580,7 +2606,7 @@ async function main() {
         ),
         baselineCov
           ? `warehouse=${baselineCov.warehouseActive} heatMetric=${baselineCov.heatMetric} chronosCovDelta=${baselineCov.delta} expectedDelta=${baselineCov.expectedDelta} covBefore=${baselineCov.covBefore} covAfter=${baselineCov.covAfter} deltaMatches=${baselineCov.deltaMatches} [data-heat-cov-delta]="${baselineCov.deltaText}" removedTx2=${baselineCov.removed} cleared=${baselineCov.cleared}`
-          : "pin_baseline / add_tx tx2 did not produce a positive chronosCovDelta with + delta text, or clear_baseline did not clear it"
+          : (coverageError || "Pin, Add TX, or Clear did not complete.")
       );
     }
 
