@@ -1,7 +1,7 @@
 # Run a local parameter sweep
 
 A sweep reruns one saved project case for each combination of wall material,
-carrier frequency, receiver, tick and base seed. It does not edit or advance
+carrier frequency, transmitter power, receiver, tick and base seed. It does not edit or advance
 the open Studio experiment. Run a study in the private desktop Studio or use
 the bundled offline command-line runner without opening a browser.
 
@@ -9,7 +9,7 @@ the bundled offline command-line runner without opening a browser.
 
 Open a manually saved project and choose **Project tools → Sweep saved
 case** from its measurement bench. Choose the source case, wall, materials,
-carriers in Hz, receivers, ticks and seeds. To try one case first, leave the
+carriers in Hz, transmitter powers in dBm, receivers, ticks and seeds. To try one case first, leave the
 numeric axes blank. Use **Preview study** to check the exact count, estimated
 work and selected inputs. The preview does not start rendering. **Start
 study** freezes the exact portable bytes from the manual save, including its
@@ -104,8 +104,9 @@ BER. Old source-policy version 1 does not acquire timing in shared mode.
 With cochannel policies, receiver axis entries are scene node IDs, not the
 stable physical keys. The policy binds each receiver and transmitter to its
 physical key; the run does not infer a new serving source. The carrier axis
-changes the common carrier. Per-source power, gain, phase, modulation and
-waveform seeds stay as saved. The renderer derives noise and waveform streams
+changes the common carrier. Per-source gain, phase, modulation and waveform
+seeds stay as saved. Power stays as saved unless the plan names exactly
+one bound transmitter to vary. The renderer derives noise and waveform streams
 from the selected tick, base seed and appropriate saved keys/seeds. A
 receiver-only trained run instead uses the base seed plus selected tick.
 
@@ -121,8 +122,8 @@ resume as schema 2; a policy change also requires a new checkpoint. Resume
 still requires the same project, plan and engine.
 
 Only `version` is mandatory. Omit an axis to keep its saved value. Axes are
-ordered lists of distinct values; the nested order is material, then carrier,
-receiver, tick and base seed. An omitted material axis and wall ID preserve the
+ordered lists of distinct values; the nested order is material, carrier,
+transmitter power (when requested), receiver, tick and base seed. An omitted material axis and wall ID preserve the
 checkpoint walls. There is no implicit random seed generation.
 
 | Field | Accepted values |
@@ -132,6 +133,8 @@ checkpoint walls. There is no implicit random seed generation.
 | `wall_id` | Exact checkpoint wall ID. Required with `materials`; geometric channel only. |
 | `materials` | Illustrative catalogue IDs, e.g. `concrete`, `glass`, `brick`. |
 | `carrier_hz` | Integer hertz: 915000000, 2400000000, 5800000000, 28000000000 or 60000000000. |
+| `tx_power_dbm` | Whole dBm values from 0 through 30. Omit to keep the saved powers. |
+| `tx_source_key` | With a power axis on an explicit RF policy, the stable key of one bound transmitter (for example `west`), not its scene node ID (`tx-west`). Omit in cases without a bound source policy. |
 | `receiver_ids` | Exact receiver IDs. |
 | `ticks` | Integer ticks from the saved tick through 100,000; each is a 0.1 s step. An edited checkpoint cannot replay an earlier tick. |
 | `seeds` | Integer base seeds from 0 through 4294967295. See the preview’s seed policy (legacy and cochannel differ). |
@@ -143,9 +146,17 @@ relative geometry-work budget can further reduce the accepted case count for
 scenes with many walls or reflections. These safety limits are not claims
 about every laptop's performance.
 
+Without a bound source policy, the power axis sets the same run setting on each
+transmitter; it is not a total to split among them. With a bound source policy,
+it changes only the named transmitter, not the serving designation, coherent
+phase or waveform seeds. A case with no transmitter cannot vary power. A dBm
+transmit input does not change the receiver's saved link mode: relative-mode
+observations stay linear. A change in transmit dBm is not a guarantee of the
+same change in observed noisy or interfering power.
+
 The same base seeds are reused across the alternatives to support like-for-like
 comparisons. For a repeat across seeds, compare the same material, frequency,
-receiver and tick. Seed-plus-tick can repeat across different groups, so do
+transmitter power, receiver and tick. Seed-plus-tick can repeat across different groups, so do
 not count every sweep row as an independent draw.
 
 ## Read the results
@@ -159,11 +170,18 @@ not count every sweep row as an independent draw.
 - **Rows CSV** lists one row per completed case including errors, the applied
   inputs, BER, sample and bit counts, observed sample power and its unit, and
   JSON input differences. Use JSON when you need the uncorrected I/Q samples.
-- **Summary CSV** is a numerical table by material, carrier, receiver and
-  tick. It lists which requested seeds succeeded or failed, complex sample
+- **Summary CSV** is a numerical table by material, carrier, transmitter power
+  (if requested), receiver and tick. It lists which requested seeds succeeded or failed, complex sample
   count, the mean and sample standard deviation of linear sample power, and
   descriptive block BER. A blank spread means fewer than two successful
   seeds. It is not a confidence interval or a guarantee about future errors.
+
+In a power study both CSVs append `tx_power_dbm` and `tx_source_key_json`.
+A JSON `null` source key means shared run power. In a named-source study the
+RF policy digest on each row and its summary identifies the effective policy
+after that one source's power is changed. The preview still identifies the
+saved policy. The original JSON, CSV layout and checkpoint identities are
+unchanged for plans that omit the power axis.
 
 Configured JSON `rows[].samples` is always raw I/Q before correction. For
 the receiver-only timing policy it contains the full trained capture;
@@ -188,9 +206,14 @@ summary is not an independent-trials confidence interval.
 
 A row's raw sample power is separate from modeled dBm fields. Summary power
 stays linear; the runner does not average dBm. Blank values and JSON
-`null` mean unavailable, not zero. Open CSV tables directly or import them
-in a spreadsheet to plot any comparable series. A plot does not replace the
-raw rows when comparing cases.
+`null` mean unavailable, not zero. Studio plots the first 12 measured groups
+in plan order for each available metric when there are at least two groups.
+Group numbers match the complete keyboard-accessible table. The power plot
+uses relative linear renderer units or absolute linear values referenced to
+10 mW; the BER plot uses a separate fraction scale. Diamonds show group means;
+whiskers show descriptive ±sample standard deviation from at least two seeds,
+clipped to physical plot bounds. Read the exact numbers in the table.
+Use the raw rows for the individual draws and I/Q JSON for the raw samples.
 
 ## Stop, inspect or resume a run
 
@@ -231,6 +254,7 @@ then run:
 
 ```sh
 python3 scripts/verify_sweep_release.py _build/prod/rel/chronos/bin/chronos-run
+python3 scripts/verify_sweep_release.py _build/prod/rel/chronos/bin/chronos-run --tx-power
 ```
 
 For the configured study use a second gate:
@@ -261,6 +285,7 @@ MIX_ENV=prod mix release --overwrite
 npm --prefix qa/browser ci --include=dev --ignore-scripts --no-audit --no-fund
 npm --prefix qa/browser run install:chromium
 node scripts/e2e_local_sweeps.mjs _build/prod/rel/chronos
+node scripts/e2e_local_sweeps.mjs _build/prod/rel/chronos --power
 ```
 
 Pass an optional second path to capture scratch screenshots at 640 and 1280
@@ -298,4 +323,33 @@ text contrast in both tables and the absence of page-wide overflow. The
 viewport can scroll wide tables without widening the page. These checks do
 not establish the 100 ms cadence, large-scene throughput, screen-reader
 usability, clean-install behavior on other operating systems or release
+qualification.
+
+## Verified sweep receipt
+
+The sweep files were tested on Debian 13.7 x86-64 at candidate tree
+`cc88c0c05b61374a212952c6e0fe36052c001669`. This checkpoint carries
+those same component bytes, not the entire candidate tree. Chronos 3.2.0
+used native DSP, OTP 28.3.1, Elixir 1.19.5, Rust 1.89.0 and pinned
+Chromium 159 with only loopback available.
+
+Studio recovered a 192-case absolute study through Stop, fresh reopen,
+failed-row retry and an output-write failure. A 32-case configured sweep
+preserved both synchronization outcomes and matched the offline packaged
+CLI. A four-case study of the named West transmitter verified both
+power levels and exact exports. At 640 CSS px in both themes, keyboard
+users could reach the comparison table. Its mean and sample SD matched
+JSON at round-trip precision and labelled units and sample window. A
+separate glass study (2.4 GHz, tick 7, 13/16 dBm, seeds 1/15) clipped a
+nonzero BER whisker to zero in the plot without clipping its numerical
+SD. One group has no comparison; one seed has no SD whisker.
+
+Run `node scripts/e2e_local_sweeps.mjs <release>` and repeat with
+`--configured` and `--power`. Run
+`python3 scripts/verify_sweep_release.py <release>/bin/chronos-run --tx-power`
+for the CLI check: eight material/carrier/power combinations matched
+standalone native I/Q and power. SIGTERM preserved four rows before
+resuming to the same 256 cases. A failed export preserved the 256-case
+checkpoint. All 14 focused tests passed in that candidate. These are
+model and runtime checks, not field calibration or platform
 qualification.

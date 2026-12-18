@@ -13,9 +13,10 @@ import { promisify } from "node:util";
 import { launchChromium } from "./browser_playwright.mjs";
 
 const [, , releaseArg, ...options] = process.argv;
-const configured = options.includes("--configured");
-const requestedEvidence = options.find((option) => option !== "--configured");
-assert(releaseArg, "Usage: node scripts/e2e_local_sweeps.mjs <release> [evidence-directory] [--configured]");
+const power = options.includes("--power");
+const configured = options.includes("--configured") || power;
+const requestedEvidence = options.find((option) => !["--configured", "--power"].includes(option));
+assert(releaseArg, "Usage: node scripts/e2e_local_sweeps.mjs <release> [evidence-directory] [--configured|--power]");
 const release = resolve(releaseArg);
 const evidence = requestedEvidence && resolve(requestedEvidence);
 if (evidence) await mkdir(evidence, { recursive: true });
@@ -144,6 +145,124 @@ async function results(context, server, localPath) {
   return response.json();
 }
 
+async function verifyPlotGeometry(page, id, points) {
+  const maximum = id === "ber" ? 1 : Math.max(...points.map(({ mean, sd }) => mean + (sd || 0)));
+  if (maximum === 0) return 0;
+  const panel = page.locator(`#sweep-plot-${id}`);
+  const midpoint = await panel.locator(".sweep-plot-scale").evaluate((scale) => {
+    const range = scale.getBoundingClientRect();
+    const center = scale.children[1].getBoundingClientRect();
+    return { x: center.left + center.width / 2, scale: range.left + range.width / 2 };
+  });
+  assert(Math.abs(midpoint.x - midpoint.scale) <= 1, JSON.stringify({ id, midpoint }));
+
+  let clipped = 0;
+  for (const { group, mean, sd } of points.filter(({ sd }) => sd > 0)) {
+    const geometry = await panel.locator(`li[data-group="${group}"]`).evaluate((row) => {
+      const track = row.querySelector(".sweep-plot-track").getBoundingClientRect();
+      const mean = row.querySelector(".sweep-plot-mean").getBoundingClientRect();
+      const spread = row.querySelector(".sweep-plot-whisker").getBoundingClientRect();
+      return { track: track.left, length: track.width, mean: mean.left + mean.width / 2, left: spread.left, right: spread.right };
+    });
+    const low = Math.max(0, mean - sd);
+    const high = Math.min(maximum, mean + sd);
+    const physical = (value) => geometry.track + geometry.length * value / maximum;
+    assert(Math.abs(geometry.mean - physical(mean)) <= 1, JSON.stringify({ id, group, geometry }));
+    assert(Math.abs(geometry.left - physical(low)) <= 1 && Math.abs(geometry.right - physical(high)) <= 1.5,
+      JSON.stringify({ id, group, geometry, low, high }));
+    if (mean - sd < 0 || mean + sd > maximum) clipped++;
+  }
+  return clipped;
+}
+
+async function verifyComparisonPlots(page, observed, powerUnit, window, { clipped = false, name } = {}) {
+  const table = page.locator("#sweep-summary");
+  assert.equal(await table.locator("tbody tr").count(), observed.summaries.length);
+  assert.equal(await text(page, "#sweep-plot-power .sweep-plot-unit"), powerUnit);
+  assert.match(await text(page, "#sweep-summary-power-unit"), new RegExp(powerUnit + "; " + window));
+  assert.match(await text(page, "#sweep-summary-ber-unit"), /fraction of evaluated bits in each scored block/);
+  const byMetric = {};
+  for (const [id, metric] of [["power", "sample_power_linear"], ["ber", "block_ber"]]) {
+    const matching = await table.locator(`td[data-measure="${id}"]`).evaluateAll((cells) => cells.map((cell) =>
+      ["mean", "sd"].map((kind) => cell.querySelector(`[data-stat="${kind}"]`).textContent.trim())));
+    assert.deepEqual(matching.map((group) => group.map((number) => number === "Not recorded" ? null : Number(number))),
+      observed.summaries.map((summary) => [summary[metric].mean, summary[metric].sample_sd]));
+
+    const expected = observed.summaries.flatMap((summary, index) => {
+      const { n, mean, sample_sd } = summary[metric];
+      return n > 0 && mean !== null ? [{ group: index + 1, mean, sd: sample_sd, seeds: n }] : [];
+    }).slice(0, 12);
+    assert(expected.length >= 2, `the native fixture must exercise an actual ${id} comparison`);
+    const plotted = await page.locator(`#sweep-plot-${id} li[data-group]`).evaluateAll((rows) => rows.map((row) => ({
+      group: Number(row.dataset.group), mean: Number(row.dataset.mean),
+      sd: row.dataset.spread === undefined ? null : Number(row.dataset.spread), seeds: Number(row.dataset.seeds),
+    })));
+    assert.deepEqual(plotted, expected);
+    byMetric[id] = expected;
+    for (const { group } of plotted) {
+      const matched = table.locator(`#sweep-group-${group}`);
+      assert.equal((await matched.locator('[scope="row"]').textContent()).trim(), `G${group}`);
+      assert((await matched.textContent()).includes(String(observed.summaries[group - 1].carrier_hz)));
+    }
+  }
+
+  const exactValues = link(page, "Read the comparison table");
+  for (const colorScheme of ["light", "dark"]) {
+    await page.setViewportSize({ width: 640, height: 580 });
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await exactValues.focus();
+    const visible = await page.locator("#sweep-plot-power .sweep-plot-row").first().evaluate((row) => {
+      const diamond = row.querySelector(".sweep-plot-mean");
+      const track = row.querySelector(".sweep-plot-track");
+      const mark = diamond.getBoundingClientRect();
+      const width = track.getBoundingClientRect().width;
+      const rgb = (s) => s.match(/^rgb\((\d+), (\d+), (\d+)\)$/)?.slice(1).map(Number);
+      const normal = document.createElement("canvas").getContext("2d");
+      const normalize = (colour) => {
+        normal.clearRect(0, 0, 1, 1);
+        normal.fillStyle = colour;
+        normal.fillRect(0, 0, 1, 1);
+        return [...normal.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      };
+      const luminance = (channels) => channels.map((n) => n / 255)
+        .map((n) => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4)
+        .reduce((sum, n, i) => sum + n * [0.2126, 0.7152, 0.0722][i], 0);
+      const paint = getComputedStyle(diamond);
+      const colors = [luminance(rgb(paint.backgroundColor)), luminance(normalize(getComputedStyle(row.closest(".sweep-sheet")).backgroundColor))]
+        .sort((a, b) => b - a);
+      const metrics = {
+        pageWidth: document.documentElement.scrollWidth, viewportWidth: innerWidth,
+        markWidth: mark.width, markLeft: mark.left, markRight: mark.right, trackWidth: width,
+        transition: getComputedStyle(diamond).transitionDuration,
+        reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
+      };
+      return {
+        layoutFits: metrics.pageWidth <= metrics.viewportWidth && metrics.markWidth > 7 && metrics.trackWidth > 200 &&
+          metrics.markLeft >= 0 && metrics.markRight <= metrics.viewportWidth && metrics.reducedMotion && Number.parseFloat(metrics.transition) <= 0.001,
+        ...metrics,
+        contrast: (colors[0] + 0.05) / (colors[1] + 0.05),
+      };
+    });
+    assert(visible.layoutFits && visible.contrast >= 3, JSON.stringify({ colorScheme, ...visible }));
+    for (const [id, measured] of Object.entries(byMetric)) {
+      const atBounds = await verifyPlotGeometry(page, id, measured);
+      if (clipped && id === "ber") assert(atBounds > 0, "fixture must clip a non-zero sample spread at a physical bound");
+    }
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.id === "sweep-table-heading");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Scrollable summary");
+    if (evidence) {
+      await page.locator("#sweep-comparison").screenshot({
+        path: join(evidence, `comparison-${name || (configured ? "configured" : "wall")}-${colorScheme}-640.png`),
+      });
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
+  checks.push("native power and BER plot values, descriptive spreads and seed counts match frozen JSON; both themes fit 640px and keyboard reaches the exact table");
+}
+
 async function verifyConfigured(context, page, server) {
   assert.equal(await page.locator("#sweep-case").inputValue(), "configured-wall");
   assert.match(await text(page, "#sweep-saved-policy"), /Independent cochannel.*Trained timing receiver/s);
@@ -168,6 +287,7 @@ async function verifyConfigured(context, page, server) {
   assert.equal(complete.schema_version, 2);
   assert.equal(complete.engine.engine, "native");
   assert.equal(complete.rows.length, 32);
+  await verifyComparisonPlots(page, complete, "relative linear renderer units", "Full raw capture before receiver correction");
   const acquired = complete.rows.find((row) => row.measurement.sync_status === "acquired");
   const missed = complete.rows.find((row) => row.measurement.sync_status === "failed");
   assert(acquired && missed);
@@ -346,6 +466,7 @@ async function verifyLegacy(context, page, server, project, interactive) {
   assert.deepEqual(complete.rows.slice(0, retained + 1), retried.rows);
   assert(complete.rows.every((row, index) => row.index === index + 1 && row.status === "ok"));
   checks.push(`output write failure preserved ${interrupted.rows.length} verified rows; resume completed 192 unique ordered cases`);
+  await verifyComparisonPlots(page, complete, "linear, referenced to 10 mW", "Raw receiver block before correction");
 
   const picked = complete.rows[0];
   await button(page, "Inspect case 1").click();
@@ -401,7 +522,26 @@ async function verifyLegacy(context, page, server, project, interactive) {
   const single = await results(context, server, new URL(page.url()).pathname);
   assert.equal(single.rows.length, 1);
   assert.equal(single.rows[0].measurement.complex_sample_count, 128);
-  checks.push("default one-case trial completes end-to-end from the Studio");
+  assert.equal(await page.locator("#sweep-comparison .sweep-plot-mean").count(), 0);
+  assert.match(await text(page, "#sweep-plot-power"), /At least two groups with recorded samples/);
+  checks.push("default one-case trial completes end-to-end without inventing a comparison");
+
+  await page.goto(new URL(`/studio/projects/${project}/sweeps`, server.grant).href);
+  await liveReady(page);
+  await page.locator('input[name="sweep[materials][]"][value="glass"]').check();
+  await page.getByLabel("Transmitter powers (dBm)").fill("13, 16");
+  await page.getByLabel("Base seeds (integers)").fill("1, 15");
+  await button(page, "Preview study").press("Enter");
+  await page.locator("#sweep-case-count").filter({ hasText: "4 / 256" }).waitFor();
+  await button(page, "Start study").press("Enter");
+  await state(page, "completed");
+  const clipped = await results(context, server, new URL(page.url()).pathname);
+  assert.deepEqual(clipped.rows.map((row) => [row.tx_power_dbm, row.seed, row.measurement.ber]),
+    [[13, 1, 0.015625], [13, 15, 0], [16, 1, 0], [16, 15, 0]]);
+  await verifyComparisonPlots(page, clipped, "linear, referenced to 10 mW", "Raw receiver block before correction", {
+    clipped: true, name: "clipped-ber",
+  });
+  checks.push("actual glass sweep clips a non-zero BER whisker to zero while displaying the full exact spread in the table");
   return { context, server };
 }
 
@@ -426,9 +566,22 @@ try {
   await page.locator("#local-project-tools > summary").click();
   await link(page, "Sweep saved case").click();
   assert.equal((await context.request.get(new URL("/assets/local_sweeps.css", server.grant).href)).status(), 200);
-  await page.getByRole("heading", { name: "Materials × carrier" }).waitFor();
+  await page.locator("#sweep-form").waitFor();
   await liveReady(page);
-  if (configured) {
+  if (power) {
+    const { verifySweepPower } = await import("./e2e_sweep_power.mjs");
+    await verifySweepPower({ context, page, server, checks });
+    const output = await results(context, server, new URL(page.url()).pathname);
+    const plotted = page.locator("#sweep-plot-power .sweep-plot-row");
+    assert.equal(await plotted.count(), 2);
+    for (const [index, summary] of output.summaries.entries()) {
+      assert.match(await plotted.nth(index).innerText(), new RegExp(`\\b${summary.tx_power_dbm} dBm TX\\b`));
+      assert.equal(Number(await plotted.nth(index).getAttribute("data-mean")), summary.sample_power_linear.mean);
+      assert.equal(await plotted.nth(index).getAttribute("data-seeds"), "2");
+    }
+    assert.match(await text(page, "#sweep-comparison"), /TX power labels refer to\s+west/);
+    checks.push("both named transmitter power levels appear in the chart with native means and two measured seeds");
+  } else if (configured) {
     await verifyConfigured(context, page, server);
   } else {
     ({ context, server } = await verifyLegacy(context, page, server, project, interactive));
