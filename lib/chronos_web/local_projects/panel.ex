@@ -22,6 +22,20 @@ defmodule ChronosWeb.LocalProjects.Panel do
   end
 
   @impl true
+  def update(
+        %{edited_case: %Case{} = item},
+        %{assigns: %{draft: nil, session: session}} = socket
+      ) do
+    if LocalProjects.enabled?(session) do
+      case LocalProjects.initial_draft(item) do
+        {:ok, draft} -> {:ok, assign(socket, draft: draft, error: nil)}
+        {:error, %Error{} = error} -> {:ok, failed(socket, error)}
+      end
+    else
+      {:ok, socket}
+    end
+  end
+
   def update(%{edited_case: %Case{} = item}, socket) do
     {:ok, update_draft(socket, &LocalProjects.update_case(&1, item))}
   end

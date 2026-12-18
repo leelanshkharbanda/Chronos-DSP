@@ -243,6 +243,149 @@ defmodule ChronosWeb.LocalProjectsTest do
              Enum.map(expected.frame.paths, & &1.doppler_hz)
   end
 
+  @tag :tmp_dir
+  test "an authored blank bench keeps valid edits, calibrated imagery and the next ten ticks", %{
+    tmp_dir: dir
+  } do
+    %{cookie: cookie, store: store} = launch(dir)
+    {:ok, view, _html} = live(local_conn(cookie), "/studio/projects/new?world=blank")
+    initial = assigns(view).frame
+    assert initial.tick == 0
+    assert initial.nodes == []
+    assert initial.walls == []
+    refute assigns(view).running
+
+    add_radio = fn type, x ->
+      render_submit(element(view, "#world-add-radio"), %{
+        "edit" => "add_radio",
+        "type" => type,
+        "x" => x,
+        "y" => "0",
+        "z" => "0"
+      })
+    end
+
+    add_radio.("tx", "0")
+    add_radio.("rx", "2")
+    clear_path = assigns(view).frame
+    assert clear_path.tick == 0
+    assert Enum.map(clear_path.paths, & &1.kind) == ["los"]
+
+    wall = %{
+      "edit" => "add_wall",
+      "ax" => "0.7",
+      "ay" => "-0.5",
+      "bx" => "0.7",
+      "by" => "0.5",
+      "bottom" => "-0.5",
+      "top" => "0.5",
+      "material" => "concrete"
+    }
+
+    render_submit(element(view, "#world-add-wall"), wall)
+    obstructed = assigns(view).frame
+    assert obstructed.tick == 0
+
+    assert [%{vertices: [[0.7, -0.5, -0.5], [0.7, 0.5, -0.5], [0.7, 0.5, 0.5], [0.7, -0.5, 0.5]]}] =
+             obstructed.walls
+
+    refute Enum.any?(obstructed.paths, &(&1.kind == "los"))
+    assert Enum.any?(obstructed.paths, &(&1.kind == "transmission"))
+
+    render_submit(element(view, "#world-add-wall"), %{wall | "by" => "-0.5"})
+    assert has_element?(view, "#world-edit-error", "0.25 m apart")
+    assert assigns(view).frame === obstructed
+
+    render_click(view, "undo")
+    assert assigns(view).frame === clear_path
+    render_click(view, "view_mode", %{"mode" => "top_down"})
+    render_click(view, "redo")
+    assert assigns(view).frame === obstructed
+    assert assigns(view).view_mode == "top_down"
+
+    render_change(element(view, "#world-edit-select"), %{"selection" => "radio:rx1"})
+    bad = %{"edit" => "move_radio", "entity_id" => "rx1", "x" => "6", "y" => "0", "z" => "0"}
+    render_submit(element(view, "#world-edit-node"), bad)
+    assert assigns(view).frame === obstructed
+    assert has_element?(view, "#world-edit-error", "between −5 and +5 m")
+
+    png = calibration_png()
+    render_hook(view, "floor_reference", png)
+    assert has_element?(view, "#world-floor-active")
+    assert assigns(view).floor_reference.bounds == %{min: {-1.0, -2.0}, max: {3.0, 0.0}}
+    assert assigns(view).frame === obstructed
+    render_hook(view, "floor_reference", %{png | "pixel_b" => [0, 0]})
+    assert has_element?(view, "#world-floor-error")
+    assert assigns(view).floor_reference.document === png
+
+    route_params = %{
+      "edit" => "waypoints",
+      "entity_id" => "rx1",
+      "waypoints" => "10, 3, 0, 0\n20, 3, 1, 0"
+    }
+
+    render_submit(element(view, "#world-waypoints"), route_params)
+    assert assigns(view).frame.tick == 0
+
+    for _ <- 1..3, do: render_click(view, "step")
+    pid = assigns(view).sim
+
+    assert {:ok, {settings, checkpoint, receiver, observed}} =
+             SimServer.capture_project(pid, "rx1")
+
+    assert settings.tick == 3
+    assert checkpoint.world.nodes["rx1"].pos == {2.3, 0.0, 0.0}
+    assert checkpoint.world.nodes["rx1"].vel == {1.0, 0.0, 0.0}
+    assert checkpoint.initial_world.nodes == %{}
+    assert {:ok, copy} = SimServer.start_project(settings, checkpoint, receiver)
+    on_exit(fn -> Project.close_session(copy) end)
+
+    render_click(element(view, "#local-project button[phx-click=new_variant]"))
+
+    render_submit(element(view, "#local-project form[phx-submit=save]"), %{
+      name: "Authored from nothing",
+      notes: "Concrete wall and measured floor"
+    })
+
+    assert {:ok, [%{id: id}]} = Store.list(store)
+    assert {:ok, persisted} = Store.open_project(store, id)
+    project = persisted.snapshot.project
+    assert {:ok, item} = Project.case_for(project, nil)
+    assert item.checkpoint === checkpoint
+    assert {:ok, reopened_view, _html} = live(local_conn(cookie), "/studio/projects/#{id}/bench")
+    assert assigns(reopened_view).floor_reference.document === png
+    assert assigns(reopened_view).frame === observed.frame
+    assert {:ok, replay} = Project.open_session(project)
+    on_exit(fn -> Project.close_session(replay) end)
+
+    for tick <- 3..13 do
+      assert {:ok, original} = Project.observe(copy, tick)
+      assert {:ok, ^original} = Project.observe(replay, tick)
+      assert SimServer.get_world(copy) === SimServer.get_world(replay)
+    end
+  end
+
+  defp calibration_png do
+    chunk = fn type, value ->
+      block = type <> value
+      <<byte_size(value)::32, block::binary, :erlang.crc32(block)::32>>
+    end
+
+    png =
+      <<137, 80, 78, 71, 13, 10, 26, 10>> <>
+        chunk.("IHDR", <<2::32, 1::32, 8, 2, 0, 0, 0>>) <>
+        chunk.("IDAT", :zlib.compress(<<0, 0, 0, 0, 255, 255, 255>>)) <> chunk.("IEND", <<>>)
+
+    %{
+      "mime" => "image/png",
+      "image" => Base.encode64(png),
+      "pixel_a" => [0, 0],
+      "pixel_b" => [1, 0],
+      "distance_m" => 2,
+      "anchor_m" => [-1, 0]
+    }
+  end
+
   defp launch(dir) do
     root = Path.join(dir, "projects")
     instance = Session.nonce()
