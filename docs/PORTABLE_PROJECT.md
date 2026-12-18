@@ -42,6 +42,10 @@ To regenerate the file through the simulator and its ordinary add-wall edit:
 MIX_ENV=test mix run --no-start --no-compile scripts/make_wall_project.exs > /tmp/open-field-wall.chronos.json
 ~~~
 
+The generator pins the checked-in teaching fixture to `chronos-propagation-1`
+so its existing samples can be regenerated. New experiments use the current
+revision unless one is selected explicitly.
+
 ## Format and guarantees
 
 - One UTF-8 JSON document: format `chronos-project`, schema version `1`.
