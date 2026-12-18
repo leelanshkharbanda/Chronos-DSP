@@ -255,4 +255,102 @@ defmodule Chronos.Sweep.ConfiguredTest do
     assert row["measurement"]["sample_power_linear"] == 0.0
     assert {:ok, ^full} = Sweep.inspect_checkpoint(plan, Checkpoint.new(path, :resume))
   end
+
+  test "configured preview rejects a workload the old 128-sample estimate would admit" do
+    project = fixture(:independent_trained)
+    source = project.baseline
+    third = %World.Node{id: "tx-north", type: :tx, pos: {0.0, 2.0, 0.0}, vel: {0.0, 0.0, 0.0}}
+    added = World.add_node(source.checkpoint.world, third)
+
+    project =
+      project
+      |> put_in([Access.key!(:baseline), Access.key!(:checkpoint), :world], added)
+      |> update_in(
+        [Access.key!(:baseline), Access.key!(:experiment), "source_policy", "sources"],
+        fn [template | _] = all ->
+          all ++ [Map.merge(template, %{"key" => "north", "node_id" => third.id})]
+        end
+      )
+
+    # 2 receivers × 4 ticks × 32 seeds = 256 legal rows. Two source
+    # captures plus one AWGN render can fit; adding a third source cannot.
+    spec = %{
+      "version" => 1,
+      "receiver_ids" => ["desk", "center"],
+      "ticks" => [7, 8, 9, 10],
+      "seeds" => Enum.to_list(1..32)
+    }
+
+    assert {:error, %{field: "axes", message: "Configured DSP render sample bound" <> _}} =
+             Plan.new(project, spec)
+  end
+
+  @tag :tmp_dir
+  test "shared-policy v2 training preserves constructive and cancelled captures through CLI sweeps",
+       %{tmp_dir: tmp} do
+    {:ok, unconfigured} = Project.read(@project)
+    assert {:ok, pid} = Project.open_session(unconfigured, "quiet")
+
+    [constructive, cancelled] =
+      try do
+        for {name, id} <- [
+              {"synchronized-timing", "shared"},
+              {"synchronized-timing-null", "null"}
+            ] do
+          path = Path.join(Path.dirname(@policy), "#{name}.experiment.json")
+          doc = path |> File.read!() |> Jason.decode!()
+          assert {:ok, item} = Project.capture(pid, id, "center", doc)
+          item
+        end
+      after
+        Project.close_session(pid)
+      end
+
+    assert {:ok, project} =
+             Project.new(unconfigured.baseline, [constructive, cancelled], constructive.id)
+
+    assert {:ok, bytes} = Project.encode(project)
+    saved_path = Path.join(tmp, "shared.chronos.json")
+    spec_path = Path.join(tmp, "shared-plan.json")
+    sweep_path = Path.join(tmp, "sweep.json")
+    rerun_path = Path.join(tmp, "single.json")
+    File.write!(saved_path, bytes)
+
+    for {item, state, corrected} <- [{constructive, "acquired", 128}, {cancelled, "failed", 0}] do
+      spec = %{
+        "version" => 1,
+        "case_id" => item.id,
+        "receiver_ids" => ["center"],
+        "ticks" => [7, 8],
+        "seeds" => [91, 92]
+      }
+
+      File.write!(spec_path, Jason.encode!(spec))
+      assert :ok = CLI.run(["sweep", saved_path, "--plan", spec_path, "--output", sweep_path])
+      report = sweep_path |> File.read!() |> Jason.decode!()
+      assert length(report["rows"]) == 4
+      preview = report["plan"]
+      assert preview["experiment"]["document"]["source_policy"]["version"] == 2
+      assert preview["estimate"]["complex_samples"] == 4 * 336
+      assert preview["estimate"]["dsp_render_sample_bound"] == 2 * 4 * 336
+
+      first = hd(report["rows"])
+      assert first["receiver_report"]["sync_status"] == state
+      assert length(first["aligned_samples"]) == corrected
+      assert first["source_metrics"]["source_model"] == "cochannel_v2_shared_training"
+      assert first["source_metrics"]["expected_interference_power"] == 0.0
+      assert first["desired_source_keys"] == ["east", "west"]
+      assert first["serving_source_key"] == "west"
+
+      assert :ok = CLI.run([saved_path, "--variant", item.id, "--output", rerun_path])
+      single = rerun_path |> File.read!() |> Jason.decode!()
+      assert [observation] = single["observations"]
+      assert first["experiment_sha256"] == single["experiment"]["sha256"]
+      assert first["effective_noise_seed"] == observation["noise_seed"]
+      assert first["samples"] == observation["samples"]
+      assert first["aligned_samples"] == observation["aligned_samples"]
+      assert first["receiver_report"] == observation["receiver_report"]
+      assert first["source_metrics"] == observation["metrics"]
+    end
+  end
 end

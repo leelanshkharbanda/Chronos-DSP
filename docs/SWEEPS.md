@@ -95,7 +95,11 @@ of rendered sample slots, not a timing or memory estimate. The separate
 geometry estimate screens both cochannel path searches. The configured DSP
 render ceiling is 262,144 sample slots per plan; lower the case or source
 count if the case does not fit. An untrained cochannel block is 128 samples;
-source-only policies do not invent BER.
+source-only policies do not invent BER. The trained common-waveform mode
+requires source-policy version 2. It uses one shared training packet and at
+most two DSP renders per case (one coherent waveform and one noise render).
+An explicit phase cancellation can return an unscored capture, not a zero
+BER. Old source-policy version 1 does not acquire timing in shared mode.
 
 With cochannel policies, receiver axis entries are scene node IDs, not the
 stable physical keys. The policy binds each receiver and transmitter to its
