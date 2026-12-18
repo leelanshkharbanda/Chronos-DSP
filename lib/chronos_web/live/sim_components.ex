@@ -297,6 +297,7 @@ defmodule ChronosWeb.SimComponents do
   attr(:noise_figure_db, :float, required: true)
   attr(:antenna_gain_range, :any, required: true)
   attr(:frame, :map, required: true)
+  attr(:frame_revision, :integer, default: nil)
   attr(:baseline, :any, default: nil)
   attr(:undo_stack, :list, required: true)
   attr(:scene_dirty, :boolean, required: true)
@@ -337,7 +338,14 @@ defmodule ChronosWeb.SimComponents do
         >
           <.redo_icon />Revert
         </button>
-        <button :if={!@baseline} class="button ghost" phx-click="pin_baseline">Pin baseline</button>
+        <button
+          :if={!@baseline}
+          class="button ghost"
+          phx-click="pin_baseline"
+          phx-value-frame_revision={@frame_revision}
+        >
+          Pin baseline
+        </button>
         <button :if={@baseline} class="button ghost" phx-click="clear_baseline">Clear baseline</button>
       </div>
 

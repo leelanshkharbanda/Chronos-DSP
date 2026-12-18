@@ -55,6 +55,7 @@ defmodule ChronosWeb.SimLive do
       |> assign_run_settings(initial_run_state)
       |> assign(
         frame: frame,
+        frame_revision: nil,
         scenarios: Scenario.list(),
         tick_ms: Timestep.tick_ms(),
         noise_levels: @noise_levels,
@@ -210,21 +211,35 @@ defmodule ChronosWeb.SimLive do
     {:noreply, reset_simulation(socket)}
   end
 
-  def handle_event("pin_baseline", _params, socket) do
-    case safe_snapshot(socket.assigns.sim) do
-      {:ok, snapshot} ->
-        baseline =
-          baseline_snapshot(socket.assigns.frame, snapshot, selected_run_state(socket, snapshot))
+  def handle_event("pin_baseline", params, socket) do
+    revision = socket.assigns.frame_revision
+    tick = socket.assigns.frame.tick
 
-        {:noreply, assign(socket, baseline: baseline)}
+    case pin_request(params, revision) do
+      {:changed, requested} ->
+        {:noreply, push_event(socket, "baseline_pin_rejected", %{frame_revision: requested})}
 
-      {:error, _reason} ->
-        {:noreply, put_error(socket, "Could not pin the current frame.")}
+      :current ->
+        case safe_snapshot(socket.assigns.sim) do
+          {:ok, %{tick: ^tick} = snapshot} ->
+            baseline =
+              socket.assigns.frame
+              |> baseline_snapshot(snapshot, selected_run_state(socket, snapshot))
+              |> Map.put(:frame_revision, revision)
+
+            {:noreply,
+             socket
+             |> assign(baseline: baseline)
+             |> push_event("baseline_pinned", %{frame_revision: revision, tick: tick})}
+
+          _not_current ->
+            {:noreply, put_error(socket, "Could not pin the current frame.")}
+        end
     end
   end
 
   def handle_event("clear_baseline", _params, socket) do
-    {:noreply, assign(socket, baseline: nil)}
+    {:noreply, socket |> assign(baseline: nil) |> push_event("baseline_cleared", %{})}
   end
 
   def handle_event("undo", _params, socket) do
@@ -828,6 +843,7 @@ defmodule ChronosWeb.SimLive do
             noise_figure_db={@noise_figure_db}
             antenna_gain_range={@antenna_gain_range}
             frame={@frame}
+            frame_revision={@frame_revision}
             baseline={@baseline}
             undo_stack={@undo_stack}
             scene_dirty={@scene_dirty}
@@ -868,6 +884,18 @@ defmodule ChronosWeb.SimLive do
     do: @wall_lab_path <> "?" <> query
 
   defp studio_patch_url(socket), do: socket.assigns.share_url
+
+  defp pin_request(%{"frame_revision" => requested}, current)
+       when is_binary(requested) and byte_size(requested) <= 20 do
+    case Integer.parse(requested) do
+      {^current, ""} -> :current
+      {revision, ""} -> {:changed, revision}
+      _invalid -> {:changed, nil}
+    end
+  end
+
+  defp pin_request(%{"frame_revision" => _invalid}, _current), do: {:changed, nil}
+  defp pin_request(_legacy, _current), do: :current
 
   defp baseline_snapshot(frame, snapshot, run_state) do
     metrics = frame.metrics
@@ -1256,11 +1284,11 @@ defmodule ChronosWeb.SimLive do
   defp set_scene_baseline(socket), do: assign(socket, scene_dirty: false, undo_stack: [])
 
   defp push_studio_frame(socket, frame) do
-    push_event(
-      socket,
-      "sim_frame",
-      Map.put(frame, :frame_revision, System.unique_integer([:positive]))
-    )
+    revision = System.unique_integer([:positive])
+
+    socket
+    |> assign(frame_revision: revision)
+    |> push_event("sim_frame", Map.put(frame, :frame_revision, revision))
   end
 
   defp push_start_frame(socket, frame) do

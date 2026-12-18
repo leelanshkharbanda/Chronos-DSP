@@ -13,6 +13,21 @@ const UndoKeys = {
       window.dispatchEvent(new CustomEvent("chronos:frame", { detail: frame }));
     };
     this.handleEvent("sim_frame", this.onFrame);
+    this.handleEvent("baseline_pinned", ({ frame_revision: revision }) => {
+      const coverage = pendingBaseline?.revision === revision ? pendingBaseline.coverage : null;
+      pendingBaseline = null;
+      publishBaselineCoverage(coverage);
+      toast(coverage ? "Baseline pinned" : "Baseline pinned (link metrics only)");
+    });
+    this.handleEvent("baseline_pin_rejected", ({ frame_revision: revision }) => {
+      if (pendingBaseline?.revision === revision) pendingBaseline = null;
+      toast("The frame changed before Pin. Pause and try again.");
+    });
+    this.handleEvent("baseline_cleared", () => {
+      pendingBaseline = null;
+      publishBaselineCoverage(null);
+      toast("Baseline cleared");
+    });
     this.handleEvent("sim_history_reset", () => {
       window.lastFrame = null;
       window.__chronosCoverageState = null;
@@ -1177,22 +1192,17 @@ function openShortcuts() {
 
 // --- Global wiring ---------------------------------------------------------
 
-let baselinePinnedAt = 0;
+let pendingBaseline = null;
 
 function currentCoverage(frame) {
   const coverage = window.__chronosCoverageState;
   return frame?.frame_revision != null && coverage?.frameRevision === frame.frame_revision ? coverage : null;
 }
 
-function reconcileBaselineCov() {
-  if (!window.__chronosBaselineCov) return;
-  if (Date.now() - baselinePinnedAt <= 1500) return;
-  if (!document.querySelector('button[phx-click="pin_baseline"]')) return;
-  window.__chronosBaselineCov = null;
-  window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: null }));
+function publishBaselineCoverage(coverage) {
+  window.__chronosBaselineCov = coverage;
+  window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: coverage }));
 }
-
-window.__chronosReconcileBaselineCov = reconcileBaselineCov;
 
 document.addEventListener("click", (event) => {
   const focusButton = closestFrom(event.target, "[data-focus-node]");
@@ -1244,18 +1254,12 @@ document.addEventListener("click", (event) => {
   if (phxEl && !isDisabledEl(phxEl)) {
     const value = phxEl.getAttribute("phx-click");
     if (value === "pin_baseline") {
+      const revision = Number(phxEl.getAttribute("phx-value-frame_revision"));
       const current = currentCoverage(window.lastFrame);
-      const snap = current ? { ...current } : null;
-      window.__chronosBaselineCov = snap;
-      baselinePinnedAt = Date.now();
-      window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: snap }));
-      toast(snap ? "Baseline pinned" : "Baseline pinned (link metrics only)");
-    } else if (value === "clear_baseline") {
-      window.__chronosBaselineCov = null;
-      window.dispatchEvent(new CustomEvent("chronos:baseline-cov", { detail: null }));
-      toast("Baseline cleared");
+      pendingBaseline = { revision, coverage: current?.frameRevision === revision ? { ...current } : null };
+    } else if (value === "add_wall") {
+      toast("Wall added");
     }
-    else if (value === "add_wall") toast("Wall added");
   }
 });
 
@@ -2084,7 +2088,6 @@ function initWalkTest() {
     const previous = lastFrame;
     lastFrame = frame;
     window.lastFrame = frame;
-    reconcileBaselineCov();
     updateLinkBudgetBreakdown(frame);
     if (!walkRecording || !frame) return;
     const pos = frameRxPos(frame);
