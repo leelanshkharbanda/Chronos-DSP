@@ -1,5 +1,7 @@
 "use strict";
 
+import { measurementVolume, stageOptions } from "./bench_stage.js";
+import { lightBenchPalette } from "./bench_theme.js";
 import {
   COLORS,
   clamp,
@@ -495,6 +497,44 @@ export const SimCanvas = {
     this.observer = new ResizeObserver(this.onResize);
     this.observer.observe(this.el);
 
+    this.benchMode = Boolean(this.el.closest(".measurement-shell"));
+    const palette = lightBenchPalette(this.el);
+    if (palette) {
+      Object.assign(COLORS, {
+        background: palette.background, deep: palette.background, grid: palette.grid,
+        gridStrong: palette.border + "77", wallFill: palette.neutral + "38",
+        wallStroke: palette.muted, shadow: palette.muted + "55", los: palette.signal,
+        reflection: palette.warm, diffraction: palette.edge, transmission: palette.through,
+        statistical: palette.signal, tx: palette.signal, rx: palette.warm, text: palette.ink,
+        muted: palette.muted, panel: palette.raised, overlayBackdrop: palette.surface + "ee",
+        backdrop: palette.background + "cc", backdropMid: palette.background + "dd",
+        backdropStrong: palette.background + "ee", hoverStroke: palette.signal,
+        dragStroke: palette.ink, badgeStroke: palette.signal + "88", badgeText: palette.ink
+      });
+    }
+    this.coverageShown = !this.benchMode;
+    if (this.benchMode) {
+      this.benchOptions = stageOptions("Plan options");
+      this.benchControls = document.createElement("div");
+      this.benchControls.className = "bench-plan-options-controls";
+      this.benchOptions.appendChild(this.benchControls);
+      this.el.appendChild(this.benchOptions);
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.textContent = "Coverage";
+      toggle.className = "scene-3d-craft-btn";
+      toggle.setAttribute("aria-pressed", "false");
+      toggle.addEventListener("click", () => {
+        this.coverageShown = !this.coverageShown;
+        toggle.setAttribute("aria-pressed", String(this.coverageShown));
+        if (!this.coverageShown) {
+          this.clearFloorProbe();
+          if (this.el.offsetParent !== null) window.__chronosCoverageState = null;
+        }
+        this.scheduleDraw();
+      });
+      this.benchControls.appendChild(toggle);
+    }
     this.mountHeatMetricSelect();
     this.mountDrawWallButton();
     this.mountFloorProbe();
@@ -635,7 +675,7 @@ export const SimCanvas = {
   updateFloorProbe(px, py) {
     const el = this.floorProbeEl;
     if (!el) return;
-    if (this.isometric || !this.frame || !this.view) {
+    if (this.isometric || !this.coverageShown || !this.frame || !this.view) {
       this.clearFloorProbe();
       return;
     }
@@ -699,7 +739,7 @@ export const SimCanvas = {
     const select = document.createElement("select");
     select.className = "scene-3d-craft-select heat-metric-select";
     select.setAttribute("aria-label", "Heatmap metric");
-    select.style.cssText = "position:absolute;top:12px;right:12px;z-index:6;";
+    if (!this.benchControls) select.style.cssText = "position:absolute;top:12px;right:12px;z-index:6;";
     [
       ["rssi", "RSSI dBm"],
       ["snr", "SNR dB"],
@@ -719,7 +759,7 @@ export const SimCanvas = {
       } catch (_error) {}
     };
     select.addEventListener("change", this.onHeatMetricChange);
-    this.el.appendChild(select);
+    (this.benchControls || this.el).appendChild(select);
     this.heatMetricSelect = select;
   },
 
@@ -732,12 +772,12 @@ export const SimCanvas = {
     btn.setAttribute("aria-pressed", "false");
     btn.title = "Draw a new wall by dragging on the floorplan";
     btn.textContent = "Draw Wall";
-    btn.style.cssText = "position:absolute;top:12px;right:calc(12px + 128px);z-index:6;";
+    if (!this.benchControls) btn.style.cssText = "position:absolute;top:12px;right:calc(12px + 128px);z-index:6;";
     this.onDrawWallToggle = () => {
       this.setDrawWallMode(!this.drawWallMode);
     };
     btn.addEventListener("click", this.onDrawWallToggle);
-    this.el.appendChild(btn);
+    (this.benchControls || this.el).appendChild(btn);
     this.drawWallBtn = btn;
 
     if (!this.drawWallMaterialSelect) {
@@ -746,7 +786,7 @@ export const SimCanvas = {
       matSelect.setAttribute("aria-label", "Wall material brush");
       matSelect.title = "Material for drawn walls";
       matSelect.hidden = true;
-      matSelect.style.cssText = "position:absolute;top:12px;right:calc(12px + 226px);z-index:6;max-width:120px;";
+      if (!this.benchControls) matSelect.style.cssText = "position:absolute;top:12px;right:calc(12px + 226px);z-index:6;max-width:120px;";
       DRAW_WALL_MATERIALS.forEach(([value, label]) => {
         const option = document.createElement("option");
         option.value = value;
@@ -762,7 +802,7 @@ export const SimCanvas = {
         this.scheduleDraw();
       };
       matSelect.addEventListener("change", this.onDrawWallMaterialChange);
-      this.el.appendChild(matSelect);
+      (this.benchControls || this.el).appendChild(matSelect);
       this.drawWallMaterialSelect = matSelect;
     }
 
@@ -770,7 +810,7 @@ export const SimCanvas = {
   },
 
   positionDrawWallButton() {
-    if (!this.el) return;
+    if (!this.el || this.benchControls) return;
     if (!this.drawWallBtn && !this.drawWallMaterialSelect) return;
     const width = this.el.clientWidth;
     if (width > 0 && width < 560) {
@@ -932,7 +972,7 @@ export const SimCanvas = {
     }
 
     const rawPaths = frame.paths || [];
-    if (!view.isometric) this.drawHeatmap(ctx, { nodes, walls, view });
+    if (!view.isometric && this.coverageShown) this.drawHeatmap(ctx, { nodes, walls, view });
     this.drawGrid(ctx, { w, h, ...view });
     if (view.isometric) {
       this.drawIsoScene(ctx, { nodes, walls, paths: rawPaths }, view.project);
@@ -960,7 +1000,7 @@ export const SimCanvas = {
         if (probeTxCount <= 1) this.clearFloorProbe();
       }
     }
-    if (!view.isometric) this.drawHeatLegend(ctx, w, h);
+    if (!view.isometric && this.coverageShown) this.drawHeatLegend(ctx, w, h);
     this.drawScaleBar(ctx, { w, h, ...view });
   },
 
@@ -1012,9 +1052,13 @@ export const SimCanvas = {
       return { bounds, minX, minY, maxX, maxY, scale, project, unproject, gridStep, isometric: true };
     }
 
-    const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanY);
-    const originX = (w - spanX * scale) / 2;
-    const originY = (h - spanY * scale) / 2;
+    const volume = this.benchMode ? measurementVolume(frame) : null;
+    const scale = volume
+      ? Math.max(1e-6, Math.min((w - 4 * pad) / Math.max(1.2, volume.span[0] + 0.7),
+        (h - 3 * pad) / Math.max(1.7, volume.span[1] + 0.7)))
+      : Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanY);
+    const originX = volume ? w / 2 - (volume.center[0] - minX) * scale : (w - spanX * scale) / 2;
+    const originY = volume ? h / 2 - (volume.center[1] - minY) * scale : (h - spanY * scale) / 2;
 
     const project = ([x, y]) => [
       originX + (Number(x) - minX) * scale,
@@ -1528,7 +1572,7 @@ export const SimCanvas = {
       lossText = `${fmtDb(reflLoss)} dB refl · `;
     }
     const zText = `z ${formatNumber(meanZ(wall.vertices))} m`;
-    const labelText = `${material}${lossText}${zText}`;
+    const labelText = this.benchMode ? `Wall · ${wall.material || wall.id} · ${zText}` : `${material}${lossText}${zText}`;
 
     ctx.font = "500 11px ui-monospace, SFMono-Regular, monospace";
     const textWidth = ctx.measureText(labelText).width;
@@ -1941,7 +1985,9 @@ export const SimCanvas = {
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     const zLabel = `z ${formatNumber(z)} m`;
-    const labelWidth = Math.max(ctx.measureText(node.id).width, ctx.measureText(zLabel).width);
+    const caption = this.benchMode ? `${node.type.toUpperCase()} · ${node.id}` : node.id;
+    if (this.benchMode) ctx.font = "650 13px ui-monospace, SFMono-Regular, monospace";
+    const labelWidth = Math.max(ctx.measureText(caption).width, ctx.measureText(zLabel).width);
     const [lx, ly] = placeLabelCoords(
       this.placedLabels || [],
       x + radius + 7,
@@ -1949,8 +1995,12 @@ export const SimCanvas = {
       labelWidth,
       24
     );
+    if (this.benchMode) {
+      ctx.fillStyle = COLORS.overlayBackdrop;
+      ctx.fillRect(lx - 4, ly - 14, labelWidth + 8, 27);
+    }
     ctx.fillStyle = COLORS.text;
-    ctx.fillText(node.id, lx, ly - 6);
+    ctx.fillText(caption, lx, ly - 6);
     ctx.fillStyle = COLORS.muted;
     ctx.font = "500 11px ui-monospace, SFMono-Regular, monospace";
     ctx.fillText(zLabel, lx, ly + 6);

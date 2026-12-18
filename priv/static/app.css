@@ -3554,3 +3554,147 @@ html[data-bench-inspector="closed"] .measurement-shell .rail-splitter { display:
 .bench-wave-numerical th, .bench-wave-numerical td { padding: 3px 8px; text-align: start; border-bottom: 1px solid var(--border-divider); }
 .bench-wave-numerical td { font-variant-numeric: tabular-nums; font-family: var(--font-mono); }
 .bench-wave-numerical tr[data-current-sample] { background: var(--cyan-a14); outline: 1px solid var(--accent-primary); }
+
+.measurement-shell .link-hud { display: none; }
+.measurement-shell .stat { flex: none; }
+.measurement-shell .stats { gap: 6px; padding: 2px 9px; }
+.bench-path-legend { align-items: center; gap: 12px; color: var(--text-secondary); }
+.bench-path-mark { display: inline-block; width: 17px; border-top: 2px solid var(--accent-primary); }
+.bench-path-mark.transmission { border-top-style: dashed; border-color: var(--series-pink); }
+.bench-path-mark.diffraction { width: 8px; height: 8px; border: 1px solid var(--series-alt); transform: rotate(45deg); }
+.bench-path-mark.reflection { border-top-style: dotted; border-color: var(--accent-warm); }
+.bench-stage-units { margin-inline-start: auto; }
+.bench-spine a { text-decoration: none; }
+.bench-spine a:hover { text-decoration: underline; }
+
+.bench-stage-options {
+  position: absolute;
+  top: 9px;
+  right: 11px;
+  z-index: 7;
+  max-width: calc(100% - 20px);
+  color: var(--text-primary);
+}
+.bench-stage-options > summary {
+  width: fit-content;
+  margin-inline-start: auto;
+  padding: 4px 8px;
+  border: 1px solid var(--border-divider);
+  border-radius: 4px;
+  background: var(--surface-panel);
+  cursor: pointer;
+  font-size: 12px;
+}
+.bench-stage-options .scene-3d-craft-hud,
+.bench-plan-options-controls {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 7px;
+  margin-top: 5px;
+  max-width: 100%;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-divider);
+  border-radius: 4px;
+}
+.bench-plot-options { position: relative; }
+.bench-plot-options > summary { display: none; }
+.measurement-shell .bench-plot-options > summary { display: inline-flex; }
+.measurement-shell .bench-plot-options .telemetry-tabs {
+  position: absolute;
+  right: 0;
+  z-index: 16;
+  width: max-content;
+  max-width: min(570px, 85vw);
+  padding: 5px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-ui);
+}
+.measurement-shell #walk-test { display: none; }
+.measurement-shell .bench-walk-open #walk-test { display: flex; }
+
+:root {
+  --bench-root-blue: var(--accent-primary);
+  --bench-root-warm: var(--accent-warm);
+  --bench-root-edge: var(--series-alt);
+  --bench-root-through: var(--series-pink);
+  --bench-root-grid: var(--border-ui);
+  --bench-root-slate: var(--neutral-slate);
+  --bench-root-good: var(--delta-good);
+  --bench-root-bad: var(--delta-bad);
+}
+
+@media (prefers-color-scheme: light) {
+  .measurement-shell {
+    color-scheme: light;
+    --bg-deep: color-mix(in srgb, var(--bench-root-grid) 5%, var(--base-white));
+    --bg-canvas: color-mix(in srgb, var(--bench-root-grid) 3%, var(--base-white));
+    --surface-panel: var(--base-white);
+    --surface-panel-alt: color-mix(in srgb, var(--bench-root-grid) 7%, var(--base-white));
+    --surface-raised: color-mix(in srgb, var(--bench-root-grid) 12%, var(--base-white));
+    --surface-overlay: var(--base-white);
+    --text-primary: var(--base-black);
+    --text-secondary: color-mix(in srgb, var(--bench-root-slate) 55%, var(--base-black));
+    --text-dim: color-mix(in srgb, var(--bench-root-slate) 62%, var(--base-black));
+    --text-canvas: var(--text-secondary);
+    --text-ink: var(--base-white);
+    --border-ui: color-mix(in srgb, var(--bench-root-grid) 83%, var(--base-white));
+    --border-subtle: color-mix(in srgb, var(--bench-root-grid) 27%, var(--base-white));
+    --neutral-slate: color-mix(in srgb, var(--bench-root-slate) 77%, var(--base-black));
+    --accent-primary: color-mix(in srgb, var(--bench-root-blue) 57%, var(--base-black));
+    --accent-warm: color-mix(in srgb, var(--bench-root-warm) 46%, var(--base-black));
+    --series-alt: color-mix(in srgb, var(--bench-root-edge) 54%, var(--base-black));
+    --series-pink: color-mix(in srgb, var(--bench-root-through) 59%, var(--base-black));
+    --delta-good: color-mix(in srgb, var(--bench-root-good) 42%, var(--base-black));
+    --delta-bad: color-mix(in srgb, var(--bench-root-bad) 51%, var(--base-black));
+    --bg-a72: color-mix(in srgb, var(--bg-canvas) 72%, transparent);
+    --bg-a78: color-mix(in srgb, var(--bg-canvas) 92%, transparent);
+    --bg-a88: color-mix(in srgb, var(--bg-canvas) 88%, transparent);
+    --bg-a92: color-mix(in srgb, var(--bg-canvas) 92%, transparent);
+    --white-a02: color-mix(in srgb, var(--base-black) 2%, transparent);
+    --white-a05: color-mix(in srgb, var(--base-black) 5%, transparent);
+    --white-a08: color-mix(in srgb, var(--base-black) 8%, transparent);
+    --cyan-a14: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+    --bg: var(--bg-canvas);
+    --panel: var(--surface-panel);
+    --panel-2: var(--surface-panel-alt);
+    --border: var(--border-ui);
+    --border-divider: var(--border-subtle);
+    --text: var(--text-primary);
+    --muted: var(--text-secondary);
+    --cyan: var(--accent-primary);
+    --accent: var(--accent-primary);
+    --orange: var(--accent-warm);
+    --green: var(--delta-good);
+    --red: var(--delta-bad);
+    background: var(--bg-deep);
+    color: var(--text-primary);
+  }
+  .measurement-shell .scene-3d-label { color: var(--text-primary); }
+  .measurement-shell .scene-3d-label.is-tx { color: var(--accent-primary); }
+  .measurement-shell .scene-3d-label.is-rx { color: var(--accent-warm); }
+}
+
+.measurement-shell .scene-3d-label {
+  background: var(--surface-panel);
+  border-color: var(--border-ui);
+  font-size: 12px;
+}
+.measurement-shell .scene-3d-hud {
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+}
+
+@media (min-width: 1080px) and (max-width: 1390px) {
+  html[data-bench-inspector="open"] .measurement-shell {
+    --bench-drawer-occlusion: min(360px, 90vw);
+  }
+  html[data-bench-inspector="open"] .measurement-shell .scene-canvas,
+  html[data-bench-inspector="open"] .measurement-shell .scene-3d,
+  html[data-bench-inspector="open"] .measurement-shell .scene-panel .panel-head,
+  html[data-bench-inspector="open"] .measurement-shell .bench-path-legend,
+  html[data-bench-inspector="open"] .measurement-shell .studio-lab-intro {
+    margin-inline-end: var(--bench-drawer-occlusion);
+  }
+}

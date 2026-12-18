@@ -1,5 +1,7 @@
 "use strict";
 
+import { measurementVolume, stageOptions } from "./bench_stage.js";
+import { lightBenchPalette } from "./bench_theme.js";
 import { clamp, formatNumber, normalizeHeatMetric, readChronosUiState, writeChronosUiState } from "./shared.js";
 import {
   buildHeatmap as buildHeatmapModule,
@@ -299,8 +301,19 @@ export const ThreeScene = {
     this.currentBounds = null;
     this.visiblePathCount = null;
     this.totalPathCount = 0;
-    this.heatmapOn = true;
-    this.pulsesOn = true;
+    this.benchMode = Boolean(this.el.closest(".measurement-shell"));
+    const palette = lightBenchPalette(this.el);
+    if (palette) {
+      const color = (key) => Number.parseInt(palette[key].slice(1), 16);
+      Object.assign(SCENE3D_COLORS, {
+        background: color("background"), grid: color("grid"), gridStrong: color("border"),
+        wall: color("neutral"), wallEdge: color("muted"), tx: color("signal"),
+        rx: color("warm"), los: color("signal"), reflection: color("warm"),
+        diffraction: color("edge"), transmission: color("through"), statistical: color("signal")
+      });
+    }
+    this.heatmapOn = !this.benchMode;
+    this.pulsesOn = !this.benchMode;
     this.heatmapDirty = true;
     this.heatmapHash = "";
     this.heatmapTexture = null;
@@ -720,6 +733,7 @@ export const ThreeScene = {
       updateWalkTrail(this, window.__chronosWalkState);
     }
     this.buildHeatmap();
+    if (this.benchMode && this.heatmapLegendEl) this.heatmapLegendEl.style.display = "none";
     this.buildPulses();
     const uiState = readChronosUiState();
     this.fresnelOn = uiState.fresnelOn;
@@ -1052,16 +1066,47 @@ export const ThreeScene = {
   frameCamera(bounds) {
     if (!this.controls || !this.camera) return;
     this.currentBounds = bounds;
+    if (this.benchMode && this.fitBenchGeometry()) return;
     const sphere = this.computeWorldSphere() || this.computeBoundsSphere(bounds);
     const distance = this.fitDistanceForSphere(sphere);
     const dir = defaultCameraDirection(this.THREE);
     this.applyCameraPlacement(sphere.center.clone(), dir, distance, false);
   },
 
+  fitBenchGeometry() {
+    const volume = measurementVolume(this.frame);
+    if (!volume) return false;
+    const THREE = this.THREE;
+    const direction = new THREE.Vector3(0.08, -1, 0.57).normalize();
+    const right = new THREE.Vector3(0, 0, 1).cross(direction).normalize();
+    const up = direction.clone().cross(right).normalize();
+    const center = new THREE.Vector3(...volume.center);
+    const pane = this.el.getBoundingClientRect();
+    const aspect = pane.height > 0 ? pane.width / pane.height : this.camera.aspect;
+    const v = Math.tan(this.camera.fov * Math.PI / 360);
+    const h = v * Math.max(0.5, aspect);
+    let distance = 2.2;
+    for (const point of volume.points) {
+      const offset = new THREE.Vector3(...point).sub(center);
+      const depth = offset.dot(direction);
+      distance = Math.max(distance,
+        depth + (Math.abs(offset.dot(right)) + 0.25) / Math.max(h * 0.72, 0.01),
+        depth + (Math.abs(offset.dot(up)) + 0.30) / Math.max(v * 0.64, 0.01));
+    }
+    this.applyCameraPlacement(center, direction, distance, false);
+    return true;
+  },
+
   fitView() {
     if (!this.controls || !this.camera) return;
     const bounds = this.frameBounds(this.frame);
     this.currentBounds = bounds;
+    if (this.benchMode && this.fitBenchGeometry()) {
+      this.hasFramed = true;
+      this.userOrbited = false;
+      if (this.reducedMotion) this.requestRender();
+      return;
+    }
     const sphere = this.computeWorldSphere() || this.computeBoundsSphere(bounds);
     const distance = this.fitDistanceForSphere(sphere);
     const currentDir = this.camera.position.clone().sub(this.controls.target);
@@ -2083,8 +2128,14 @@ export const ThreeScene = {
     this.colorBySelect = select;
     this.dynamicRangeInput = range;
     this.dynamicRangeValueEl = gateValue;
-    this.craftControlsEl = wrap;
-    this.el.appendChild(wrap);
+    if (this.benchMode) {
+      const options = stageOptions("3D stage options");
+      options.appendChild(wrap);
+      this.craftControlsEl = options;
+    } else {
+      this.craftControlsEl = wrap;
+    }
+    this.el.appendChild(this.craftControlsEl);
   },
 
   setHeatmapOn(on) {
@@ -2623,7 +2674,7 @@ export const ThreeScene = {
         } else if (Number.isFinite(reflLoss)) {
           lossStr = ` · ${fmtDb(reflLoss)} dB refl`;
         }
-        entry.label.element.textContent = `${wall.material || wall.id}${lossStr}`;
+        entry.label.element.textContent = this.benchMode ? `Wall · ${wall.material || wall.id}` : `${wall.material || wall.id}${lossStr}`;
       }
     });
 
@@ -2670,7 +2721,7 @@ export const ThreeScene = {
     }
     const bounds = boundsArg || this.currentBounds || this.frameBounds(this.frame);
     const span = bounds.span || 10;
-    const maxRadius = clamp(span * 0.0075, 0.015, 0.22);
+    const maxRadius = clamp(span * (this.benchMode ? 0.0032 : 0.0075), 0.012, 0.22);
     const gains = paths.map((path) => pathGainDb(path));
     const finiteGains = gains.filter((g) => g != null && Number.isFinite(g));
     const maxGain = finiteGains.length ? Math.max(...finiteGains) : null;
@@ -2754,9 +2805,15 @@ export const ThreeScene = {
         });
         entry.hitMeshes = [];
         const addTube = (curve) => {
-          const geometry = this.trackGeometry(new THREE.TubeGeometry(curve, isStatArc ? 32 : 1, radius, 8, false));
+          const dashed = this.benchMode && kind === "transmission" && this.colorBy === "kind";
+          const geometry = this.trackGeometry(dashed
+            ? new THREE.BufferGeometry().setFromPoints(curve.getPoints(1))
+            : new THREE.TubeGeometry(curve, isStatArc ? 32 : 1, radius, 8, false));
           entry.geometries.push(geometry);
-          const tubeMesh = new THREE.Mesh(geometry, entry.material);
+          const tubeMesh = dashed
+            ? new THREE.Line(geometry, this.materials.transmission)
+            : new THREE.Mesh(geometry, entry.material);
+          if (dashed) tubeMesh.computeLineDistances();
           tubeMesh.userData.pathKey = key;
           tubeMesh.userData.pathKind = kind;
           entry.group.add(tubeMesh);
@@ -2784,7 +2841,7 @@ export const ThreeScene = {
           const glyphGeometry = this.glyphGeometries[kind];
           const glyphMaterial = this.glyphMaterials[kind];
           if (glyphGeometry && glyphMaterial) {
-            const glyphScale = Math.max(radius * 2.6, span * 0.022);
+            const glyphScale = Math.max(radius * 2.6, span * (this.benchMode ? 0.012 : 0.022));
             for (let i = 1; i < points.length - 1; i += 1) {
               const glyph = new THREE.Mesh(glyphGeometry, glyphMaterial);
               glyph.userData.pathKey = key;
@@ -2921,7 +2978,9 @@ export const ThreeScene = {
 
       entry.label.position.set(x, y, z + radius + 0.25);
       entry.label.element.className = `scene-3d-label is-${type}`;
-      entry.label.element.textContent = `${node.id} · z ${formatNumber(z)}m`;
+      entry.label.element.textContent = this.benchMode
+        ? `${type.toUpperCase()} · ${node.id}  /  z ${formatNumber(z)} m`
+        : `${node.id} · z ${formatNumber(z)}m`;
 
       const length = Math.abs(z);
       entry.stem.visible = length > radius * 0.5;

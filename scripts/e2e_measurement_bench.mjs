@@ -28,8 +28,31 @@ const nav = async (page) => {
   assert.equal((await frame(page)).metrics.radio.engine, "native");
 };
 const close = (p, q) => p.every((n, i) => Math.abs(n - q[i]) < 1e-6);
+const stageContrast = (page) => page.locator("#sim-3d").evaluate((stage) => {
+  const paint = document.createElement("canvas");
+  paint.width = paint.height = 1;
+  const ctx = paint.getContext("2d", {willReadFrequently: true});
+  const luminance = (color) => {
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 1, 1);
+    const rgba = ctx.getImageData(0, 0, 1, 1).data;
+    if (rgba[3] !== 255) throw new Error("Stage label contrast requires an opaque semantic pair.");
+    return [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
+      const channel = rgba[index] / 255;
+      return sum + weight * (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+    }, 0);
+  };
+  return [...stage.querySelectorAll(".scene-3d-label, .scene-3d-hud")].filter((el) => el.getClientRects().length > 0)
+    .map((el) => {
+      const style = getComputedStyle(el);
+      const foreground = luminance(style.color);
+      const background = luminance(style.backgroundColor);
+      return {label: el.textContent, ratio: (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)};
+    });
+});
 try {
-  const context = await browser.newContext({viewport: {width: 1600, height: 1000}, reducedMotion: "reduce"});
+  const context = await browser.newContext({viewport: {width: 1600, height: 1000}, reducedMotion: "reduce", colorScheme: "dark"});
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   await nav(page);
@@ -63,6 +86,7 @@ try {
   const variant = await captureCamera(page);
   assert(!close(variant.position, pinned.position), "the variant must use a different camera");
   assert.notEqual(variant.selectedNode, pinned.selectedNode);
+  assert(!await page.getByRole("button", {name: "Heatmap", exact: true}).isVisible());
   await shoot(page, "live-wall-1600");
 
   await page.locator("#wall-lab-compare").press("Enter");
@@ -87,7 +111,7 @@ try {
   assert.equal(returnedVariant.selectedNode, variant.selectedNode);
   await context.close();
 
-  const fallback = await browser.newContext({viewport: {width: 1280, height: 800}, reducedMotion: "reduce"});
+  const fallback = await browser.newContext({viewport: {width: 1280, height: 800}, reducedMotion: "reduce", colorScheme: "light"});
   await fallback.addInitScript(() => {
     const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (name, ...args) {
@@ -118,6 +142,9 @@ try {
   assert.equal(await plan.getByRole("tab", {name: "Scene & Walls"}).getAttribute("aria-selected"), "true");
   await plan.locator('[data-select-wall="wall_1"]').click();
   await plan.waitForFunction(() => document.documentElement.dataset.chronos2dSelectedWall === "wall_1");
+  const pane = await plan.locator("#sim-canvas").boundingBox();
+  const properties = await plan.locator("#inspector-rail").boundingBox();
+  assert(pane.x + pane.width <= properties.x + 1, "plan must fit the visible area without placing RX behind properties");
   await shoot(plan, "live-wall-fallback-1280");
 
   await plan.locator("#wall-lab-compare").press("Enter");
@@ -130,6 +157,32 @@ try {
   await plan.locator("#wall-lab-undo").press("Enter");
   await plan.waitForFunction(() => window.lastFrame?.tick === 7 && window.lastFrame?.walls.length === 0);
   await fallback.close();
+
+  const light = await browser.newContext({viewport: {width: 1600, height: 1000}, reducedMotion: "reduce", colorScheme: "light"});
+  const bright = await light.newPage();
+  await nav(bright);
+  await bright.locator("#sim-3d canvas[data-engine]").waitFor({state: "visible"});
+  await bright.locator("#wall-lab-pin").press("Enter");
+  await bright.locator("#wall-lab-add").press("Enter");
+  await bright.waitForFunction(() => window.lastFrame?.walls.length === 1);
+  const lightPairs = await stageContrast(bright);
+  assert(lightPairs.length >= 4 && lightPairs.every((pair) => pair.ratio >= 4.5), JSON.stringify(lightPairs));
+  console.log("light visible Three labels: " + Math.min(...lightPairs.map((pair) => pair.ratio)).toFixed(2) + ":1 minimum");
+  await shoot(bright, "live-wall-light-1600");
+  await light.close();
+
+  const darkDefault = await browser.newContext({viewport: {width: 1600, height: 1000}, reducedMotion: "reduce", colorScheme: "dark"});
+  const dusk = await darkDefault.newPage();
+  await nav(dusk);
+  await dusk.locator("#sim-3d canvas[data-engine]").waitFor({state: "visible"});
+  await dusk.locator("#wall-lab-pin").press("Enter");
+  await dusk.locator("#wall-lab-add").press("Enter");
+  await dusk.waitForFunction(() => window.lastFrame?.walls.length === 1);
+  const darkPairs = await stageContrast(dusk);
+  assert(darkPairs.length >= 4 && darkPairs.every((pair) => pair.ratio >= 4.5), JSON.stringify(darkPairs));
+  console.log("dark visible Three labels: " + Math.min(...darkPairs.map((pair) => pair.ratio)).toFixed(2) + ":1 minimum");
+  await shoot(dusk, "live-wall-dark-default-1600");
+  await darkDefault.close();
   assert.deepEqual(errors, []);
   console.log("PASS: pinned Chromium, actual native 3D and forced renderer fallback, stale Pin, case values, camera/selection and keyboard focus, Undo at tick 7");
 } finally {

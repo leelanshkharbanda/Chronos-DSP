@@ -20,7 +20,9 @@ try {
   await page.goto(base + "/studio/labs/one-wall");
   await page.waitForFunction(() => window.lastFrame?.tick === 7);
   const pin = await page.evaluate(() => window.lastFrame.dsp.waveform[0]);
+  await page.locator(".bench-plot-options summary").press("Enter");
   await page.getByRole("tab", {name:"Waveform", exact: true}).press("Enter");
+  await page.locator(".bench-plot-options summary").press("Enter");
   await page.waitForFunction(() => window.echarts.getInstanceByDom(document.getElementById("chart-waveform"))?.getOption().series[0].data.length > 0);
   const original = await currentPlot();
   assert.equal(original[0][1], pin);

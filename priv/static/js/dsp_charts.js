@@ -3,6 +3,7 @@
 import { pathHexColor } from "./shared.js";
 import { mountWaterfall } from "./waterfall.js";
 import { BenchWaveEvidence } from "./bench_wave_evidence.js";
+import { lightBenchPalette } from "./bench_theme.js";
 
 // ECharts theme, generated from scripts/tokens.json by `mix tokens`.
 // <generated: tokens>
@@ -364,10 +365,26 @@ export const DspCharts = {
       this.waterfallOn = false;
     }
 
+    const benchMode = Boolean(this.el.closest(".measurement-shell"));
+    const palette = lightBenchPalette(this.el);
+    if (palette) {
+      Object.assign(ECHARTS_THEME.textStyle, { color: palette.ink });
+      Object.assign(ECHARTS_THEME.axis, { line: palette.border, label: palette.muted, splitLine: palette.grid });
+      Object.assign(ECHARTS_THEME.tooltip, { backgroundColor: palette.raised, borderColor: palette.border });
+      ECHARTS_THEME.tooltip.textStyle.color = palette.ink;
+      Object.assign(ECHARTS_THEME.series, {
+        waveform: palette.signal, constellation: palette.signal, spectrum: palette.edge, ber: palette.warm
+      });
+      Object.assign(ECHARTS_THEME.area, {
+        waveform: palette.signal + "16", constellation: palette.signal + "16",
+        spectrum: palette.edge + "16", ber: palette.warm + "16"
+      });
+    }
+    const storageKey = benchMode ? "chronos.benchTelemetryMode" : "chronos.telemetryMode";
     const validModes = ["overview", "all", "constellation", "waveform", "spectrum", "pdp", "ber", "hf"];
     let restoredMode = null;
     try {
-      const stored = localStorage.getItem("chronos.telemetryMode");
+      const stored = localStorage.getItem(storageKey);
       if (stored && validModes.includes(stored)) restoredMode = stored;
     } catch (e) {
       restoredMode = null;
@@ -375,7 +392,7 @@ export const DspCharts = {
     if (restoredMode) {
       this.el.dataset.telemetryMode = restoredMode;
     } else {
-      this.el.dataset.telemetryMode = this.el.dataset.telemetryMode || "overview";
+      this.el.dataset.telemetryMode = benchMode ? "waveform" : this.el.dataset.telemetryMode || "overview";
     }
 
     this.resize = this.resize.bind(this);
@@ -384,6 +401,13 @@ export const DspCharts = {
 
     const telemetryRoot = this.el.closest(".telemetry") || this.el;
     this._telemetryRoot = telemetryRoot;
+    if (benchMode) {
+      telemetryRoot.querySelector("[data-evidence-title]").textContent = "Evidence";
+      this.el.querySelector('[data-chart="waveform"] figcaption span').textContent = "Waveform · I (renderer amplitude)";
+      telemetryRoot.querySelector("[data-evidence-receiver]").textContent = "RX · —";
+      telemetryRoot.querySelector(".bench-plot-options").open = false;
+      telemetryRoot.querySelector("[data-bench-walk-toggle]").hidden = false;
+    }
     this.waveEvidence = this.el.closest(".measurement-shell") ? new BenchWaveEvidence(telemetryRoot, {
       showWaveform: () => telemetryRoot.querySelector('[data-telemetry-tab="waveform"]')?.click(),
       paint: () => this.paintBenchWaveform(),
@@ -402,9 +426,16 @@ export const DspCharts = {
           btn.setAttribute("aria-selected", isActive ? "true" : "false");
         });
         try {
-          localStorage.setItem("chronos.telemetryMode", tab);
+          localStorage.setItem(storageKey, tab);
         } catch (e) {}
         requestAnimationFrame(() => this.resizeVisible());
+        return;
+      }
+      const walkTools = event.target.closest("button[data-bench-walk-toggle]");
+      if (walkTools) {
+        const open = walkTools.getAttribute("aria-pressed") !== "true";
+        walkTools.setAttribute("aria-pressed", String(open));
+        telemetryRoot.classList.toggle("bench-walk-open", open);
         return;
       }
       const freezeBtn = event.target.closest("button[data-telemetry-freeze]");
@@ -553,6 +584,7 @@ export const DspCharts = {
     this.handleEvent("bench_measurement_stale", () => this.waveEvidence?.invalidate());
     this.handleEvent("sim_frame", (frame) => {
       this.waveEvidence?.observe(frame);
+      if (benchMode) telemetryRoot.querySelector("[data-evidence-receiver]").textContent = "RX · " + (frame.metrics?.rx_id || "—");
       this.onFrame(frame);
     });
 
@@ -1094,6 +1126,7 @@ export const DspCharts = {
     const element = document.getElementById("chart-waveform");
     if (!evidence || !chart || !element || element.clientWidth < 8) return;
     chart.setOption({
+      xAxis: {max: evidence.trace ? evidence.trace.points.length - 1 : null},
       series: [
         {
           name: "V · Displayed",
@@ -1107,7 +1140,7 @@ export const DspCharts = {
             data: evidence.trace ? [{ xAxis: evidence.index }] : []
           }
         },
-        { name: "B · Pinned", smooth: false, data: evidence.reference?.points || [] }
+        { name: "B · Pinned", smooth: false, lineStyle: { opacity: 0.75 }, data: evidence.reference?.points || [] }
       ]
     });
   },
@@ -1225,7 +1258,7 @@ export const DspCharts = {
       const sampleRateW = this.resolveSampleRate(null);
       return {
         ...base,
-        grid: { left: 48, right: 16, top: 14, bottom: 24, containLabel: true },
+        grid: { left: 48, right: 16, top: 14, bottom: this.waveEvidence ? 34 : 24, containLabel: true },
         tooltip: {
           ...tooltipBase(),
           trigger: "item",
@@ -1245,8 +1278,8 @@ export const DspCharts = {
         xAxis: {
           type: "value",
           name: this.waveEvidence ? "Sample index" : "",
-          nameLocation: "end",
-          nameGap: 8,
+          nameLocation: this.waveEvidence ? "middle" : "end",
+          nameGap: this.waveEvidence ? 20 : 8,
           nameTextStyle: { color: ECHARTS_THEME.axis.label, fontSize: 11 },
           splitNumber: 3,
           axisLabel: {
@@ -1260,7 +1293,7 @@ export const DspCharts = {
         yAxis: {
           type: "value",
           scale: true,
-          name: this.waveEvidence ? "I amplitude" : "",
+          name: "",
           splitNumber: 2,
           axisLabel: { color: ECHARTS_THEME.axis.label, fontSize: 11, ...FONT },
           splitLine: { lineStyle: { color: ECHARTS_THEME.axis.splitLine, type: "dashed" } }

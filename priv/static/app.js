@@ -21,7 +21,7 @@ const UndoKeys = {
       window.dispatchEvent(new CustomEvent("chronos:bench-baseline", { detail: accepted?.frame ?? null }));
       benchViews.variant = null;
       if (accepted?.view?.focusId === "wall-lab-pin") focusBench("wall-lab-add");
-      toast(accepted?.coverage ? "Baseline pinned" : "Baseline pinned (link metrics only)");
+      toast(accepted?.coverage ? "Baseline pinned" : "Baseline pinned; no coverage overlay.");
     });
     this.handleEvent("baseline_pin_rejected", ({ frame_revision: revision }) => {
       if (pendingBaseline?.revision === revision) pendingBaseline = null;
@@ -1290,12 +1290,14 @@ document.addEventListener("click", (event) => {
 document.addEventListener("click", (event) => {
   const actionButton = closestFrom(
     event.target,
-    '[data-action="command-palette"], [data-action="shortcuts"], [data-action="snapshot-png"], [data-action="copy-scene-json"], [data-action="export-report"], [data-action="download-config"], [data-action="load-config"]'
+    '[data-action="command-palette"], [data-action="shortcuts"], [data-action="bench-fit"], [data-action="snapshot-png"], [data-action="copy-scene-json"], [data-action="export-report"], [data-action="download-config"], [data-action="load-config"]'
   );
   if (actionButton) {
     const action = actionButton.getAttribute("data-action");
     if (action === "shortcuts") {
       openShortcuts();
+    } else if (action === "bench-fit") {
+      dispatchCamera("fit");
     } else if (action === "snapshot-png") {
       snapshotStage();
     } else if (action === "copy-scene-json") {

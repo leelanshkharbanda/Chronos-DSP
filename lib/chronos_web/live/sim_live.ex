@@ -1020,8 +1020,16 @@ defmodule ChronosWeb.SimLive do
             <span class="status-dot" aria-hidden="true"></span>
             <%= if @running, do: "Live", else: "Paused" %>
           </span>
-          <span class={["engine-badge", @nif_loaded && "is-native"]}>
-            <%= if @nif_loaded, do: "Native NIF", else: "Reference fallback" %>
+          <span
+            class={["engine-badge", @nif_loaded && "is-native"]}
+            title={if @nif_loaded, do: "Native Rust signal renderer", else: "Elixir reference renderer"}
+          >
+            <%= cond do %>
+              <% !@nif_loaded && @live_action == :wall_lab -> %>Reference engine
+              <% !@nif_loaded -> %>Reference fallback
+              <% @live_action == :wall_lab -> %>Native engine
+              <% true -> %>Native NIF
+            <% end %>
           </span>
           <button type="button" class="button ghost small topbar-cmd-btn" data-lab-menu aria-expanded="false" title="Guided RF lab experiments">RF Labs</button>
           <details :if={@live_action == :wall_lab} class="bench-exports">
@@ -1095,8 +1103,13 @@ defmodule ChronosWeb.SimLive do
             <span aria-hidden="true">←</span> <span class="bench-spine-label"><%= if @local_projects_enabled, do: "Projects", else: "Studio start" %></span>
           </a>
           <h2 class="bench-spine-label">Case</h2>
-          <p><span class="bench-case-mark">V</span> <span class="bench-spine-label">Active scene</span></p>
-          <p :if={@baseline}><span class="bench-case-mark is-pinned">B</span> <span class="bench-spine-label">Pinned · t<%= @baseline.frame.tick %></span></p>
+          <p aria-label={"Active case: " <> bench_case_name(@frame, @scenario)}>
+            <span class="bench-case-mark">V</span> <span class="bench-spine-label"><%= bench_case_name(@frame, @scenario) %></span>
+          </p>
+          <p :if={@baseline} aria-label={"Pinned: " <> bench_case_name(@baseline.frame, @baseline.run_state.scenario)}>
+            <span class="bench-case-mark is-pinned">B</span>
+            <span class="bench-spine-label"><%= bench_case_name(@baseline.frame, @baseline.run_state.scenario) %> · t<%= @baseline.frame.tick %></span>
+          </p>
         </nav>
         <div class="workspace-main">
           <.scene_stage
@@ -1144,7 +1157,7 @@ defmodule ChronosWeb.SimLive do
               </section>
             </:caption>
           </.scene_stage>
-          <.stats_strip frame={@frame} baseline={@baseline} />
+          <.stats_strip frame={@frame} baseline={@baseline} compact={@live_action == :wall_lab} />
           <div
             id="bench-dock-splitter"
             class="dock-splitter"
@@ -1217,7 +1230,7 @@ defmodule ChronosWeb.SimLive do
 
       <footer class="footer">
         <span><%= view_footer(@view_mode) %></span>
-        <span><%= scenario_description(@scenario) %></span>
+        <span><%= if @live_action == :wall_lab, do: bench_case_name(@frame, @scenario), else: scenario_description(@scenario) %></span>
       </footer>
     </main>
     """
@@ -1274,6 +1287,14 @@ defmodule ChronosWeb.SimLive do
         {:error, reason}
     end
   end
+
+  defp bench_case_name(%{walls: []}, scenario),
+    do: scenario |> String.replace("_", " ") |> String.capitalize()
+
+  defp bench_case_name(%{walls: [%{material: material}]}, _scenario),
+    do: String.capitalize(material) <> " wall"
+
+  defp bench_case_name(%{walls: walls}, _scenario), do: "#{length(walls)} walls"
 
   defp wall_lab_settings do
     {:ok, settings} = RunState.resolve_settings(%{scenario: "open_field", tick: 7, seed: 1})

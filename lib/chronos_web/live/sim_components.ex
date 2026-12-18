@@ -98,6 +98,9 @@ defmodule ChronosWeb.SimComponents do
               Top-down
             </button>
           </div>
+          <button :if={!@show_tick && @view_mode == "three_d"} type="button" class="button ghost small" data-action="bench-fit">
+            Fit
+          </button>
           <span :if={@show_tick} class="tick"><%= Timestep.readout(@tick) %></span>
         </div>
       </div>
@@ -143,20 +146,33 @@ defmodule ChronosWeb.SimComponents do
         <p class="scene-3d-note" role="status" hidden></p>
       </div>
 
-      <div class="legend">
+      <div :if={@show_tick} class="legend">
         <span><i class="swatch tx"></i>Transmitter</span>
         <span><i class="swatch rx"></i>Receiver</span>
         <span><i class="swatch los"></i>Line of sight</span>
         <span><i class="swatch reflection"></i>Reflection</span>
         <span><i class="swatch wall"></i>Wall</span>
       </div>
+      <div :if={!@show_tick} class="legend bench-path-legend" aria-label="Path marks and geometry units">
+        <span :for={kind <- @frame.paths |> Enum.map(& &1.kind) |> Enum.uniq()}>
+          <i class={["bench-path-mark", kind]} aria-hidden="true"></i><%= bench_path_name(kind) %>
+        </span>
+        <span class="bench-stage-units">Coordinates in m · Z is height</span>
+      </div>
       <%= render_slot(@caption) %>
     </section>
     """
   end
 
+  defp bench_path_name("los"), do: "Line of sight"
+  defp bench_path_name("diffraction"), do: "Edge diffraction"
+  defp bench_path_name("transmission"), do: "Through wall"
+  defp bench_path_name("reflection"), do: "Reflection"
+  defp bench_path_name(kind), do: String.capitalize(kind)
+
   attr(:frame, :map, required: true)
   attr(:baseline, :any, default: nil)
+  attr(:compact, :boolean, default: false)
 
   def stats_strip(assigns) do
     ~H"""
@@ -172,7 +188,7 @@ defmodule ChronosWeb.SimComponents do
           />
         </div>
       </div>
-      <div class="stat">
+      <div :if={!@compact} class="stat">
         <span>BER</span>
         <strong><%= format_ber(@frame.metrics.ber) %></strong>
         <div :if={@baseline} class="stat-delta">
@@ -189,7 +205,7 @@ defmodule ChronosWeb.SimComponents do
         </span>
       </div>
       <div class="stat">
-        <span title="Mean power of the rendered block, including any injected noise">RX power</span>
+        <span title="Mean power of the rendered block, including any injected noise"><%= if @compact, do: "Observed RX block", else: "RX power" %></span>
         <strong>
           <%= rx_power_value(@frame.metrics) %><span class="stat-unit"><%= rx_power_unit(
             @frame.metrics.link_budget_mode
@@ -209,11 +225,11 @@ defmodule ChronosWeb.SimComponents do
           @frame.metrics.link_budget_mode
         ) %></span>
       </div>
-      <div class="stat">
+      <div :if={!@compact} class="stat">
         <span>FSPL</span>
         <strong><%= format_db(@frame.metrics.fspl_db) %><span class="stat-unit">dB</span></strong>
       </div>
-      <div class="stat">
+      <div :if={!@compact} class="stat">
         <span>Scene</span>
         <strong><%= length(@frame.nodes) %>n / <%= length(@frame.walls) %>w</strong>
       </div>
@@ -225,10 +241,12 @@ defmodule ChronosWeb.SimComponents do
     ~H"""
     <section id="evidence-dock" class="panel telemetry" aria-label="Evidence and telemetry">
       <div class="panel-head compact">
-        <h2>Telemetry</h2>
-        <span class="muted">first receiver</span>
+        <h2 data-evidence-title>Telemetry</h2>
+        <span class="muted" data-evidence-receiver>first receiver</span>
         <div class="telemetry-controls">
-          <div class="telemetry-tabs" role="tablist" aria-label="Telemetry view">
+          <details class="bench-plot-options" open>
+            <summary class="button ghost small">Plots</summary>
+            <div class="telemetry-tabs" role="tablist" aria-label="Telemetry view">
             <button type="button" role="tab" class="telemetry-tab is-active" data-telemetry-tab="overview" aria-selected="true">Overview</button>
             <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="all" aria-selected="false">All 6</button>
             <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="constellation" aria-selected="false">Constellation</button>
@@ -236,8 +254,10 @@ defmodule ChronosWeb.SimComponents do
             <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="spectrum" aria-selected="false">Spectrum</button>
             <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="pdp" aria-selected="false">CIR</button>
             <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="ber" aria-selected="false">BER</button>
-            <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="hf" aria-selected="false">H(f)</button>
-          </div>
+              <button type="button" role="tab" class="telemetry-tab" data-telemetry-tab="hf" aria-selected="false">H(f)</button>
+            </div>
+          </details>
+          <button type="button" class="button ghost small" data-bench-walk-toggle aria-pressed="false" aria-controls="walk-test" hidden>Walk test</button>
           <button type="button" class="button ghost small" data-telemetry-freeze aria-pressed="false" title="Freeze ghost reference trace (T)">Freeze</button>
           <button type="button" class="button ghost small" data-telemetry-expand aria-pressed="false">Expand</button>
         </div>
