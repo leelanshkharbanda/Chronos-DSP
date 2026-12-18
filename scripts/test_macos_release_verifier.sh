@@ -1,0 +1,81 @@
+#!/bin/bash
+set -euo pipefail
+
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+if [[ $(uname -s) != Darwin || $EUID -eq 0 ]]; then
+  echo "Run this test as a normal user on a macOS builder." >&2
+  exit 1
+fi
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/chronos-macos-test.XXXXXXXX")
+source_tree="$scratch/Source With Spaces"
+release="$scratch/Release With Spaces"
+blocked="$release/Unreadable Folder"
+trap 'chmod 700 "$blocked" 2>/dev/null || true; rm -rf -- "$scratch"' EXIT
+
+export HOME="$scratch/home" GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$HOME" "$source_tree/bin" "$release/bin" "$release/releases" \
+  "$release/erts-1/bin" "$release/lib/chronos-3.2.0/priv/native" \
+  "$release/lib/phoenix-1.7.0/priv/static" "$release/lib/phoenix_live_view-0.20.0/priv/static"
+
+git -C "$root" ls-files -z -- priv/static/ > "$scratch/source-assets"
+while IFS= read -r -d '' file; do
+  mkdir -p "$source_tree/${file%/*}"
+  cp "$root/$file" "$source_tree/$file"
+done < "$scratch/source-assets"
+cp "$root/bin/verify-macos-release" "$source_tree/bin/"
+git -C "$source_tree" init -q
+git -C "$source_tree" add -- priv/static
+audit=("$source_tree/bin/verify-macos-release" --audit "$release")
+
+printf '#!/bin/sh\nexit 99\n' > "$release/bin/chronos"
+chmod +x "$release/bin/chronos"
+printf '1 3.2.0' > "$release/releases/start_erl.data"
+printf 'int main(void) { return 0; }\n' | clang -arch arm64 -x c - -o "$release/erts-1/bin/beam.smp"
+cp "$release/erts-1/bin/beam.smp" "$release/lib/chronos-3.2.0/priv/native/chronos_dsp.so"
+printf 'synthetic phoenix\n' > "$release/lib/phoenix-1.7.0/priv/static/phoenix.js"
+live_view="$release/lib/phoenix_live_view-0.20.0/priv/static/phoenix_live_view.js"
+printf 'synthetic live view\n' > "$live_view"
+studio="$release/lib/chronos-3.2.0/priv/static"
+ditto "$source_tree/priv/static" "$studio"
+
+expect_failure() {
+  local diagnostic=$1
+  if "${audit[@]}" > "$scratch/result" 2>&1; then
+    printf 'Unexpected audit success; expected %s\n' "$diagnostic" >&2
+    exit 1
+  fi
+  grep -Fq "$diagnostic" "$scratch/result" || { cat "$scratch/result" >&2; exit 1; }
+  if grep -q '^PASS:' "$scratch/result"; then
+    cat "$scratch/result" >&2
+    exit 1
+  fi
+}
+
+"${audit[@]}"
+for asset in js/sim_canvas.js js/dsp_charts.js js/shared.js js/waterfall.js vendor/three.core.min.js; do
+  mv "$studio/$asset" "$scratch/removed"
+  expect_failure "Missing studio asset: $asset"
+  mv "$scratch/removed" "$studio/$asset"
+done
+printf 'corrupt package\n' > "$studio/js/shared.js"
+expect_failure "Packaged studio asset differs from source: js/shared.js"
+cp "$source_tree/priv/static/js/shared.js" "$studio/js/shared.js"
+rm "$source_tree/priv/static/js/shared.js"
+expect_failure "Missing or empty source studio asset: js/shared.js"
+cp "$studio/js/shared.js" "$source_tree/priv/static/js/shared.js"
+
+mv "$live_view" "$scratch/removed"
+expect_failure "Expected one bundled framework asset: phoenix_live_view.js"
+mv "$scratch/removed" "$live_view"
+
+mkdir "$blocked"
+chmod 000 "$blocked"
+expect_failure "Could not traverse the entire staged release."
+chmod 700 "$blocked"
+ln -s "$studio/app.js" "$blocked/Extra Link"
+expect_failure "Staged release contains a symlink:"
+rm "$blocked/Extra Link"
+"${audit[@]}"
+echo "PASS: macOS release verifier rejects missing, changed and inaccessible inputs."

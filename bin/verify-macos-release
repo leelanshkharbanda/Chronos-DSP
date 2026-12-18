@@ -18,20 +18,60 @@ read -r erts version extra <<< "$(cat "$release/releases/start_erl.data")"
 [[ $erts =~ ^[0-9]+(\.[0-9]+)*$ && $version =~ ^[0-9]+(\.[0-9]+)*$ && -z $extra ]] || fail "Expected numeric ERTS and release versions."
 beam="erts-$erts/bin/beam.smp"
 nif="lib/chronos-$version/priv/native/chronos_dsp.so"
-assets=( app.js app.css js/three_scene.js vendor/echarts.min.js
-  vendor/three.module.min.js vendor/three.core.min.js vendor/OrbitControls.js
-  vendor/ViewHelper.js vendor/CSS2DRenderer.js )
-
+studio="lib/chronos-$version/priv/static"
 [[ -x $release/$beam ]] || fail "Missing bundled ERTS: $beam."
 [[ -s $release/$nif ]] || fail "Missing Rust DSP: $nif."
-for asset in "${assets[@]}"; do
-  [[ -s $release/lib/chronos-$version/priv/static/$asset ]] || fail "Missing studio asset: $asset."
-done
+
+umask 077
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/chronos-macos-verify.XXXXXXXX")
+pid=
+cleanup() {
+  if [[ -n $pid ]]; then
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in {1..30}; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+  rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Use the source checkout as the full asset manifest. A list built by walking
+# the package would never include an asset that was accidentally omitted.
+source_root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+git -C "$source_root" ls-files -z -- priv/static/ > "$scratch/studio-assets" ||
+  fail "Cannot enumerate tracked studio assets in the source checkout."
+[[ -s $scratch/studio-assets ]] || fail "The source checkout has no tracked studio assets."
+while IFS= read -r -d '' source_asset; do
+  asset=${source_asset#priv/static/}
+  [[ -f $source_root/$source_asset && -s $source_root/$source_asset ]] ||
+    fail "Missing or empty source studio asset: $asset."
+  [[ -f $release/$studio/$asset && -s $release/$studio/$asset ]] || fail "Missing studio asset: $asset."
+  cmp -s "$source_root/$source_asset" "$release/$studio/$asset" ||
+    fail "Packaged studio asset differs from source: $asset."
+done < "$scratch/studio-assets"
+
+check_framework() {
+  local name=$1 path
+  shift
+  [[ $# -eq 1 && -f $1 && -s $1 ]] || fail "Expected one bundled framework asset: $name."
+  path=$1
+  printf '%s\n' "${path#"$release"/}"
+}
+phoenix=$(check_framework phoenix.js "$release"/lib/phoenix-*/priv/static/phoenix.js) || exit 1
+live_view=$(check_framework phoenix_live_view.js "$release"/lib/phoenix_live_view-*/priv/static/phoenix_live_view.js) || exit 1
 
 if [[ $mode == --audit ]]; then
   # This is a conservative preflight. Relative loader paths must resolve inside
   # the release. Do not guess at @rpath or @executable_path search order.
-  [[ -z $(find "$release" -type l -print -quit) ]] || fail "Staged release contains a symlink."
+  find "$release" \( -type f -o -type l \) -print0 > "$scratch/release-entries" ||
+    fail "Could not traverse the entire staged release."
+
   arch=arm64
   lipo "$release/$beam" -verify_arch "$arch" || fail "ERTS is not $arch."
   lipo "$release/$nif" -verify_arch "$arch" || fail "Rust DSP is not $arch."
@@ -39,6 +79,7 @@ if [[ $mode == --audit ]]; then
   count=0
   failures=0
   while IFS= read -r -d '' binary; do
+    [[ ! -L $binary ]] || fail "Staged release contains a symlink: ${binary#"$release"/}."
     kind=$(file -b -- "$binary") || fail "Cannot inspect ${binary#"$release"/}."
     [[ $kind == *Mach-O* ]] || continue
     count=$((count + 1))
@@ -68,7 +109,7 @@ if [[ $mode == --audit ]]; then
       printf 'External or unresolved load: %s -> %s\n' "${binary#"$release"/}" "$path" >&2
       failures=$((failures + 1))
     done <<< "$loads"
-  done < <(find "$release" -type f -print0)
+  done < "$scratch/release-entries"
 
   [[ $failures -eq 0 ]] || fail "$failures incompatible Mach-O entries ($count files inspected)."
   printf 'PASS: %s Mach-O files passed arm64 and library preflight. No native or clean-install claim.\n' "$count"
@@ -76,24 +117,6 @@ if [[ $mode == --audit ]]; then
 fi
 
 [[ $(uname -m) == arm64 ]] || fail "An Apple silicon host is required for the native smoke."
-umask 077
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/chronos-macos-smoke.XXXXXXXX")
-pid=
-cleanup() {
-  if [[ -n $pid ]]; then
-    kill -TERM "$pid" 2>/dev/null || true
-    for _ in {1..30}; do
-      kill -0 "$pid" 2>/dev/null || break
-      sleep 0.1
-    done
-    kill -KILL "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-  fi
-  rm -rf -- "$scratch"
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 mkdir "$scratch/home" "$scratch/tmp" "$scratch/scenes"
 ditto "$release" "$scratch/Relocated Chronos"
 cd "$scratch"
@@ -147,15 +170,21 @@ for field in '"nif_loaded":true' '"require_nif":true' '"build_env":"prod"'; do
 done
 html=$(get /)
 [[ $html == *Chronos-DSP* && $html == *"/assets/app.js"* ]] || fail "Studio HTML did not load."
-for asset in "${assets[@]}"; do
-  get "/assets/$asset" > "$scratch/asset"
-  cmp -s "$scratch/asset" "$scratch/Relocated Chronos/lib/chronos-$version/priv/static/$asset" ||
-    fail "Served bytes do not match bundled asset: $asset."
-done
-for asset in /phoenix/phoenix.js /live/phoenix_live_view.js; do
-  get "$asset" > "$scratch/asset"
-  [[ -s $scratch/asset ]] || fail "Empty framework asset: $asset."
-done
+verify_served() {
+  local route=$1 file=$2
+  get "$route" > "$scratch/asset"
+  cmp -s "$scratch/asset" "$scratch/Relocated Chronos/$file" ||
+    fail "Served bytes do not match bundled asset: $route."
+}
+while IFS= read -r -d '' source_asset; do
+  asset=${source_asset#priv/static/}
+  case "$asset" in
+    favicon.svg) verify_served "/$asset" "$studio/$asset" ;;
+    *.js|*.css) verify_served "/assets/$asset" "$studio/$asset" ;;
+  esac
+done < "$scratch/studio-assets"
+verify_served /phoenix/phoenix.js "$phoenix"
+verify_served /live/phoenix_live_view.js "$live_view"
 
 kill -TERM "$pid"
 for _ in {1..50}; do

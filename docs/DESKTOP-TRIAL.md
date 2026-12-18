@@ -8,7 +8,8 @@ and deployment workflow still publishes Linux containers, not desktop builds.
 ## macOS builder checks
 
 On an Apple silicon builder, install the project's pinned toolchains and use
-the normal local dependency setup. Then run:
+the normal local dependency setup. Run from the source checkout for the same
+revision as the staged release:
 
 ```sh
 MIX_ENV=prod mix release --overwrite
@@ -22,18 +23,26 @@ developer tools `otool` and `lipo`. Those tools must not be a prerequisite
 for a shipped desktop app.
 
 - `--audit` checks for bundled ERTS, the Rust DSP and studio assets. It checks
+  every tracked studio asset byte for byte against the source checkout,
+  then requires the Phoenix and LiveView browser entry files. It checks
   arm64 Mach-O loads against known system locations and bundle-relative
-  `@loader_path` imports. It rejects symlinks and unresolved imports, including
+  `@loader_path` imports. It rejects incomplete tree scans, symlinks and
+  unresolved imports, including
   `@rpath` and `@executable_path`. It does not prove runtime loading, library
   signatures, minimum supported macOS, or installability.
 - `--smoke` relocates the release to a temporary path with spaces, clears the
   inherited environment and sets a system-only `PATH`. It calls the bundled
   executable, computes a one-path sample with required Rust DSP, runs the
   studio on an OS-assigned loopback port with Erlang distribution off, checks
-  the real listener and loads HTML and bundled assets. It verifies graceful
+  the real listener and compares the served HTML asset files with the
+  staged copies, including all JavaScript and CSS. It verifies graceful
   shutdown. The test uses scratch data, a temporary secret and no browser.
   A host-installed dylib can still satisfy an absolute load even with no
   package manager on `PATH`. Treat this as a developer-host smoke only.
+
+Run `scripts/test_macos_release_verifier.sh` as a normal user on a macOS
+builder to exercise missing modules, changed bytes, symlinks and an
+unreadable subtree. This test uses synthetic release files.
 
 ### Initial evidence
 
