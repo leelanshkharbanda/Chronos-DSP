@@ -20,6 +20,7 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hos
 }
 . (Join-Path $PSScriptRoot '../priv/windows/Security.ps1')
 . (Join-Path $PSScriptRoot 'Package.ps1')
+. (Join-Path $PSScriptRoot 'Stage-MsysGnuMake.ps1')
 
 function Require([bool] $Condition, [string] $Reason) {
     if (-not $Condition) { throw $Reason }
@@ -106,9 +107,11 @@ if (-not $Worker) {
             & (Join-Path $system 'taskkill.exe') /PID $process.Id /T /F 2>&1 | Out-Null
             throw 'Windows crypto build timed out.'
         }
-        $marker = if ($PreflightOnly) { 'PASS: Windows maintained crypto preinstalled toolchain' }
+        $marker = if ($PreflightOnly) { 'PASS: Windows maintained crypto native prerequisites' }
             else { 'PASS: Windows OTP 28.3.1 maintained OpenSSL 3.5.10 native crypto KAT' }
         $lines = @(Get-Content -LiteralPath $out)
+        $makeMarker = 'PASS: Windows verified isolated MSYS2 GNU Make 4.4.1'
+        if ($makeMarker -cin $lines) { Write-Output $makeMarker }
         if ($process.ExitCode -ne 0 -or $marker -cnotin $lines -or
             (-not $PreflightOnly -and -not [IO.Directory]::Exists($verified))) {
             Get-Content -LiteralPath $err | Where-Object {
@@ -161,14 +164,11 @@ try {
     RequireFile $nasm 'Expected a preinstalled native NASM executable.'
     RunTool $nasm @('-v')
     $env:PATH = [IO.Path]::GetDirectoryName($nasm) + ';' + $env:PATH
-    $phase = 'preinstalled MSYS2 bash and GNU make'
+    $phase = 'preinstalled MSYS2 runtime and public signature tools'
     $msys = Join-Path $env:SystemDrive 'msys64/usr/bin'
+    $keyring = Join-Path $env:SystemDrive 'msys64/usr/share/pacman/keyrings'
     $bash = Join-Path $msys 'bash.exe'
-    RequireFile $bash 'MSYS2 bash missing.'
-    foreach ($exe in @('cygpath.exe','make.exe','cmp.exe')) {
-        $phase = 'preinstalled MSYS2 ' + $exe
-        RequireFile (Join-Path $msys $exe) 'An MSYS2 build tool is missing.'
-    }
+    Assert-MsysMakePrerequisites $msys $keyring $system
     $phase = 'preinstalled native Python'
     $python = Tool 'python.exe'
     RunTool $python @('-I','-c','import sys; raise SystemExit(0 if sys.platform == ''win32'' else 1)')
@@ -184,9 +184,19 @@ try {
     }
 
     if ($PreflightOnly) {
-        Write-Output 'PASS: Windows maintained crypto preinstalled toolchain'
+        Write-Output 'PASS: Windows maintained crypto native prerequisites'
         return
     }
+
+    $env:MSYSTEM = 'MSYS'
+    $env:LC_ALL = 'C'
+    $env:MSYS2_PATH_TYPE = 'inherit'
+    foreach ($name in @('BASH_ENV','ENV','CDPATH','MAKE','MAKEFLAGS','MAKEFILES','MFLAGS','MAKEOVERRIDES')) {
+        [Environment]::SetEnvironmentVariable($name, $null)
+    }
+    $phase = 'pinned MSYS2 GNU Make'
+    $make = Stage-MsysGnuMake $msys $keyring $WorkRoot $system $dumpbin
+    Write-Output 'PASS: Windows verified isolated MSYS2 GNU Make 4.4.1'
 
     $phase = 'pinned OTP and OpenSSL source hashes'
     SameHash $OtpSourceArchive 'faf7293df4aaf13ae297508597d3f758353b952dcc99dd88483993cd0548ea12'
@@ -226,11 +236,10 @@ try {
         [IO.File]::Copy($archive, (Join-Path $archiveDir $name))
     }
     $phase = 'OTP win32 crypto-only configure and make'
-    $env:MSYS2_PATH_TYPE = 'inherit'
-    $env:MSYSTEM = 'MSYS'
+    $env:PATH = [IO.Path]::GetDirectoryName($make) + ";$msys;" + $env:PATH
     $shellSource = & (Join-Path $msys 'cygpath.exe') -u (Join-Path $PSScriptRoot 'Compile-MaintainedOtpCrypto.sh')
     Require ($LASTEXITCODE -eq 0 -and $shellSource.StartsWith('/')) 'Could not resolve the MSYS builder script.'
-    RunTool $bash @('--noprofile','--norc',$shellSource,$otpSource,$prefix,$OtpRoot,$vc)
+    RunTool $bash @('--noprofile','--norc',$shellSource,$otpSource,$prefix,$OtpRoot,$vc,$python,$make)
     $phase = 'Windows replacement PE and export check'
     $built = Join-Path $otpSource 'lib/crypto/priv/lib/win32'
     $crypto = Join-Path $built 'crypto.dll'
@@ -272,6 +281,7 @@ try {
     } finally { Pop-Location }
     $receipt = [ordered] @{
         otp = '28.3.1'; erts = '16.2'; openssl = '3.5.10'; msvc = "$kitVersion"; crt = $family
+        msys_make_sha256 = $msysMakeBinarySha; msys_make_signer = $msysMakeSigner
         beam_sha256 = (Get-Hash (Join-Path $verified 'erts-16.2/bin/beam.smp.dll'))
         crypto_sha256 = (Get-Hash (Join-Path $replaced 'crypto.dll'))
         callback_sha256 = (Get-Hash (Join-Path $replaced 'crypto_callback.dll'))

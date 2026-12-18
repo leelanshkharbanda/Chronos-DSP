@@ -67,13 +67,15 @@ active x64 Visual Studio 2026 developer environment
 [image inventory][image] for `windows-2025-vs2026` image
 `20261213.340.1` lists VS Enterprise 2026 (with v143 available), Perl
 and MSYS2. It does not establish the selected CRT family, NASM, native
-Perl module compatibility, GNU make, or usable wrappers. Check for Bash, `cygpath`,
-GNU make and the OTP MSYS wrapper commands. OTP's
+Perl module compatibility, GNU Make, or usable wrappers. The hosted
+image's [package plan][toolset] adds neither MSYS nor MinGW packages.
+The helper checks the existing MSYS Bash, runtime, public verification
+tools and exact keyring release before fetching a build tool. OTP's
 [`otp_build env_msys64`][env] uses its MSVC/MSYS wrappers when the x64
 developer command environment is already initialized.
 
-If the required preinstalled tool is absent, stop there. Do not enable
-WSL or install a distro; the documented full
+If a required preinstalled dependency of the helper is absent, stop.
+Do not enable WSL or install a distro; the documented full
 [upstream Windows bootstrap][win] uses WSL. Do not use MinGW-produced
 archives in the MSVC attempt or swap to a different runner. Keep the
 experiment to one reviewed job with a 15-minute crypto build budget;
@@ -106,19 +108,21 @@ the proposed native C-only build is:
 
 ```sh
 # OTP_SOURCE, CRYPTO_PREFIX and CHRONOS_SOURCE are absolute MSYS paths.
+# GNU_MAKE is the verified make.exe from the isolated tool directory.
 # Use native Python on the disposable, checksum-verified OTP extraction.
 python "$CHRONOS_SOURCE/windows/Apply-OtpCryptoStaticBackport.py" "$OTP_SOURCE"
 cd "$OTP_SOURCE"
 export ERL_TOP="$PWD" SHELL=/usr/bin/bash
 setup=$(./otp_build env_msys64) && eval "$setup" || exit 1
 test "$OVERRIDE_TARGET" = win32 && test "$CONFIG_SUBTYPE" = win64 || exit 1
+export MAKE="$GNU_MAKE"
 ./otp_build configure --without-wx --without-javac --without-odbc \
   --with-ssl="$CRYPTO_PREFIX" --disable-dynamic-ssl-lib --disable-otp-test-engine
 rules=lib/crypto/c_src/win32/Makefile
 grep -qx 'SSL_CRYPTO_LIBNAME = libcrypto_static' "$rules" || exit 1
 grep -qx 'SSL_SSL_LIBNAME = libssl_static' "$rules" || exit 1
 grep -qx 'DISABLE_OTP_TEST_ENGINE = yes' "$rules" || exit 1
-make -j2 -C lib/crypto/c_src TARGET=win32 TYPE=opt opt
+"$GNU_MAKE" -j2 -C lib/crypto/c_src TARGET=win32 TYPE=opt opt
 ```
 
 Do not run `otp_build boot`, `release` or `installer_win32` on a
@@ -138,8 +142,32 @@ matching app-local CRT, the existing protected build driver may invoke
 `-OtpSourceArchive`, `-OpenSslSourceArchive`, `-WorkRoot`,
 `-OutputRoot` and `-VcRedist`. Run `-PreflightOnly` first (using a
 separate empty work child), before downloading the two additional
-archives. The builder has no download capability. The caller may fetch
-only the HTTPS and SHA-256-verified archives named above.
+source archives. The caller only fetches the pinned OTP and OpenSSL
+sources. Its supervised builder fetches one prerequisite:
+the [official MSYS2 GNU Make archive][make] (514,683 bytes, SHA-256
+`af0bdba17f06fe037f0194069adaa31a8fe45f1a11381501896aea1fae37bd5d`)
+and [detached signature][makesig] (566 bytes, SHA-256
+`7f53c96aeb1a29d9917e2b00e9f709fbdc5b0458e6535e88b1fed69365191265`).
+The signer is MSYS2's packager key
+`5F944B027F7FE2091985AA2EFA11531AA0AA7F57`, certified by three [MSYS2
+master keys][keyring]. Verify it with the preinstalled public keyring
+release 20261203 in a private GnuPG home. Do not update the live keyring.
+
+Stream-extract only the verified x64 make.exe member. Its SHA-256 is
+`91b7e155590d59db22e5eb0a3ffeec6350149f70f9ed2c242d133e584eb72fee`.
+It imports only Windows kernel32 and the image's MSYS2 runtime and
+locale libraries. The helper checks the PE imports, then tests the
+executable under cmd.exe and the same MSYS Bash, including a recursive
+recipe. The OTP wrapper selects this exact file and compares ABI
+headers byte for byte through the preinstalled native Python. It does
+not require MSYS cmp. Do not run package scripts, install packages, add
+DLL copies to the tool folder, or ship Make with the app.
+
+Public bytes, the detached signature and all three master-key
+certifications were checked independently. The contained prerequisite
+and native build still await execution on the approved Windows job. An
+image with different installed keyring bytes fails preflight; do not
+substitute key material or install another keyring.
 
 After hashes are checked again, the supervised worker has at most 15
 minutes including compile, binary audits and runtime proof. A deadline
@@ -196,6 +224,10 @@ crypto vectors also passed against the independently rebuilt macOS
 [fix]: https://github.com/erlang/otp/pull/10732
 [image]: https://github.com/actions/runner-images/blob/win25-vs2026/20261213.340/images/windows/Windows2025-VS2026-Readme.md
 [env]: https://github.com/erlang/otp/blob/OTP-28.3.1/otp_build
+[toolset]: https://github.com/actions/runner-images/blob/win25-vs2026/20261213.340/images/windows/toolsets/toolset-2025-vs2026.json
+[make]: https://packages.msys2.org/packages/make
+[makesig]: https://repo.msys2.org/msys/x86_64/make-4.4.1-3-x86_64.pkg.tar.zst.sig
+[keyring]: https://github.com/msys2/MSYS2-keyring/tree/20261203
 [win]: https://github.com/erlang/otp/blob/OTP-28.3.1/HOWTO/INSTALL-WIN32.md
 [vc]: https://github.com/openssl/openssl/blob/openssl-3.5.10/NOTES-WINDOWS.md
 [crt]: https://github.com/openssl/openssl/blob/openssl-3.5.10/Configurations/10-main.conf
