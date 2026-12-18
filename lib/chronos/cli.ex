@@ -33,6 +33,7 @@ defmodule Chronos.CLI do
   def main(args) do
     owner = self()
     cancellation = make_ref()
+    cancel_file = System.get_env("CHRONOS_CANCEL_FILE")
 
     System.trap_signal(:sigterm, __MODULE__, fn ->
       send(owner, cancellation)
@@ -40,7 +41,7 @@ defmodule Chronos.CLI do
     end)
 
     status =
-      case run(args, cancelled?: fn -> cancelled?(cancellation) end) do
+      case run(args, cancelled?: fn -> cancelled?(cancellation, cancel_file) end) do
         :ok ->
           0
 
@@ -267,13 +268,13 @@ defmodule Chronos.CLI do
     %{code: code, field: field || "project", message: message, status: status}
   end
 
-  defp cancelled?(signal) do
+  defp cancelled?(signal, cancel_file) do
     receive do
       ^signal ->
         send(self(), signal)
         true
     after
-      0 -> false
+      0 -> is_binary(cancel_file) and File.exists?(cancel_file)
     end
   end
 end

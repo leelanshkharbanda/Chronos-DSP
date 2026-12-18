@@ -119,6 +119,8 @@ run, write error, or cancellation before that rename leaves a previous file
 intact. The runner rejects the source file as its own destination. Standard
 output cannot be rolled back after bytes reach a pipe, so scripts that need
 atomic results should use an output file and check the exit status.
+If output had already been committed when a signal arrived, the wrapper
+retains the successful result and exit status.
 
 ## Verify a local build
 

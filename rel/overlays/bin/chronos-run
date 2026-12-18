@@ -11,7 +11,10 @@ trap 'rm -rf -- "$scratch"' 0
 
 stop() {
   trap '' INT TERM
-  kill -TERM "$child" 2>/dev/null || :
+  # Let the offline VM finish and durably checkpoint the active case. Sending
+  # TERM to BEAM also runs Erlang's default shutdown, which can exit 0 before
+  # the CLI observes its signal callback.
+  : > "$scratch/cancel" || { kill -TERM "$child" 2>/dev/null || :; }
   wait "$child"
   case $? in
     0) exit 0 ;;   # The output had already been committed.
@@ -20,7 +23,7 @@ stop() {
   esac
 }
 
-CHRONOS_HEADLESS=1 RELEASE_DISTRIBUTION=none RELEASE_TMP="$scratch" \
+CHRONOS_HEADLESS=1 CHRONOS_CANCEL_FILE="$scratch/cancel" RELEASE_DISTRIBUTION=none RELEASE_TMP="$scratch" \
   "$release_bin/chronos" eval 'Chronos.CLI.main(System.argv())' "$@" &
 child=$!
 trap stop INT TERM
