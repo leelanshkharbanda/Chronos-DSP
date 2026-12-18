@@ -118,6 +118,139 @@ defmodule ChronosWeb.RunSettingsTest do
     assert other_scenario.delay_scale == 1.0
   end
 
+  test "reimporting the same file or URL selects its frame after Play moves on", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    import = fn text ->
+      view |> form("#config-import-form", %{"config" => text}) |> render_submit()
+    end
+
+    input = "settings_version=1\nscenario=open_field\ntick=7\nseed=17\n"
+    import.(input)
+    original = assigns(view).frame
+    url = assigns(view).share_url
+
+    for restore <- [fn -> import.(input) end, fn -> render_patch(view, url) end] do
+      unless assigns(view).running, do: render_click(view, "toggle")
+      send(view.pid, :tick)
+      assert assigns(view).frame.tick > 7
+      restore.()
+      assert assigns(view).frame.tick == 7
+      assert assigns(view).frame == original
+      refute assigns(view).running
+    end
+
+    render_click(view, "toggle")
+    send(view.pid, :tick)
+    render_click(view, "copy_share_url")
+    assert assigns(view).running
+    assert assigns(view).frame.tick > 7
+  end
+
+  test "exceeding the replayable tick bound disables both exports without stopping the clock", %{
+    conn: conn
+  } do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+    maximum = RunState.max_tick()
+    sim = assigns(view).sim
+    :sys.replace_state(sim, &%{&1 | tick: maximum - 1})
+
+    render_click(view, "step")
+    assert assigns(view).frame.tick == maximum
+    assert {:ok, %RunState{tick: ^maximum}} = RunState.from_text(assigns(view).config_text)
+    assert has_element?(view, "button#download-config-btn:not([disabled])")
+    render_click(view, "step")
+
+    assert assigns(view).frame.tick == maximum + 1
+    assert has_element?(view, "button#download-config-btn[disabled]")
+    assert has_element?(view, "button[phx-click='copy_share_url'][disabled]")
+    assert render(view) =~ "Reset or import a config"
+    assert assigns(view).config_text == ""
+    assert assigns(view).share_url == ""
+    assert render_click(view, "copy_share_url") =~ "Reset or import a config"
+
+    render_click(view, "reset")
+    assert {:ok, %RunState{tick: 0}} = RunState.from_text(assigns(view).config_text)
+    assert has_element?(view, "button#download-config-btn:not([disabled])")
+
+    # Playback does not refresh the whole config on each frame, but it must
+    # invalidate a previously downloadable config as soon as the limit passes.
+    :sys.replace_state(assigns(view).sim, &%{&1 | tick: maximum})
+    render_click(view, "toggle")
+    send(view.pid, :tick)
+    assert assigns(view).frame.tick > maximum
+    assert assigns(view).running
+    assert has_element?(view, "button#download-config-btn[disabled]")
+    assert assigns(view).config_text == ""
+  end
+
+  test "switching geometry to statistical TDL cannot export stale geometric overrides",
+       %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    pause_and_drain(view)
+
+    input = "settings_version=1\nscenario=warehouse\nmax_bounces=4\ndiffraction_model=utd\n"
+    view |> form("#config-import-form", %{"config" => input}) |> render_submit()
+
+    assert {:ok, %RunState{max_bounces: 4, diffraction_model: :utd}} =
+             RunState.from_text(assigns(view).config_text)
+
+    render_click(view, "scenario", %{"id" => "statistical_tdl"})
+
+    assert {:ok,
+            %RunState{
+              channel_model: {:statistical, :indoor_a},
+              max_bounces: 2,
+              diffraction_model: :knife_edge
+            }} = RunState.from_text(assigns(view).config_text)
+  end
+
+  test "statistical TDL marks geometric settings inactive and rejects only non-default overrides" do
+    base = %{"settings_version" => 1, "scenario" => "statistical_tdl"}
+    baseline = simulate(base)
+
+    explicit_defaults =
+      Map.merge(base, %{"diffraction_model" => "knife_edge", "max_bounces" => 2})
+
+    assert simulate(explicit_defaults) == baseline
+    assert baseline["settings"]["inactive_fields"] == ["diffraction_model", "max_bounces"]
+    {ack, _frame} = stream(explicit_defaults)
+    assert ack["settings"] == baseline["settings"]
+    assert [header] = csv("metrics", explicit_defaults) |> get_resp_header("x-chronos-settings")
+    assert Jason.decode!(header) == baseline["settings"]
+
+    for {field, value} <- [{"diffraction_model", "utd"}, {"max_bounces", 4}] do
+      strict = Map.put(base, field, value)
+      assert {:error, reason} = RunState.from_text(Jason.encode!(strict))
+      assert reason =~ field
+
+      explicit_model =
+        Map.merge(strict, %{"scenario" => "warehouse", "channel_model" => "statistical:indoor_a"})
+
+      assert {:error, ^reason} = RunState.from_text(Jason.encode!(explicit_model))
+      assert %{"error" => message} = json_response(simulate_request(strict), 400)
+      assert message =~ field
+      assert message =~ "inactive for statistical"
+      assert %{"error" => ^message} = json_response(csv("metrics", strict), 400)
+      {error, _state} = subscribe(strict)
+      assert error["message"] == message
+
+      legacy = Map.delete(strict, "settings_version")
+      {ack, frame} = stream(legacy)
+      assert ack[field] == value
+      {_ack, default_frame} = stream(Map.delete(legacy, field))
+      assert frame["dsp"] == default_frame["dsp"]
+
+      assert simulate(Map.put(legacy, "tick", 0)) ==
+               simulate(%{"scenario" => "statistical_tdl", "tick" => 0})
+
+      assert csv_rows(csv("metrics", legacy)) ==
+               csv_rows(csv("metrics", %{"scenario" => "statistical_tdl"}))
+    end
+  end
+
   test "each non-default radio and model option round-trips independently" do
     for {field, value, scenario} <- [
           {"seed", 23, "warehouse"},

@@ -106,10 +106,37 @@ defmodule Chronos.RunState.Options do
           })
           |> compatibility_defaults(profile)
 
-        apply_fields(params, initial, profile)
+        with {:ok, settings} <- apply_fields(params, initial, profile) do
+          apply_model_constraints(settings, initial, profile)
+        end
       end
     end
   end
+
+  def inactive_model_fields(:geometric), do: [:delay_scale]
+  def inactive_model_fields({:statistical, _profile}), do: [:diffraction_model, :max_bounces]
+
+  defp apply_model_constraints(settings, defaults, :studio) do
+    inactive = inactive_model_fields(settings.channel_model)
+
+    case Enum.find(inactive, &(Map.fetch!(settings, &1) != Map.fetch!(defaults, &1))) do
+      nil ->
+        {:ok, settings}
+
+      field ->
+        {:error,
+         "#{field} is inactive for statistical channel_model; omit it or use #{defaults[field]}"}
+    end
+  end
+
+  defp apply_model_constraints(settings, defaults, :legacy_url) do
+    # A legacy studio URL still resolves to the same frame; retain only the
+    # canonical inactive defaults when turning it into a new settings record.
+    inactive = inactive_model_fields(settings.channel_model)
+    {:ok, Map.merge(settings, Map.take(defaults, inactive))}
+  end
+
+  defp apply_model_constraints(settings, _defaults, _profile), do: {:ok, settings}
 
   def allowed_fields(:studio), do: @all_fields
   def allowed_fields(:legacy_json), do: @common_fields ++ ["modulation"]

@@ -567,9 +567,12 @@ defmodule Chronos.SimServer do
     bounds = Scenario.bounds(scenario)
 
     state =
-      if Keyword.get(opts, :reset_channel?, false),
-        do: %{state | channel_model: nil, delay_scale: @defaults.delay_scale},
-        else: state
+      if Keyword.get(opts, :reset_channel?, false) do
+        settings = RunState.scenario_model_defaults(scenario)
+        Map.merge(state, %{settings | channel_model: nil})
+      else
+        state
+      end
 
     reset = %{
       state

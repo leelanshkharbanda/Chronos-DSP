@@ -28,18 +28,23 @@ defaults below are illustrative teaching inputs, not receiver calibration.
 | `modulation` | requested scheme | `qpsk` | `auto`, `bpsk`, `qpsk`, `qam16`, `qam64` |
 | `channel_model` | propagation model | `geometric` | `geometric` or `statistical:<profile>`; Statistical TDL scenario defaults to `statistical:indoor_a` |
 | `delay_scale` | ratio | 1.0 | 0.1–1,000 for statistical models; geometry accepts only 1.0 as an inactive default |
-| `diffraction_model` | diffraction method | `knife_edge` | `knife_edge`, `utd` |
-| `max_bounces` | count | 2 | Integer 1–4 |
+| `diffraction_model` | diffraction method | `knife_edge` | `knife_edge`, `utd`; inactive for statistical models |
+| `max_bounces` | count | 2 | Integer 1–4; inactive for statistical models |
 
 JSON and streaming use native numbers. CSV and the studio's text config parse
 number strings. New input rejects unknown fields, unsupported combinations and
 invalid values by field name. An unversioned studio URL still tolerates unknown
 parameters and checks known fields and world payload size. Unknown settings in
-a config are errors rather than silently discarded. Pause before saving a
-selected frame; Play does not rewrite the config every 100 ms.
+a config are errors rather than silently discarded. Opening a specific tick or
+importing a config pauses on the selected frame. Pause before downloading;
+Play does not rewrite the config every 100 ms. Above tick 100,000 the studio
+disables sharing and config download rather than producing an unusable rerun.
+Reset or import a supported tick to export again.
 
 The JSON result and WebSocket subscription acknowledgment report `settings`
-with `settings_version`, `values` and numeric-field `units`. Each versioned
+with `settings_version`, `values`, numeric-field `units`, and `inactive_fields`.
+Inactive model settings keep their defaults so the complete config can round
+trip; a non-default override reports the field and what to use instead. Each versioned
 JSON result and streamed frame also reports its derived `effective_seed`. CSV reports the
 same JSON object in the `X-Chronos-Settings` response header with the
 effective input selection. Capture the header as well as the body if you need a

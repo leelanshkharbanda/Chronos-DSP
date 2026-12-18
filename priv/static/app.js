@@ -1222,6 +1222,7 @@ document.addEventListener("click", (event) => {
     } else if (action === "download-config") {
       const exportEl = document.getElementById("config-export");
       const text = exportEl ? exportEl.value : "";
+      if (!text) return;
       const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");

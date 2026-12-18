@@ -573,6 +573,7 @@ defmodule ChronosWeb.SimComponents do
 
   attr(:share_url, :string, required: true)
   attr(:config_text, :string, required: true)
+  attr(:config_export_error, :string, required: true)
   attr(:config_input, :string, required: true)
   attr(:field_errors, :map, required: true)
 
@@ -581,6 +582,7 @@ defmodule ChronosWeb.SimComponents do
     <section class="panel config-panel" aria-label="Share and import config">
       <details class="config-disclosure">
         <summary>Share / Import Config</summary>
+        <p :if={@config_export_error} id="config-export-limit" role="status"><%= @config_export_error %></p>
 
         <div class="control-group">
           <label class="control-label" for="share-url">Share URL</label>
@@ -591,7 +593,8 @@ defmodule ChronosWeb.SimComponents do
             readonly
             aria-label="Share URL"
           />
-          <button class="button ghost" type="button" phx-click="copy_share_url">
+          <button class="button ghost" type="button" phx-click="copy_share_url"
+                  disabled={!!@config_export_error}>
             Copy share URL
           </button>
         </div>
@@ -599,7 +602,8 @@ defmodule ChronosWeb.SimComponents do
         <div class="control-group">
           <label class="control-label" for="config-export">Config</label>
           <textarea id="config-export" readonly rows="11" aria-label="Exported config"><%= @config_text %></textarea>
-          <button type="button" id="download-config-btn" class="button ghost" data-action="download-config">Download .txt</button>
+          <button type="button" id="download-config-btn" class="button ghost" data-action="download-config"
+                  disabled={!!@config_export_error}>Download .txt</button>
         </div>
 
         <form id="config-import-form" phx-submit="import_config" class="control-group">

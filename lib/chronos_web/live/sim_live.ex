@@ -84,6 +84,7 @@ defmodule ChronosWeb.SimLive do
         run_state: initial_run_state,
         share_url: share_url_for(initial_run_state),
         config_text: RunState.to_text(initial_run_state),
+        config_export_error: nil,
         config_input: ""
       )
 
@@ -152,7 +153,8 @@ defmodule ChronosWeb.SimLive do
   def handle_params(params, _url, socket) do
     case RunState.from_query(params) do
       {:ok, state} ->
-        {:noreply, apply_run_state(socket, state)}
+        selected_tick? = Map.has_key?(params, "settings_version") and Map.has_key?(params, "tick")
+        {:noreply, apply_run_state(socket, state, pause_on_change?: selected_tick?)}
 
       {:error, reason} ->
         {:noreply, put_field_error(socket, "config", "Invalid URL parameters: #{reason}")}
@@ -671,18 +673,23 @@ defmodule ChronosWeb.SimLive do
 
   def handle_event("copy_share_url", _params, socket) do
     socket = sync_selected_run_state(socket)
-    url = socket.assigns.share_url
 
-    {:noreply,
-     socket
-     |> push_patch(to: url)
-     |> push_event("copy_share_url", %{url: url})}
+    case socket.assigns.share_url do
+      "" ->
+        {:noreply, socket}
+
+      url ->
+        {:noreply,
+         socket
+         |> push_patch(to: url)
+         |> push_event("copy_share_url", %{url: url})}
+    end
   end
 
   def handle_event("import_config", %{"config" => text}, socket) when is_binary(text) do
     case RunState.from_text(text) do
       {:ok, state} ->
-        socket = apply_run_state(socket, state)
+        socket = socket |> assign(running: false) |> apply_run_state(state)
         {:noreply, push_patch(socket, to: socket.assigns.share_url)}
 
       {:error, reason} ->
@@ -808,6 +815,7 @@ defmodule ChronosWeb.SimLive do
           <.config_panel
             share_url={@share_url}
             config_text={@config_text}
+            config_export_error={@config_export_error}
             config_input={@config_input}
             field_errors={@field_errors}
           />
@@ -880,11 +888,14 @@ defmodule ChronosWeb.SimLive do
   # Assigns a fresh frame and rebuilds the editing-panel view model from it
   # (the frame already carries every node/wall property the panel displays).
   defp put_frame(socket, frame) do
-    assign(socket,
-      frame: frame,
-      panel: panel_view(frame, socket.assigns.tx_power, socket.assigns[:carrier_freq_hz]),
-      error: nil
-    )
+    socket =
+      assign(socket,
+        frame: frame,
+        panel: panel_view(frame, socket.assigns.tx_power, socket.assigns[:carrier_freq_hz]),
+        error: nil
+      )
+
+    if RunState.replayable_tick?(frame.tick), do: socket, else: disable_config_export(socket)
   end
 
   defp panel_view(frame, tx_power, carrier_freq_hz) do
@@ -1025,13 +1036,8 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp assign_scenario_settings(socket, scenario_id) do
-    {:ok, scenario_settings} = RunState.resolve_settings(%{scenario: scenario_id})
-
-    assign(socket,
-      scenario: scenario_id,
-      channel_model: scenario_settings.channel_model,
-      delay_scale: scenario_settings.delay_scale
-    )
+    settings = RunState.scenario_model_defaults(scenario_id)
+    assign(socket, Map.put(settings, :scenario, scenario_id))
   end
 
   # One validated antenna-gain change (#70): the shared API validator rejects
@@ -1349,11 +1355,25 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp put_run_state(socket, state) do
+    socket = assign(socket, run_state: state, config_input: "")
+
+    if RunState.replayable_tick?(state.tick) do
+      assign(socket,
+        share_url: share_url_for(state),
+        config_text: RunState.to_text(state),
+        config_export_error: nil
+      )
+    else
+      disable_config_export(socket)
+    end
+  end
+
+  defp disable_config_export(socket) do
     assign(socket,
-      run_state: state,
-      share_url: share_url_for(state),
-      config_text: RunState.to_text(state),
-      config_input: ""
+      share_url: "",
+      config_text: "",
+      config_export_error:
+        "Share URL and config export only support ticks through #{RunState.max_tick()}. Reset or import a config to return to a supported tick."
     )
   end
 
@@ -1381,17 +1401,21 @@ defmodule ChronosWeb.SimLive do
     [world: state.world] ++ RunState.render_opts(state)
   end
 
-  # Applies a decoded RunState (URL params or imported config): assigns the
-  # scalar options, then restarts SimServer when the canonical state changed
-  # (or rebuilds the frame when no sim is running). An unchanged state (the
-  # handle_params echo of our own push_patch) only re-syncs the share assigns.
-  defp apply_run_state(socket, %RunState{} = decoded) do
+  # Compare an import or URL against the selected frame, not the last export:
+  # Play updates the former but intentionally does not rewrite the latter.
+  # The handle_params echo of our own push_patch is unchanged and only
+  # re-syncs the share assigns.
+  defp apply_run_state(socket, %RunState{} = decoded, opts \\ []) do
     state = canonical_run_state(decoded)
-    current = Map.get(socket.assigns, :run_state)
+
+    current =
+      case safe_snapshot(socket.assigns.sim) do
+        {:ok, snapshot} -> selected_run_state(socket, snapshot)
+        {:error, _reason} -> build_run_state(socket, socket.assigns.run_state.world)
+      end
 
     changed? =
-      is_nil(current) or
-        RunState.to_query(canonical_run_state(current)) != RunState.to_query(state)
+      current.tick != state.tick or RunState.to_query(current) != RunState.to_query(state)
 
     socket =
       socket
@@ -1400,7 +1424,12 @@ defmodule ChronosWeb.SimLive do
       |> assign(panel: %{socket.assigns.panel | tx_power: state.tx_power})
       |> put_run_state(state)
 
-    if changed?, do: restart_with_run_state(socket, state), else: socket
+    if changed? do
+      socket = if opts[:pause_on_change?], do: assign(socket, running: false), else: socket
+      restart_with_run_state(socket, state)
+    else
+      socket
+    end
   end
 
   defp restart_with_run_state(socket, %RunState{} = state) do

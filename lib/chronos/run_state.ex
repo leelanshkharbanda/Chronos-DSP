@@ -65,6 +65,16 @@ defmodule Chronos.RunState do
   @doc "Largest selected tick supported by the versioned rerun interfaces."
   def max_tick, do: Options.max_tick()
 
+  @doc "Whether a selected tick can be represented by a versioned rerun."
+  def replayable_tick?(tick), do: match?({:ok, _}, Options.validate_tick(tick))
+
+  @doc "Resets the scenario's model and options that are not active in that model."
+  def scenario_model_defaults(scenario) do
+    {:ok, defaults} = resolve_settings(%{scenario: scenario})
+    keys = [:channel_model, :delay_scale | Options.inactive_model_fields(defaults.channel_model)]
+    Map.take(defaults, keys)
+  end
+
   @doc "Resolves typed settings for a studio rerun or an explicit legacy profile."
   def resolve_settings(params, profile \\ :studio) when is_map(params) do
     with {:ok, normalized} <- normalize_keys(params),
@@ -91,7 +101,12 @@ defmodule Chronos.RunState do
       |> Map.drop([:world])
       |> Map.update!(:channel_model, &Options.channel_model_string/1)
 
-    %{settings_version: @settings_version, values: values, units: Options.units()}
+    %{
+      settings_version: @settings_version,
+      values: values,
+      units: Options.units(),
+      inactive_fields: Options.inactive_model_fields(state.channel_model)
+    }
   end
 
   @doc "The maximum accepted decoded world payload size in bytes (32 KiB)."
