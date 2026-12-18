@@ -207,3 +207,49 @@ report verifies whole-session tick continuity and records final time and
 a digest of the final DSP frame, before/peak/end RSS and post-launcher-stop
 RSS. A live journal without the final JSON is an unfinished or interrupted
 trial, not acceptance evidence.
+
+### Completed Linux soak
+
+One loopback-only, non-root Debian 13.7 x86-64 run of the pinned native
+`da6db20` trial package and maintained LiveView 1.0.22 lock described above,
+18 December 2026. Chromium was the same dedicated headless build. The dense
+fixture hash was
+`35b1898bf1f58079007d51bc396d92c714a2202efe4f4dac2f49cf494990abc5`.
+The harness was held under a 32-minute timeout and exited successfully
+before it. The measured dense workload was **1,800.268 s**. The full measured
+trial including startup was 1,805.513 s, excluding its separate startup warmup.
+
+- From the saved tick 7 to tick 17,825, all **17,818** advances matched
+  the 0.1 s step, with no missing, duplicate or wrongly timed samples
+  in the tick sequence. The final frame reported 1,782.5 simulated seconds
+  (within the harness's 1e-8 s check) and DSP SHA-256
+  `92da6df9d0edc1a8211106b7ce983cf563e1d2152e7a382f8d13ad0024aa5451`.
+  Across the 30 periodic live-play windows the browser received 17,777
+  frames and confirmed distinct canvas draws for 17,776 of them. One
+  missing paint confirmation is not a missing simulation tick.
+- Per-window frame interval medians were 99.9–100.2 ms and p95s were
+  105.4–115.2 ms. One observed interval was 263.1 ms; the 100 ms target
+  is not a deadline guarantee. All 30 pauses held the selected tick
+  and recovered by exactly one Step. Acknowledged Pause took
+  57.5–136.2 ms and recovery Step 35.2–62.1 ms.
+- The bounded same-VM study stopped in 197.4 ms with 117 rows, retained
+  those rows, and resumed to all 128. While the study ran, its one
+  eight-interval window gave 100.1 ms median and 104.4 ms p95. No claims
+  about general batch throughput follow from this brief window.
+- Zero browser page exceptions or attempted non-local HTTP requests were
+  recorded; the namespace also proved non-loopback TCP unreachable.
+  The separate deliberate 327 ms scheduler stall showed the slow cue
+  and recovered, with four consecutive ticks. It is excluded from the
+  reported ordinary frame intervals.
+
+| Process group | Baseline / peak / end (MiB), 902 samples | Early / middle / last minute-snapshot median (MiB) | After releasing the app and closing its browser context (MiB) |
+| --- | ---: | ---: | ---: |
+| Launcher + BEAM tree | 87.7 / 106.5 / 79.5 | 94.1 / 89.1 / 79.2 | 0 |
+| Dedicated QA Chromium tree | 608.2 / 774.4 / 483.6 | 719.4 / 544.4 / 487.6 | 204.4 (browser process still open for harness teardown) |
+
+The baseline was sampled before opening the dense project. The window
+medians are two once-per-minute snapshots per window, at minutes 1–2,
+15–16 and 29–30; the peak is from the finer two-second process sampling.
+Both groups' RSS fell through the snapshot windows on this run. That
+does not establish a universal steady plateau, absence of leaks, or
+overnight behavior, and is not a Mac, Windows or physical-device soak.
