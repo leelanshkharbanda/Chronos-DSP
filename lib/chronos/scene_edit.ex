@@ -29,6 +29,7 @@ defmodule Chronos.SceneEdit do
   alias Chronos.Channel.Physics
   alias Chronos.Material
   alias Chronos.PanelEdit
+  alias Chronos.WaypointMotion
   alias Chronos.World
   import Chronos.Geometry, only: [clamp: 3]
 
@@ -59,11 +60,44 @@ defmodule Chronos.SceneEdit do
       if position == node.pos do
         {:ok, world}
       else
-        {:ok, World.add_node(world, %{node | pos: position, vel: {0.0, 0.0, 0.0}})}
+        {:ok,
+         World.add_node(world, %{node | pos: position, vel: {0.0, 0.0, 0.0}, waypoints: nil})}
       end
     else
       false -> {:error, :invalid_value}
       error -> error
+    end
+  end
+
+  @doc "Replaces future motion from the selected tick without changing the anchor position."
+  def set_waypoints(%World{} = world, id, tick, offsets)
+      when is_integer(tick) and is_list(offsets) do
+    with {:ok, node} <- World.fetch_node(world, id),
+         true <-
+           Enum.all?(offsets, fn
+             {offset, _} -> is_integer(offset)
+             _ -> false
+           end),
+         route = [
+           {tick, node.pos} | Enum.map(offsets, fn {offset, pos} -> {tick + offset, pos} end)
+         ],
+         :ok <- WaypointMotion.validate(route) do
+      {:ok, World.add_node(world, %{node | vel: {0.0, 0.0, 0.0}, waypoints: route})}
+    else
+      false -> {:error, :waypoints}
+      error -> error
+    end
+  end
+
+  @doc "Removes a waypoint route and keeps the radio stationary at this tick."
+  def clear_waypoints(%World{} = world, id) do
+    with {:ok, node} <- World.fetch_node(world, id) do
+      updated =
+        if node.waypoints,
+          do: World.add_node(world, %{node | vel: {0.0, 0.0, 0.0}, waypoints: nil}),
+          else: world
+
+      {:ok, updated}
     end
   end
 
@@ -124,6 +158,13 @@ defmodule Chronos.SceneEdit do
       {x, y} = maybe_snap({x, y}, opts)
       {x, y} = clamp_point({x, y}, bounds)
       {_, _, z} = node.pos
+      set_node_position(world, id, {x, y, z})
+    end
+  end
+
+  def apply(%World{} = world, _bounds, %{"kind" => "node_height", "id" => id, "z" => z}, _opts) do
+    with {:ok, node} <- World.fetch_node(world, id) do
+      {x, y, _} = node.pos
       set_node_position(world, id, {x, y, z})
     end
   end
@@ -209,7 +250,12 @@ defmodule Chronos.SceneEdit do
   def add_wall_at(world, p1, p2, opts \\ []) do
     with :ok <- validate_wall_cap(world),
          {:ok, wall} <-
-           rectangular_wall(%World.Wall{id: World.next_wall_id(world)}, p1, p2, opts) do
+           rectangular_wall(
+             %World.Wall{id: World.next_wall_id(world), vertices: [], normal: {0.0, 0.0, 0.0}},
+             p1,
+             p2,
+             opts
+           ) do
       {:ok, World.add_wall(world, wall), wall.id}
     end
   end
@@ -226,10 +272,12 @@ defmodule Chronos.SceneEdit do
          {:ok, dx, dy, len} <- drawn_length(x1, y1, x2, y2),
          {:ok, material} <- validate_drawn_material(opts) do
       {:ok,
-       %{wall |
-         vertices: [{x1, y1, bottom}, {x2, y2, bottom}, {x2, y2, top}, {x1, y1, top}],
-         normal: {-dy / len, dx / len, 0.0},
-         material: material}}
+       %{
+         wall
+         | vertices: [{x1, y1, bottom}, {x2, y2, bottom}, {x2, y2, top}, {x1, y1, top}],
+           normal: {-dy / len, dx / len, 0.0},
+           material: material
+       }}
     else
       false -> {:error, :invalid_value}
       error -> error
@@ -377,8 +425,11 @@ defmodule Chronos.SceneEdit do
     }
   end
 
-  defp edited_lower(value), do: clamp(value - @bounds_margin, -@coordinate_limit, @coordinate_limit)
-  defp edited_upper(value), do: clamp(value + @bounds_margin, -@coordinate_limit, @coordinate_limit)
+  defp edited_lower(value),
+    do: clamp(value - @bounds_margin, -@coordinate_limit, @coordinate_limit)
+
+  defp edited_upper(value),
+    do: clamp(value + @bounds_margin, -@coordinate_limit, @coordinate_limit)
 
   # Clamp a shared translation so EVERY vertex stays inside bounds + margin.
   defp clamp_translation(vertices, {dx, dy}, %{min: {min_x, min_y}, max: {max_x, max_y}}) do

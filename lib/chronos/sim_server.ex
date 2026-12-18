@@ -19,6 +19,7 @@ defmodule Chronos.SimServer do
   alias Chronos.Scenario
   alias Chronos.Scene
   alias Chronos.SimFrame
+  alias Chronos.WaypointMotion
   alias Chronos.World
 
   @defaults RunState.new()
@@ -778,7 +779,19 @@ defmodule Chronos.SimServer do
         end
       end)
 
-    %{snapshot | tick: snapshot.tick + 1, world: world}
+    tick = snapshot.tick + 1
+
+    world =
+      Enum.reduce(snapshot.world.nodes, world, fn
+        {_id, %World.Node{waypoints: [_ | _] = route} = node}, moved ->
+          {pos, vel} = WaypointMotion.at(route, tick)
+          World.add_node(moved, %{node | pos: pos, vel: vel})
+
+        _, moved ->
+          moved
+      end)
+
+    %{snapshot | tick: tick, world: world}
   end
 
   defp advance_session_to(%{tick: tick} = state, tick), do: state
@@ -814,7 +827,8 @@ defmodule Chronos.SimServer do
       [id] ->
         case World.node(edited, id) do
           # A zero velocity (either signed zero) means the pointer dropped it.
-          %World.Node{vel: vel} -> if vel == {0.0, 0.0, 0.0}, do: id, else: nil
+          %World.Node{vel: vel, waypoints: nil} -> if vel == {0.0, 0.0, 0.0}, do: id, else: nil
+          %World.Node{} -> nil
           nil -> nil
         end
 

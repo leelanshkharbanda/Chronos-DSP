@@ -16,11 +16,12 @@ defmodule Chronos.World do
             id: term(),
             type: :tx | :rx,
             pos: {float(), float(), float()},
-            vel: {float(), float(), float()}
+            vel: {float(), float(), float()},
+            waypoints: Chronos.WaypointMotion.route() | nil
           }
 
     @enforce_keys [:id, :type, :pos, :vel]
-    defstruct [:id, :type, :pos, :vel]
+    defstruct [:id, :type, :pos, :vel, :waypoints]
   end
 
   defmodule Wall do
@@ -45,14 +46,19 @@ defmodule Chronos.World do
   end
 
   @type vec3 :: {float(), float(), float()}
-  @type t :: %__MODULE__{time_s: float(), nodes: map(), walls: map()}
+  @type t :: %__MODULE__{
+          time_s: float(),
+          nodes: map(),
+          walls: map(),
+          floor_reference: Chronos.FloorReference.t() | nil
+        }
 
   # Tolerance used when deciding whether a segment intersection happens in the
   # interior of the segment rather than at one of its ends.
   @epsilon 1.0e-9
 
   @enforce_keys [:time_s, :nodes, :walls]
-  defstruct [:time_s, :nodes, :walls]
+  defstruct [:time_s, :nodes, :walls, :floor_reference]
 
   @spec new() :: %__MODULE__{}
   def new, do: %__MODULE__{time_s: 0.0, nodes: %{}, walls: %{}}

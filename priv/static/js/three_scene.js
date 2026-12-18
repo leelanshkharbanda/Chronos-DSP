@@ -1,5 +1,7 @@
 "use strict";
 
+import { loadFloorReference, updateFloorReference3D } from "./floor_reference.js";
+import { editHeight, editXY } from "./authoring_geometry.js";
 import { measurementVolume, stageOptions } from "./bench_stage.js";
 import { lightBenchPalette } from "./bench_theme.js";
 import { clamp, formatNumber, normalizeHeatMetric, readChronosUiState, writeChronosUiState } from "./shared.js";
@@ -420,6 +422,13 @@ export const ThreeScene = {
     window.addEventListener("chronos:focus-node", this._onFocusNode);
 
     this.onResize = this.onResize.bind(this);
+    this.handleEvent("floor_reference", ({ reference }) =>
+      loadFloorReference(this, reference, () => {
+        updateFloorReference3D(this);
+        if (this.active && this.reducedMotion) this.requestRender();
+      })
+    );
+
     this.handleEvent("sim_frame", (frame) => {
       this.frame = frame;
       if (this.active) this.syncFrame(frame);
@@ -639,6 +648,7 @@ export const ThreeScene = {
     this.scene.add(fill);
 
     this.world = new THREE.Group();
+    updateFloorReference3D(this);
     this.scene.add(this.world);
 
     this.materials.wall = new THREE.MeshStandardMaterial({
@@ -780,7 +790,7 @@ export const ThreeScene = {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
     if (this.labelRenderer) this.labelRenderer.setSize(width, height);
-    if (this.active && !this.userOrbited && this.frame) {
+    if (this.active && !this.hasFramed && this.frame) {
       this.frameCamera(this.frameBounds(this.frame));
     }
     if (this.reducedMotion && this.active) this.requestRender();
@@ -1761,20 +1771,19 @@ export const ThreeScene = {
       const point = new this.THREE.Vector3();
       if (!raycaster.ray.intersectPlane(drag.plane, point)) return;
       if (drag.kind === "xy") {
-        const nx = point.x + drag.offsetX;
-        const ny = point.y + drag.offsetY;
+        const [nx, ny] = editXY(point.x + drag.offsetX, point.y + drag.offsetY, this.frame?.bounds);
         drag.currentPos = [nx, ny, drag.startPos[2]];
         this.moveNodeVisual(drag.id, nx, ny, drag.startPos[2]);
         updateFresnel(this, { [drag.id]: [nx, ny, drag.startPos[2]] });
         updateAntenna(this, { [drag.id]: [nx, ny, drag.startPos[2]] });
       } else if (drag.mode === "shift") {
-        const z = clamp(point.z - drag.offsetZ, 0, 6);
+        const z = editHeight(point.z - drag.offsetZ);
         drag.currentPos = [drag.startPos[0], drag.startPos[1], z];
         this.moveNodeVisual(drag.id, drag.startPos[0], drag.startPos[1], z);
         updateFresnel(this, { [drag.id]: [drag.startPos[0], drag.startPos[1], z] });
         updateAntenna(this, { [drag.id]: [drag.startPos[0], drag.startPos[1], z] });
       } else {
-        const z = clamp(point.z - drag.offsetZ, -5, 10);
+        const z = editHeight(point.z - drag.offsetZ);
         drag.currentPos = [drag.startPos[0], drag.startPos[1], z];
         this.moveNodeVisual(drag.id, drag.startPos[0], drag.startPos[1], z);
         updateFresnel(this, { [drag.id]: [drag.startPos[0], drag.startPos[1], z] });
@@ -1864,12 +1873,9 @@ export const ThreeScene = {
       const x = Number(pos[0]) || 0;
       const y = Number(pos[1]) || 0;
       this.pushEvent("commit_geometry", { kind: "node", id: drag.id, pos: [x, y] });
-    } else if (drag.kind === "z" && drag.mode === "shift") {
-      const z = clamp(Number((drag.currentPos || drag.startPos)[2]) || 0, 0, 6);
-      this.pushEvent("set_node_z", { id: drag.id, value: String(z) });
-    } else if (drag.kind === "z") {
-      const z = clamp(Number((drag.currentPos || drag.startPos)[2]) || 0, -5, 10);
-      this.pushEvent("set_node_z", { id: drag.id, value: String(z) });
+    } else {
+      const z = editHeight(Number((drag.currentPos || drag.startPos)[2]) || 0);
+      this.pushEvent("commit_geometry", { kind: "node_height", id: drag.id, z });
     }
     if (this.reducedMotion) this.requestRender();
   },
@@ -1955,6 +1961,7 @@ export const ThreeScene = {
           if (event.key === "ArrowRight") nx += step;
           if (event.key === "ArrowUp") ny += step;
           if (event.key === "ArrowDown") ny -= step;
+          [nx, ny] = editXY(nx, ny, this.frame?.bounds);
           this.moveNodeVisual(this.selectedNodeId, nx, ny, data.pos[2]);
           this.pushEvent("commit_geometry", { kind: "node", id: this.selectedNodeId, pos: [nx, ny] });
           event.preventDefault();
@@ -1963,9 +1970,9 @@ export const ThreeScene = {
       } else if (event.key === "PageUp" || event.key === "PageDown") {
         const data = this.currentNodeData(this.selectedNodeId);
         if (data) {
-          const z = clamp(data.pos[2] + (event.key === "PageUp" ? step : -step), -5, 10);
+          const z = editHeight(data.pos[2] + (event.key === "PageUp" ? step : -step));
           this.moveNodeVisual(this.selectedNodeId, data.pos[0], data.pos[1], z);
-          this.pushEvent("set_node_z", { id: this.selectedNodeId, value: String(z) });
+          this.pushEvent("commit_geometry", { kind: "node_height", id: this.selectedNodeId, z });
           event.preventDefault();
           return;
         }
@@ -2288,8 +2295,6 @@ export const ThreeScene = {
     if (key !== this.boundsKey) {
       this.boundsKey = key;
       this.syncGrid(bounds);
-      this.userOrbited = false;
-      this.hasFramed = false;
     }
     const preview =
       this.dragState && this.dragState.active && this.dragState.currentPos
@@ -3006,6 +3011,9 @@ export const ThreeScene = {
   },
 
   destroyed() {
+    this.floorReference = null;
+    this.floorImage = null;
+    updateFloorReference3D(this);
     this.wanted = null;
     this.active = false;
     if (this.raf) cancelAnimationFrame(this.raf);

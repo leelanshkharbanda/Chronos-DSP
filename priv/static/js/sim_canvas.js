@@ -2,6 +2,8 @@
 
 import { measurementVolume, stageOptions } from "./bench_stage.js";
 import { lightBenchPalette } from "./bench_theme.js";
+import { drawFloorReference2D, loadFloorReference } from "./floor_reference.js";
+import { editLimits, editXY, rectangularPreview } from "./authoring_geometry.js";
 import {
   COLORS,
   clamp,
@@ -19,7 +21,6 @@ import { walkPowerRanges } from "./spatial_walk.js";
 
 // Drag editing constants matching Chronos.SceneEdit server-side.
 const HIT_RADIUS_PX = 12;
-const DRAG_BOUNDS_MARGIN = 0.25;
 const MIN_WALL_EDGE = 0.1;
 const Z_VISUAL_RANGE = 5;
 
@@ -485,6 +486,10 @@ export const SimCanvas = {
       window.addEventListener("chronos:select-wall", this.onChronosSelectWall);
     }
 
+    this.handleEvent("floor_reference", ({ reference }) =>
+      loadFloorReference(this, reference, () => this.scheduleDraw())
+    );
+
     this.handleEvent("sim_frame", (frame) => {
       this.frame = frame;
       this.lastFrame = frame;
@@ -816,6 +821,7 @@ export const SimCanvas = {
       }
     }
 
+    drawFloorReference2D(this, ctx, view);
     const rawPaths = frame.paths || [];
     if (!view.isometric && this.coverageShown) this.drawHeatmap(ctx, { nodes, walls, view });
     else clearCoverage(this);
@@ -1883,10 +1889,7 @@ export const SimCanvas = {
   clampDrawPoint(pt) {
     if (!this.view || !this.view.bounds || !Array.isArray(pt)) return pt;
     const bounds = this.view.bounds;
-    return [
-      clamp(pt[0], bounds.min[0] - DRAG_BOUNDS_MARGIN, bounds.max[0] + DRAG_BOUNDS_MARGIN),
-      clamp(pt[1], bounds.min[1] - DRAG_BOUNDS_MARGIN, bounds.max[1] + DRAG_BOUNDS_MARGIN)
-    ];
+    return editXY(pt[0], pt[1], bounds);
   },
 
   snapWall45(p1, raw, active) {
@@ -1902,10 +1905,8 @@ export const SimCanvas = {
     let maxLen = len;
     if (this.view && this.view.bounds) {
       const b = this.view.bounds;
-      const minX = b.min[0] - DRAG_BOUNDS_MARGIN;
-      const maxX = b.max[0] + DRAG_BOUNDS_MARGIN;
-      const minY = b.min[1] - DRAG_BOUNDS_MARGIN;
-      const maxY = b.max[1] + DRAG_BOUNDS_MARGIN;
+      const [minX, maxX] = editLimits(b, 0);
+      const [minY, maxY] = editLimits(b, 1);
       if (ux > 1e-9) maxLen = Math.min(maxLen, (maxX - p1[0]) / ux);
       else if (ux < -1e-9) maxLen = Math.min(maxLen, (minX - p1[0]) / ux);
       if (uy > 1e-9) maxLen = Math.min(maxLen, (maxY - p1[1]) / uy);
@@ -2122,10 +2123,7 @@ export const SimCanvas = {
       preview = {
         kind: "node",
         id: target.id,
-        pos: [
-          clamp(x, bounds.min[0] - DRAG_BOUNDS_MARGIN, bounds.max[0] + DRAG_BOUNDS_MARGIN),
-          clamp(y, bounds.min[1] - DRAG_BOUNDS_MARGIN, bounds.max[1] + DRAG_BOUNDS_MARGIN)
-        ]
+        pos: editXY(x, y, bounds)
       };
     } else if (target.kind === "wall_vertex") {
       let x = wx + this.drag.offset[0];
@@ -2134,14 +2132,16 @@ export const SimCanvas = {
         x = snapValue(x, snap);
         y = snapValue(y, snap);
       }
-      x = clamp(x, bounds.min[0] - DRAG_BOUNDS_MARGIN, bounds.max[0] + DRAG_BOUNDS_MARGIN);
-      y = clamp(y, bounds.min[1] - DRAG_BOUNDS_MARGIN, bounds.max[1] + DRAG_BOUNDS_MARGIN);
-      [x, y] = guardWallVertex(x, y, this.drag.wall.vertices, target.index);
+      [x, y] = editXY(x, y, bounds);
+      const vertices = this.drag.wall.vertices;
+      const rectangle = rectangularPreview(vertices, target.index, x, y);
+      if (!rectangle) [x, y] = guardWallVertex(x, y, vertices, target.index);
       preview = {
         kind: "wall_vertex",
         id: target.id,
         index: target.index,
-        vertices: this.drag.wall.vertices.map((v, i) => (i === target.index ? [x, y, v[2]] : v))
+        invalid: rectangle === vertices,
+        vertices: rectangle || vertices.map((v, i) => (i === target.index ? [x, y, v[2]] : v))
       };
     } else {
       let dx = wx - this.drag.startWorld[0];
@@ -2151,15 +2151,17 @@ export const SimCanvas = {
         dy = snapValue(dy, snap);
       }
       const startXY = this.drag.startXY;
+      const [minX, maxX] = editLimits(bounds, 0);
+      const [minY, maxY] = editLimits(bounds, 1);
       dx = clampAxis(
         dx,
-        Math.max(...startXY.map((v) => bounds.min[0] - DRAG_BOUNDS_MARGIN - v[0])),
-        Math.min(...startXY.map((v) => bounds.max[0] + DRAG_BOUNDS_MARGIN - v[0]))
+        Math.max(...startXY.map((v) => minX - v[0])),
+        Math.min(...startXY.map((v) => maxX - v[0]))
       );
       dy = clampAxis(
         dy,
-        Math.max(...startXY.map((v) => bounds.min[1] - DRAG_BOUNDS_MARGIN - v[1])),
-        Math.min(...startXY.map((v) => bounds.max[1] + DRAG_BOUNDS_MARGIN - v[1]))
+        Math.max(...startXY.map((v) => minY - v[1])),
+        Math.min(...startXY.map((v) => maxY - v[1]))
       );
       preview = {
         kind: "wall",
@@ -2215,7 +2217,7 @@ export const SimCanvas = {
       }
     }
 
-    if (preview) {
+    if (preview && !preview.invalid) {
       const payload =
         preview.kind === "node"
           ? { kind: "node", id: preview.id, pos: preview.pos }
@@ -2354,6 +2356,8 @@ export const SimCanvas = {
 
   destroyed() {
     clearCoverage(this);
+    this.floorReference = null;
+    this.floorImage = null;
     if (this.onBaselineCovEvent && typeof window !== "undefined" && window.removeEventListener) {
       window.removeEventListener("chronos:baseline-cov", this.onBaselineCovEvent);
     }

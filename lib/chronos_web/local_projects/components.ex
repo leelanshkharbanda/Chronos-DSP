@@ -65,6 +65,7 @@ defmodule ChronosWeb.LocalProjects.Components do
     <div class="project-heading">
       <h1>Projects</h1>
       <a class="project-button is-primary" id="project-new" href="/studio/projects/new">New project</a>
+      <a class="project-button" id="project-new-blank" href="/studio/projects/new?world=blank">New blank project</a>
     </div>
     <div class="project-spine">
       <section aria-labelledby="project-list-heading">

@@ -1,5 +1,6 @@
 "use strict";
 
+import { FloorReferenceFile } from "./js/floor_reference.js";
 import { SimCanvas } from "./js/sim_canvas.js";
 import { ThreeScene } from "./js/three_scene.js";
 import { DspCharts, linkHealth } from "./js/dsp_charts.js";
@@ -62,14 +63,15 @@ const UndoKeys = {
       window.dispatchEvent(new Event("chronos:timeline-reset"));
     });
     this.onKeyDown = (event) => {
-      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
-      if (event.key !== "z" && event.key !== "Z") return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key !== "z" && (key !== "y" || !event.ctrlKey || event.shiftKey)) return;
       const target = event.target;
       const tag = target ? target.tagName : "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (target && target.isContentEditable) return;
       event.preventDefault();
-      this.pushEvent("undo", {});
+      this.pushEvent(event.shiftKey || key === "y" ? "redo" : "undo", {});
     };
     window.addEventListener("keydown", this.onKeyDown);
   },
@@ -1171,7 +1173,8 @@ const SHORTCUT_ROWS = [
   ["Space", "Play / Pause"],
   ["S", "Step"],
   ["R", "Reset"],
-  ["⌘Z", "Undo"],
+  ["⌘Z", "Undo edit"],
+  ["⇧⌘Z / Ctrl+Y", "Redo edit"],
   ["H", "Toggle RF Heatmap"],
   ["W", "Toggle Walk-Test Recording"],
   ["1", "Iso camera"],
@@ -3079,7 +3082,7 @@ if (document.readyState === "loading") {
   initStudioChrome();
 }
 
-const Hooks = { SimCanvas, ThreeScene, DspCharts, UndoKeys };
+const Hooks = { SimCanvas, ThreeScene, DspCharts, UndoKeys, FloorReferenceFile };
 window.liveHooks = Hooks;
 
 window.addEventListener("phx:copy_share_url", (e) => {

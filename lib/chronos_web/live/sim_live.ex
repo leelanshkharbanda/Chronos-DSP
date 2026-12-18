@@ -14,6 +14,7 @@ defmodule ChronosWeb.SimLive do
   require Logger
 
   alias Chronos.DSP
+  alias Chronos.FloorReference
   alias Chronos.Material
   alias Chronos.PanelEdit
   alias Chronos.Project.Case, as: ProjectCase
@@ -29,9 +30,11 @@ defmodule ChronosWeb.SimLive do
   alias Chronos.World
   alias ChronosWeb.ApiParams
   alias ChronosWeb.BenchComparison
+  alias ChronosWeb.FloorReferenceControls
   alias ChronosWeb.LocalProjects
   alias ChronosWeb.LocalProjects.Panel, as: LocalProjectPanel
   alias ChronosWeb.SpatialControls
+  alias ChronosWeb.WorldAuthoring
 
   # Undo history depth (#37): pre-edit worlds, newest first; the oldest entry
   # drops once the stack exceeds the cap.
@@ -112,6 +115,9 @@ defmodule ChronosWeb.SimLive do
         bench_comparing: false,
         bench_inspection_revision: nil,
         undo_stack: [],
+        redo_stack: [],
+        world_edit_selection: nil,
+        floor_reference: nil,
         run_state: initial_run_state,
         share_url: share_url_for(initial_run_state),
         config_text: RunState.to_text(initial_run_state),
@@ -160,10 +166,19 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
-  defp studio_start(:local_project_new, _params, session) do
-    if LocalProjects.enabled?(session),
-      do: {:ok, %{settings: RunState.new(), item: nil, draft: nil, local_session: session}},
-      else: {:error, :not_authorized}
+  defp studio_start(:local_project_new, params, session) do
+    if LocalProjects.enabled?(session) do
+      settings =
+        if params["world"] == "blank" do
+          %{RunState.new() | world: World.new(), bounds: %{min: {-5.0, -5.0}, max: {5.0, 5.0}}}
+        else
+          RunState.new()
+        end
+
+      {:ok, %{settings: settings, item: nil, draft: nil, local_session: session}}
+    else
+      {:error, :not_authorized}
+    end
   end
 
   defp studio_start(action, _params, _session) do
@@ -172,7 +187,7 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp opening_frame(%{item: nil, settings: settings}),
-    do: build_frame(settings.scenario, RunState.render_opts(settings))
+    do: build_frame(settings.scenario, RunState.session_opts(settings))
 
   defp opening_frame(%{item: item}) do
     checkpoint = item.checkpoint
@@ -182,7 +197,7 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp start_opening(%{item: nil, settings: settings}, frame) do
-    with {:ok, pid} <- start_sim(settings.scenario, RunState.render_opts(settings)),
+    with {:ok, pid} <- start_sim(settings.scenario, RunState.session_opts(settings)),
          do: {:ok, pid, frame}
   end
 
@@ -458,11 +473,14 @@ defmodule ChronosWeb.SimLive do
             running: false,
             view_mode: selected.view_mode,
             undo_stack: selected.undo_stack,
+            redo_stack: selected.redo_stack,
+            world_edit_selection: selected.world_edit_selection,
             scene_dirty: selected.scene_dirty,
             bench_comparing: false
           )
           |> put_frame(frame)
           |> push_event("view_mode", %{mode: selected.view_mode})
+          |> put_floor_reference(selected.checkpoint.world.floor_reference)
           |> push_start_frame(frame)
           |> sync_selected_run_state()
           |> push_event("bench_case_opened", %{side: side})
@@ -475,39 +493,69 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
-  def handle_event("undo", _params, socket) do
-    case {socket.assigns.sim, socket.assigns.undo_stack} do
-      {pid, [snapshot | rest]} when is_pid(pid) ->
-        with {:ok, world} <- SimServer.restore_snapshot(pid, snapshot),
-             {:ok, frame} <- safe_current_frame(pid) do
-          next =
-            socket
-            |> assign(undo_stack: rest)
-            |> put_frame(frame)
-            |> push_studio_frame(frame)
-            |> sync_selected_run_state()
-            |> refresh_scene_dirty(world)
+  def handle_event("undo", _params, socket), do: restore_edit(socket, :undo_stack, :redo_stack)
+  def handle_event("redo", _params, socket), do: restore_edit(socket, :redo_stack, :undo_stack)
 
-          {:noreply, LocalProjects.note_edit(socket, next)}
-        else
-          {:error, reason} ->
-            {:noreply, put_error(socket, "Could not undo the edit: #{inspect(reason)}")}
-        end
+  def handle_event("world_select", %{"selection" => key}, socket)
+      when is_binary(key) and byte_size(key) <= 256 do
+    {:noreply, assign(socket, world_edit_selection: key)}
+  end
 
-      _ ->
+  def handle_event("world_edit", params, socket) when is_map(params) do
+    with pid when is_pid(pid) <- socket.assigns.sim,
+         {:ok, snapshot} <- safe_snapshot(pid),
+         {:ok, updated} <-
+           WorldAuthoring.apply_edit(
+             snapshot.world,
+             params,
+             snapshot.tick,
+             is_map(socket.assigns.local_project_session)
+           ) do
+      keep_bounds =
+        snapshot.bounds == %{min: {-5.0, -5.0}, max: {5.0, 5.0}}
+
+      commit_world(put_field_error(socket, "world_edit", nil), pid, snapshot, updated,
+        keep_bounds: keep_bounds
+      )
+    else
+      {:error, reason} ->
+        {:noreply, put_field_error(socket, "world_edit", WorldAuthoring.error(reason))}
+
+      _unavailable ->
         {:noreply, socket}
     end
   end
 
   def handle_event(
-        "revert_to_saved",
-        _params,
+        "floor_reference",
+        params,
         %{assigns: %{local_project_session: session}} = socket
       )
-      when is_map(session),
-      do:
+      when is_map(session) do
+    with true <- LocalProjects.enabled?(session),
+         {:ok, reference} <- FloorReference.load(params) do
+      edit_floor_reference(socket, reference)
+    else
+      _ ->
         {:noreply,
-         put_error(socket, "Reload the saved version from Projects to discard this draft.")}
+         put_field_error(
+           socket,
+           "floor_reference",
+           "Choose a valid PNG or JPEG and two different pixels. Check the measured distance and anchor."
+         )}
+    end
+  end
+
+  def handle_event(
+        "remove_floor_reference",
+        _,
+        %{assigns: %{local_project_session: session}} = socket
+      )
+      when is_map(session) do
+    if LocalProjects.enabled?(session),
+      do: edit_floor_reference(socket, nil),
+      else: {:noreply, socket}
+  end
 
   def handle_event("revert_to_saved", _params, socket) do
     case socket.assigns do
@@ -1303,6 +1351,21 @@ defmodule ChronosWeb.SimLive do
           />
           </div>
           <div id="rail-panel-scene" class="rail-page" data-rail-page="scene" role="tabpanel" aria-labelledby="rail-tab-scene" hidden>
+          <WorldAuthoring.controls
+            frame={@frame}
+            selection={@world_edit_selection}
+            materials={@materials}
+            error={@field_errors["world_edit"]}
+            can_undo={@undo_stack != []}
+            can_redo={@redo_stack != []}
+            blank_link={@local_projects_enabled}
+            motion_enabled={is_map(@local_project_session)}
+          />
+          <FloorReferenceControls.controls
+            :if={@local_project_session}
+            reference={@floor_reference}
+            error={@field_errors["floor_reference"]}
+          />
           <.editing_panel panel={@panel} materials={@materials} field_errors={@field_errors} />
           <SpatialControls.controls
             nodes={@frame.nodes}
@@ -1337,6 +1400,8 @@ defmodule ChronosWeb.SimLive do
         scene_baseline: scene_baseline,
         view_mode: socket.assigns.view_mode,
         undo_stack: socket.assigns.undo_stack,
+        redo_stack: socket.assigns.redo_stack,
+        world_edit_selection: socket.assigns.world_edit_selection,
         scene_dirty: socket.assigns.scene_dirty
       }
     else
@@ -1760,6 +1825,66 @@ defmodule ChronosWeb.SimLive do
     end
   end
 
+  defp edit_floor_reference(socket, reference) do
+    with pid when is_pid(pid) <- socket.assigns.sim,
+         {:ok, snapshot} <- safe_snapshot(pid) do
+      updated = %{snapshot.world | floor_reference: reference}
+
+      commit_world(
+        put_field_error(socket, "floor_reference", nil),
+        pid,
+        snapshot,
+        updated,
+        keep_bounds: true
+      )
+    else
+      _unavailable -> {:noreply, socket}
+    end
+  end
+
+  defp put_floor_reference(socket, reference) do
+    if socket.assigns.floor_reference == reference do
+      socket
+    else
+      presentation = if reference, do: FloorReference.presentation(reference)
+
+      socket
+      |> assign(floor_reference: reference)
+      |> push_event("floor_reference", %{reference: presentation})
+    end
+  end
+
+  defp restore_edit(socket, from, to) do
+    case {socket.assigns.sim, Map.fetch!(socket.assigns, from)} do
+      {pid, [target | rest]} when is_pid(pid) ->
+        with {:ok, current} <- safe_snapshot(pid),
+             {:ok, world} <- SimServer.restore_snapshot(pid, target),
+             {:ok, frame} <- safe_current_frame(pid) do
+          next =
+            socket
+            |> assign([
+              {from, rest},
+              {to, Enum.take([current | Map.fetch!(socket.assigns, to)], @undo_depth)}
+            ])
+            |> put_frame(frame)
+            |> put_floor_reference(world.floor_reference)
+            |> push_studio_frame(frame)
+            |> sync_selected_run_state()
+            |> refresh_scene_dirty(world)
+
+          {:noreply, LocalProjects.note_edit(socket, next)}
+        else
+          {:error, reason} ->
+            {:noreply, put_error(socket, "Could not restore the edit: #{inspect(reason)}")}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  defp commit_world(socket, _pid, %{world: world}, world, _opts), do: {:noreply, socket}
+
   defp commit_world(socket, pid, snapshot, updated, opts) do
     with :ok <- SimServer.update_world(pid, updated, opts),
          {:ok, frame} <- safe_current_frame(pid) do
@@ -1768,6 +1893,7 @@ defmodule ChronosWeb.SimLive do
         |> push_undo(snapshot)
         |> assign(show_first_run_cue: false)
         |> put_frame(frame)
+        |> put_floor_reference(updated.floor_reference)
         |> push_studio_frame(frame)
         |> sync_selected_run_state()
         |> refresh_scene_dirty(updated)
@@ -1780,7 +1906,10 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp push_undo(socket, snapshot) do
-    assign(socket, undo_stack: Enum.take([snapshot | socket.assigns.undo_stack], @undo_depth))
+    assign(socket,
+      undo_stack: Enum.take([snapshot | socket.assigns.undo_stack], @undo_depth),
+      redo_stack: []
+    )
   end
 
   defp safe_snapshot(nil), do: {:error, "process unavailable"}
@@ -1793,7 +1922,17 @@ defmodule ChronosWeb.SimLive do
       {:error, "process unavailable"}
   end
 
-  defp set_scene_baseline(socket), do: assign(socket, scene_dirty: false, undo_stack: [])
+  defp set_scene_baseline(socket) do
+    reference =
+      case safe_snapshot(socket.assigns.sim) do
+        {:ok, %{world: world}} -> world.floor_reference
+        _ -> nil
+      end
+
+    socket
+    |> assign(scene_dirty: false, undo_stack: [], redo_stack: [])
+    |> put_floor_reference(reference)
+  end
 
   defp push_studio_frame(socket, frame, clock_event \\ "refresh") do
     revision = System.unique_integer([:positive, :monotonic])
@@ -2017,7 +2156,13 @@ defmodule ChronosWeb.SimLive do
     put_run_state(socket, build_run_state(socket, world))
   end
 
-  defp put_run_state(socket, state, selected? \\ false) do
+  defp put_run_state(socket, state, selected? \\ false)
+
+  defp put_run_state(%{assigns: %{local_project_session: session}} = socket, state, _selected?)
+       when is_map(session),
+       do: assign(socket, run_state: state, config_input: "")
+
+  defp put_run_state(socket, state, selected?) do
     socket = assign(socket, run_state: state, config_input: "")
 
     if RunState.replayable_tick?(state.tick) do

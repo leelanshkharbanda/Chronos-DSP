@@ -1,9 +1,10 @@
 defmodule Chronos.Project.Codec do
   @moduledoc false
 
-  alias Chronos.{Geometry, Material, Project, RunState, SimFrame, Timestep, World}
+  alias Chronos.{FloorReference, Geometry, Material, Project, RunState, SimFrame, Timestep, World}
   alias Chronos.Channel.Version
   alias Chronos.Project.{Case, Error}
+  alias Chronos.WaypointMotion
   alias Chronos.World.{Node, Wall}
 
   @format "chronos-project"
@@ -240,24 +241,38 @@ defmodule Chronos.Project.Codec do
   defp motion(false), do: "scenario"
 
   defp encode_world(world) do
-    %{
+    doc = %{
       "time_s" => world.time_s,
       "nodes" => entities(world.nodes, &encode_node/1),
       "walls" => entities(world.walls, &encode_wall/1)
     }
+
+    if world.floor_reference,
+      do: Map.put(doc, "floor_reference", world.floor_reference.document),
+      else: doc
   end
 
   defp entities(values, encoder) do
     values |> Map.values() |> Enum.sort_by(&to_string(&1.id)) |> Enum.map(encoder)
   end
 
-  defp encode_node(node),
-    do: %{
+  defp encode_node(node) do
+    doc = %{
       "id" => encode_id(node.id),
       "type" => node.type,
       "pos" => Tuple.to_list(node.pos),
       "vel" => Tuple.to_list(node.vel)
     }
+
+    if node.waypoints,
+      do:
+        Map.put(
+          doc,
+          "waypoints",
+          Enum.map(node.waypoints, fn {tick, pos} -> [tick | Tuple.to_list(pos)] end)
+        ),
+      else: doc
+  end
 
   defp encode_wall(wall),
     do: %{
@@ -353,7 +368,7 @@ defmodule Chronos.Project.Codec do
 
     initial_tick = integer!(doc["initial_tick"], 0, settings.tick, field <> ".initial_tick")
     world = parse_world!(doc["world"], field <> ".world")
-    initial_world = parse_world!(doc["initial_world"], field <> ".initial_world")
+    initial_world = parse_world!(doc["initial_world"], field <> ".initial_world", 0)
     held_nodes = collect!(doc["held_nodes"], 0, @max_nodes, field <> ".held_nodes", &decode_id!/2)
     unique!(held_nodes, field <> ".held_nodes")
 
@@ -407,9 +422,18 @@ defmodule Chronos.Project.Codec do
     }
   end
 
-  defp parse_world!(doc, field) do
-    object!(doc, ~w(time_s nodes walls), field)
-    nodes = collect!(doc["nodes"], 1, @max_nodes, field <> ".nodes", &parse_node!/2)
+  defp parse_world!(doc, field, min_nodes \\ 1) do
+    object!(doc, ~w(time_s nodes walls) ++ optional(doc, "floor_reference"), field)
+
+    reference =
+      if Map.has_key?(doc, "floor_reference") do
+        case FloorReference.load(doc["floor_reference"]) do
+          {:ok, decoded} -> decoded
+          {:error, _} -> require!(false, field <> ".floor_reference", "Invalid raster or scale.")
+        end
+      end
+
+    nodes = collect!(doc["nodes"], min_nodes, @max_nodes, field <> ".nodes", &parse_node!/2)
     walls = collect!(doc["walls"], 0, @max_walls, field <> ".walls", &parse_wall!/2)
     unique!(Enum.map(nodes, &to_string(&1.id)), field <> ".nodes")
     unique!(Enum.map(walls, &to_string(&1.id)), field <> ".walls")
@@ -417,21 +441,39 @@ defmodule Chronos.Project.Codec do
     %World{
       time_s: number!(doc["time_s"], 0, @coordinate_limit, field <> ".time_s"),
       nodes: Map.new(nodes, &{&1.id, &1}),
-      walls: Map.new(walls, &{&1.id, &1})
+      walls: Map.new(walls, &{&1.id, &1}),
+      floor_reference: reference
     }
   end
 
   defp parse_node!(node, field) do
-    object!(node, ~w(id type pos vel), field)
+    object!(node, ~w(id type pos vel) ++ optional(node, "waypoints"), field)
     type = member!(node["type"], ~w(tx rx), field <> ".type")
 
     %Node{
       id: decode_id!(node["id"], field <> ".id"),
       type: if(type == "tx", do: :tx, else: :rx),
       pos: vector!(node["pos"], 3, field <> ".pos"),
-      vel: vector!(node["vel"], 3, field <> ".vel")
+      vel: vector!(node["vel"], 3, field <> ".vel"),
+      waypoints:
+        if(Map.has_key?(node, "waypoints"),
+          do: parse_waypoints!(node["waypoints"], field <> ".waypoints")
+        )
     }
   end
+
+  defp parse_waypoints!(values, field) do
+    points =
+      collect!(values, 2, 13, field, fn
+        [tick, x, y, z], _field -> {tick, {x, y, z}}
+        _, _field -> nil
+      end)
+
+    require!(WaypointMotion.validate(points) == :ok, field, "Invalid waypoint route.")
+    Enum.map(points, fn {tick, {x, y, z}} -> {tick, {x * 1.0, y * 1.0, z * 1.0}} end)
+  end
+
+  defp optional(doc, key), do: if(is_map(doc) and Map.has_key?(doc, key), do: [key], else: [])
 
   defp parse_wall!(wall, field) do
     object!(wall, ~w(id vertices normal material attenuation_db), field)

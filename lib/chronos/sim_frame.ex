@@ -529,8 +529,22 @@ defmodule Chronos.SimFrame do
     |> Enum.sort_by(&to_string(&1.id))
   end
 
-  defp encode_node(%World.Node{id: id, type: type, pos: pos, vel: vel}) do
-    %{id: to_string(id), type: to_string(type), pos: tuple_to_list(pos), vel: tuple_to_list(vel)}
+  defp encode_node(%World.Node{id: id, type: type, pos: pos, vel: vel, waypoints: waypoints}) do
+    base = %{
+      id: to_string(id),
+      type: to_string(type),
+      pos: tuple_to_list(pos),
+      vel: tuple_to_list(vel)
+    }
+
+    if waypoints,
+      do:
+        Map.put(
+          base,
+          :waypoints,
+          Enum.map(waypoints, fn {tick, pos} -> [tick | Tuple.to_list(pos)] end)
+        ),
+      else: base
   end
 
   defp encode_wall(

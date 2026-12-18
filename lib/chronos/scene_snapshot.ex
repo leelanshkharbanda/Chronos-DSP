@@ -25,15 +25,18 @@ defmodule Chronos.SceneSnapshot do
   regardless of id representation (atom vs string) or number type.
   """
   @spec from_world(World.t()) :: t()
-  def from_world(%World{nodes: nodes, walls: walls}) do
-    %{
+  def from_world(%World{nodes: nodes, walls: walls, floor_reference: reference}) do
+    base = %{
       nodes: nodes |> Map.values() |> Enum.map(&node_snapshot/1) |> Enum.sort_by(& &1.id),
       walls: walls |> Map.values() |> Enum.map(&wall_snapshot/1) |> Enum.sort_by(& &1.id)
     }
+
+    if reference, do: Map.put(base, :floor_reference, reference), else: base
   end
 
-  defp node_snapshot(%World.Node{id: id, type: type, pos: pos}) do
-    %{id: to_string(id), type: type, pos: vec(pos)}
+  defp node_snapshot(%World.Node{id: id, type: type, pos: pos, waypoints: waypoints}) do
+    base = %{id: to_string(id), type: type, pos: vec(pos)}
+    if waypoints, do: Map.put(base, :waypoints, waypoints), else: base
   end
 
   defp wall_snapshot(%World.Wall{} = wall) do
