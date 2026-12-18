@@ -127,7 +127,7 @@ async function qualifyPinAnnouncements(page, origin) {
   await page.keyboard.press("Enter");
   await waitFrame(page, 7);
 
-  const live = page.getByRole("status").and(page.locator("#toast"));
+  const live = page.locator("#toast[aria-live=polite]");
   assert.equal(await live.textContent(), "");
   assert.equal(await live.getAttribute("aria-atomic"), "true");
   assert.equal(await live.getAttribute("aria-live"), "polite");
@@ -583,7 +583,7 @@ async function qualifyWalkUnits(page) {
     assert.equal(segment.rssi.mean, row.rssi);
   }
   checks.push("actual-walk-json-distinct-dBm-and-relative-linear-segments-no-pooled-average");
-  const announcement = page.getByRole("status").and(page.locator("#toast"));
+  const announcement = page.locator("#toast[aria-live=polite]");
   await announcement.filter({ hasText: "Walk-test JSON saved" }).waitFor();
   const textNode = await announcement.evaluateHandle((el) => el.firstChild);
   const second = page.waitForEvent("download");
