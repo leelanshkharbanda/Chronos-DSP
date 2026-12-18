@@ -26,9 +26,11 @@ for a shipped desktop app.
   every tracked studio asset byte for byte against the source checkout,
   then requires the Phoenix and LiveView browser entry files. It checks
   arm64 Mach-O loads against known system locations and bundle-relative
-  `@loader_path` imports. It rejects incomplete tree scans, symlinks and
-  unresolved imports, including
-  `@rpath` and `@executable_path`. It does not prove runtime loading, library
+  `@loader_path` imports. A bundled target must be a Mach-O dylib in its arm64
+  slice, regardless of extension. This includes a framework's actual binary
+  at a non-symlinked path. The check rejects incomplete scans, symlinks and
+  unresolved imports, including `@rpath` and `@executable_path`. It does not
+  prove runtime loading, library
   signatures, minimum supported macOS, or installability.
 - `--smoke` relocates the release to a temporary path with spaces, clears the
   inherited environment and sets a system-only `PATH`. It calls the bundled

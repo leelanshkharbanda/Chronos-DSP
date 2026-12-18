@@ -76,6 +76,15 @@ if [[ $mode == --audit ]]; then
   lipo "$release/$beam" -verify_arch "$arch" || fail "ERTS is not $arch."
   lipo "$release/$nif" -verify_arch "$arch" || fail "Rust DSP is not $arch."
 
+  is_arm64_dylib() {
+    local kind header
+    kind=$(file -b -- "$1") && [[ $kind == Mach-O* ]] &&
+      lipo "$1" -verify_arch "$arch" >/dev/null 2>&1 &&
+      header=$(otool -arch "$arch" -hv "$1" 2>/dev/null) &&
+      awk '$1 == "MH_MAGIC_64" { headers++; valid = ($2 == "ARM64" && $5 == "DYLIB") }
+           END { exit !(headers == 1 && valid) }' <<< "$header"
+  }
+
   count=0
   failures=0
   while IFS= read -r -d '' binary; do
@@ -99,9 +108,14 @@ if [[ $mode == --audit ]]; then
         ''|/usr/lib/*|/System/Library/*) continue ;;
         @loader_path/*)
           bundled="${binary%/*}/${path#@loader_path/}"
-          if [[ -f $bundled ]] &&
+          if [[ -f $bundled && ! -L $bundled ]] &&
                dir=$(cd -- "${bundled%/*}" && pwd -P) &&
                [[ $dir == "$release" || $dir == "$release/"* ]]; then
+            if is_arm64_dylib "$dir/${bundled##*/}"; then
+              continue
+            fi
+            printf 'Expected bundled arm64 Mach-O dylib: %s -> %s\n' "${binary#"$release"/}" "$path" >&2
+            failures=$((failures + 1))
             continue
           fi
           ;;
