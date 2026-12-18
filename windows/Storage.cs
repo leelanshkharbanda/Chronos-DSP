@@ -1,10 +1,12 @@
 // Win32 operations that Erlang's portable file interface does not expose.
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
 internal static class Storage
@@ -16,6 +18,8 @@ internal static class Storage
         try
         {
             if (args.Length != 2 && args.Length != 3) return IoError;
+            if (args[0] == "write-new")
+                return args.Length == 3 ? WriteNew(args[1], args[2]) : IoError;
             string path = NormalPath(args[1]);
             switch (args[0])
             {
@@ -62,23 +66,34 @@ internal static class Storage
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    private static void AssertPrivate(string path, bool directory)
+    private static void AssertPrivate(string path, bool directory, bool strict = false)
     {
         if (((File.GetAttributes(path) & FileAttributes.Directory) != 0) != directory)
             throw new UnauthorizedAccessException();
+        FileSystemSecurity acl = directory
+            ? (FileSystemSecurity)new DirectoryInfo(path).GetAccessControl()
+            : new FileInfo(path).GetAccessControl();
         using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+            AssertPrivateAcl(acl, identity.User, strict);
+    }
+
+    private static void AssertPrivateAcl(FileSystemSecurity acl, SecurityIdentifier user, bool strict)
+    {
+        string sid = user.Value;
+        if (acl.GetOwner(typeof(SecurityIdentifier)).Value != sid) throw new UnauthorizedAccessException();
+        if (strict)
         {
-            FileSystemSecurity acl = directory
-                ? (FileSystemSecurity)new DirectoryInfo(path).GetAccessControl()
-                : new FileInfo(path).GetAccessControl();
-            string sid = identity.User.Value;
-            if (acl.GetOwner(typeof(SecurityIdentifier)).Value != sid) throw new UnauthorizedAccessException();
-            foreach (FileSystemAccessRule ace in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
-                if (ace.AccessControlType == AccessControlType.Allow &&
-                    ace.IdentityReference.Value != sid &&
-                    ace.IdentityReference.Value != "S-1-5-18" &&
-                    ace.IdentityReference.Value != "S-1-5-32-544") throw new UnauthorizedAccessException();
+            var descriptor = new RawSecurityDescriptor(acl.GetSecurityDescriptorBinaryForm(), 0);
+            if (descriptor.DiscretionaryAcl == null) throw new UnauthorizedAccessException();
+            foreach (GenericAce ace in descriptor.DiscretionaryAcl)
+                if (!(ace is CommonAce) || ((CommonAce)ace).IsCallback)
+                    throw new UnauthorizedAccessException();
         }
+        foreach (FileSystemAccessRule ace in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            if (ace.AccessControlType == AccessControlType.Allow &&
+                ace.IdentityReference.Value != sid &&
+                ace.IdentityReference.Value != "S-1-5-18" &&
+                ace.IdentityReference.Value != "S-1-5-32-544") throw new UnauthorizedAccessException();
     }
 
     private static int MakeDirectory(string path)
@@ -100,6 +115,100 @@ internal static class Storage
         }
         AssertPrivate(path, true);
         return 0;
+    }
+
+    private static int WriteNew(string destination, string lengthArg)
+    {
+        int length;
+        if (!int.TryParse(lengthArg, NumberStyles.None, CultureInfo.InvariantCulture, out length) ||
+            length < 1 || length > 4096) return IoError;
+
+        // The allowlisted report travels on a pipe, not the command line.
+        Task<byte[]> read = Task.Factory.StartNew(() => ReadPayload(length));
+        if (!read.Wait(5000) || read.Result == null) return IoError;
+        byte[] payload = read.Result;
+
+        string target = NormalPath(destination);
+        string directory = Path.GetDirectoryName(target);
+        if (directory == null) return Denied;
+
+        var handles = new Stack<SafeFileHandle>();
+        try
+        {
+            LockDirectories(directory, handles);
+            AssertPrivate(directory, true, true);
+            if (Attributes(target).HasValue) return Exists;
+
+            string temp = Path.Combine(directory, ".chronos-support-" + Guid.NewGuid().ToString("N"));
+            bool created = false;
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    var acl = new FileSecurity();
+                    acl.SetOwner(identity.User);
+                    acl.SetAccessRuleProtection(true, false);
+                    foreach (SecurityIdentifier sid in new[] { identity.User, new SecurityIdentifier("S-1-5-18") })
+                        acl.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow));
+
+                    var rights = FileSystemRights.Write | FileSystemRights.ReadPermissions | FileSystemRights.Synchronize;
+                    using (var file = new FileStream(temp, FileMode.CreateNew, rights,
+                        FileShare.None, 4096, FileOptions.None, acl))
+                    {
+                        created = true;
+                        FileSecurity actual = file.GetAccessControl();
+                        if (!actual.AreAccessRulesProtected) throw new UnauthorizedAccessException();
+                        AssertPrivateAcl(actual, identity.User, true);
+                        file.Write(payload, 0, payload.Length);
+                        file.Flush(true);
+                    }
+                }
+
+                AssertPrivate(NormalPath(directory), true, true);
+                int result = Publish(NormalPath(temp), NormalPath(target), "publish");
+                if (result == 0) created = false;
+                return result;
+            }
+            finally
+            {
+                if (created) File.Delete(temp);
+            }
+        }
+        finally
+        {
+            while (handles.Count > 0) handles.Pop().Dispose();
+        }
+    }
+
+    private static byte[] ReadPayload(int length)
+    {
+        var payload = new byte[length];
+        using (var input = Console.OpenStandardInput())
+        {
+            for (int offset = 0; offset < payload.Length;)
+            {
+                int count = input.Read(payload, offset, payload.Length - offset);
+                if (count == 0) return null;
+                offset += count;
+            }
+        }
+        return payload;
+    }
+
+    private static void LockDirectories(string directory, Stack<SafeFileHandle> handles)
+    {
+        string parent = Path.GetDirectoryName(directory);
+        if (parent != null) LockDirectories(parent, handles);
+        // Hold the existing normal path from the volume down to the qualified parent.
+        const uint ListDirectory = 1, ShareRead = 1, ShareWrite = 2, OpenExisting = 3;
+        const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
+        SafeFileHandle handle = CreateFile(directory, ListDirectory, ShareRead | ShareWrite, IntPtr.Zero,
+            OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero);
+        handles.Push(handle);
+        ByHandle info;
+        if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info) ||
+            ((FileAttributes)info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+            throw new UnauthorizedAccessException();
     }
 
     private static int Identity(string path)
@@ -142,6 +251,9 @@ internal static class Storage
     }
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle file, out ByHandle info);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security,
+        uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool MoveFileEx(string oldPath, string newPath, uint flags);
 }
