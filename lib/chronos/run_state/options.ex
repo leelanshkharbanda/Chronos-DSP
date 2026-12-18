@@ -102,7 +102,7 @@ defmodule Chronos.RunState.Options do
           })
           |> compatibility_defaults(profile)
 
-        apply_fields(params, initial)
+        apply_fields(params, initial, profile)
       end
     end
   end
@@ -169,7 +169,7 @@ defmodule Chronos.RunState.Options do
     max_bounces: :validate_max_bounces
   ]
 
-  defp apply_fields(params, initial) do
+  defp apply_fields(params, initial, profile) do
     Enum.reduce_while(@validators, {:ok, initial}, fn {key, validator}, {:ok, opts} ->
       case Map.fetch(params, Atom.to_string(key)) do
         :error ->
@@ -178,11 +178,16 @@ defmodule Chronos.RunState.Options do
         {:ok, value} ->
           case apply(__MODULE__, validator, [value]) do
             {:ok, canonical} -> {:cont, {:ok, Map.put(opts, key, canonical)}}
-            {:error, _reason} = error -> {:halt, error}
+            {:error, reason} -> {:halt, {:error, field_error(key, reason, profile)}}
           end
       end
     end)
   end
+
+  defp field_error(:seed, _reason, :legacy_csv),
+    do: "invalid seed: expected an integer between 0 and #{max_seed()}"
+
+  defp field_error(_key, reason, _profile), do: reason
 
   def validate_tick(tick) when is_integer(tick) and tick >= 0 and tick <= @max_tick,
     do: {:ok, tick}
@@ -236,7 +241,6 @@ defmodule Chronos.RunState.Options do
     end
   end
 
-  @default_tx_power 10
   @min_tx_power 0
   @max_tx_power 30
 
@@ -244,7 +248,7 @@ defmodule Chronos.RunState.Options do
   def max_seed, do: @max_seed
 
   @spec default_tx_power() :: integer()
-  def default_tx_power, do: @default_tx_power
+  def default_tx_power, do: Physics.tx_power_dbm([])
 
   @spec tx_power_range() :: {integer(), integer()}
   def tx_power_range, do: {@min_tx_power, @max_tx_power}
@@ -407,7 +411,7 @@ defmodule Chronos.RunState.Options do
   def diffraction_models, do: @diffraction_models
 
   @spec default_diffraction_model() :: :knife_edge
-  def default_diffraction_model, do: :knife_edge
+  def default_diffraction_model, do: Physics.diffraction_model([])
 
   @spec validate_diffraction_model(term()) :: {:ok, atom()} | {:error, String.t()}
   def validate_diffraction_model(value) when value in @diffraction_models, do: {:ok, value}
@@ -439,7 +443,7 @@ defmodule Chronos.RunState.Options do
   def channel_model_profiles, do: Chronos.Channel.StatisticalTDL.profiles()
 
   @spec default_channel_model() :: :geometric
-  def default_channel_model, do: :geometric
+  def default_channel_model, do: Chronos.Channel.StatisticalTDL.channel_model([])
 
   @spec validate_channel_model(term()) ::
           {:ok, :geometric | {:statistical, atom()}} | {:error, String.t()}

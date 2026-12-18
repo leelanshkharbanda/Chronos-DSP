@@ -144,7 +144,6 @@ defmodule Chronos.Channel.StatisticalTDL do
   @default_channel_model :geometric
   @default_delay_scale 1.0
   @delay_scale_range {0.1, 1000.0}
-  @default_seed 1
   @u64_mask 0xFFFFFFFFFFFFFFFF
   @xorshift_multiplier 0x2545F4914F6CDD1D
   @tdl_seed_mix 0x9E3779B97F4A7C15
@@ -272,7 +271,7 @@ defmodule Chronos.Channel.StatisticalTDL do
 
   @doc "The tap-draw seed (default `1`)."
   @spec seed(opts()) :: non_neg_integer()
-  def seed(opts), do: Keyword.get(opts, :seed, @default_seed)
+  def seed(opts), do: Keyword.get(opts, :seed, Chronos.RunState.Options.default_seed())
 
   @doc """
   Validates the statistical-TDL options, raising `ArgumentError` on the

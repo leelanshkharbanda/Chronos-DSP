@@ -45,8 +45,6 @@ defmodule Chronos.Scenario do
   # at -54 dBm, roughly 10 dB below the orbit receiver's ~-43 dBm, so BER
   # lands in a readable band instead of pinned at zero. Illustrative
   # instrument settings, not a receiver specification.
-  @absolute_noise_figure_db 40.0
-  @absolute_bandwidth_hz 100_000_000.0
   @default_bounds %{min: {-3.0, -3.0}, max: {4.4, 3.0}}
   # The one M.1225 profile the statistical scenario exposes (#65). The profile
   # catalogue lives in Chronos.Channel.StatisticalTDL.
@@ -129,17 +127,11 @@ defmodule Chronos.Scenario do
   @spec statistical_profile() :: atom()
   def statistical_profile, do: @statistical_profile
 
-  @doc """
-  The absolute-mode receiver noise terms the default surfaces render with.
-
-  The `orbit` scenario is the first paint, so its noise figure and noise
-  bandwidth are part of its tuning: callers merge these under any explicit
-  `:noise_figure_db` / `:bandwidth_hz` option, so an explicit request (the
-  JSON API, a test) still wins.
-  """
+  @doc "The illustrative studio noise figure and bandwidth (legacy caller convenience)."
   @spec absolute_noise_opts() :: keyword()
   def absolute_noise_opts do
-    [noise_figure_db: @absolute_noise_figure_db, bandwidth_hz: @absolute_bandwidth_hz]
+    Chronos.RunState.Options.defaults()
+    |> Keyword.take([:noise_figure_db, :bandwidth_hz])
   end
 
   @doc """

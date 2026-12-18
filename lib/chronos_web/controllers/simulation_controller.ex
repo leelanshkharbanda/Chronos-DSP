@@ -1,112 +1,61 @@
 defmodule ChronosWeb.SimulationController do
-  @moduledoc """
-  Provides a stateless JSON endpoint for running simulator scenarios.
-  """
+  @moduledoc "Stateless JSON reruns of built-in simulator scenarios."
 
   use Phoenix.Controller
 
-  alias Chronos.Scenario
-  alias Chronos.SimFrame
-  alias Chronos.Timestep
+  alias Chronos.{RunState, Scenario, SimFrame, Timestep}
   alias ChronosWeb.ApiParams
   alias ChronosWeb.ApiParams.JSONParser
 
-  @default_scenario "orbit"
-  @max_tick 1_000_000
-  @default_sample_rate ApiParams.default_sample_rate()
-  @default_noise_power 0.01
-  @default_tx_power ApiParams.default_tx_power()
+  @legacy_max_tick 1_000_000
 
   @doc """
-  Runs a built-in scenario and returns its metrics and DSP snapshot.
-
-  `tick` must be an integer from `0` through `1_000_000`, and `seed` must be
-  an integer from `0` through `4_294_967_295` (default `1`, the shared
-  `ChronosWeb.ApiParams.default_seed/0`). Values outside
-  those ranges return a `400` response with a JSON error. `sample_rate` is an
-  optional finite number from 1 kHz through 100 MHz (default 48 kHz),
-  validated by `ChronosWeb.ApiParams.validate_sample_rate/1`: 48 kHz is flat
-  for indoor multipath, while 10/100 MHz resolve path delays into distinct
-  taps (more samples for the same time span, so more NIF work). `tx_power` is
-  an optional integer from `0` through `30` dBm (default `10`), validated by
-  `ChronosWeb.ApiParams.validate_tx_power/1`; it scales the rendered signal
-  power while leaving the noise floor unchanged. `link_budget` is an optional
-  `normalized` (default), `physical`, or `absolute` string, validated by
-  `ChronosWeb.ApiParams.validate_link_budget/1`; it selects the Friis
-  wavelength and antenna-gain terms, and `absolute` adds the dBm metrics.
-  `tx_gain_dbi` and `rx_gain_dbi` are optional finite antenna gains in
-  `-10..30` dBi (default `0`), validated by
-  `ChronosWeb.ApiParams.validate_tx_gain/1` / `validate_rx_gain/1`; they feed
-  the Friis `Gt` / `Gr` terms and have no effect in `normalized` mode.
-  `noise_figure_db` (0–100 dB, default 5), `bandwidth_hz` (1–1e12 Hz,
-  default: the sample rate), and `cable_loss_db` (0–1000 dB, default 2) tune
-  the absolute-power readout and are validated by
-  `ChronosWeb.ApiParams.validate_noise_figure/1`,
-  `validate_bandwidth/1`, and `validate_cable_loss/1`. `modulation` is an
-  optional `bpsk`, `qpsk` (default), `qam16`, or `qam64` string, validated by
-  `ChronosWeb.ApiParams.validate_modulation/1`; it selects the test block's
-  scheme. `delay_scale` is an optional finite
-  number in `0.1..1000.0` (default `1.0`), validated by
-  `ChronosWeb.ApiParams.validate_delay_scale/1`; it multiplies the statistical
-  TDL profile's excess tap delays and is only accepted with
-  `scenario: "statistical_tdl"`. The scaling is illustrative, not a
-  calibration.
-
-  Top-level request-body fields whose names start with `_` are reserved and
-  return `400` with `{"error":"reserved field"}`. This deliberately rejects
-  Phoenix's `_method` and `_format` parameters instead of allowing them to
-  alter routing or content negotiation.
-
-  Query strings are rejected on this endpoint: parameters come from the JSON
-  body only (see `ChronosWeb.ApiParams.RequestPlug`).
+  Runs a built-in scenario from a JSON body. Version 1 inputs use studio
+  defaults and return the effective settings with units. Unversioned calls
+  retain the original endpoint's input, default, and response contracts.
   """
   @spec simulate(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def simulate(conn, params) do
     with :ok <- validate_content_type(conn),
          :ok <- validate_json(params),
-         {:ok, options} <- validate_params(params) do
-      render_simulation(conn, options)
+         {:ok, state, profile} <- ApiParams.run_settings(params, :legacy_json, :json, []),
+         {:ok, state} <- select_tick(state, params, profile) do
+      render_simulation(conn, state, profile)
     else
       {:error, message} -> bad_request(conn, message)
     end
   end
 
-  defp render_simulation(conn, options) do
-    world = Scenario.world(options.scenario)
+  defp select_tick(state, _params, :studio), do: {:ok, state}
+
+  defp select_tick(state, params, :legacy_json) do
+    with {:ok, tick} <- validate_legacy_tick(params), do: {:ok, %{state | tick: tick}}
+  end
+
+  defp render_simulation(conn, state, profile) do
+    starting_world = Scenario.world(state.scenario)
 
     world =
-      if options.tick > 0 do
-        Scenario.step(world, options.scenario, Timestep.dt_seconds() * options.tick)
-      else
-        world
+      case profile do
+        :studio ->
+          Scenario.advance_ticks(starting_world, state.scenario, state.tick)
+
+        :legacy_json when state.tick > 0 ->
+          Scenario.step(starting_world, state.scenario, Timestep.dt_seconds() * state.tick)
+
+        :legacy_json ->
+          starting_world
       end
 
-    {metrics, dsp} =
-      SimFrame.metrics_and_dsp(
-        world,
-        [
-          tick: options.tick,
-          seed: options.seed,
-          sample_rate: options.sample_rate,
-          noise_power: options.noise_power,
-          tx_power: options.tx_power,
-          link_budget: options.link_budget,
-          modulation: options.modulation,
-          tx_gain_dbi: options.tx_gain_dbi,
-          rx_gain_dbi: options.rx_gain_dbi,
-          noise_figure_db: options.noise_figure_db,
-          bandwidth_hz: options.bandwidth_hz,
-          cable_loss_db: options.cable_loss_db,
-          delay_scale: options.delay_scale
-        ] ++ Scenario.channel_opts(options.scenario)
-      )
+    {metrics, dsp} = SimFrame.metrics_and_dsp(world, RunState.render_opts(state))
+    payload = %{tick: state.tick, time_s: world.time_s, metrics: metrics, dsp: dsp}
 
-    json(conn, %{
-      tick: options.tick,
-      time_s: world.time_s,
-      metrics: metrics,
-      dsp: dsp
-    })
+    payload =
+      if profile == :studio,
+        do: Map.put(payload, :settings, RunState.effective_settings(state)),
+        else: payload
+
+    json(conn, payload)
   end
 
   defp validate_content_type(conn) do
@@ -138,48 +87,13 @@ defmodule ChronosWeb.SimulationController do
     end
   end
 
-  defp validate_params(params) when is_map(params) do
-    with {:ok, tick} <- validate_tick(params),
-         {:ok, scenario} <- validate_scenario(params),
-         {:ok, delay_scale} <- validate_delay_scale(params, scenario),
-         {:ok, seed} <- validate_seed(params),
-         {:ok, sample_rate} <- validate_sample_rate(params),
-         {:ok, noise_power} <- validate_noise_power(params),
-         {:ok, tx_power} <- validate_tx_power(params),
-         {:ok, link_budget} <- validate_link_budget(params),
-         {:ok, modulation} <- validate_modulation(params),
-         {:ok, tx_gain_dbi} <- validate_tx_gain(params),
-         {:ok, rx_gain_dbi} <- validate_rx_gain(params),
-         {:ok, noise_figure_db} <- validate_noise_figure(params),
-         {:ok, bandwidth_hz} <- validate_bandwidth(params, sample_rate),
-         {:ok, cable_loss_db} <- validate_cable_loss(params) do
-      {:ok,
-       %{
-         tick: tick,
-         scenario: scenario,
-         delay_scale: delay_scale,
-         seed: seed,
-         sample_rate: sample_rate,
-         noise_power: noise_power,
-         tx_power: tx_power,
-         link_budget: link_budget,
-         modulation: modulation,
-         tx_gain_dbi: tx_gain_dbi,
-         rx_gain_dbi: rx_gain_dbi,
-         noise_figure_db: noise_figure_db,
-         bandwidth_hz: bandwidth_hz,
-         cable_loss_db: cable_loss_db
-       }}
-    end
-  end
-
-  defp validate_tick(params) do
+  defp validate_legacy_tick(params) do
     case Map.fetch(params, "tick") do
-      {:ok, tick} when is_integer(tick) and tick >= 0 and tick <= @max_tick ->
+      {:ok, tick} when is_integer(tick) and tick >= 0 and tick <= @legacy_max_tick ->
         {:ok, tick}
 
-      {:ok, tick} when is_integer(tick) and tick > @max_tick ->
-        {:error, "tick must be between 0 and #{@max_tick}"}
+      {:ok, tick} when is_integer(tick) and tick > @legacy_max_tick ->
+        {:error, "tick must be between 0 and #{@legacy_max_tick}"}
 
       :error ->
         {:error, "tick is required"}
@@ -187,69 +101,6 @@ defmodule ChronosWeb.SimulationController do
       _other ->
         {:error, "tick must be a non-negative integer"}
     end
-  end
-
-  defp validate_scenario(params), do: ApiParams.validate_scenario(params, @default_scenario)
-
-  # delay_scale only means something for the statistical TDL scenario; reject
-  # it elsewhere instead of silently ignoring it. The range is validated by
-  # ChronosWeb.ApiParams (the same rule the LiveView input uses).
-  defp validate_delay_scale(params, scenario) do
-    case Map.fetch(params, "delay_scale") do
-      :error ->
-        {:ok, ApiParams.default_delay_scale()}
-
-      {:ok, _value} when scenario != "statistical_tdl" ->
-        {:error, "delay_scale is only supported by the statistical_tdl scenario"}
-
-      {:ok, value} ->
-        ApiParams.validate_delay_scale(value)
-    end
-  end
-
-  defp validate_seed(params), do: ApiParams.validate_seed(params, ApiParams.default_seed())
-
-  defp validate_sample_rate(params) do
-    ApiParams.validate_sample_rate(Map.get(params, "sample_rate", @default_sample_rate))
-  end
-
-  defp validate_noise_power(params),
-    do: ApiParams.validate_noise_power(params, @default_noise_power)
-
-  defp validate_tx_power(params) do
-    ApiParams.validate_tx_power(Map.get(params, "tx_power", @default_tx_power))
-  end
-
-  defp validate_link_budget(params) do
-    ApiParams.validate_link_budget(
-      Map.get(params, "link_budget", ApiParams.default_link_budget())
-    )
-  end
-
-  defp validate_modulation(params) do
-    ApiParams.validate_modulation(Map.get(params, "modulation", ApiParams.default_modulation()))
-  end
-
-  defp validate_tx_gain(params) do
-    ApiParams.validate_tx_gain(Map.get(params, "tx_gain_dbi", ApiParams.default_antenna_gain()))
-  end
-
-  defp validate_rx_gain(params) do
-    ApiParams.validate_rx_gain(Map.get(params, "rx_gain_dbi", ApiParams.default_antenna_gain()))
-  end
-
-  defp validate_noise_figure(params) do
-    default = Chronos.Channel.Physics.default_noise_figure_db()
-    ApiParams.validate_noise_figure(Map.get(params, "noise_figure_db", default))
-  end
-
-  defp validate_bandwidth(params, sample_rate) do
-    ApiParams.validate_bandwidth(Map.get(params, "bandwidth_hz", sample_rate))
-  end
-
-  defp validate_cable_loss(params) do
-    default = Chronos.Channel.Physics.default_cable_loss_db()
-    ApiParams.validate_cable_loss(Map.get(params, "cable_loss_db", default))
   end
 
   defp bad_request(conn, message) do

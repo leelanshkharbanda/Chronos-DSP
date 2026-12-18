@@ -13,7 +13,6 @@ defmodule ChronosWeb.SimLive do
 
   require Logger
 
-  alias Chronos.Channel.StatisticalTDL
   alias Chronos.DSP
   alias Chronos.Material
   alias Chronos.PanelEdit
@@ -28,9 +27,6 @@ defmodule ChronosWeb.SimLive do
   alias Chronos.World
   alias ChronosWeb.ApiParams
 
-  @seed ApiParams.default_seed()
-  @default_noise_power 0.01
-  @default_tx_power ApiParams.default_tx_power()
   # Undo history depth (#37): pre-edit worlds, newest first; the oldest entry
   # drops once the stack exceeds the cap.
   @undo_depth 50
@@ -46,77 +42,27 @@ defmodule ChronosWeb.SimLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    scenario = Scenario.default_id()
-    link_budget = ApiParams.default_link_budget()
-    delay_scale = StatisticalTDL.default_delay_scale()
-    sample_rate = ApiParams.default_sample_rate()
-    carrier_freq_hz = ApiParams.default_carrier_freq()
-    tx_gain_dbi = ApiParams.default_antenna_gain()
-    rx_gain_dbi = ApiParams.default_antenna_gain()
-    noise_figure_db = ApiParams.default_noise_figure_db()
-    bandwidth_hz = ApiParams.default_bandwidth_hz()
-    modulation = :qpsk
-
-    initial_opts = [
-      seed: @seed,
-      noise_power: @default_noise_power,
-      tx_power: @default_tx_power,
-      link_budget: link_budget,
-      tx_gain_dbi: tx_gain_dbi,
-      rx_gain_dbi: rx_gain_dbi,
-      delay_scale: delay_scale,
-      sample_rate: sample_rate,
-      carrier_freq_hz: carrier_freq_hz,
-      noise_figure_db: noise_figure_db,
-      bandwidth_hz: bandwidth_hz,
-      cable_loss_db: ApiParams.default_cable_loss_db(),
-      modulation: modulation
-    ]
-
-    initial_run_state = %RunState{
-      scenario: scenario,
-      seed: @seed,
-      tx_power: @default_tx_power,
-      link_budget: link_budget,
-      tx_gain_dbi: tx_gain_dbi,
-      rx_gain_dbi: rx_gain_dbi,
-      sample_rate: sample_rate,
-      carrier_freq_hz: carrier_freq_hz,
-      noise_power: @default_noise_power,
-      noise_figure_db: noise_figure_db,
-      bandwidth_hz: bandwidth_hz,
-      cable_loss_db: ApiParams.default_cable_loss_db(),
-      modulation: modulation
-    }
+    initial_run_state = RunState.new()
+    scenario = initial_run_state.scenario
+    initial_opts = RunState.render_opts(initial_run_state)
 
     frame = build_frame(scenario, initial_opts)
 
     socket =
-      assign(socket,
+      socket
+      |> assign_run_settings(initial_run_state)
+      |> assign(
         frame: frame,
-        scenario: scenario,
         scenarios: Scenario.list(),
         tick_ms: Timestep.tick_ms(),
-        noise_power: @default_noise_power,
         noise_levels: @noise_levels,
-        tx_power: @default_tx_power,
-        link_budget: link_budget,
         link_budget_modes: ApiParams.link_budget_modes(),
-        modulation: modulation,
         modulation_schemes: ApiParams.modulation_schemes(),
-        tx_gain_dbi: tx_gain_dbi,
-        rx_gain_dbi: rx_gain_dbi,
         antenna_gain_range: ApiParams.antenna_gain_range(),
-        sample_rate: sample_rate,
-        carrier_freq_hz: carrier_freq_hz,
         carrier_freqs: ApiParams.carrier_freq_presets(),
         sample_rates: ApiParams.sample_rate_presets(),
         materials: Material.list(),
-        panel: panel_view(frame, @default_tx_power, carrier_freq_hz),
-        seed: @seed,
-        noise_figure_db: noise_figure_db,
-        bandwidth_hz: bandwidth_hz,
-        cable_loss_db: ApiParams.default_cable_loss_db(),
+        panel: panel_view(frame, initial_run_state.tx_power, initial_run_state.carrier_freq_hz),
         running: false,
         # Canvas projection: 3D is the default; the toggle pushes the mode
         # to the hooks, which own the drawing.
@@ -341,12 +287,12 @@ defmodule ChronosWeb.SimLive do
             apply_nil_sim_scenario(socket, id)
 
           pid ->
-            :ok = SimServer.set_scenario(pid, id)
+            :ok = SimServer.set_scenario(pid, id, reset_channel?: true)
 
             case safe_current_frame(pid) do
               {:ok, frame} ->
                 socket
-                |> assign(scenario: id)
+                |> assign_scenario_settings(id)
                 |> put_frame(frame)
                 |> push_start_frame(frame)
                 |> set_scene_baseline()
@@ -354,10 +300,9 @@ defmodule ChronosWeb.SimLive do
 
               {:error, reason} ->
                 sync_run_state(
-                  assign(socket,
-                    scenario: id,
-                    error: "Simulation error: #{reason}"
-                  )
+                  socket
+                  |> assign_scenario_settings(id)
+                  |> assign(error: "Simulation error: #{reason}")
                 )
             end
         end
@@ -905,7 +850,7 @@ defmodule ChronosWeb.SimLive do
 
   defp build_frame(scenario, opts) do
     tick = Keyword.get(opts, :tick, 0)
-    seed = Keyword.get(opts, :seed, @seed)
+    seed = Keyword.fetch!(opts, :seed)
 
     world =
       Keyword.get(opts, :world) ||
@@ -927,21 +872,9 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp sim_opts(assigns) do
-    [
-      seed: Map.get(assigns, :seed, @seed),
-      noise_power: assigns.noise_power,
-      tx_power: assigns.tx_power,
-      link_budget: assigns.link_budget,
-      modulation: Map.get(assigns, :modulation, :qpsk),
-      tx_gain_dbi: assigns.tx_gain_dbi,
-      rx_gain_dbi: assigns.rx_gain_dbi,
-      delay_scale: StatisticalTDL.default_delay_scale(),
-      sample_rate: assigns.sample_rate,
-      carrier_freq_hz: Map.get(assigns, :carrier_freq_hz, ApiParams.default_carrier_freq()),
-      noise_figure_db: Map.get(assigns, :noise_figure_db, ApiParams.default_noise_figure_db()),
-      bandwidth_hz: Map.get(assigns, :bandwidth_hz, ApiParams.default_bandwidth_hz()),
-      cable_loss_db: Map.get(assigns, :cable_loss_db, ApiParams.default_cable_loss_db())
-    ]
+    assigns
+    |> state_from_assigns()
+    |> RunState.render_opts()
   end
 
   # Assigns a fresh frame and rebuilds the editing-panel view model from it
@@ -1081,14 +1014,24 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp apply_nil_sim_scenario(socket, scenario_id) do
+    socket = assign_scenario_settings(socket, scenario_id)
     frame = build_frame(scenario_id, sim_opts(socket.assigns))
 
     socket
-    |> assign(scenario: scenario_id)
     |> put_frame(frame)
     |> push_start_frame(frame)
     |> set_scene_baseline()
     |> sync_run_state(nil)
+  end
+
+  defp assign_scenario_settings(socket, scenario_id) do
+    {:ok, scenario_settings} = RunState.resolve_settings(%{scenario: scenario_id})
+
+    assign(socket,
+      scenario: scenario_id,
+      channel_model: scenario_settings.channel_model,
+      delay_scale: scenario_settings.delay_scale
+    )
   end
 
   # One validated antenna-gain change (#70): the shared API validator rejects
@@ -1365,24 +1308,18 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp build_run_state(socket, world) do
-    assigns = socket.assigns
+    state = state_from_assigns(socket.assigns)
+    canonical_run_state(%{state | tick: socket.assigns.frame.tick, world: world})
+  end
 
-    canonical_run_state(%RunState{
-      scenario: Map.get(assigns, :scenario, Scenario.default_id()),
-      seed: Map.get(assigns, :seed, @seed),
-      tx_power: Map.get(assigns, :tx_power, @default_tx_power),
-      link_budget: Map.get(assigns, :link_budget, ApiParams.default_link_budget()),
-      modulation: Map.get(assigns, :modulation, :qpsk),
-      tx_gain_dbi: Map.get(assigns, :tx_gain_dbi, ApiParams.default_antenna_gain()),
-      rx_gain_dbi: Map.get(assigns, :rx_gain_dbi, ApiParams.default_antenna_gain()),
-      sample_rate: Map.get(assigns, :sample_rate, ApiParams.default_sample_rate()),
-      carrier_freq_hz: Map.get(assigns, :carrier_freq_hz, ApiParams.default_carrier_freq()),
-      noise_power: Map.get(assigns, :noise_power, @default_noise_power),
-      noise_figure_db: Map.get(assigns, :noise_figure_db, ApiParams.default_noise_figure_db()),
-      bandwidth_hz: Map.get(assigns, :bandwidth_hz, ApiParams.default_bandwidth_hz()),
-      cable_loss_db: Map.get(assigns, :cable_loss_db, ApiParams.default_cable_loss_db()),
-      world: world
-    })
+  defp state_from_assigns(assigns) do
+    keys = Map.keys(Map.from_struct(RunState.new())) -- [:tick, :world]
+    struct!(RunState, Map.take(assigns, keys))
+  end
+
+  defp assign_run_settings(socket, %RunState{} = state) do
+    assigns = state |> Map.from_struct() |> Map.drop([:tick, :world])
+    assign(socket, assigns)
   end
 
   defp selected_run_state(socket, snapshot) do
@@ -1392,7 +1329,7 @@ defmodule ChronosWeb.SimLive do
 
   defp sync_selected_run_state(socket) do
     case safe_snapshot(socket.assigns.sim) do
-      {:ok, snapshot} -> assign_run_state(socket, selected_run_state(socket, snapshot))
+      {:ok, snapshot} -> put_run_state(socket, selected_run_state(socket, snapshot))
       {:error, _reason} -> sync_run_state(socket)
     end
   end
@@ -1407,9 +1344,11 @@ defmodule ChronosWeb.SimLive do
     sync_run_state(socket, world)
   end
 
-  defp sync_run_state(socket, world), do: assign_run_state(socket, build_run_state(socket, world))
+  defp sync_run_state(socket, world) do
+    put_run_state(socket, build_run_state(socket, world))
+  end
 
-  defp assign_run_state(socket, state) do
+  defp put_run_state(socket, state) do
     assign(socket,
       run_state: state,
       share_url: share_url_for(state),
@@ -1439,22 +1378,7 @@ defmodule ChronosWeb.SimLive do
   end
 
   defp run_state_opts(%RunState{} = state) do
-    [
-      seed: state.seed,
-      noise_power: state.noise_power,
-      tx_power: state.tx_power,
-      link_budget: state.link_budget,
-      modulation: Map.get(state, :modulation, :qpsk),
-      tx_gain_dbi: state.tx_gain_dbi,
-      rx_gain_dbi: state.rx_gain_dbi,
-      delay_scale: StatisticalTDL.default_delay_scale(),
-      sample_rate: state.sample_rate,
-      carrier_freq_hz: state.carrier_freq_hz,
-      noise_figure_db: state.noise_figure_db,
-      bandwidth_hz: state.bandwidth_hz,
-      cable_loss_db: state.cable_loss_db,
-      world: state.world
-    ]
+    [world: state.world] ++ RunState.render_opts(state)
   end
 
   # Applies a decoded RunState (URL params or imported config): assigns the
@@ -1472,23 +1396,9 @@ defmodule ChronosWeb.SimLive do
     socket =
       socket
       |> put_field_error("config", nil)
-      |> assign(
-        scenario: state.scenario,
-        seed: state.seed,
-        tx_power: state.tx_power,
-        link_budget: state.link_budget,
-        modulation: Map.get(state, :modulation, :qpsk),
-        tx_gain_dbi: state.tx_gain_dbi,
-        rx_gain_dbi: state.rx_gain_dbi,
-        sample_rate: state.sample_rate,
-        carrier_freq_hz: state.carrier_freq_hz,
-        noise_power: state.noise_power,
-        noise_figure_db: state.noise_figure_db,
-        bandwidth_hz: state.bandwidth_hz,
-        cable_loss_db: state.cable_loss_db,
-        panel: %{socket.assigns.panel | tx_power: state.tx_power}
-      )
-      |> sync_run_state(state.world)
+      |> assign_run_settings(state)
+      |> assign(panel: %{socket.assigns.panel | tx_power: state.tx_power})
+      |> put_run_state(state)
 
     if changed?, do: restart_with_run_state(socket, state), else: socket
   end

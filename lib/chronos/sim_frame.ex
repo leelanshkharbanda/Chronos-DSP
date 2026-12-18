@@ -27,8 +27,7 @@ defmodule Chronos.SimFrame do
   @waveform_points 128
   @spectrum_points 64
 
-  @default_noise_power 0.01
-  @default_tx_power 10
+  @run_defaults Chronos.RunState.new()
   @display_path_limit 64
 
   @type frame :: %{
@@ -156,21 +155,30 @@ defmodule Chronos.SimFrame do
     end
   end
 
+  @doc "Returns the same uncorrected first-receiver block used for frame metrics."
+  @spec samples(World.t(), keyword()) :: [{float(), float()}]
+  def samples(%World{} = world, opts) do
+    case render_metrics(world, opts, %{}) do
+      {:empty, _metrics, _render_opts, _cache} -> []
+      {:ok, _metrics, samples, _render_opts, _cache} -> samples
+    end
+  end
+
   @doc "Returns the deterministic noise seed for the selected tick."
   @spec effective_seed(non_neg_integer(), non_neg_integer()) :: non_neg_integer()
   def effective_seed(seed, tick), do: seed + tick
 
   defp render_metrics(world, opts, cache) do
     tick = Keyword.fetch!(opts, :tick)
-    seed = Keyword.get(opts, :seed, 1)
+    seed = Keyword.get(opts, :seed, @run_defaults.seed)
 
     sample_rate =
       opts
       |> Keyword.get(:sample_rate, SampleRate.default())
       |> SampleRate.validate!()
 
-    noise_power = Keyword.get(opts, :noise_power, @default_noise_power)
-    tx_power = Keyword.get(opts, :tx_power, @default_tx_power)
+    noise_power = Keyword.get(opts, :noise_power, @run_defaults.noise_power)
+    tx_power = Keyword.get(opts, :tx_power, @run_defaults.tx_power)
 
     render_opts =
       [
@@ -178,7 +186,7 @@ defmodule Chronos.SimFrame do
         noise_power: noise_power,
         seed: effective_seed(seed, tick),
         tx_power: tx_power,
-        link_budget: Keyword.get(opts, :link_budget, :absolute),
+        link_budget: Keyword.get(opts, :link_budget, @run_defaults.link_budget),
         tx_gain_dbi: Keyword.get(opts, :tx_gain_dbi, 0.0),
         rx_gain_dbi: Keyword.get(opts, :rx_gain_dbi, 0.0)
       ] ++
@@ -388,7 +396,7 @@ defmodule Chronos.SimFrame do
   # `absolute_metrics/2` (recomputed from the same paths and opts, so the
   # selection and the displayed readout agree). In the other modes there
   # is no dBm readout, so the SNR is the coherent-gain signal power over
-  # the linear `:noise_power` scalar (`@default_noise_power` when absent):
+  # the linear `:noise_power` scalar (`@run_defaults.noise_power` when absent):
   # a zero/negative noise power means a noise-free link (40.0 dB when
   # there is signal, `nil` when there is none).
   defp estimate_amc_snr_db([], _opts), do: nil
@@ -416,7 +424,7 @@ defmodule Chronos.SimFrame do
         if is_number(noise_dbm), do: rx_dbm - noise_dbm, else: nil
 
       true ->
-        noise_pow = Keyword.get(opts, :noise_power, @default_noise_power)
+        noise_pow = Keyword.get(opts, :noise_power, @run_defaults.noise_power)
 
         cond do
           noise_pow <= 0.0 -> 40.0

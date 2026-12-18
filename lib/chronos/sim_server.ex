@@ -12,19 +12,17 @@ defmodule Chronos.SimServer do
   alias Chronos.Channel.Physics
   import Chronos.Geometry, only: [clamp: 3]
   alias Chronos.Channel.StatisticalTDL
+  alias Chronos.RunState
+  alias Chronos.RunState.Options
   alias Chronos.SampleRate
   alias Chronos.Scenario
   alias Chronos.Scene
   alias Chronos.SimFrame
   alias Chronos.World
 
-  @default_seed 7
-  @default_noise_power 0.01
-  @default_tx_power 10
-  @default_link_budget :absolute
+  @defaults RunState.new()
   @link_budget_modes Chronos.Channel.Physics.link_budget_modes()
   @antenna_gain_keys [:tx_gain_dbi, :rx_gain_dbi]
-  @default_sample_rate SampleRate.default()
   @diffraction_models [:knife_edge, :utd]
   @channel_model_profiles Chronos.Channel.StatisticalTDL.profiles()
   @call_timeout 10_000
@@ -211,9 +209,9 @@ defmodule Chronos.SimServer do
     do: GenServer.call(pid, {:set_noise_figure_db, nf}, @call_timeout)
 
   @doc "Switches to a built-in scenario and resets the tick counter."
-  @spec set_scenario(pid(), Scenario.id()) :: :ok
-  def set_scenario(pid, scenario),
-    do: GenServer.call(pid, {:set_scenario, scenario}, @call_timeout)
+  @spec set_scenario(pid(), Scenario.id(), keyword()) :: :ok
+  def set_scenario(pid, scenario, opts \\ []),
+    do: GenServer.call(pid, {:set_scenario, scenario, opts}, @call_timeout)
 
   @doc """
   Replaces the current world with an edited one (canvas drag commit, #34).
@@ -259,7 +257,7 @@ defmodule Chronos.SimServer do
     state = %{
       tick: tick,
       initial_tick: if(custom_world?, do: tick, else: 0),
-      seed: Keyword.get(opts, :seed, @default_seed),
+      seed: normalize_seed(Keyword.get(opts, :seed)),
       scenario: scenario,
       custom_world: custom_world?,
       baseline_custom_world: custom_world?,
@@ -268,9 +266,9 @@ defmodule Chronos.SimServer do
       initial_world: initial_world,
       bounds: bounds,
       initial_bounds: bounds,
-      noise_power: clamp(Keyword.get(opts, :noise_power, @default_noise_power), 0.0, 1.0),
-      tx_power: clamp(Keyword.get(opts, :tx_power, @default_tx_power), 0, 30),
-      link_budget: normalize_link_budget(Keyword.get(opts, :link_budget, @default_link_budget)),
+      noise_power: clamp(Keyword.get(opts, :noise_power, @defaults.noise_power), 0.0, 1.0),
+      tx_power: clamp(Keyword.get(opts, :tx_power, @defaults.tx_power), 0, 30),
+      link_budget: normalize_link_budget(Keyword.get(opts, :link_budget, @defaults.link_budget)),
       tx_gain_dbi: normalize_antenna_gain(Keyword.get(opts, :tx_gain_dbi)),
       rx_gain_dbi: normalize_antenna_gain(Keyword.get(opts, :rx_gain_dbi)),
       delay_scale: normalize_delay_scale(Keyword.get(opts, :delay_scale)),
@@ -280,19 +278,19 @@ defmodule Chronos.SimServer do
       noise_figure_db:
         normalize_noise_term(
           Keyword.get(opts, :noise_figure_db),
-          Scenario.absolute_noise_opts()[:noise_figure_db],
+          @defaults.noise_figure_db,
           Physics.noise_figure_range()
         ),
       bandwidth_hz:
         normalize_noise_term(
           Keyword.get(opts, :bandwidth_hz),
-          Scenario.absolute_noise_opts()[:bandwidth_hz],
+          @defaults.bandwidth_hz,
           Physics.bandwidth_range()
         ),
       cable_loss_db:
         normalize_noise_term(
           Keyword.get(opts, :cable_loss_db),
-          Physics.default_cable_loss_db(),
+          @defaults.cable_loss_db,
           Physics.cable_loss_range()
         ),
       # Channel passthroughs (WebSocket subscribe parity with POST
@@ -563,10 +561,15 @@ defmodule Chronos.SimServer do
     {:reply, {:error, :invalid_value}, state}
   end
 
-  def handle_call({:set_scenario, scenario}, _from, state) do
+  def handle_call({:set_scenario, scenario, opts}, _from, state) do
     scenario = normalize_scenario(scenario)
     world = Scenario.world(scenario)
     bounds = Scenario.bounds(scenario)
+
+    state =
+      if Keyword.get(opts, :reset_channel?, false),
+        do: %{state | channel_model: nil, delay_scale: @defaults.delay_scale},
+        else: state
 
     reset = %{
       state
@@ -599,29 +602,11 @@ defmodule Chronos.SimServer do
   end
 
   defp render_frame(state) do
+    render_settings = Map.merge(state, Map.new(channel_opts(state)))
+
     frame =
       state.world
-      |> SimFrame.from_world(
-        [
-          tick: state.tick,
-          seed: state.seed,
-          bounds: state.bounds,
-          sample_rate: state.sample_rate,
-          carrier_freq_hz: state.carrier_freq_hz,
-          noise_power: state.noise_power,
-          tx_power: state.tx_power,
-          link_budget: state.link_budget,
-          tx_gain_dbi: state.tx_gain_dbi,
-          rx_gain_dbi: state.rx_gain_dbi,
-          delay_scale: state.delay_scale,
-          modulation: state.modulation,
-          noise_figure_db: state.noise_figure_db,
-          bandwidth_hz: state.bandwidth_hz,
-          cable_loss_db: state.cable_loss_db,
-          max_bounces: state.max_bounces,
-          diffraction_model: state.diffraction_model
-        ] ++ channel_opts(state)
-      )
+      |> SimFrame.from_world([bounds: state.bounds] ++ RunState.render_opts(render_settings))
       # The live rate the frame was rendered at: the dashboard's PDP bins taps
       # to the receiver's sample grid from this, and the pushed frame carries
       # the rate end-to-end (set_sample_rate/2 -> renderer/NIF -> client).
@@ -719,8 +704,15 @@ defmodule Chronos.SimServer do
   # `Scenario.channel_opts/1` after its render opts.
   defp channel_opts(state) do
     case state.channel_model do
-      nil -> Scenario.channel_opts(state.scenario)
-      model -> [channel_model: model]
+      nil ->
+        Keyword.put_new(
+          Scenario.channel_opts(state.scenario),
+          :channel_model,
+          @defaults.channel_model
+        )
+
+      model ->
+        [channel_model: model]
     end
   end
 
@@ -743,13 +735,20 @@ defmodule Chronos.SimServer do
   defp normalize_max_bounces(value) when is_integer(value) and value >= 1 and value <= 4,
     do: value
 
-  defp normalize_max_bounces(_value), do: 2
+  defp normalize_max_bounces(_value), do: @defaults.max_bounces
 
   defp normalize_diffraction_model(model) when model in @diffraction_models, do: model
-  defp normalize_diffraction_model(_model), do: :knife_edge
+  defp normalize_diffraction_model(_model), do: @defaults.diffraction_model
+
+  defp normalize_seed(value) do
+    case Options.validate_seed_value(value) do
+      {:ok, seed} -> seed
+      {:error, _reason} -> @defaults.seed
+    end
+  end
 
   defp normalize_link_budget(mode) when mode in @link_budget_modes, do: mode
-  defp normalize_link_budget(_mode), do: @default_link_budget
+  defp normalize_link_budget(_mode), do: @defaults.link_budget
 
   # Like the other render options, an invalid start option falls back to the
   # default (0 dBi); runtime changes go through set_*_gain_dbi/2, which reject
@@ -760,7 +759,7 @@ defmodule Chronos.SimServer do
       clamped = clamp(value * 1.0, minimum, maximum)
       if clamped == 0.0, do: 0.0, else: clamped
     else
-      Physics.default_antenna_gain_dbi()
+      @defaults.tx_gain_dbi
     end
   end
 
@@ -776,12 +775,12 @@ defmodule Chronos.SimServer do
     if StatisticalTDL.valid_delay_scale?(value) do
       value * 1.0
     else
-      StatisticalTDL.default_delay_scale()
+      @defaults.delay_scale
     end
   end
 
   defp normalize_carrier_freq(hz) do
-    if Physics.valid_carrier_freq_hz?(hz), do: hz, else: Physics.default_carrier_freq_hz()
+    if Physics.valid_carrier_freq_hz?(hz), do: hz, else: @defaults.carrier_freq_hz
   end
 
   # Like the other render options, an invalid start option falls back to the
@@ -790,12 +789,12 @@ defmodule Chronos.SimServer do
     if SampleRate.valid?(value) do
       value * 1.0
     else
-      @default_sample_rate
+      @defaults.sample_rate
     end
   end
 
   defp normalize_modulation(scheme) when scheme in [:auto, :bpsk, :qpsk, :qam16, :qam64],
     do: scheme
 
-  defp normalize_modulation(_scheme), do: :qpsk
+  defp normalize_modulation(_scheme), do: @defaults.modulation
 end

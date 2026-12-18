@@ -70,7 +70,7 @@ defmodule Chronos.RunState do
   end
 
   @doc "Returns identical options for session and headless frame rendering."
-  def render_opts(%__MODULE__{} = state) do
+  def render_opts(state) when is_map(state) do
     for key <- @render_keys, do: {key, Map.fetch!(state, key)}
   end
 

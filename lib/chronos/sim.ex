@@ -36,7 +36,7 @@ defmodule Chronos.Sim do
     # In :absolute mode the injected noise is the readout's thermal floor in
     # the sample linear domain; otherwise the raw legacy :noise_power scalar.
     noise_power = Physics.render_noise_power(opts)
-    seed = Keyword.get(opts, :seed, 1)
+    seed = Keyword.get(opts, :seed, Chronos.RunState.Options.default_seed())
     receivers = World.nodes_by_type(world, :rx)
 
     :telemetry.span(
