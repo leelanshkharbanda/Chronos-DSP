@@ -18,13 +18,22 @@ case System.get_env("SCENE_DIR") do
 end
 
 headless? = System.get_env("CHRONOS_HEADLESS") == "1"
+desktop? = not headless? and System.get_env("CHRONOS_DESKTOP") == "1"
+
+if desktop? do
+  config :chronos, runtime_env: "desktop", require_nif: true
+  # The bundled launcher supplies private state and a fixed loopback listener.
+  config :chronos, ChronosWeb.Endpoint, server: false
+  # Do not log local paths, request parameters, or launch grants.
+  config :logger, level: :none
+end
 
 if headless? do
   config :chronos, :require_nif, config_env() == :prod
   config :chronos, ChronosWeb.Endpoint, server: false
 end
 
-if config_env() == :prod and not headless? do
+if config_env() == :prod and not headless? and not desktop? do
   # ---------------------------------------------------------------------------
   # Environment helpers
   #
@@ -325,7 +334,7 @@ if config_env() == :prod and not headless? do
   config :logger, level: log_level
 end
 
-if config_env() != :prod and not headless? do
+if config_env() != :prod and not headless? and not desktop? do
   config :chronos, :require_nif, false
 
   # Never force TLS outside production.

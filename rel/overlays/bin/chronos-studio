@@ -1,0 +1,32 @@
+#!/bin/sh
+
+# Control the bundled VM only. No release RPC, daemon or developer tools.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+unset ERL_AFLAGS ERL_ZFLAGS ERL_LIBS ELIXIR_ERL_OPTIONS RELEASE_SYS_CONFIG \
+  RELEASE_NAME RELEASE_VSN RELEASE_VM_ARGS RELEASE_REMOTE_VM_ARGS \
+  RELEASE_BOOT_SCRIPT RELEASE_BOOT_SCRIPT_CLEAN RELEASE_MODE RELEASE_NODE
+release_bin=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
+umask 077
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/chronos-studio.XXXXXXXX") || {
+  echo "chronos-studio: Cannot create a private runtime directory." >&2
+  exit 1
+}
+trap 'rm -rf -- "$scratch"' 0
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+stop() {
+  trap '' INT TERM
+  kill -TERM "$child" 2>/dev/null || :
+  wait "$child"
+  exit "$?"
+}
+
+CHRONOS_DESKTOP=1 CHRONOS_HEADLESS=0 RELEASE_DISTRIBUTION=none \
+  RELEASE_COOKIE=chronos_desktop_no_distribution RELEASE_TMP="$scratch" \
+  ERL_FLAGS='+S 2:2 -start_epmd false' ERL_CRASH_DUMP="$scratch/crash.dump" \
+  "$release_bin/chronos" eval 'Chronos.Desktop.main(System.argv())' "$@" &
+child=$!
+trap stop INT TERM
+wait "$child"

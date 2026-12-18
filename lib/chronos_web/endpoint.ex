@@ -23,9 +23,13 @@ defmodule ChronosWeb.LiveSocket do
   # No `@impl` here: `use Phoenix.LiveView.Socket` also generates `id/1`
   # without an `@impl`, and mixing the two would make the compiler warn.
   def connect(_params, socket, connect_info) do
-    case RateLimitPlug.check_ws_connect(ClientIp.socket_address(connect_info)) do
-      :allow -> {:ok, socket}
-      {:deny, retry_after_ms} -> {:error, {:rate_limited, retry_after_ms}}
+    if ChronosWeb.DesktopAccess.allow_live?(connect_info) do
+      case RateLimitPlug.check_ws_connect(ClientIp.socket_address(connect_info)) do
+        :allow -> {:ok, socket}
+        {:deny, retry_after_ms} -> {:error, {:rate_limited, retry_after_ms}}
+      end
+    else
+      :error
     end
   end
 
@@ -80,6 +84,9 @@ defmodule ChronosWeb.Endpoint do
     ]
   )
 
+  plug(:runtime_session)
+  plug(ChronosWeb.DesktopAccess)
+
   plug(Plug.Static,
     at: "/",
     from: :chronos,
@@ -127,7 +134,6 @@ defmodule ChronosWeb.Endpoint do
   plug(ChronosWeb.ApiParams.RequestPlug)
   plug(Plug.MethodOverride)
   plug(Plug.Head)
-  plug(:runtime_session)
   plug(ChronosWeb.Router)
 
   def runtime_session_options do

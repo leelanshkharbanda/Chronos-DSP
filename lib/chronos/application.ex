@@ -8,9 +8,13 @@ defmodule Chronos.Application do
     children = [
       {Phoenix.PubSub, name: Chronos.PubSub},
       {Chronos.RateLimit, clean_period: :timer.minutes(1)},
-      Chronos.SimSupervisor,
-      ChronosWeb.Endpoint
+      Chronos.SimSupervisor
     ]
+
+    children =
+      if Chronos.Desktop.Session.enabled?(),
+        do: children ++ [Chronos.Desktop.Session, ChronosWeb.Endpoint],
+        else: children ++ [ChronosWeb.Endpoint]
 
     opts = [strategy: :one_for_one, name: Chronos.Supervisor]
     Supervisor.start_link(children, opts)

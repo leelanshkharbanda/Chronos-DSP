@@ -75,12 +75,16 @@ defmodule ChronosWeb.ApiSocket do
     connect_info = Map.get(transport_info, :connect_info, %{})
     ip = ClientIp.socket_address(connect_info)
 
-    case RateLimitPlug.check_ws_connect(ip) do
-      :allow ->
-        {:ok, %{ip: ip}}
+    if Chronos.Desktop.Session.enabled?() do
+      :error
+    else
+      case RateLimitPlug.check_ws_connect(ip) do
+        :allow ->
+          {:ok, %{ip: ip}}
 
-      {:deny, retry_after_ms} ->
-        {:error, {:rate_limited, retry_after_ms}}
+        {:deny, retry_after_ms} ->
+          {:error, {:rate_limited, retry_after_ms}}
+      end
     end
   end
 
