@@ -138,11 +138,13 @@ try {
     if ([IO.Directory]::Exists($namedScenes)) { throw 'Refusing to bundle local named scenes; use a pristine build clone.' }
 
     Start-BuildPhase 'native staged NIF loopback replay and support self-test'
-    try { & (Join-Path $PSScriptRoot 'Test-Release.ps1') -Release $stage }
+    try { & (Join-Path $PSScriptRoot 'Test-Release.ps1') -Release $stage -HostedProof:$VerificationMarkers }
     catch {
         if ($VerificationMarkers) {
+            $failure = $_.Exception
+            . (Join-Path $PSScriptRoot 'HostedProofMarkers.ps1')
+            $studioPhase = $failure.Data['ChronosStagedStudioPhase']
             $known = @{
-                'Windows native DSP/listener check failed.' = 'native DSP and listener startup'
                 'Windows native wall-pair replay failed.' = 'native wall replay process'
                 'Windows replay did not report the expected native tick-7 result.' = 'native wall frame contract'
                 'The packaged wall exercise did not produce the expected path changes.' = 'wall propagation path changes'
@@ -157,7 +159,8 @@ try {
                 'The packaged CLI did not refuse to overwrite its input project.' = 'source project overwrite refusal'
                 'Exclusive publication did not preserve both the candidate and known-good destination.' = 'exclusive NTFS publication'
             }
-            $detail = $known[$_.Exception.Message]
+            $detail = if ($studioPhase -cin $script:HostedStudioCheckPhases) { $studioPhase }
+                else { $known[$failure.Message] }
             if ($detail) { [Console]::Error.WriteLine(('BLOCKED: Windows staged check ' + $detail)) }
         }
         throw

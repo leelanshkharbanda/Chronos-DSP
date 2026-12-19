@@ -25,8 +25,45 @@ $script:HostedPackagePhases = @(
     'native staged NIF loopback replay and support self-test'
     'verified manifest and unsigned ZIP writing'
 )
+# One ordinal map for exact ordinary launcher stderr and its public phase.
+$script:HostedStudioRefusals = [hashtable]::new([StringComparer]::Ordinal)
+foreach ($item in (@{
+    'Cannot start the bundled Windows x64 runtime. Check that this is a complete local Chronos release.' = 'studio check launcher runtime'
+    'Cannot read or create private studio data. Check that the studio data directory is writable and accessible only to your user.' = 'studio check desktop private state'
+    'The bundled crypto runtime did not start. Reinstall the release for your system.' = 'studio check desktop bundled crypto'
+    'The private runtime or native DSP did not start. Use a complete release for your OS and processor.' = 'studio check desktop node or native DSP'
+    'The studio did not start. Check the release and try another local port.' = 'studio check desktop application start'
+    'Cannot verify the private loopback listener.' = 'studio check desktop loopback listener'
+}).GetEnumerator()) { $script:HostedStudioRefusals.Add(('chronos-studio: ' + $item.Key), $item.Value) }
+$script:HostedStudioConditions = @{
+    NoExit = 'studio check exit unavailable'
+    Nonzero = 'studio check nonzero exit'
+    Existing = 'studio check existing listener'
+    Invalid = 'studio check missing or invalid readiness receipt'
+    Occupied = 'studio check port occupied'
+}
+$script:HostedStudioCheckPhases = @($script:HostedStudioRefusals.Values) + @($script:HostedStudioConditions.Values)
+
+function Get-HostedStudioCheckBlocker([int] $Port, $ExitCode, [int] $New, [int] $Existing, [object[]] $Stderr) {
+    $stage = $script:HostedStudioConditions
+    if ($null -eq $ExitCode) { return $stage.NoExit }
+    if ($ExitCode -eq 0) {
+        if ($New -eq 0 -and $Existing -eq 1 -and $Stderr.Count -eq 0) { return $stage.Existing }
+        return $stage.Invalid
+    }
+    if ($ExitCode -eq 1 -and $New -eq 0 -and $Existing -eq 0 -and $Stderr.Count -eq 1 -and
+        $Stderr[0] -is [Management.Automation.ErrorRecord] -and
+        $Stderr[0].FullyQualifiedErrorId -cin @('NativeCommandError', 'NativeCommandErrorMessage')) {
+        $refusal = $Stderr[0].Exception.Message
+        if ($refusal -ceq "chronos-studio: Port $Port is in use by an unverified process. No browser was opened. Retry with --port and a free local port.") {
+            return $stage.Occupied
+        }
+        if ($script:HostedStudioRefusals.ContainsKey($refusal)) { return $script:HostedStudioRefusals[$refusal] }
+    }
+    return $stage.Nonzero
+}
+
 $script:HostedStagedPhases = @(
-    'native DSP and listener startup'
     'native wall replay process'
     'native wall frame contract'
     'wall propagation path changes'
@@ -127,7 +164,7 @@ function Test-HostedProofMarker([string] $Mode, [string] $Line, [switch] $Blocke
         return ($name.Substring('Windows package '.Length) -cin $script:HostedPackagePhases)
     }
     if ($name.StartsWith('Windows staged check ', [StringComparison]::Ordinal)) {
-        return ($name.Substring('Windows staged check '.Length) -cin $script:HostedStagedPhases)
+        return ($name.Substring('Windows staged check '.Length) -cin ($script:HostedStagedPhases + $script:HostedStudioCheckPhases))
     }
     if ($Mode -cne 'Maintained') { return $false }
     return ($Line -ceq $script:HostedProofPrerequisite -or [bool](Read-WindowsCryptoPhase $Line) -or $name -cin @(

@@ -103,3 +103,51 @@ try {
     Assert-Proof SupportStorage 0 @($script:HostedProofTerminal.SupportStorage, $hiddenPass) @() @() $supportFail
     Write-Output 'PASS: public proof protocol rejects unknown text, wrong modes, missing exits, duplicate and false terminal receipts'
 } finally { [IO.Directory]::Delete($tools, $true) }
+
+# Exercise the same staged readiness gate and normal Windows stderr record types.
+$studio = (Get-ScriptAst 'Test-Release.ps1').Find({
+    param($Node) $Node -is [Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -ceq 'Assert-StagedStudioReady'
+}, $false)
+. ([scriptblock]::Create($studio.Extent.Text))
+
+function Native-Stderr([string] $Text, [string] $Id = 'NativeCommandError') {
+    return [Management.Automation.ErrorRecord]::new([Exception]::new($Text), $Id,
+        [Management.Automation.ErrorCategory]::NotSpecified, $null)
+}
+function Assert-StudioFixture($ExitCode, [object[]] $Receipt, [string] $Expected = '', [switch] $Manual) {
+    $failure = $null
+    try { Assert-StagedStudioReady 45678 $ExitCode $Receipt -HostedProof:(-not $Manual) }
+    catch { $failure = $_.Exception }
+    if (-not $Expected -and -not $Manual) {
+        if ($failure) { throw 'Valid staged studio readiness did not pass.' }
+        return
+    }
+    if (-not $failure -or $failure.Message -cne 'Windows native DSP/listener check failed.' -or
+        [string] $failure.Data['ChronosStagedStudioPhase'] -cne $Expected) {
+        throw 'Unexpected staged studio verification classification.'
+    }
+    if ($Expected) {
+        foreach ($mode in 'StockDebug', 'Maintained') {
+            if (-not (Test-HostedProofMarker $mode "BLOCKED: Windows staged check $Expected" -Blocked)) {
+                throw 'Known staged studio verification phase cannot reach the public receipt.'
+            }
+        }
+    }
+}
+
+$fresh = 'Chronos Studio: native DSP ready on http://127.0.0.1:45678 (new).'
+$loopback = 'chronos-studio: Cannot verify the private loopback listener.'
+$unknown = Native-Stderr 'synthetic unexpected runtime stderr'
+Assert-StudioFixture 1 @((Native-Stderr $loopback)) 'studio check desktop loopback listener'
+Assert-StudioFixture 1 @((Native-Stderr $loopback NativeCommandErrorMessage)) 'studio check desktop loopback listener'
+$occupied = 'chronos-studio: Port 45678 is in use by an unverified process. No browser was opened. Retry with --port and a free local port.'
+Assert-StudioFixture 1 @((Native-Stderr $occupied)) 'studio check port occupied'
+Assert-StudioFixture 1 @($unknown) 'studio check nonzero exit'
+Assert-StudioFixture $null @() 'studio check exit unavailable'
+Assert-StudioFixture 0 @($fresh.Replace('(new)','(existing)')) 'studio check existing listener'
+Assert-StudioFixture 0 @($fresh.Replace('45678','45679')) 'studio check missing or invalid readiness receipt'
+Assert-StudioFixture 0 @($fresh, $unknown) 'studio check missing or invalid readiness receipt'
+Assert-StudioFixture 0 @($fresh, $fresh) 'studio check missing or invalid readiness receipt'
+Assert-StudioFixture 0 @('harmless fixture stdout', $fresh)
+Assert-StudioFixture 1 @((Native-Stderr $loopback)) -Manual
+Write-Output 'PASS: staged studio readiness requires a clean native result and reports only fixed hosted phases'

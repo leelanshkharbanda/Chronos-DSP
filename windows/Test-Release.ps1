@@ -1,10 +1,23 @@
-param([Parameter(Mandatory=$true)][string] $Release)
+param([Parameter(Mandatory=$true)][string] $Release, [switch] $HostedProof)
 $ErrorActionPreference = 'Stop'
+if ($HostedProof) { . (Join-Path $PSScriptRoot 'HostedProofMarkers.ps1') }
 $Release = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Release)
 $studio = Join-Path $Release 'bin/ChronosStudio.exe'
 $runner = Join-Path $Release 'bin/ChronosRun.exe'
 $support = Join-Path $Release 'bin/ChronosSupport.exe'
 $project = Join-Path $Release 'examples/open-field-wall.chronos.json'
+
+function Assert-StagedStudioReady([int] $Port, $ExitCode, [object[]] $Receipt, [switch] $HostedProof) {
+    $ready = "Chronos Studio: native DSP ready on http://127.0.0.1:$Port"
+    $new = @($Receipt | Where-Object { $_ -is [string] -and $_ -ceq "$ready (new)." }).Count
+    $existing = @($Receipt | Where-Object { $_ -is [string] -and $_ -ceq "$ready (existing)." }).Count
+    $stderr = @($Receipt | Where-Object { $_ -isnot [string] })
+    if ($null -ne $ExitCode -and $ExitCode -eq 0 -and $new -eq 1 -and $existing -eq 0 -and $stderr.Count -eq 0) { return }
+
+    $failure = [InvalidOperationException]::new('Windows native DSP/listener check failed.')
+    if ($HostedProof) { $failure.Data['ChronosStagedStudioPhase'] = Get-HostedStudioCheckBlocker $Port $ExitCode $new $existing $stderr }
+    throw $failure
+}
 
 # Reserve and release a loopback port. If another process wins the race,
 # the existing-instance/failed result is rejected rather than counted.
@@ -12,10 +25,19 @@ $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $probe.Start()
 $port = $probe.LocalEndpoint.Port
 $probe.Stop()
-$ready = & $studio --check --port $port
-if ($LASTEXITCODE -ne 0 -or ($ready -join "\n") -notmatch 'native DSP ready.*\(new\)') {
-    throw 'Windows native DSP/listener check failed.'
+$policy = $ErrorActionPreference
+$previousExit = $global:LASTEXITCODE
+try {
+    $ErrorActionPreference = 'Continue'
+    # Native invocation updates the global slot even when called from a script.
+    $global:LASTEXITCODE = $null
+    $receipt = @(& $studio --check --port $port 2>&1)
+    $studioExit = $global:LASTEXITCODE
+} finally {
+    $global:LASTEXITCODE = $previousExit
+    $ErrorActionPreference = $policy
 }
+Assert-StagedStudioReady $port $studioExit $receipt -HostedProof:$HostedProof
 
 $cases = @{}
 foreach ($variant in @('baseline', 'concrete-wall')) {
