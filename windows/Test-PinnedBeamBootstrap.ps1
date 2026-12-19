@@ -39,7 +39,7 @@ function Invoke-Checked([string] $Command, [string[]] $Arguments) {
 try {
     Require ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
         $env:GITHUB_REPOSITORY -ceq 'leelanshkharbanda/Chronos-DSP' -and
-        $env:GITHUB_REF -ceq 'refs/heads/wayfinder/implementation' -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
+        $env:GITHUB_REF -ceq 'refs/heads/wayfinder/implementation' -and $env:GITHUB_EVENT_NAME -ceq 'workflow_dispatch' -and
         $env:RUNNER_OS -ceq 'Windows' -and $env:RUNNER_ARCH -ceq 'X64' -and
         $PSVersionTable.PSVersion.Major -eq 5 -and $PSVersionTable.PSVersion.Minor -eq 1 -and
         [Environment]::Is64BitProcess) 'Only the disposable Windows x64 verification job is allowed.'

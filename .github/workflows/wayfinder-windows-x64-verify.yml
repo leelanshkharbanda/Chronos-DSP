@@ -1,18 +1,7 @@
 name: Wayfinder Windows x64 verification
 
 on:
-  push:
-    branches: [wayfinder/implementation]
-    paths:
-      - .github/workflows/wayfinder-windows-x64-verify.yml
-      - windows/**
-      - priv/windows/**
-      - lib/chronos/desktop.ex
-      - lib/chronos/desktop/**
-      - lib/chronos/platform/**
-      - .tool-versions
-      - mix.lock
-      - native/chronos_dsp/Cargo.lock
+  workflow_dispatch:
 
 permissions:
   contents: read
