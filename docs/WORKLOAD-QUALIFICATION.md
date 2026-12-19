@@ -362,3 +362,29 @@ All 62 received advancing frames had distinct confirmed draws, with no skipped, 
 The three actual same-process sweeps resumed to 768 successful rows and retained their ordered partial results. A separate 326 ms stall showed the slow cue and recovered four consecutive ticks and one Step; it is excluded from the ordinary intervals.
 No trial failed or recorded a page exception, attempted off-origin page request or forced shutdown. Peak sampled process-group RSS was 144.1 MiB app and 998.7 MiB Chromium (50 samples after first draw); the app group was at zero after exit. This short trial does not measure a ≥60 s memory plateau.
 These figures apply only to this installed package and headless VM. Canvas acknowledgement is not physical display latency, and the harness does not qualify the default browser opener, a signed installer, a Windows build, or supported workload limits.
+
+## Installed Apple silicon successor, interrupted soak
+
+On 19 December 2026, the side-by-side unsigned 3.2.0 trial at exact source
+`c8f688747e1817116beceb90bc8a7ebcf972e3e4` ran on the MacBook Air M2
+(8 cores, 16 GiB, macOS 27.2.1 build 26B131). The `soak` profile used the
+native arm64 release launcher, a private loopback context, and pinned
+headless Chromium 159.0.8154.6.
+
+The dense case completed four one-minute windows (240.17 s). The browser
+received 2,377 advancing LiveView events with no skipped, duplicate, or
+mistimed ticks. Each Pause held for 350 ms, then one Step advanced the
+tick exactly once. Per-window delivery medians were 100.2–100.6 ms and
+p95s were 102.9–106.0 ms. The longest delivery interval was 184.5 ms.
+Pause took 53.4–76.5 ms, and recovery Step took 47.4–48.7 ms. Delivery
+intervals measure browser events, not physical display latency.
+
+The external safety guard stopped the trial after 263.02 s, including
+warm-up and teardown. Three successive checks of the host's one-minute
+load read 9.09, 7.67, and 6.48, above the preset threshold of 6. The
+guard found no remaining test processes after shutdown. The journal
+covers only the completed windows. There was no minute-ten sweep, final
+report, run-wide RSS peak, or completed 30-minute Mac trial. The separate
+completed Linux soak used an earlier build in a VM. It does not fill the
+Mac evidence gap or qualify Windows, signed installers, or supported
+workload sizes.
