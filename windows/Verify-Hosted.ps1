@@ -117,9 +117,17 @@ function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) 
         }
 
         if ($supportStorage) {
-            if ($null -ne $exitCode -and $exitCode -ne 0 -and $blockedCount -eq 1) {
-                $fixed = @(foreach ($line in $blocked.Keys) { Read-SupportStorageMarker $line })
-                if ($fixed.Count -eq 1) { throw $fixed[0] }
+            if ($null -ne $exitCode -and $exitCode -ne 0 -and $stdoutCount -eq 0 -and $blockedCount -eq 1) {
+                switch -CaseSensitive (@($blocked.Keys)[0]) {
+                    'BLOCKED: host preflight' { throw 'BLOCKED: standard-user private support storage host preflight' }
+                    'BLOCKED: standard-user private support storage' {
+                        throw 'BLOCKED: standard-user private support storage helper completion'
+                    }
+                    default {
+                        $fixed = Read-SupportStorageMarker $_
+                        if ($fixed) { throw $fixed }
+                    }
+                }
             }
             if ($null -eq $exitCode -or $exitCode -ne 0 -or $terminalCount -ne 1 -or
                 $stdoutCount -ne 1 -or $blocked.Count -ne 0) {

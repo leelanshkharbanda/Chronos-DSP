@@ -99,6 +99,10 @@ try {
     $support = 'BLOCKED: standard-user private support storage private creation denied'
     $supportFail = 'BLOCKED: standard-user private support storage missing or invalid completion marker'
     Assert-Proof SupportStorage 1 @() @($support, "$support suffix") @() $support
+    $supportGeneric = 'BLOCKED: standard-user private support storage'
+    Assert-Proof SupportStorage 1 @() @($supportGeneric) @() "$supportGeneric helper completion"
+    Assert-Proof SupportStorage 1 @() @('BLOCKED: host preflight') @() "$supportGeneric host preflight"
+    Assert-Proof SupportStorage 1 @($script:HostedProofTerminal.SupportStorage) @('BLOCKED: host preflight') @() $supportFail
     Assert-Proof SupportStorage 1 @() @($support, $support) @() $supportFail
     Assert-Proof SupportStorage 0 @($script:HostedProofTerminal.SupportStorage, $hiddenPass) @() @() $supportFail
     Write-Output 'PASS: public proof protocol rejects unknown text, wrong modes, missing exits, duplicate and false terminal receipts'
