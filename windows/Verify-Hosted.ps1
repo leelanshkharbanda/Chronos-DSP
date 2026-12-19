@@ -80,7 +80,7 @@ function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) 
         }
         if ($supportStorage) {
             try { $finished = $process.WaitForExit(60000) }
-            catch { throw 'BLOCKED: standard-user private support storage missing or invalid completion marker' }
+            catch { throw 'BLOCKED: standard-user private support storage controller wait unavailable' }
             if (-not $finished) {
                 try {
                     & (Join-Path $system 'taskkill.exe') /PID $process.Id /T /F 2>&1 | Out-Null
@@ -92,6 +92,9 @@ function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) 
 
         $exitCode = $null
         try { $exitCode = $process.ExitCode } catch {}
+        if ($supportStorage -and $null -eq $exitCode) {
+            throw 'BLOCKED: standard-user private support storage controller exit unavailable'
+        }
         $terminalCount = 0
         $stdoutCount = 0
         $progress = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -117,7 +120,7 @@ function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) 
         }
 
         if ($supportStorage) {
-            if ($null -ne $exitCode -and $exitCode -ne 0 -and $stdoutCount -eq 0 -and $blockedCount -eq 1) {
+            if ($exitCode -ne 0 -and $stdoutCount -eq 0 -and $blockedCount -eq 1) {
                 switch -CaseSensitive (@($blocked.Keys)[0]) {
                     'BLOCKED: host preflight' { throw 'BLOCKED: standard-user private support storage host preflight' }
                     'BLOCKED: standard-user private support storage' {
@@ -129,7 +132,7 @@ function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) 
                     }
                 }
             }
-            if ($null -eq $exitCode -or $exitCode -ne 0 -or $terminalCount -ne 1 -or
+            if ($exitCode -ne 0 -or $terminalCount -ne 1 -or
                 $stdoutCount -ne 1 -or $blocked.Count -ne 0) {
                 throw 'BLOCKED: standard-user private support storage missing or invalid completion marker'
             }

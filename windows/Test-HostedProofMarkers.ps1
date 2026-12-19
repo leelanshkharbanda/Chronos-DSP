@@ -30,14 +30,19 @@ function Start-Process {
     [IO.File]::WriteAllLines($RedirectStandardError, [string[]] $script:MockErr)
     $process = [pscustomobject]@{ ExitCode = $script:MockExitCode }
     Add-Member -InputObject $process -MemberType ScriptMethod -Name Dispose -Value {}
-    Add-Member -InputObject $process -MemberType ScriptMethod -Name WaitForExit -Value { param($Timeout); return $true }
+    Add-Member -InputObject $process -MemberType ScriptMethod -Name WaitForExit -Value {
+        param($Timeout)
+        if ($Timeout -ne 60000 -or $script:MockWaitUnavailable) { throw 'Synthetic wait unavailable.' }
+        return $true
+    }
     return $process
 }
 function Assert-Proof([string] $Mode, $ExitCode, [string[]] $Stdout, [string[]] $Stderr, [string[]] $Public,
-    [string] $ErrorText = '', [switch] $Fallback) {
+    [string] $ErrorText = '', [switch] $Fallback, [switch] $WaitUnavailable) {
     $script:MockOut = $Stdout
     $script:MockErr = $Stderr
     $script:MockExitCode = $ExitCode
+    $script:MockWaitUnavailable = $WaitUnavailable.IsPresent
     $reported = [Collections.Generic.List[string]]::new()
     $failure = $null
     try {
@@ -69,7 +74,10 @@ try {
         Assert-Proof $mode 0 @($terminal) @($hiddenBlock) @($terminal)
         Assert-Proof $mode 0 @($terminal, $terminal) @() $blocker $fixed
         Assert-Proof $mode 1 @($terminal, $hiddenPass) @($hiddenBlock) $blocker $fixed
-        Assert-Proof $mode $null @($terminal) @() $blocker $fixed
+        $noExit = if ($mode -ceq 'SupportStorage') {
+            'BLOCKED: standard-user private support storage controller exit unavailable'
+        } else { $fixed }
+        Assert-Proof $mode $null @($terminal) @() $blocker $noExit
         Assert-Proof $mode 0 @($hiddenPass, ($terminal + ' innocent suffix'), $wrongTerminal) @($hiddenBlock) $blocker $fixed
     }
 
@@ -106,6 +114,10 @@ try {
     $supportFail = 'BLOCKED: standard-user private support storage missing or invalid completion marker'
     Assert-Proof SupportStorage 1 @() @($support, "$support suffix") @() $support
     $supportGeneric = 'BLOCKED: standard-user private support storage'
+    Assert-Proof SupportStorage 0 @($script:HostedProofTerminal.SupportStorage) @() @() "$supportGeneric controller wait unavailable" -WaitUnavailable
+    foreach ($receipt in "$supportGeneric controller wait unavailable", "$supportGeneric controller exit unavailable") {
+        if ((Read-SupportStorageMarker $receipt -Controller) -cne $receipt) { throw 'Controller classification cannot reach the public receipt.' }
+    }
     Assert-Proof SupportStorage 1 @() @($supportGeneric) @() "$supportGeneric helper completion"
     Assert-Proof SupportStorage 1 @() @('BLOCKED: host preflight') @() "$supportGeneric host preflight"
     Assert-Proof SupportStorage 1 @($script:HostedProofTerminal.SupportStorage) @('BLOCKED: host preflight') @() $supportFail

@@ -19,6 +19,8 @@ $script:SupportStorageControllerPhases = @(
     'host preflight',
     'helper completion',
     'controller launch',
+    'controller wait unavailable',
+    'controller exit unavailable',
     'controller timeout',
     'missing or invalid completion marker'
 )
