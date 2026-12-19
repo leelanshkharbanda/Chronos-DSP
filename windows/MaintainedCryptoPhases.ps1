@@ -82,10 +82,11 @@ function Read-WindowsCryptoWorkerResult([Nullable[int]] $ExitCode, [string] $Out
         if ($reported.Count -ne 1) { throw }
         $lines = @()
     }
+    $failurePhase = if ($reported.Count -eq 1) { $reported[0] }
+    elseif ($failed) { 'native crypto worker exit with no fixed phase' }
     return @{
-        FailurePhase = if ($reported.Count -eq 1) { $reported[0] }
-            elseif ($failed) { 'native crypto worker exit with no fixed phase' }
-        MakeVerified = [Array]::IndexOf($lines, $script:WindowsCryptoMakeMarker) -ge 0
-        Completed = -not $failed -and [Array]::IndexOf($lines, $CompletionMarker) -ge 0
+        FailurePhase = $failurePhase
+        MakeVerified = ([Array]::IndexOf($lines, $script:WindowsCryptoMakeMarker) -ge 0)
+        Completed = (-not $failed -and [Array]::IndexOf($lines, $CompletionMarker) -ge 0)
     }
 }
