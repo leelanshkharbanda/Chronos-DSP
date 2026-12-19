@@ -67,8 +67,8 @@ increasing tick 7–17 and sample-index order, real before imaginary, receiver
    unpacking. The build identifier in the report is not a Git revision.
 2. Test the local endpoint with loopback available and external networking
    blocked. Open `/studio`, follow the lab link, confirm **Paused** and
-   **Native NIF**, and start a fresh session for the participant. This checkpoint
-   is a source/release trial, not a clean installer. Follow the build's actual
+   **Native engine**, and start a fresh session for the participant. This is
+   a source/release trial, not a clean installer. Follow the build's actual
    launch instructions; see the [desktop trial](../../DESKTOP-TRIAL.md). If only
    the workbench opens or the engine is a fallback, mark setup blocked.
 3. Give one student and one engineer independent sessions. Use a local record
@@ -81,7 +81,8 @@ Setup card (one per run):
 
 ```text
 Local studio origin: ___________________  Normal stop command, if any: ______________
-Absolute path to runner: _______________  Absolute path to project: __________________
+Absolute path to runner: _______________  Absolute path to control project: ___________
+Private transfer method: _______________
 Use: regular / keyboard-only with Top-down  (select one)
 If a stage stops responding, note what happened before trying another view.
 ```
@@ -201,7 +202,8 @@ Elapsed minutes: ____________  Native badge + CLI provenance: __
 2. Added only the one wall, no tick or settings change: ________
 3. Recorded path changes, both values and units for each: ______
 4. Explained why summing path powers differs from the noisy block: __
-5. Used Undo and verified baseline restored at the same tick: __
+5. Used Undo wall in the guided lab and verified the baseline
+   was restored at the same tick: ______________________________
 6. Saved/exported own cases, imported on second installation and
    showed both tick-7 captures have matching settings: ________
 7. Replayed both own cases natively through tick 17 on both installations
