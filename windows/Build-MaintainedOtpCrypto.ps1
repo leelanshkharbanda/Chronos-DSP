@@ -120,46 +120,79 @@ try {
 }
 if (-not $Worker) {
     $process = $null
+    $guardOutput = $null
     try {
         $phase = 'fresh private crypto workspace'
         Initialize-PrivateDirectory $WorkRoot
         Require (@(Get-ChildItem -LiteralPath $WorkRoot -Force).Count -eq 0) 'Use an empty crypto work folder.'
         $out = Join-Path $WorkRoot 'worker.out'
         $err = Join-Path $WorkRoot 'worker.err'
-        $arguments = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', "`"$PSCommandPath`"",
-            '-OtpRoot', "`"$OtpRoot`"", '-OtpSourceArchive', "`"$OtpSourceArchive`"",
-            '-OpenSslSourceArchive', "`"$OpenSslSourceArchive`"", '-WorkRoot', "`"$WorkRoot`"",
-            '-OutputRoot', "`"$OutputRoot`"", '-VcRedist', "`"$VcRedist`"", '-Worker')
-        if ($PreflightOnly) { $arguments += '-PreflightOnly' }
-        $phase = 'native crypto worker launch'
-        $process = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell/v1.0/powershell.exe') `
-            -ArgumentList ($arguments -join ' ') -WorkingDirectory $WorkRoot -NoNewWindow -PassThru `
-            -RedirectStandardOutput $out -RedirectStandardError $err
-        $timeout = if ($PreflightOnly) { 30000 } else { 900000 }
-        $phase = 'native crypto worker deadline'
-        if (-not $process.WaitForExit($timeout)) {
-            & (Join-Path $system 'taskkill.exe') /PID $process.Id /T /F 2>&1 | Out-Null
-            throw 'Windows crypto build timed out.'
+        $targets = @($OutputRoot)
+        if ($PreflightOnly) {
+            $phase = 'native crypto worker protected-input fixture'
+            $imports = @('MaintainedCryptoPhases.ps1', '../priv/windows/Security.ps1', 'Package.ps1', 'Stage-MsysGnuMake.ps1')
+            foreach ($file in @($PSCommandPath) + @($imports | ForEach-Object { Join-Path $PSScriptRoot $_ })) {
+                $syntaxErrors = $null
+                [void][Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$syntaxErrors)
+                Require ($syntaxErrors.Count -eq 0) 'The native worker source did not parse.'
+            }
+            $guardOutput = Join-Path $private ('worker-boundary-' + [Guid]::NewGuid().ToString('N'))
+            Initialize-PrivateDirectory $guardOutput
+            $targets = @($guardOutput, $OutputRoot)
         }
-        $phase = 'native crypto worker result files'
         $marker = if ($PreflightOnly) { 'PASS: Windows maintained crypto native prerequisites' }
             else { 'PASS: Windows OTP 28.3.1 maintained OpenSSL 3.5.10 native crypto KAT' }
-        $result = Read-WindowsCryptoWorkerResult $process.ExitCode $out $err $marker -WorkerEntryMarker $workerEntryMarker
-        if ($result.MakeVerified) { Write-Output $script:WindowsCryptoMakeMarker }
-        if ($result.FailurePhase) {
-            $phase = $result.FailurePhase
-            throw 'Windows maintained crypto worker failed.'
+        foreach ($target in $targets) {
+            $guardCheck = $target -ceq $guardOutput
+            $arguments = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', "`"$PSCommandPath`"",
+                '-OtpRoot', "`"$OtpRoot`"", '-OtpSourceArchive', "`"$OtpSourceArchive`"",
+                '-OpenSslSourceArchive', "`"$OpenSslSourceArchive`"", '-WorkRoot', "`"$WorkRoot`"",
+                '-OutputRoot', "`"$target`"", '-VcRedist', "`"$VcRedist`"", '-Worker')
+            if ($PreflightOnly) { $arguments += '-PreflightOnly' }
+            if (-not $guardCheck) { $phase = 'native crypto worker launch' }
+            $process = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell/v1.0/powershell.exe') `
+                -ArgumentList ($arguments -join ' ') -WorkingDirectory $WorkRoot -NoNewWindow -PassThru `
+                -RedirectStandardOutput $out -RedirectStandardError $err
+            $timeout = if ($PreflightOnly) { 30000 } else { 900000 }
+            if (-not $guardCheck) { $phase = 'native crypto worker deadline' }
+            if (-not $process.WaitForExit($timeout)) {
+                & (Join-Path $system 'taskkill.exe') /PID $process.Id /T /F 2>&1 | Out-Null
+                throw 'Windows crypto build timed out.'
+            }
+            if (-not $guardCheck) { $phase = 'native crypto worker result files' }
+            $exitCode = $process.ExitCode
+            $result = Read-WindowsCryptoWorkerResult $exitCode $out $err $marker -WorkerEntryMarker $workerEntryMarker
+            if ($guardCheck) {
+                $refusal = 'protected crypto input paths'
+                $lines = @(Get-Content -LiteralPath $out)
+                Require ($exitCode -eq 1 -and $result.FailurePhase -ceq $refusal -and $lines.Count -eq 2 -and
+                    [string]::Equals($lines[0], $workerEntryMarker, [StringComparison]::Ordinal) -and
+                    [string]::Equals($lines[1], ('BLOCKED: Windows crypto ' + $refusal), [StringComparison]::Ordinal) -and
+                    @(Get-Content -LiteralPath $err).Count -eq 0) 'The native worker did not give the expected fixture refusal.'
+                $process.Dispose()
+                $process = $null
+                Write-Output $script:WindowsCryptoInputFixtureMarker
+                continue
+            }
+            if ($result.MakeVerified) { Write-Output $script:WindowsCryptoMakeMarker }
+            if ($result.FailurePhase) {
+                $phase = $result.FailurePhase
+                throw 'Windows maintained crypto worker failed.'
+            }
+            $phase = 'native crypto worker completion marker'
+            Require ($result.Completed -and ($PreflightOnly -or [IO.Directory]::Exists($verified))) 'Expected the fixed successful crypto marker.'
+            $phase = 'verified private crypto candidate activation'
+            if (-not $PreflightOnly) { [IO.Directory]::Move($verified, $OutputRoot) }
+            Write-Output $marker
         }
-        $phase = 'native crypto worker completion marker'
-        Require ($result.Completed -and ($PreflightOnly -or [IO.Directory]::Exists($verified))) 'Expected the fixed successful crypto marker.'
-        $phase = 'verified private crypto candidate activation'
-        if (-not $PreflightOnly) { [IO.Directory]::Move($verified, $OutputRoot) }
-        Write-Output $marker
     } catch {
         Write-WindowsCryptoBlocker $phase
         throw
     } finally {
         if ($null -ne $process) { $process.Dispose() }
+        if ($guardOutput -and [IO.Directory]::Exists($guardOutput)) {
+            try { [IO.Directory]::Delete($guardOutput) } catch { } # Disposable verifier also cleans its private root.
+        }
     }
     return
 }

@@ -106,6 +106,7 @@ $script:HostedBuildBlockers = @(
 $script:HostedProgressMarkers = @{
     BeamTools = @('PASS: Hex 2.8.0 compiled from official source, loaded Hex.State, and native Rebar 3.25.1 ran on OTP 28.3.1')
     Maintained = @(
+        $script:WindowsCryptoInputFixtureMarker
         'PASS: Windows maintained crypto native prerequisites'
         'PASS: Windows verified isolated MSYS2 GNU Make 4.4.1'
         'PASS: Windows OTP 28.3.1 maintained OpenSSL 3.5.10 native crypto KAT'

@@ -3,6 +3,7 @@ $script:WindowsCryptoPhases = @(
     'protected hosted Windows x64 crypto driver',
     'protected crypto input paths',
     'fresh private crypto workspace',
+    'native crypto worker protected-input fixture',
     'native crypto worker launch',
     'native crypto worker deadline',
     'native crypto worker result files',
@@ -50,6 +51,7 @@ $script:WindowsCryptoPhases = @(
     'maintained Windows runtime KAT and restart'
 )
 
+$script:WindowsCryptoInputFixtureMarker = 'PASS: Windows native crypto worker returned a protected-input refusal with an existing private output'
 $script:WindowsCryptoMakeMarker = 'PASS: Windows verified isolated MSYS2 GNU Make 4.4.1'
 
 function Find-WindowsCryptoPhase([string] $Name) {
