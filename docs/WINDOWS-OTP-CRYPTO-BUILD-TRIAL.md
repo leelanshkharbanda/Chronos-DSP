@@ -97,6 +97,32 @@ its bounded wait but could not read the exit status. All three runs failed
 without uploaded artifacts. No native I/Q replay, install or signing was
 verified, and the stock diagnostic remains nonredistributable.
 
+### Windows runs 10 to 12
+
+[Run 10](https://github.com/leelanshkharbanda/Chronos-DSP/actions/runs/50461849075)
+(`128d7d8a1ac7fe9d46613e5c387f162c673fa5c6`) observed `timeout/refused`
+in the released-port OTP probe. The storage controller obtained an exit
+status, but the shared-fixture verification failed. The stock staged
+check again reported `studio check port occupied`; no package resulted.
+
+[Run 11](https://github.com/leelanshkharbanda/Chronos-DSP/actions/runs/50464257067)
+(`12b205f2a2c282dd938834a594e52cc207f75680`) passed the separate
+standard-user NTFS helper checks: exact private bytes, protected ACL,
+existing-file preservation and shared-folder refusal. The then-required
+released-port probe saw `timeout/timeout`, so app staging did not start.
+
+[Run 12](https://github.com/leelanshkharbanda/Chronos-DSP/actions/runs/50465409323)
+(`8abfa0b40708747c8fe4e4682bfc25e0397191f5`) repeated the helper pass and
+recorded `timeout/timeout` as an observation. The maintained protected-input
+fixture failed before source transfer. Stock app/Rustler compilation, ERTS
+assembly, signed CRTs and launcher staging passed. The staged self-test
+failed without a more specific receipt; no bind, native I/Q replay or
+installed lifecycle was verified. All three runs failed with zero
+artifacts. Installed support save remains disabled and stock OTP is
+not approved for distribution.
+
+Windows qualification is deferred. [Commit `6db627c`](https://github.com/leelanshkharbanda/Chronos-DSP/commit/6db627c5d474402a165de7f1ce6e20b66cf70f0c) removed automatic runs on pushes; future manual dispatch requires registering the workflow on the default branch.
+
 ## Keep the headers, ERTS and Erlang modules on one pin
 
 Verify the public archives before extracting them into a new disposable
