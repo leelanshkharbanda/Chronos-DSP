@@ -265,6 +265,9 @@ try {
     Write-Output 'PASS: pinned native tool layout with one OTP launcher and one Mix entry'
     $env:PATH = $erl[0].Directory.FullName + ';' + $mix[0].Directory.FullName + ';' + $env:PATH
 
+    $phase = 'pinned Windows OTP closed loopback timing'
+    & (Join-Path $PSScriptRoot 'Test-HostedLoopback.ps1') -Erl $erl[0].FullName
+
     $hexSource = Join-Path $tools 'hex-source.tar.gz'
     $rebar = Join-Path $tools 'rebar3'
     $phase = 'official immutable Hex 2.8.0 source download and checksum'

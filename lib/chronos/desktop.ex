@@ -263,7 +263,10 @@ defmodule Chronos.Desktop do
   defp probe(port, secret) do
     nonce = Session.nonce()
 
-    case :gen_tcp.connect(@ip, port, [:binary, active: false], 300) do
+    # Windows can take longer to deliver an explicit refusal on a closed loopback port.
+    connect_timeout = if match?({:win32, _}, :os.type()), do: 2_000, else: 300
+
+    case :gen_tcp.connect(@ip, port, [:binary, active: false], connect_timeout) do
       {:ok, socket} ->
         try do
           with :ok <-
