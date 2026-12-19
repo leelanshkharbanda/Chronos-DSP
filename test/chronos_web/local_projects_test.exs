@@ -81,6 +81,29 @@ defmodule ChronosWeb.LocalProjectsTest do
   end
 
   @tag :tmp_dir
+  test "all projects lists an unavailable entry without hiding a compatible project", %{
+    tmp_dir: dir
+  } do
+    %{cookie: cookie, store: store} = launch(dir)
+    assert {:ok, draft} = Store.new(project(), "Compatible study")
+    assert {:ok, _} = Store.save(store, draft)
+
+    id = String.duplicate("a", 32)
+    unavailable = Path.join(store.root, id)
+    File.mkdir!(unavailable)
+    File.chmod!(unavailable, 0o700)
+    manifest = Path.join(unavailable, "1.commit")
+    File.write!(manifest, Jason.encode!(%{version: 2}))
+    File.chmod!(manifest, 0o600)
+
+    body = html_response(get(local_conn(cookie), "/studio/projects?view=all"), 200)
+    assert body =~ "Unavailable project"
+    assert body =~ "This local format is unsupported"
+    assert body =~ ~s(aria-label="Open Compatible study")
+    refute body =~ "/studio/projects/#{id}"
+  end
+
+  @tag :tmp_dir
   test "review compares autosaved and saved versions, then recovers an independent ID",
        %{tmp_dir: dir} do
     %{cookie: cookie, store: store} = launch(dir)

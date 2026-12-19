@@ -140,8 +140,17 @@ try {
 
   const review = await context.newPage();
   pages.push(review);
-  await review.goto(detail);
+  await review.goto(open("/studio/projects"));
+  await review.getByRole("link", { name: "Recover", exact: true }).press("Enter");
+  await review.getByRole("heading", { name: "Interrupted drafts", exact: true }).waitFor();
+  const reviewDraft = review.getByRole("link", { name: "Review Native wall notebook", exact: true });
+  assert.equal(await reviewDraft.count(), 1, "The accessible link name must say Review, not Open");
+  assert.equal((await reviewDraft.textContent()).trim(), "Review");
+  await reviewDraft.focus();
+  await review.keyboard.press("Enter");
+  await review.waitForURL(detail);
   await review.getByRole("heading", { name: "Compare before recovering" }).waitFor();
+  checks.push("recover-list-label-and-keyboard-activation");
   await review.getByText("Manual checkpoint", { exact: true }).first().waitFor();
   await review.getByText("Interruption test: keep this recoverable", { exact: true }).waitFor();
   await captureMatrix(review, "recovery");
@@ -194,7 +203,9 @@ try {
   await review.goto(open("/studio/projects"));
   const list = review.getByRole("heading", { name: "Recent saves", exact: true });
   await list.waitFor();
-  await review.getByRole("link", { name: "Open Saved as separate", exact: true }).first().click();
+  const openSaved = review.getByRole("link", { name: "Open Saved as separate", exact: true });
+  assert.equal((await openSaved.textContent()).trim(), "Open");
+  await openSaved.press("Enter");
   await awaitText(status(review), /Saved · revision 1/);
   checks.push("recent-saves-and-open");
   assert.deepEqual(errors, []);

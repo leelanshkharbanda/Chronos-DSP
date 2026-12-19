@@ -104,24 +104,27 @@ defmodule ChronosWeb.LocalProjects.Components do
     ~H"""
     <ul class="project-rows">
       <li :for={item <- @items}>
-        <div :if={item.status == :unavailable}>
-          <strong>Unavailable project</strong>
-          <p class="project-muted"><%= item.error.message %></p>
-        </div>
-        <div :if={item.status != :unavailable}>
-          <strong><%= item.name %></strong>
-          <p class="project-muted">
-            <span :if={item.saved_revision}>Saved revision <%= item.saved_revision %></span>
-            <span :if={!item.saved_revision}>Not manually saved</span>
-            <span :if={item.autosave_revision}> · Recovery revision <%= item.autosave_revision %></span>
-          </p>
-        </div>
-        <a
-          :if={item.status != :unavailable}
-          class="project-button"
-          href={if(@recent && !item.autosave_revision, do: bench_path(item.id), else: project_path(item.id))}
-          aria-label={"Open #{item.name}"}
-        ><%= if(item.autosave_revision, do: "Review", else: "Open") %></a>
+        <%= if item.status == :unavailable do %>
+          <div>
+            <strong>Unavailable project</strong>
+            <p class="project-muted"><%= item.error.message %></p>
+          </div>
+        <% else %>
+          <% action = if(item.autosave_revision, do: "Review", else: "Open") %>
+          <div>
+            <strong><%= item.name %></strong>
+            <p class="project-muted">
+              <span :if={item.saved_revision}>Saved revision <%= item.saved_revision %></span>
+              <span :if={!item.saved_revision}>Not manually saved</span>
+              <span :if={item.autosave_revision}> · Recovery revision <%= item.autosave_revision %></span>
+            </p>
+          </div>
+          <a
+            class="project-button"
+            href={if(@recent && !item.autosave_revision, do: bench_path(item.id), else: project_path(item.id))}
+            aria-label={"#{action} #{item.name}"}
+          ><%= action %></a>
+        <% end %>
       </li>
     </ul>
     """
