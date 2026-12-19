@@ -353,3 +353,15 @@ resuming to the same 256 cases. A failed export preserved the 256-case
 checkpoint. All 14 focused tests passed in that candidate. These are
 model and runtime checks, not field calibration or platform
 qualification.
+
+### Installed public-source recheck
+
+On Debian 13.7 x86-64 with Chrome for Testing Headless Shell 159.0.8154.6 and locked Playwright 1.65.2,
+all three Studio sweep modes passed in the built unsigned trial from `c8f688747e1817116beceb90bc8a7ebcf972e3e4`.
+The named West study (0/25 dBm, two seeds each) showed two plotted groups and preserved the relative linear unit;
+JSON and both CSV exports identified the applied powers and stable source. The 32-case configured study matched
+packaged CLI rows and summaries, with 336 raw I/Q pairs per case and both synchronization outcomes.
+Stop/reopen retained 22 rows; a forced write failure kept 190, and resume finished 192 unique rows. Failed-row
+retry preserved other rows, and an incompatible saved model was refused. Both themes at 640 CSS px gave keyboard
+access to the exact table: the BER whisker stopped at zero but its numerical SD was preserved. One group had no plot.
+These checks cover the assembled trial on this VM, not field calibration or wider platform qualification.

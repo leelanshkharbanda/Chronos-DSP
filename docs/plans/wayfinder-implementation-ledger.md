@@ -12,10 +12,11 @@ The latest full unsigned Mac package trial used
 `5ac5f5b4261900adae5906c6a3b337990a0ae1a7`. The latest full unsigned Linux
 trial used `c8f688747e1817116beceb90bc8a7ebcf972e3e4`. The private local Studio and
 [offline CLI](../HEADLESS.md) provide the wall exercise, saved projects,
-modeled RF, exact receiver evidence and resumable studies. Newer
-[compact keyboard editing](../ACCESSIBLE-WORLD-EDITING-CHECK.md) and
-[sweep comparisons](../SWEEPS.md#verified-sweep-receipt) have scoped checks,
-not a new full package qualification.
+modeled RF, exact receiver evidence and resumable studies.
+[Compact keyboard editing](../ACCESSIBLE-WORLD-EDITING-CHECK.md#measured-result)
+and [sweep comparisons](../SWEEPS.md#installed-public-source-recheck) passed
+separate checks on the exact unsigned `c8f6887` Linux package. These checks do
+not establish universal platform support or qualify a signed release.
 
 - **Apple silicon Mac:** the local unsigned [build 5 app trial](../MACOS-TRIAL-INSTALL.md#successor-with-visible-keyboard-comparison-focus)
   passed staged upgrade and rollback, notice collection, native offline
