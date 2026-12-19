@@ -93,3 +93,10 @@ tolerance. Y/Z, concrete material, and tick 0 matched. Pointer preview
 changed the rendered canvas without committing each change before release.
 This does not attest other browser/device combinations, human usability,
 a screen reader at 200% zoom, or universal accessibility.
+
+Separately, `scripts/e2e_comparison_focus.mjs` passed on the installed native
+`c8f6887` trial in fresh, isolated Debian 13.7 x86-64 with Chromium 159.
+At 690 × 418 CSS pixels, both themes returned keyboard focus from Waveform table to
+Step with three unobscured hit points; Enter advanced exactly from tick 7 to 8.
+At 1600 × 1000 the comparison round trip preserved scroll and the 3D camera.
+These CSS viewports are not an actual 200% zoom retest; see the Firefox result above.
