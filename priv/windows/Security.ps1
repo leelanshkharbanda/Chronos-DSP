@@ -31,18 +31,46 @@ function Get-LocalProfile {
 
 function Get-UserSid { [Security.Principal.WindowsIdentity]::GetCurrent().User }
 
-function Assert-PrivateItem([string] $Path) {
-    Assert-NormalPath $Path
-    $acl = Get-Acl -LiteralPath $Path
+function Assert-PrivateAcl([Security.AccessControl.FileSystemSecurity] $Acl) {
     $sid = Get-UserSid
-    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) {
+    if ($Acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) {
         throw 'A Chronos private item is not owned by this Windows account.'
     }
     $allowed = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544') # user, SYSTEM, Administrators
-    foreach ($ace in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+    foreach ($ace in $Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         if ($ace.AccessControlType -eq 'Allow' -and $ace.IdentityReference.Value -notin $allowed) {
             throw 'A Chronos private item allows another Windows account access.'
         }
+    }
+}
+
+function Assert-PrivateItem([string] $Path) {
+    Assert-NormalPath $Path
+    Assert-PrivateAcl (Get-Acl -LiteralPath $Path)
+}
+
+# Use the current account SID at creation; a privileged Windows token can default to a group owner.
+function Open-NewPrivateFile([string] $Path) {
+    Assert-NormalPath $Path
+    $sid = Get-UserSid
+    $acl = [Security.AccessControl.FileSecurity]::new()
+    $acl.SetOwner($sid)
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($owner in @($sid, [Security.Principal.SecurityIdentifier]::new('S-1-5-18'))) {
+        $rule = [Security.AccessControl.FileSystemAccessRule]::new($owner, 'FullControl', 'Allow')
+        $acl.AddAccessRule($rule)
+    }
+    $rights = [Security.AccessControl.FileSystemRights] 'Write, ReadPermissions, Synchronize'
+    $stream = [IO.FileStream]::new($Path, 'CreateNew', $rights, 'None', 4096, 'None', $acl)
+    try {
+        $actual = $stream.GetAccessControl()
+        if (-not $actual.AreAccessRulesProtected) { throw 'A Chronos new private file must have a protected access list.' }
+        Assert-PrivateAcl $actual
+        return $stream
+    } catch {
+        $stream.Dispose()
+        [IO.File]::Delete($Path)
+        throw
     }
 }
 

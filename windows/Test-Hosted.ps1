@@ -101,6 +101,22 @@ try {
             $scratch = Join-Path $profile 'Chronos CI Early NTFS'
             Initialize-PrivateDirectory $scratch
             try {
+                # Ordinary, nonsecret fixture for the desktop launch key creation contract.
+                $phase = 'new private launch file create and reopen'
+                $privateTemp = Join-Path $scratch 'pending 64-byte fixture.txt'
+                $privateFile = Join-Path $scratch 'private 64-byte fixture.txt'
+                $expected = '0' * 64
+                $bytes = [Text.Encoding]::ASCII.GetBytes($expected)
+                $file = Open-NewPrivateFile $privateTemp
+                try { $file.Write($bytes, 0, $bytes.Length); $file.Flush($true) }
+                finally { $file.Dispose() }
+                Assert-PrivateItem $privateTemp
+                [IO.File]::Move($privateTemp, $privateFile)
+                Assert-PrivateItem $privateFile
+                Require ((Get-Acl -LiteralPath $privateFile).AreAccessRulesProtected -and
+                    [IO.File]::ReadAllText($privateFile) -ceq $expected) 'New private fixture owner, protection or bytes mismatch.'
+
+                $phase = 'real NTFS ACL, file identity and replacement'
                 $old = Join-Path $scratch 'same name.txt'
                 $new = Join-Path $scratch 'new name.txt'
                 [IO.File]::WriteAllText($old, 'old')

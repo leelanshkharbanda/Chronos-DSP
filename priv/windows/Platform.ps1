@@ -31,19 +31,22 @@ try {
     if (-not [IO.File]::Exists($key)) {
         $temp = Join-Path $root ('.key-' + [Guid]::NewGuid().ToString('N'))
         $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+        $created = $false
         try {
             $bytes = [byte[]]::new(32)
             $random.GetBytes($bytes)
             $text = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
-            $out = [IO.FileStream]::new($temp, 'CreateNew', 'Write', 'None')
+            $out = Open-NewPrivateFile $temp
+            $created = $true
             try { $out.Write([Text.Encoding]::ASCII.GetBytes($text), 0, 64); $out.Flush($true) }
             finally { $out.Dispose() }
+            Assert-PrivateItem $temp
 
             try { [IO.File]::Move($temp, $key) } # Exclusive publication; a competing first launch can win.
             catch [IO.IOException] { if (-not [IO.File]::Exists($key)) { throw } }
         } finally {
             $random.Dispose()
-            [IO.File]::Delete($temp)
+            if ($created) { [IO.File]::Delete($temp) }
         }
     }
 

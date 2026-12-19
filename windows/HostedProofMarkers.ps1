@@ -114,7 +114,7 @@ $script:HostedProgressMarkers = @{
     )
 }
 $script:HostedBlockers = @{
-    Host = @('native PowerShell and x64 PE', 'real NTFS ACL, file identity and replacement')
+    Host = @('native PowerShell and x64 PE', 'new private launch file create and reopen', 'real NTFS ACL, file identity and replacement')
     Maintained = @(
         'maintained crypto preflight before source transfer'
         'pinned OTP source HTTPS and SHA-256'
