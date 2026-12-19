@@ -13,4 +13,51 @@ foreach ($line in @('BLOCKED: Windows crypto invented message','BLOCKED: Windows
     'BLOCKED: WINDOWS CRYPTO preinstalled MSYS2 gpgv.exe')) {
     if (Read-WindowsCryptoPhase $line) { throw 'An unreviewed diagnostic survived forwarding.' }
 }
+$folder = [IO.Path]::Combine([IO.Path]::GetTempPath(), [Guid]::NewGuid().ToString('N'))
+[void] [IO.Directory]::CreateDirectory($folder)
+try {
+    $out = Join-Path $folder 'worker.out'
+    $err = Join-Path $folder 'worker.err'
+    $label = 'preinstalled native Python'
+    $failure = 'BLOCKED: Windows crypto ' + $label
+    $fallback = 'native crypto worker exit with no fixed phase'
+    $marker = 'PASS: Windows maintained crypto native prerequisites'
+
+    Set-Content -LiteralPath $err -Value $failure -Encoding Ascii
+    $withoutStdout = Read-WindowsCryptoWorkerResult 1 $out $err $marker
+    if ($withoutStdout.FailurePhase -cne $label -or $withoutStdout.Completed -or $withoutStdout.MakeVerified) {
+        throw 'A fixed refusal must survive missing stdout without producing PASS.'
+    }
+
+    Set-Content -LiteralPath $out -Value @($script:WindowsCryptoMakeMarker, $marker) -Encoding Ascii
+    Set-Content -LiteralPath $err -Value 'A routine worker note' -Encoding Ascii
+    $unknown = Read-WindowsCryptoWorkerResult 1 $out $err $marker
+    Set-Content -LiteralPath $err -Value @($failure, 'BLOCKED: Windows crypto preinstalled NASM') -Encoding Ascii
+    $ambiguous = Read-WindowsCryptoWorkerResult 1 $out $err $marker
+    Remove-Item -LiteralPath $err
+    $missing = Read-WindowsCryptoWorkerResult 1 $out $err $marker
+    foreach ($result in @($unknown, $ambiguous, $missing)) {
+        if ($result.FailurePhase -cne $fallback -or $result.Completed -or -not $result.MakeVerified) {
+            throw 'Missing, unrecognized or ambiguous refusals must stay blocked, even with completion output.'
+        }
+    }
+
+    foreach ($exitCode in @($null, -1)) {
+        $withoutSuccessfulExit = Read-WindowsCryptoWorkerResult $exitCode $out $err $marker
+        if ($withoutSuccessfulExit.FailurePhase -cne $fallback -or $withoutSuccessfulExit.Completed) {
+            throw 'Exact completion output cannot replace an observed exit zero.'
+        }
+    }
+
+    $success = Read-WindowsCryptoWorkerResult 0 $out $err $marker
+    if ($success.FailurePhase -or -not $success.Completed -or -not $success.MakeVerified) {
+        throw 'Exact completion with exit zero must preserve both fixed markers.'
+    }
+    Set-Content -LiteralPath $out -Value $script:WindowsCryptoMakeMarker -Encoding Ascii
+    if ((Read-WindowsCryptoWorkerResult 0 $out $err $marker).Completed) {
+        throw 'Exit zero cannot replace a missing completion marker.'
+    }
+} finally {
+    Remove-Item -LiteralPath $folder -Recurse
+}
 Write-Output 'PASS: maintained crypto known controller and worker phases round-trip; unreviewed data does not'

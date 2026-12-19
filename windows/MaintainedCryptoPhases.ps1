@@ -49,14 +49,43 @@ $script:WindowsCryptoPhases = @(
     'maintained Windows runtime KAT and restart'
 )
 
+$script:WindowsCryptoMakeMarker = 'PASS: Windows verified isolated MSYS2 GNU Make 4.4.1'
+
+function Find-WindowsCryptoPhase([string] $Name) {
+    # Array.IndexOf uses ordinal string equality; -cin uses cultural equivalents.
+    $index = [Array]::IndexOf($script:WindowsCryptoPhases, $Name)
+    if ($index -ge 0) { return $script:WindowsCryptoPhases[$index] }
+}
+
 function Read-WindowsCryptoPhase([string] $Line) {
     $prefix = 'BLOCKED: Windows crypto '
     if (-not $Line.StartsWith($prefix, [StringComparison]::Ordinal)) { return }
-    $name = $Line.Substring($prefix.Length)
-    if ($name -cin $script:WindowsCryptoPhases) { return $name }
+    Find-WindowsCryptoPhase ($Line.Substring($prefix.Length))
 }
 
 function Write-WindowsCryptoBlocker([string] $Phase) {
-    if ($Phase -cnotin $script:WindowsCryptoPhases) { $Phase = 'no recognized maintained preflight phase' }
-    [Console]::Error.WriteLine(('BLOCKED: Windows crypto ' + $Phase))
+    $label = Find-WindowsCryptoPhase $Phase
+    if (-not $label) { $label = 'no recognized maintained preflight phase' }
+    [Console]::Error.WriteLine(('BLOCKED: Windows crypto ' + $label))
+}
+
+function Read-WindowsCryptoWorkerResult([Nullable[int]] $ExitCode, [string] $OutputLog, [string] $ErrorLog,
+    [string] $CompletionMarker) {
+    $failed = $null -eq $ExitCode -or $ExitCode -ne 0
+    $reported = @(if ($failed -and [IO.File]::Exists($ErrorLog)) {
+        Get-Content -LiteralPath $ErrorLog -ErrorAction Stop | ForEach-Object { Read-WindowsCryptoPhase $_ }
+    })
+    try {
+        $lines = @(Get-Content -LiteralPath $OutputLog -ErrorAction Stop)
+    } catch {
+        # An unavailable stdout cannot erase a single exact refusal, or supply a PASS.
+        if ($reported.Count -ne 1) { throw }
+        $lines = @()
+    }
+    return @{
+        FailurePhase = if ($reported.Count -eq 1) { $reported[0] }
+            elseif ($failed) { 'native crypto worker exit with no fixed phase' }
+        MakeVerified = [Array]::IndexOf($lines, $script:WindowsCryptoMakeMarker) -ge 0
+        Completed = -not $failed -and [Array]::IndexOf($lines, $CompletionMarker) -ge 0
+    }
 }

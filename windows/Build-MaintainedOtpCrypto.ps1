@@ -128,17 +128,14 @@ if (-not $Worker) {
         $phase = 'native crypto worker result files'
         $marker = if ($PreflightOnly) { 'PASS: Windows maintained crypto native prerequisites' }
             else { 'PASS: Windows OTP 28.3.1 maintained OpenSSL 3.5.10 native crypto KAT' }
-        $lines = @(Get-Content -LiteralPath $out)
-        $makeMarker = 'PASS: Windows verified isolated MSYS2 GNU Make 4.4.1'
-        if ($makeMarker -cin $lines) { Write-Output $makeMarker }
-        if ($process.ExitCode -ne 0) {
-            $phase = 'native crypto worker exit with no fixed phase'
-            $reported = @(Get-Content -LiteralPath $err | ForEach-Object { Read-WindowsCryptoPhase $_ })
-            if ($reported.Count -eq 1) { $phase = $reported[0] }
+        $result = Read-WindowsCryptoWorkerResult $process.ExitCode $out $err $marker
+        if ($result.MakeVerified) { Write-Output $script:WindowsCryptoMakeMarker }
+        if ($result.FailurePhase) {
+            $phase = $result.FailurePhase
             throw 'Windows maintained crypto worker failed.'
         }
         $phase = 'native crypto worker completion marker'
-        Require ($marker -cin $lines -and ($PreflightOnly -or [IO.Directory]::Exists($verified))) 'Expected the fixed successful crypto marker.'
+        Require ($result.Completed -and ($PreflightOnly -or [IO.Directory]::Exists($verified))) 'Expected the fixed successful crypto marker.'
         $phase = 'verified private crypto candidate activation'
         if (-not $PreflightOnly) { [IO.Directory]::Move($verified, $OutputRoot) }
         Write-Output $marker
@@ -220,7 +217,7 @@ try {
     }
     $phase = 'pinned MSYS2 GNU Make'
     $make = Stage-MsysGnuMake $msys $keyring $WorkRoot $system $dumpbin
-    Write-Output 'PASS: Windows verified isolated MSYS2 GNU Make 4.4.1'
+    Write-Output $script:WindowsCryptoMakeMarker
 
     $phase = 'pinned OTP and OpenSSL source hashes'
     SameHash $OtpSourceArchive 'faf7293df4aaf13ae297508597d3f758353b952dcc99dd88483993cd0548ea12'
