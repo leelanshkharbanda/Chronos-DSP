@@ -77,7 +77,15 @@ $script:HostedStagedPhases = @(
     'native CLI replacement'
     'source project overwrite refusal'
     'exclusive NTFS publication'
-)
+) + $script:HostedStudioCheckPhases
+
+function Read-HostedStagedPhase([string] $Name, [switch] $StudioOnly) {
+    $phases = $script:HostedStagedPhases
+    if ($StudioOnly) { $phases = $script:HostedStudioCheckPhases }
+    $index = [Array]::IndexOf($phases, $Name)
+    if ($index -ge 0) { return $phases[$index] }
+}
+
 $script:HostedBuildBlockers = @(
     'Visual C++ x64 compiler discovery and environment'
     'supported Visual Studio x64 CRT directory'
@@ -164,7 +172,7 @@ function Test-HostedProofMarker([string] $Mode, [string] $Line, [switch] $Blocke
         return ($name.Substring('Windows package '.Length) -cin $script:HostedPackagePhases)
     }
     if ($name.StartsWith('Windows staged check ', [StringComparison]::Ordinal)) {
-        return ($name.Substring('Windows staged check '.Length) -cin ($script:HostedStagedPhases + $script:HostedStudioCheckPhases))
+        return [bool](Read-HostedStagedPhase $name.Substring('Windows staged check '.Length))
     }
     if ($Mode -cne 'Maintained') { return $false }
     return ($Line -ceq $script:HostedProofPrerequisite -or [bool](Read-WindowsCryptoPhase $Line) -or $name -cin @(

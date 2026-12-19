@@ -96,6 +96,12 @@ try {
     Assert-Proof StockDebug 0 @($vs, $crt, $phase, $native, "$crt suffix", $vs.Replace('VC145','VC143'), $stock) @() @(
         'PASS: approved Visual Studio x64 VC145 toolset', 'PASS: verified x64 Microsoft Authenticode vcruntime140_1.dll', $phase, $stock)
 
+    $knownStage = 'BLOCKED: Windows staged check native wall replay process'
+    $knownStudio = 'BLOCKED: Windows staged check studio check desktop loopback listener'
+    $unknownStage = 'BLOCKED: Windows staged check synthetic unknown stage'
+    Assert-Proof StockDebug 1 @() @($knownStage, $knownStudio, $unknownStage) @(
+        $knownStage, $knownStudio, 'BLOCKED: Windows StockDebug proof missing successful terminal receipt') 'Windows proof did not complete.'
+
     $support = 'BLOCKED: standard-user private support storage private creation denied'
     $supportFail = 'BLOCKED: standard-user private support storage missing or invalid completion marker'
     Assert-Proof SupportStorage 1 @() @($support, "$support suffix") @() $support

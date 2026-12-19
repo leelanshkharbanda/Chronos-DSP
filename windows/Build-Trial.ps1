@@ -159,8 +159,8 @@ try {
                 'The packaged CLI did not refuse to overwrite its input project.' = 'source project overwrite refusal'
                 'Exclusive publication did not preserve both the candidate and known-good destination.' = 'exclusive NTFS publication'
             }
-            $detail = if ($studioPhase -cin $script:HostedStudioCheckPhases) { $studioPhase }
-                else { $known[$failure.Message] }
+            $detail = Read-HostedStagedPhase $studioPhase -StudioOnly
+            if (-not $detail) { $detail = $known[$failure.Message] }
             if ($detail) { [Console]::Error.WriteLine(('BLOCKED: Windows staged check ' + $detail)) }
         }
         throw
