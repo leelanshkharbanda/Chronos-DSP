@@ -70,6 +70,33 @@ The separate standard-user private support writer had no verified
 completion marker. There is no verified Windows package or supported
 installer; do not distribute the stock trial.
 
+### Windows runs 7 to 9
+
+[Run 7](https://github.com/leelanshkharbanda/Chronos-DSP/actions/runs/50457292272)
+(`3cbb3557fced77d72dfcb0f60e8838a78f34d45a`) stopped before native
+verification: Windows PowerShell 5.1 rejected the receipt hashtable.
+[Commit `a6f097e`](https://github.com/leelanshkharbanda/Chronos-DSP/commit/a6f097eaf826644b949e8bb91db4474c292423cf) fixed that syntax.
+
+[Run 8](https://github.com/leelanshkharbanda/Chronos-DSP/actions/runs/50457556104)
+(`f820962d98677a661edf338d7321b47163d842c2`) assembled the stock diagnostic
+stage after the pinned tools, locked Mix and Cargo checks, tokens, native
+compilation, signed CRT and x64 launcher checks. Its staged check stopped at
+`studio check desktop private state` before I/Q replay or installation.
+The controller could not identify one maintained-worker failure phase,
+and the separate private support writer had no verified completion.
+
+[Run 9](https://github.com/leelanshkharbanda/Chronos-DSP/actions/runs/50459705938)
+(`bebc6a7544687e243bf37e139c6ff1d334cd7c3d`, 17m20s) passed the mandatory
+Host fixture, including protected current-user file creation and reopen.
+The assembled stock stage reported `studio check port occupied`. That
+receipt can mean an unverified peer or a socket error other than connection
+refused; actual port occupancy and root cause were not established. The
+controller confirmed the maintained worker entered its script, but could
+not identify one failure phase before source transfer. The private support controller finished
+its bounded wait but could not read the exit status. All three runs failed
+without uploaded artifacts. No native I/Q replay, install or signing was
+verified, and the stock diagnostic remains nonredistributable.
+
 ## Keep the headers, ERTS and Erlang modules on one pin
 
 Verify the public archives before extracting them into a new disposable
