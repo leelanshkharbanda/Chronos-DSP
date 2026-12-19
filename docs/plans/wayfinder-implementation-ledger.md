@@ -8,8 +8,9 @@ No check is accepted until an evidence link identifies the tested commit, entry 
 
 ## What can be tried now
 
-The latest full unsigned Mac and Linux package trials used
-`5ac5f5b4261900adae5906c6a3b337990a0ae1a7`. The private local Studio and
+The latest full unsigned Mac package trial used
+`5ac5f5b4261900adae5906c6a3b337990a0ae1a7`. The latest full unsigned Linux
+trial used `c8f688747e1817116beceb90bc8a7ebcf972e3e4`. The private local Studio and
 [offline CLI](../HEADLESS.md) provide the wall exercise, saved projects,
 modeled RF, exact receiver evidence and resumable studies. Newer
 [compact keyboard editing](../ACCESSIBLE-WORLD-EDITING-CHECK.md) and
@@ -19,10 +20,11 @@ not a new full package qualification.
 - **Apple silicon Mac:** the local unsigned [build 5 app trial](../MACOS-TRIAL-INSTALL.md#successor-with-visible-keyboard-comparison-focus)
   passed staged upgrade and rollback, notice collection, native offline
   replay, and keyboard comparison. It is not a signed or notarized download.
-- **Debian x86-64:** the documented [unsigned successor package](../LINUX-TRIAL-INSTALL.md#linux-package-after-the-keyboard-focus-fix)
-  passed clean, offline install, upgrade, rollback and replay. A separate
-  [XDG/Firefox handoff](../LINUX-TRIAL-INSTALL.md#virtual-desktop-handoff) on
-  the prior package passed on the named virtual desktop only.
+- **Debian x86-64:** the latest [unsigned package trial](../LINUX-TRIAL-INSTALL.md#packaged-wayfinder-sweep-and-replay-check)
+  passed fresh offline install, exact native replay (2,816 I/Q pairs), and
+  upgrade and rollback using a rebuild of `5ac5f5b`, not the original artifact.
+  [XDG/Firefox handoff](../LINUX-TRIAL-INSTALL.md#virtual-desktop-handoff) was
+  tested separately on an earlier package and a named virtual desktop only.
 - **Windows x64:** [hosted run 6](../WINDOWS-OTP-CRYPTO-BUILD-TRIAL.md#run-6-stock-stage-assembled-native-check-failed)
   passed locked build checks and assembled a stock diagnostic stage. Its
   native DSP/listener check failed before I/Q replay or installation.

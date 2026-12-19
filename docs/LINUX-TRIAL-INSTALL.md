@@ -192,3 +192,49 @@ glibc/OS support, power loss during activation, a fresh physical machine,
 signature verification, or migration across different future data schemas.
 That release gate still requires signing, target qualification and a review
 of open dependency advisories.
+
+### Packaged Wayfinder sweep and replay check
+
+The unsigned Linux x86-64 archive for exact product source
+[`c8f688747e1817116beceb90bc8a7ebcf972e3e4`](https://github.com/leelanshkharbanda/Chronos-DSP/commit/c8f688747e1817116beceb90bc8a7ebcf972e3e4)
+has SHA-256 `1b1b2f1138851017150f08d9a039bee7bdc8ef5fe20356cfa5bda177371be276`.
+It built offline using OTP 28.3.1 / ERTS 16.2, Elixir 1.19.5, and Rust
+1.89.0. OTP loaded host OpenSSL 3.5.10. The installed inventory
+(`15e8e3c9f46481b51a1c9a59c35f38509fd1e766e9db170cf5a012e11e4c430a`)
+verified 66 components, 101 notice files, and 24 x86-64 ELF hashes with
+no unresolved entries.
+
+The consumer used a fresh minimal filesystem assembled from this
+Debian 13.7 host, not the earlier Debian 13.8 OCI image. The installer
+and authenticated native Studio ran as UID/GID 1000 with no effective
+capabilities, no developer tools or browser, and only loopback. The
+source, installed copy, and served response matched for each asset:
+
+| Asset | SHA-256 |
+| --- | --- |
+| `app.js` | `4a005403b957c53c48446ec17e47e742369e5659e9bd7bc0a0ba17b8a00d548c` |
+| `app.css` | `1a31f1616038761ed8095c1f68c7917e29f47752eb76f74aca93964bf263c595` |
+| `local_projects.css` | `0722615d2f6cba4c5b74f94c3393153babee39edd49368d12f5065ed3197f1b5` |
+| `local_sweeps.css` | `4c6371a51b8de92eff24c0f17ae27428d760dded01c263ed2ff3a9cdc59440fc` |
+
+Both One Wall cases ran through all four export formats. All 2,816
+ordered binary32 I/Q pairs matched
+`b3523cf6127111d805eced503ee3119e5b79af34ae7ed5ff1adb2d07ca43408d`;
+both saved tick-7 blocks were exact. The installed TX-power sweep
+retained four completed rows on SIGTERM. A failed export left all 256
+rows intact; cold resume matched the uninterrupted run. Eight
+material, carrier, and power combinations matched standalone native
+CLI I/Q and power values exactly. Fresh install and uninstall preserved
+the synthetic scene and local launch identity byte for byte.
+
+In a separate fresh consumer run, a rebuild from exact `5ac5f5b` source
+(`fdfa1bcf29ef9cfb053586cdcb785a6c91d9d461de97394244f8ab5690adf18a`) installed first.
+The trial upgraded to `c8f6887` and rolled back to the rebuilt predecessor.
+Each selected version served its matching assets, reopened the saved
+scene, and reproduced the golden native I/Q. Rollback and uninstall
+preserved the scene and launch key byte for byte. This did **not** replay
+the original historical archive, whose SHA-256 is
+`1e6f15c28dfbc985d612c17d35f042731999c40ec8a0b700871d2922b87ec9b6`.
+
+These runs do not qualify signing, a browser handoff, a physical device,
+or minimum OS support.
