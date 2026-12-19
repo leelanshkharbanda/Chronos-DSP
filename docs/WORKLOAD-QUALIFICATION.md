@@ -388,3 +388,28 @@ report, run-wide RSS peak, or completed 30-minute Mac trial. The separate
 completed Linux soak used an earlier build in a VM. It does not fill the
 Mac evidence gap or qualify Windows, signed installers, or supported
 workload sizes.
+
+### Exact integrated Linux soak
+
+The unsigned native trial from `c8f688747e1817116beceb90bc8a7ebcf972e3e4`
+ran as UID/GID 1000 on a loopback-only Debian 13.7 x86-64 VM (Linux
+6.18.64, nine logical CPUs). Playwright 1.65.2 used Chrome for Testing
+headless shell 159.0.8154.6. The installed Studio showed **Native NIF**.
+
+The 20-wall scene ran for **1,800.265 s**. All 17,837 advances from tick 7
+to 17,844 matched the 0.1 s simulation clock. Across the 30 play windows,
+17,796 frames arrived and 17,796 distinct canvas draws were confirmed.
+Minute 1 had one extra canvas confirmation and minute 18 one fewer;
+equal totals do not prove every delivered frame was painted. Frame
+interval p95s were 103.3–108.5 ms by window; the maximum was 239.6 ms.
+All 30 pauses held the tick (59.2–108.4 ms to acknowledge), and each
+recovery Step advanced it exactly once (43.7–64.7 ms).
+
+At minute ten, the same-VM study stopped in 241.8 ms with 98 rows and
+resumed to all 128 without replacing those rows. App/browser RSS peaked
+at 118.8/974.0 MiB in 902 samples, below the 768/1,536 MiB guards. Early,
+middle, and late minute-snapshot medians were 95.3/99.5/97.5 MiB (app) and
+742.6/723.1/707.8 MiB (browser). The harness recorded no main Studio page
+exceptions, off-origin requests, guard trips, or forced stops. This headless
+VM result does not qualify physical displays, signed releases, Mac, Windows,
+or overnight use.
