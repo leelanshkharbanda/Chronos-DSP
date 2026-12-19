@@ -35,8 +35,14 @@ defmodule Chronos.DesktopSupport do
 
   defp run(["diagnostics", "--output", path], platform) do
     case write_new(path, Jason.encode!(diagnostics(platform)) <> "\n") do
-      :ok -> emit(%{status: "diagnostics_saved"})
-      {:error, _} -> failure(:output_not_written, 4)
+      :ok ->
+        emit(%{status: "diagnostics_saved"})
+
+      {:error, :output_unconfirmed} ->
+        emit(%{status: "unconfirmed", code: "output_unconfirmed"}, 4)
+
+      {:error, _} ->
+        failure(:output_not_written, 4)
     end
   end
 
@@ -117,10 +123,17 @@ defmodule Chronos.DesktopSupport do
     with {:ok, file} <- File.open(path, [:write, :binary, :exclusive]) do
       try do
         with :ok <- restrict_unix_permissions(path),
-             :ok <- IO.binwrite(file, data),
+             :ok <- :file.write(file, data),
              do: :file.sync(file)
-      after
-        _ = File.close(file)
+      catch
+        kind, reason ->
+          _ = File.close(file)
+          :erlang.raise(kind, reason, __STACKTRACE__)
+      else
+        result ->
+          if {result, File.close(file)} == {:ok, :ok},
+            do: :ok,
+            else: {:error, :output_unconfirmed}
       end
     end
   end
@@ -132,13 +145,10 @@ defmodule Chronos.DesktopSupport do
     end
   end
 
-  defp emit(data) do
+  defp emit(data, status \\ 0) do
     IO.puts(Jason.encode!(data))
-    0
-  end
-
-  defp failure(code, status) do
-    IO.puts(Jason.encode!(%{status: "rejected", code: code}))
     status
   end
+
+  defp failure(code, status), do: emit(%{status: "rejected", code: code}, status)
 end

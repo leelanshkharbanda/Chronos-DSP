@@ -36,13 +36,13 @@ defmodule Chronos.DesktopSupportTest do
     tmp_dir: tmp
   } do
     output = Path.join(tmp, "redacted support.json")
-    expected = Jason.decode!(capture_io(fn -> DesktopSupport.run(["diagnostics"]) end))
+    preview = capture_io(fn -> assert DesktopSupport.run(["diagnostics"]) == 0 end)
 
     assert capture_io(fn ->
              assert DesktopSupport.run(["diagnostics", "--output", output]) == 0
            end) == ~s({"status":"diagnostics_saved"}\n)
 
-    assert Jason.decode!(File.read!(output)) == expected
+    assert File.read!(output) == preview
 
     if match?({:unix, _}, :os.type()),
       do: assert(Bitwise.band(File.stat!(output).mode, 0o777) == 0o600)

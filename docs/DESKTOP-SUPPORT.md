@@ -81,6 +81,7 @@ distribution workflow. No Windows executable or signed update is qualified here.
 
 Exit 0 reports a preview, successful local save, or `verified_only`.
 Exit 2 means invalid arguments; exit 3 means verification rejected;
-exit 4 means the local report was not saved; exit 5 means support runtime
-failed. Each response includes a public result code or the allowlisted report
-and does not echo supplied paths.
+exit 4 means there was a local output problem; exit 5 means support runtime
+failed. If exit 4 reports `output_unconfirmed`, some or all of the report may
+have been written. Check the destination you chose before retrying. Responses
+include a public result code or the allowlisted report and do not echo paths.

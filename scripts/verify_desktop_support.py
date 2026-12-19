@@ -5,7 +5,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -14,6 +16,12 @@ import tempfile
 
 def snapshot(directory):
     return sorted(str(path.relative_to(directory)) for path in directory.rglob("*"))
+
+
+def limit_child_file_writes():
+    # Only the synthetic report child hits a normal file-size error.
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
 
 
 def main():
@@ -42,10 +50,12 @@ def main():
         }
         support = release / "bin/chronos-support"
 
-        def call(*args, status=0):
+        def call(*args, status=0, write_limited=False):
             proc = subprocess.run(
                 [str(support), *map(str, args)],
-                cwd=root, env=env, capture_output=True, text=True, timeout=10
+                cwd=root, env=env, capture_output=True, text=True, timeout=10,
+                restore_signals=not write_limited,
+                preexec_fn=limit_child_file_writes if write_limited else None,
             )
             assert proc.returncode == status, (proc.returncode, proc.stdout, proc.stderr)
             assert proc.stderr == ""
@@ -70,6 +80,17 @@ def main():
             "status": "rejected", "code": "output_not_written"
         }
         assert json.loads(output.read_text()) == preview
+
+        original = output.read_bytes()
+        entries = set(root.iterdir())
+        limited = root / "support (write limited).json"
+        assert call("diagnostics", "--output", limited, status=4, write_limited=True) == {
+            "status": "unconfirmed", "code": "output_unconfirmed"
+        }
+        assert limited.read_bytes() == b""
+        assert stat.S_IMODE(limited.stat().st_mode) == 0o600
+        assert set(root.iterdir()) == entries | {limited}
+        assert output.read_bytes() == original
 
         archive, manifest, signature = [root / name for name in ("release.opaque", "manifest.json", "manifest.sig")]
         archive.write_bytes(b"synthetic unsigned archive")
