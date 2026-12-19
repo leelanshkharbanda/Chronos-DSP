@@ -52,7 +52,7 @@ defmodule Chronos.Desktop do
       case probe(opts.port, secret) do
         {:ok, id} -> ready(opts, secret, id, :existing)
         :closed -> start(opts, secret, scenes, projects)
-        :unverified -> occupied(opts.port)
+        failure -> probe_failure(failure, opts.port)
       end
     else
       {:error, :private_state} ->
@@ -87,11 +87,11 @@ defmodule Chronos.Desktop do
             {:ok, id} ->
               ready(opts, secret, id, :existing)
 
-            :unverified ->
-              occupied(opts.port)
-
             :closed ->
               error("The studio did not start. Check the release and try another local port.", 1)
+
+            failure ->
+              probe_failure(failure, opts.port)
           end
       end
     else
@@ -290,10 +290,15 @@ defmodule Chronos.Desktop do
       {:error, :econnrefused} ->
         :closed
 
-      {:error, _} ->
-        :unverified
+      {:error, reason} ->
+        {:connect_failed, connect_failure(reason)}
     end
   end
+
+  defp connect_failure(reason) when reason in [:timeout, :etimedout], do: :timeout
+  defp connect_failure(reason) when reason in [:eacces, :eperm], do: :access_denied
+  defp connect_failure(:eaddrnotavail), do: :address_unavailable
+  defp connect_failure(_), do: :other
 
   defp receive_probe(socket, response, deadline) when byte_size(response) < 4_096 do
     case :gen_tcp.recv(socket, 0, max(0, deadline - System.monotonic_time(:millisecond))) do
@@ -304,6 +309,20 @@ defmodule Chronos.Desktop do
   end
 
   defp receive_probe(_socket, _response, _deadline), do: :error
+
+  defp probe_failure(:unverified, port), do: occupied(port)
+
+  defp probe_failure({:connect_failed, reason}, _port) do
+    message =
+      case reason do
+        :timeout -> "The local studio connection check timed out."
+        :access_denied -> "The system denied the local studio connection."
+        :address_unavailable -> "The local studio address is unavailable."
+        :other -> "Cannot check the local studio connection."
+      end
+
+    error(message <> " No browser was opened.", 1)
+  end
 
   defp occupied(port),
     do:

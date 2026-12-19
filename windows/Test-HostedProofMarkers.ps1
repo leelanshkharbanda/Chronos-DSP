@@ -183,6 +183,14 @@ Assert-StudioFixture 1 @((Native-Stderr $loopback)) 'studio check desktop loopba
 Assert-StudioFixture 1 @((Native-Stderr $loopback NativeCommandErrorMessage)) 'studio check desktop loopback listener'
 $occupied = 'chronos-studio: Port 45678 is in use by an unverified process. No browser was opened. Retry with --port and a free local port.'
 Assert-StudioFixture 1 @((Native-Stderr $occupied)) 'studio check port occupied'
+foreach ($entry in (@{
+    'The local studio connection check timed out.' = 'studio check loopback connect timeout'
+    'The system denied the local studio connection.' = 'studio check loopback connect denied'
+    'The local studio address is unavailable.' = 'studio check loopback address unavailable'
+    'Cannot check the local studio connection.' = 'studio check loopback connect other failure'
+}).GetEnumerator()) {
+    Assert-StudioFixture 1 @((Native-Stderr ('chronos-studio: ' + $entry.Key + ' No browser was opened.'))) $entry.Value
+}
 Assert-StudioFixture 1 @($unknown) 'studio check nonzero exit'
 Assert-StudioFixture $null @() 'studio check exit unavailable'
 Assert-StudioFixture 0 @($fresh.Replace('(new)','(existing)')) 'studio check existing listener'

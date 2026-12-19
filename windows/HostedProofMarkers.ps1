@@ -34,6 +34,10 @@ foreach ($item in (@{
     'The private runtime or native DSP did not start. Use a complete release for your OS and processor.' = 'studio check desktop node or native DSP'
     'The studio did not start. Check the release and try another local port.' = 'studio check desktop application start'
     'Cannot verify the private loopback listener.' = 'studio check desktop loopback listener'
+    'The local studio connection check timed out. No browser was opened.' = 'studio check loopback connect timeout'
+    'The system denied the local studio connection. No browser was opened.' = 'studio check loopback connect denied'
+    'The local studio address is unavailable. No browser was opened.' = 'studio check loopback address unavailable'
+    'Cannot check the local studio connection. No browser was opened.' = 'studio check loopback connect other failure'
 }).GetEnumerator()) { $script:HostedStudioRefusals.Add(('chronos-studio: ' + $item.Key), $item.Value) }
 $script:HostedStudioConditions = @{
     NoExit = 'studio check exit unavailable'
