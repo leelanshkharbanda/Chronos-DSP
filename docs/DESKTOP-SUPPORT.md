@@ -18,6 +18,36 @@ names, project contents or launch information. Inspect the report before
 sharing it; the command never sends it. A support report checks whether the
 library loaded, not whether the machine passed an install or benchmark trial.
 
+## Match and replay a support report
+
+1. Use the reviewed support snapshot and record the command and public exit
+   status or result code. For a replay difference, record the case, receiver,
+   tick or range, and the expected and observed values with units. Omit local
+   paths. Do not ask for a user's project files or logs.
+2. Match an already saved archive or detached bundle manifest SHA-256 against
+   the corresponding [release record](RELEASE-GATES.md), and record its exact
+   source revision, OS and architecture. A digest identifies bytes; it does
+   not establish trust. If there is no saved build identifier or no exact
+   match, mark the report **unmatched**. A matching product version is not
+   enough.
+3. On the matched macOS or Linux bundle, repeat the command offline and record
+   whether the symptom recurs. For replay, first run the supplied
+   [one-wall control](HEADLESS.md#reproduce-the-wall-comparison) with the
+   bundled runner. Use the worksheet's golden-control output names for
+   `baseline` and `concrete-wall`, receiver `rx1`, and ticks `7:17`. From the
+   source checkout, apply the
+   [control acceptance check](labs/one-wall/facilitator.md#evidence-and-scoring)
+   to that output folder:
+
+   ```sh
+   python3 scripts/verify_wall_replay.py \
+     examples/projects/open-field-wall.chronos.json /path/to/control-outputs
+   ```
+
+   Record whether the verifier exits 0, separately from the support symptom.
+   A passing control is not a reproduced report; use a separate synthetic
+   example if the symptom needs different inputs.
+
 ## Verify an update you already have
 
 Verification is offline. Obtain the archive and its detached manifest and

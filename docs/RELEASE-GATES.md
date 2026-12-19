@@ -36,10 +36,12 @@ another revision or a different dependency lock.
    and real-time soak evidence when present on the tested revision, not for
    a global capacity promise.
 5. Verify a local [support preview and saved report](DESKTOP-SUPPORT.md) with
-   networking blocked. An empty production trust store **must** reject a
-   manual update candidate. Signed upgrade and recovery remain separate
-   release gates. Record actual names/versions/licenses of shipped components
-   using the [notice gate](DISTRIBUTION-NOTICES.md).
+   networking blocked. Use the
+   [support reproduction checklist](DESKTOP-SUPPORT.md#match-and-replay-a-support-report)
+   to match the report to its exact build. An empty production trust store
+   **must** reject a manual update candidate. Signed upgrade and recovery
+   remain separate release gates. Record actual names/versions/licenses of
+   shipped components using the [notice gate](DISTRIBUTION-NOTICES.md).
 
 ### Apple silicon source checkpoint
 
