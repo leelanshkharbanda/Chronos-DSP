@@ -41,6 +41,23 @@ another revision or a different dependency lock.
    release gates. Record actual names/versions/licenses of shipped components
    using the [notice gate](DISTRIBUTION-NOTICES.md).
 
+### Apple silicon source checkpoint
+
+On macOS 27.2.1 (arm64), exact revision
+`bc857924ad11d1d2dd04b5e122cdef8f455e4c7b` passed with OTP 28.3.1 (ERTS 16.2),
+Elixir 1.19.5 and Rust 1.89.0. Design tokens, repository formatting and the
+warnings-as-errors build passed. The full suite and coverage run each passed
+46 properties and 1,068 tests with no failures; coverage reached 83.7%.
+Rust formatting, all eight release-profile tests and release-profile Clippy
+(all targets and features, warnings as errors) passed offline.
+
+The separate [Studio terminal harness](../scripts/e2e_studio.mjs) passed 74/74
+assertions with zero console or page errors. It used pinned Playwright 1.65.2
+and Chromium over loopback with the native DSP library required and loaded.
+
+This is not installation, signing, clean-device or human-trial evidence.
+The separate [unsigned c8f6887 Mac app trial](MACOS-TRIAL-INSTALL.md#successor-with-keyboard-world-editing-and-sweep-power-comparison) retains its own receipt.
+
 ### Follow a change to its owner
 
 | Change | Actual Studio path | Owner and offline proof |
