@@ -246,6 +246,39 @@ not sealed for distribution or notarized. Normal Finder and default
 browser handoff, a separate physical Mac, and independent human
 qualification are still untested.
 
+### Successor with keyboard world editing and sweep power comparison
+
+Local Apple silicon trial build 6 is a fresh native release of
+`c8f688747e1817116beceb90bc8a7ebcf972e3e4` with OTP 28.3.1 / ERTS 16.2,
+Elixir 1.19.5 and Rust 1.89.0. The staged app's `--check` confirmed native
+DSP readiness over loopback in a disposable home.
+
+| Receipt | Value |
+| --- | --- |
+| Bundle | 1,682 files, 45,990,258 bytes |
+| Detached bundle manifest SHA-256 | `d37441a67eda82f5e64462d34f90745d0751c68c95f14a527e7d2c9df3bc5ad5` |
+| Notice inventory SHA-256 | `07810bbfb4f98babf960d39c097a2f2c5453fdd18efc13d53bf556811e468115` |
+| Native wall replay, 2,816 binary32 I/Q pairs | `b3523cf6127111d805eced503ee3119e5b79af34ae7ed5ff1adb2d07ca43408d` |
+
+The 23 arm64 Mach-O dependency checks and bundled OpenSSL 3.5.10
+known-answer check passed. The inventory found 60 components and 95
+notice texts with nothing unresolved. The launcher's linker-generated
+ad hoc signature passed code-only inspection. The app is not signed for
+distribution or notarized; its detached hash supplies integrity only.
+
+Loopback Chromium 159 verified the exact served bytes of `app.js`,
+`app.css` and `local_sweeps.css`. At 690 × 418 CSS pixels in both themes,
+Compare focus stayed visible and waveform-to-Step focus advanced tick 7
+to 8. Both named-transmitter power levels appeared in the native sweep
+plot, and raw and summary exports matched the native results.
+
+The staged upgrade and rollback preserved the synthetic project. A
+candidate missing the native DSP library was rejected before activation.
+The public One Wall Lab produced eight exports and the matching digest
+with all networking denied. Earlier apps and kits were unchanged.
+This does not establish Finder or default-browser handoff, a separate
+physical Mac, distribution, or independent human acceptance.
+
 [desktop]: https://github.com/leelanshkharbanda/Chronos-DSP/issues/107
 [updates]: https://github.com/leelanshkharbanda/Chronos-DSP/issues/118
 [eef]: https://github.com/erlef/otp_builds/releases/tag/OTP-28.3.1
