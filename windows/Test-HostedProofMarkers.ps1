@@ -157,7 +157,7 @@ function Native-Stderr([string] $Text, [string] $Id = 'NativeCommandError') {
 }
 function Assert-StudioFixture($ExitCode, [object[]] $Receipt, [string] $Expected = '', [switch] $Manual) {
     $failure = $null
-    try { Assert-StagedStudioReady 45678 $ExitCode $Receipt -HostedProof:(-not $Manual) }
+    try { Assert-StagedStudioReady $ExitCode $Receipt -HostedProof:(-not $Manual) }
     catch { $failure = $_.Exception }
     if (-not $Expected -and -not $Manual) {
         if ($failure) { throw 'Valid staged studio readiness did not pass.' }
@@ -181,7 +181,7 @@ $loopback = 'chronos-studio: Cannot verify the private loopback listener.'
 $unknown = Native-Stderr 'synthetic unexpected runtime stderr'
 Assert-StudioFixture 1 @((Native-Stderr $loopback)) 'studio check desktop loopback listener'
 Assert-StudioFixture 1 @((Native-Stderr $loopback NativeCommandErrorMessage)) 'studio check desktop loopback listener'
-$occupied = 'chronos-studio: Port 45678 is in use by an unverified process. No browser was opened. Retry with --port and a free local port.'
+$occupied = 'chronos-studio: Port 0 is in use by an unverified process. No browser was opened. Retry with --port and a free local port.'
 Assert-StudioFixture 1 @((Native-Stderr $occupied)) 'studio check port occupied'
 foreach ($entry in (@{
     'The local studio connection check timed out.' = 'studio check loopback connect timeout'
@@ -194,9 +194,17 @@ foreach ($entry in (@{
 Assert-StudioFixture 1 @($unknown) 'studio check nonzero exit'
 Assert-StudioFixture $null @() 'studio check exit unavailable'
 Assert-StudioFixture 0 @($fresh.Replace('(new)','(existing)')) 'studio check existing listener'
-Assert-StudioFixture 0 @($fresh.Replace('45678','45679')) 'studio check missing or invalid readiness receipt'
+foreach ($validPort in @('1', '45679', '65535')) {
+    Assert-StudioFixture 0 @($fresh.Replace('45678', $validPort))
+}
+foreach ($invalidPort in @('0', '01', '65536')) {
+    Assert-StudioFixture 0 @($fresh.Replace('45678', $invalidPort)) 'studio check missing or invalid readiness receipt'
+}
+Assert-StudioFixture 0 @($fresh.Replace('127.0.0.1','127.0.0.2')) 'studio check missing or invalid readiness receipt'
 Assert-StudioFixture 0 @($fresh, $unknown) 'studio check missing or invalid readiness receipt'
 Assert-StudioFixture 0 @($fresh, $fresh) 'studio check missing or invalid readiness receipt'
-Assert-StudioFixture 0 @('harmless fixture stdout', $fresh)
+Assert-StudioFixture 0 @('harmless fixture stdout', $fresh) 'studio check missing or invalid readiness receipt'
+Assert-StudioFixture 1 @($fresh) 'studio check nonzero exit'
+Assert-StudioFixture $null @($fresh) 'studio check exit unavailable'
 Assert-StudioFixture 1 @((Native-Stderr $loopback)) -Manual
 Write-Output 'PASS: staged studio readiness requires a clean native result and reports only fixed hosted phases'

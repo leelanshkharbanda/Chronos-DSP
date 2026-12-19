@@ -6,6 +6,7 @@ defmodule Chronos.Desktop do
 
   @ip {127, 0, 0, 1}
   @default_port 41763
+  @listener_error "Cannot verify the private loopback listener."
 
   def main(args) do
     code =
@@ -20,12 +21,12 @@ defmodule Chronos.Desktop do
 
   defp usage do
     """
-    Usage: chronos-studio [--port 1..65535] [--no-browser | --check]
+    Usage: chronos-studio [--port PORT] [--no-browser | --check]
       Starts the private, local studio and opens the default browser.
       Keep this process open; press Ctrl-C to shut down.
       --no-browser  Start without opening a browser.
       --check       Verify the native engine and local listener, then exit.
-      Default port: #{@default_port}.
+      Ports: 1..65535 (default #{@default_port}); 0 requests a free port with --check only.
     """
   end
 
@@ -37,7 +38,9 @@ defmodule Chronos.Desktop do
         port = Keyword.get(opts, :port, @default_port)
         mode = if opts[:check], do: :check, else: if(opts[:no_browser], do: :serve, else: :open)
 
-        if port in 1..65_535 and not (opts[:no_browser] == true and opts[:check] == true),
+        valid_port? = port in 1..65_535 or (port == 0 and mode == :check)
+
+        if valid_port? and not (opts[:no_browser] == true and opts[:check] == true),
           do: {:ok, %{port: port, mode: mode}},
           else: :error
 
@@ -49,10 +52,14 @@ defmodule Chronos.Desktop do
   defp launch(opts) do
     with {:ok, _} <- Application.ensure_all_started(:plug_crypto),
          {:ok, secret, scenes, projects} <- PrivateState.open() do
-      case probe(opts.port, secret) do
-        {:ok, id} -> ready(opts, secret, id, :existing)
-        :closed -> start(opts, secret, scenes, projects)
-        failure -> probe_failure(failure, opts.port)
+      if opts.port == 0 do
+        start(opts, secret, scenes, projects)
+      else
+        case probe(opts.port, secret) do
+          {:ok, id} -> ready(opts, secret, id, :existing)
+          :closed -> start(opts, secret, scenes, projects)
+          failure -> probe_failure(failure, opts.port)
+        end
       end
     else
       {:error, :private_state} ->
@@ -75,11 +82,17 @@ defmodule Chronos.Desktop do
       configure(opts.port, secret, id, scenes, projects)
 
       case Application.ensure_all_started(:chronos) do
+        {:ok, apps} when opts.port == 0 ->
+          if :chronos in apps, do: verify_ephemeral_listener(), else: error(@listener_error, 1)
+
         {:ok, _apps} ->
           case Endpoint.server_info(:http) do
             {:ok, {@ip, port}} when port == opts.port -> ready(opts, secret, id, :new)
-            _ -> stop_with_error("Cannot verify the private loopback listener.")
+            _ -> stop_with_error(@listener_error)
           end
+
+        {:error, _} when opts.port == 0 ->
+          error(@listener_error, 1)
 
         {:error, _} ->
           # Another launcher may have won the bind race since the first probe.
@@ -102,6 +115,17 @@ defmodule Chronos.Desktop do
     end
   end
 
+  defp verify_ephemeral_listener do
+    with {:ok, {@ip, port}} when port in 1..65_535 <- Endpoint.server_info(:http),
+         {:ok, socket} <- :gen_tcp.connect(@ip, port, [:binary, active: false], 2_000),
+         :ok <- :gen_tcp.close(socket),
+         :ok <- Application.stop(:chronos) do
+      check_receipt(port, :new)
+    else
+      _ -> stop_with_error(@listener_error)
+    end
+  end
+
   defp native_ready? do
     with true <- Chronos.DSP.nif_loaded?(),
          tx <- Chronos.Packing.pack_complex([{1.0, 0.0}]),
@@ -121,7 +145,8 @@ defmodule Chronos.Desktop do
     Application.put_env(:chronos, :desktop, %{
       secret: secret,
       instance: id,
-      port: port,
+      # Check-only ephemeral listeners never authorize an HTTP port or issue a browser grant.
+      port: if(port == 0, do: nil, else: port),
       project_root: projects
     })
 
@@ -153,7 +178,7 @@ defmodule Chronos.Desktop do
         server: true,
         http: http,
         url: [host: "127.0.0.1", port: port, scheme: "http"],
-        check_origin: [origin(port)],
+        check_origin: if(port == 0, do: [], else: [origin(port)]),
         force_ssl: false,
         secret_key_base: secret,
         live_view: [signing_salt: "chronos-desktop-live"],
@@ -173,7 +198,7 @@ defmodule Chronos.Desktop do
 
   defp ready(%{mode: :check, port: port}, _secret, _id, owner) do
     if owner == :new, do: Application.stop(:chronos)
-    IO.puts("Chronos Studio: native DSP ready on #{origin(port)} (#{owner}).")
+    check_receipt(port, owner)
   end
 
   defp ready(%{mode: :serve, port: port}, _secret, _id, owner) do
@@ -196,6 +221,10 @@ defmodule Chronos.Desktop do
           1
         )
     end
+  end
+
+  defp check_receipt(port, owner) do
+    IO.puts("Chronos Studio: native DSP ready on #{origin(port)} (#{owner}).")
   end
 
   defp announce(port, :existing) do
