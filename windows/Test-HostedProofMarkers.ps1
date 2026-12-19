@@ -29,7 +29,22 @@ function Start-Process {
     [IO.File]::WriteAllLines($RedirectStandardOutput, [string[]] $script:MockOut)
     [IO.File]::WriteAllLines($RedirectStandardError, [string[]] $script:MockErr)
     $process = [pscustomobject]@{ ExitCode = $script:MockExitCode }
-    Add-Member -InputObject $process -MemberType ScriptMethod -Name Dispose -Value {}
+    Add-Member -InputObject $process -MemberType ScriptMethod -Name Dispose -Value {} -PassThru
+}
+function New-FixtureStream([string[]] $Lines) {
+    $text = if ($Lines.Count) { ($Lines -join "`n") + "`n" } else { '' }
+    return [pscustomobject]@{ BaseStream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($text)) }
+}
+function Start-SupportProof([string] $Arguments) {
+    $process = [pscustomobject]@{
+        ExitCode = $script:MockExitCode
+        StandardOutput = New-FixtureStream $script:MockOut
+        StandardError = New-FixtureStream $script:MockErr
+    }
+    Add-Member -InputObject $process -MemberType ScriptMethod -Name Dispose -Value {
+        $this.StandardOutput.BaseStream.Dispose()
+        $this.StandardError.BaseStream.Dispose()
+    }
     Add-Member -InputObject $process -MemberType ScriptMethod -Name WaitForExit -Value {
         param($Timeout)
         if ($Timeout -ne 60000 -or $script:MockWaitUnavailable) { throw 'Synthetic wait unavailable.' }

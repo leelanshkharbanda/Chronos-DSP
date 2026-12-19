@@ -44,6 +44,21 @@ function Receive-Pinned([string] $Url, [string] $File, [string] $Digest) {
     if ($actual -ine $Digest) { throw 'Official distribution checksum mismatch.' }
 }
 
+function Start-SupportProof([string] $Arguments) {
+    if (-not $signIn -or $null -eq $credential) { throw 'Missing standard-user fixture.' }
+    $start = [Diagnostics.ProcessStartInfo]::new($psExe, $Arguments)
+    $start.WorkingDirectory = $fixture
+    $start.UseShellExecute = $false
+    $start.LoadUserProfile = $true
+    $start.Domain = '.'
+    $start.UserName = $signIn
+    $start.Password = $credential.Password
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    # Direct launch keeps the actual child handle for ExitCode after a timed wait.
+    return [Diagnostics.Process]::Start($start)
+}
+
 function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) {
     # Never mirror unfiltered compiler, child-process or application output to public logs.
     $supportStorage = $Mode -ceq 'SupportStorage'
@@ -67,26 +82,45 @@ function Invoke-Proof([string] $Script, [string] $Mode, [switch] $StandardUser) 
     if (-not $StandardUser) {
         $params.ArgumentList += ' -BuildRoot "' + $tools + '"'
     }
-    if ($supportStorage) { $params.Wait = $false }
     if ($Mode -cnotin $script:HostedProofTerminal.Keys) { throw 'Unknown Windows proof mode.' }
     $expected = $script:HostedProofTerminal[$Mode]
     $process = $null
     $complete = $false
     try {
-        try { $process = Start-Process @params }
+        try {
+            $process = if ($supportStorage) { Start-SupportProof $params.ArgumentList } else { Start-Process @params }
+        }
         catch {
             if ($supportStorage) { throw 'BLOCKED: standard-user private support storage controller launch' }
             throw 'Windows proof child could not start.'
         }
         if ($supportStorage) {
-            try { $finished = $process.WaitForExit(60000) }
-            catch { throw 'BLOCKED: standard-user private support storage controller wait unavailable' }
-            if (-not $finished) {
-                try {
-                    & (Join-Path $system 'taskkill.exe') /PID $process.Id /T /F 2>&1 | Out-Null
-                    [void] $process.WaitForExit(5000)
-                } catch {}
-                throw 'BLOCKED: standard-user private support storage controller timeout'
+            $outFile = $null
+            $errFile = $null
+            try {
+                $outFile = [IO.File]::Open($out, 'CreateNew')
+                $errFile = [IO.File]::Open($err, 'CreateNew')
+                [Threading.Tasks.Task[]] $captures = @(
+                    $process.StandardOutput.BaseStream.CopyToAsync($outFile)
+                    $process.StandardError.BaseStream.CopyToAsync($errFile)
+                )
+                $clock = [Diagnostics.Stopwatch]::StartNew()
+                try { $finished = $process.WaitForExit(60000) }
+                catch { throw 'BLOCKED: standard-user private support storage controller wait unavailable' }
+                if (-not $finished) {
+                    try {
+                        & (Join-Path $system 'taskkill.exe') /PID $process.Id /T /F 2>&1 | Out-Null
+                        [void] $process.WaitForExit(5000)
+                    } catch {}
+                } else {
+                    $remaining = [int] [Math]::Max(0, (60000 - $clock.ElapsedMilliseconds))
+                    try { $finished = [Threading.Tasks.Task]::WaitAll($captures, $remaining) }
+                    catch { throw 'BLOCKED: standard-user private support storage missing or invalid completion marker' }
+                }
+                if (-not $finished) { throw 'BLOCKED: standard-user private support storage controller timeout' }
+            } finally {
+                if ($null -ne $outFile) { $outFile.Dispose() }
+                if ($null -ne $errFile) { $errFile.Dispose() }
             }
         }
 
