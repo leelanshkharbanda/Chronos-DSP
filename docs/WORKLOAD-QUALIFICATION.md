@@ -341,3 +341,24 @@ medians are two once-per-minute snapshots per window, at minutes 1–2,
 Both groups' RSS fell through the snapshot windows on this run. That
 does not establish a universal steady plateau, absence of leaks, or
 overnight behavior, and is not a Mac, Windows or physical-device soak.
+
+## Installed Linux successor, 19 December 2026
+
+The unsigned 3.2.0 trial at exact source `c8f688747e1817116beceb90bc8a7ebcf972e3e4` was installed into a fresh private prefix.
+The Debian 13.7 x86-64 VM (kernel 6.18.64, AMD EPYC 9V74) exposed nine affinity-eligible CPUs and 9,967 MiB RAM; cgroup quotas were not exposed.
+The build used OTP 28.3.1 / ERTS 16.2, Elixir 1.19.5 and Rust 1.89.0; QA used Node 24.24.0 and locked Playwright 1.65.2.
+Headless Chromium 159.0.8154.6 (revision 1255) ran from Google's official Chrome for Testing archive because the default Playwright CDN returned HTTP 403. Byte identity to the CDN archive was not independently verified.
+
+Five launches with a prestarted browser and fresh browser contexts and app data confirmed their first top-down draw in 2,048–2,258 ms (median 2,085 ms). The 2,536 ms draw from the separate warm-up was excluded. All five showed **Native NIF**.
+The 27.57 s pilot, after its own 5.46 s warm-up, measured LiveView delivery intervals below (median/nearest-rank p95 in ms; sample counts in parentheses).
+
+| Scene | Idle interval (n) | During-sweep interval (n) | Stop to partial (ms) | Rows kept / final |
+| --- | ---: | ---: | ---: | ---: |
+| Tiny open | 100.1/114.7 (11) | 100.0/100.8 (8) | 304.6 | 131/256 |
+| Dense wall | 100.0/101.9 (10) | 99.3/101.1 (8) | 232.4 | 122/256 |
+| Multi-receiver | 99.5/109.0 (10) | 100.6/103.1 (9) | 236.7 | 102/256 |
+
+All 62 received advancing frames had distinct confirmed draws, with no skipped, duplicate or mistimed ticks. Each Pause held for 350 ms and recovered by one Step.
+The three actual same-process sweeps resumed to 768 successful rows and retained their ordered partial results. A separate 326 ms stall showed the slow cue and recovered four consecutive ticks and one Step; it is excluded from the ordinary intervals.
+No trial failed or recorded a page exception, attempted off-origin page request or forced shutdown. Peak sampled process-group RSS was 144.1 MiB app and 998.7 MiB Chromium (50 samples after first draw); the app group was at zero after exit. This short trial does not measure a ≥60 s memory plateau.
+These figures apply only to this installed package and headless VM. Canvas acknowledgement is not physical display latency, and the harness does not qualify the default browser opener, a signed installer, a Windows build, or supported workload limits.
