@@ -3,7 +3,8 @@
 This is a **verification-only build trial**, not an install procedure, a
 signed package or permission to distribute. The
 existing standard hosted verification ran its protected driver at
-`4bf3ca8` and `7a2b62e` without changing workflow triggers or permissions.
+`4bf3ca8`, `7a2b62e` and `ab49ccd` without changing workflow triggers or
+permissions.
 A functioning stock debug branch, if reached, is not a pass for the
 maintained OpenSSL rebuild. The [stock Windows trial](WINDOWS-TRIAL-INSTALL.md)
 remains blocked for distribution. Do not replace a system OTP installation
@@ -43,12 +44,31 @@ compilation or package gates, and no staged native DSP or installed
 lifecycle ran. Stock OTP is not approved for distribution.
 
 A separate check on pinned Mac OTP 28.3.1 and Elixir 1.19.5 found that the
-production `mix tokens.check` alias loads `config/runtime.exs` and fails
+then-current production `mix tokens.check` alias loaded `config/runtime.exs`
+and failed
 with “environment variable SECRET_KEY_BASE is missing” in an isolated
 environment before the token generator runs. The same generator passed
 on canonical sources with pinned `elixir`, compiled locked Jason, and
 no server configuration. The hosted Windows failure identified only
 the token-check stage; the Mac result does not establish its cause.
+
+### Run 6: stock stage assembled; native check failed
+
+[Run 50336301736](https://github.com/leelanshkharbanda/Chronos-DSP/actions/runs/50336301736)
+at `ab49ccdcc60f023d519a3cc1af284dd8d7e8a94e` failed and published no
+artifacts. Native PowerShell 5.1, x64, NTFS, pinned tools, signed Microsoft
+CRTs and the locked dependency and Cargo checks passed. The stock path
+passed the production token check, compiled the app and Rustler NIF, and
+assembled the release with its CRTs and launcher. The staged `--check`
+stopped at the reported **native DSP and listener startup** boundary, before
+native I/Q replay or installation. This does not identify whether the
+library, listener or another startup check failed.
+
+The controller could not identify one fixed maintained-worker failure phase
+before source retrieval.
+The separate standard-user private support writer had no verified
+completion marker. There is no verified Windows package or supported
+installer; do not distribute the stock trial.
 
 ## Keep the headers, ERTS and Erlang modules on one pin
 
