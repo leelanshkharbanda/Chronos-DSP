@@ -10,6 +10,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$workerEntryMarker = 'PROGRESS: Windows crypto worker script entered'
+if ($Worker) {
+    # Entry is diagnostic only; it must not prevent the normal hosted checks.
+    try { [Console]::Out.WriteLine($workerEntryMarker) } catch { }
+}
 . (Join-Path $PSScriptRoot 'MaintainedCryptoPhases.ps1')
 $phase = 'protected hosted Windows x64 crypto driver'
 try {
@@ -128,7 +133,7 @@ if (-not $Worker) {
         $phase = 'native crypto worker result files'
         $marker = if ($PreflightOnly) { 'PASS: Windows maintained crypto native prerequisites' }
             else { 'PASS: Windows OTP 28.3.1 maintained OpenSSL 3.5.10 native crypto KAT' }
-        $result = Read-WindowsCryptoWorkerResult $process.ExitCode $out $err $marker
+        $result = Read-WindowsCryptoWorkerResult $process.ExitCode $out $err $marker -WorkerEntryMarker $workerEntryMarker
         if ($result.MakeVerified) { Write-Output $script:WindowsCryptoMakeMarker }
         if ($result.FailurePhase) {
             $phase = $result.FailurePhase

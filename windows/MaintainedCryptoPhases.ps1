@@ -7,6 +7,7 @@ $script:WindowsCryptoPhases = @(
     'native crypto worker deadline',
     'native crypto worker result files',
     'native crypto worker exit with no fixed phase',
+    'native crypto worker entered but exited with no fixed phase',
     'native crypto worker completion marker',
     'verified private crypto candidate activation',
     'crypto controller source unavailable',
@@ -70,7 +71,7 @@ function Write-WindowsCryptoBlocker([string] $Phase) {
 }
 
 function Read-WindowsCryptoWorkerResult([Nullable[int]] $ExitCode, [string] $OutputLog, [string] $ErrorLog,
-    [string] $CompletionMarker) {
+    [string] $CompletionMarker, [string] $WorkerEntryMarker) {
     $failed = $null -eq $ExitCode -or $ExitCode -ne 0
     $reported = @(if ($failed -and [IO.File]::Exists($ErrorLog)) {
         Get-Content -LiteralPath $ErrorLog -ErrorAction Stop | ForEach-Object { Read-WindowsCryptoPhase $_ }
@@ -83,7 +84,12 @@ function Read-WindowsCryptoWorkerResult([Nullable[int]] $ExitCode, [string] $Out
         $lines = @()
     }
     $failurePhase = if ($reported.Count -eq 1) { $reported[0] }
-    elseif ($failed) { 'native crypto worker exit with no fixed phase' }
+    elseif ($failed) {
+        $entryIndex = if ($WorkerEntryMarker) { [Array]::IndexOf($lines, $WorkerEntryMarker) } else { -1 }
+        if ($entryIndex -ge 0 -and $entryIndex -eq [Array]::LastIndexOf($lines, $WorkerEntryMarker)) {
+            'native crypto worker entered but exited with no fixed phase'
+        } else { 'native crypto worker exit with no fixed phase' }
+    }
     return @{
         FailurePhase = $failurePhase
         MakeVerified = ([Array]::IndexOf($lines, $script:WindowsCryptoMakeMarker) -ge 0)

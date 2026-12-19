@@ -53,9 +53,24 @@ try {
     if ($success.FailurePhase -or -not $success.Completed -or -not $success.MakeVerified) {
         throw 'Exact completion with exit zero must preserve both fixed markers.'
     }
-    Set-Content -LiteralPath $out -Value $script:WindowsCryptoMakeMarker -Encoding Ascii
-    if ((Read-WindowsCryptoWorkerResult 0 $out $err $marker).Completed) {
-        throw 'Exit zero cannot replace a missing completion marker.'
+    $entry = 'PROGRESS: Windows crypto worker script entered'
+    foreach ($record in @(($entry + ' (note)'), $entry)) {
+        Set-Content -LiteralPath $out -Value @($record, $record) -Encoding Ascii
+        if ((Read-WindowsCryptoWorkerResult 1 $out $err $marker $entry).FailurePhase -cne $fallback) {
+            throw 'Ordinary notes or duplicate records cannot confirm worker entry.'
+        }
+    }
+    Set-Content -LiteralPath $out -Value @($entry, $script:WindowsCryptoMakeMarker) -Encoding Ascii
+    $entered = Read-WindowsCryptoWorkerResult 1 $out $err $marker $entry
+    if ($entered.FailurePhase -cne 'native crypto worker entered but exited with no fixed phase' -or $entered.Completed) {
+        throw 'Exact entry must refine the blocker without confirming completion.'
+    }
+    if ((Read-WindowsCryptoWorkerResult 0 $out $err $marker $entry).Completed) {
+        throw 'Neither entry nor exit zero can replace a missing completion marker.'
+    }
+    Set-Content -LiteralPath $err -Value $failure -Encoding Ascii
+    if ((Read-WindowsCryptoWorkerResult 1 $out $err $marker $entry).FailurePhase -cne $label) {
+        throw 'A fixed worker refusal must take priority over entry.'
     }
 } finally {
     Remove-Item -LiteralPath $folder -Recurse
