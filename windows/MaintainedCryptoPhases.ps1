@@ -64,10 +64,11 @@ function Read-WindowsCryptoPhase([string] $Line) {
     Find-WindowsCryptoPhase ($Line.Substring($prefix.Length))
 }
 
-function Write-WindowsCryptoBlocker([string] $Phase) {
+function Write-WindowsCryptoBlocker([string] $Phase, [switch] $ToWorkerOutput) {
     $label = Find-WindowsCryptoPhase $Phase
     if (-not $label) { $label = 'no recognized maintained preflight phase' }
-    [Console]::Error.WriteLine(('BLOCKED: Windows crypto ' + $label))
+    $destination = if ($ToWorkerOutput) { [Console]::Out } else { [Console]::Error }
+    $destination.WriteLine(('BLOCKED: Windows crypto ' + $label))
 }
 
 function Read-WindowsCryptoWorkerResult([Nullable[int]] $ExitCode, [string] $OutputLog, [string] $ErrorLog,
@@ -83,6 +84,9 @@ function Read-WindowsCryptoWorkerResult([Nullable[int]] $ExitCode, [string] $Out
         if ($reported.Count -ne 1) { throw }
         $lines = @()
     }
+    # The worker reports on the same private stream as its observed entry marker.
+    $outputPhases = @(foreach ($line in $lines) { Read-WindowsCryptoPhase $line })
+    if ($null -ne $ExitCode -and $failed) { $reported += $outputPhases }
     $failurePhase = if ($reported.Count -eq 1) { $reported[0] }
     elseif ($failed) {
         $entryIndex = if ($WorkerEntryMarker) { [Array]::IndexOf($lines, $WorkerEntryMarker) } else { -1 }
@@ -93,6 +97,6 @@ function Read-WindowsCryptoWorkerResult([Nullable[int]] $ExitCode, [string] $Out
     return @{
         FailurePhase = $failurePhase
         MakeVerified = ([Array]::IndexOf($lines, $script:WindowsCryptoMakeMarker) -ge 0)
-        Completed = (-not $failed -and [Array]::IndexOf($lines, $CompletionMarker) -ge 0)
+        Completed = (-not $failed -and $outputPhases.Count -eq 0 -and [Array]::IndexOf($lines, $CompletionMarker) -ge 0)
     }
 }

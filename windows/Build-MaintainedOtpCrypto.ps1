@@ -15,7 +15,18 @@ if ($Worker) {
     # Entry is diagnostic only; it must not prevent the normal hosted checks.
     try { [Console]::Out.WriteLine($workerEntryMarker) } catch { }
 }
-. (Join-Path $PSScriptRoot 'MaintainedCryptoPhases.ps1')
+try {
+    . (Join-Path $PSScriptRoot 'MaintainedCryptoPhases.ps1')
+} catch {
+    # The phase reporter itself could not be loaded.
+    $blocker = 'BLOCKED: Windows crypto crypto controller source unavailable'
+    if ($Worker) {
+        [Console]::Out.WriteLine($blocker)
+        exit 1
+    }
+    [Console]::Error.WriteLine($blocker)
+    throw
+}
 $phase = 'protected hosted Windows x64 crypto driver'
 try {
     if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
@@ -30,7 +41,7 @@ try {
     . (Join-Path $PSScriptRoot 'Package.ps1')
     . (Join-Path $PSScriptRoot 'Stage-MsysGnuMake.ps1')
 } catch {
-    Write-WindowsCryptoBlocker $phase
+    Write-WindowsCryptoBlocker $phase -ToWorkerOutput:$Worker
     if ($Worker) { exit 1 }
     throw
 }
@@ -103,7 +114,7 @@ try {
     $system = [Environment]::SystemDirectory
     $verified = Join-Path $WorkRoot 'verified-otp'
 } catch {
-    Write-WindowsCryptoBlocker $phase
+    Write-WindowsCryptoBlocker $phase -ToWorkerOutput:$Worker
     if ($Worker) { exit 1 }
     throw
 }
@@ -316,6 +327,6 @@ try {
     Copy-Item -LiteralPath (Join-Path $openssl 'LICENSE.txt') -Destination (Join-Path $verified 'CHRONOS-OPENSSL-LICENSE.txt')
     Write-Output 'PASS: Windows OTP 28.3.1 maintained OpenSSL 3.5.10 native crypto KAT'
 } catch {
-    Write-WindowsCryptoBlocker $phase
+    Write-WindowsCryptoBlocker $phase -ToWorkerOutput
     exit 1
 }

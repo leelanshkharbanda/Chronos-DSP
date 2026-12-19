@@ -72,6 +72,23 @@ try {
     if ((Read-WindowsCryptoWorkerResult 1 $out $err $marker $entry).FailurePhase -cne $label) {
         throw 'A fixed worker refusal must take priority over entry.'
     }
+
+    Set-Content -LiteralPath $out -Value @($entry, $failure, $marker) -Encoding Ascii
+    $both = Read-WindowsCryptoWorkerResult 1 $out $err $marker $entry
+    if ($both.Completed -or $both.FailurePhase -cne $entered.FailurePhase) {
+        throw 'Duplicate refusals across streams must stay blocked without a specific phase.'
+    }
+    Remove-Item -LiteralPath $err
+    $fromOutput = Read-WindowsCryptoWorkerResult 1 $out $err $marker $entry
+    if ($fromOutput.FailurePhase -cne $label -or $fromOutput.Completed) {
+        throw 'A fixed stdout refusal must survive nonzero exit without stderr.'
+    }
+    foreach ($code in @($null, 0)) {
+        $withoutNonzeroExit = Read-WindowsCryptoWorkerResult $code $out $err $marker $entry
+        if ($withoutNonzeroExit.FailurePhase -ceq $label -or $withoutNonzeroExit.Completed) {
+            throw 'A stdout refusal without an observed nonzero exit cannot certify a phase or completion.'
+        }
+    }
 } finally {
     Remove-Item -LiteralPath $folder -Recurse
 }
