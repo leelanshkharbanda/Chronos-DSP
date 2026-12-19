@@ -11,7 +11,9 @@ $script:SupportStoragePhases = @(
     'private creation byte mismatch',
     'protected file check',
     'existing file unchanged',
+    'shared fixture setup',
     'shared fixture refusal',
+    'shared fixture output check',
     'cleanup'
 )
 

@@ -77,17 +77,35 @@ try {
         throw 'The helper changed a pre-existing file.'
     }
 
-    $phase = 'shared fixture refusal'
+    $phase = 'shared fixture setup'
     $shared = Join-Path $fixture 'shared ACL fixture'
     Initialize-PrivateDirectory $shared
-    $acl = Get-Acl -LiteralPath $shared
+    $directory = [IO.DirectoryInfo]::new($shared)
+    $section = [Security.AccessControl.AccessControlSections]::Access
+    $acl = $directory.GetAccessControl($section)
     $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
-    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users, 'ReadAndExecute', 'Allow'))
-    Set-Acl -LiteralPath $shared -AclObject $acl
-    if ((Save-Synthetic (Join-Path $shared 'must stay missing.json')) -ne 13 -or
-        @(Get-ChildItem -LiteralPath $shared -Force).Count -ne 0 -or
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new($users, 'ReadAndExecute', 'Allow')
+    $acl.AddAccessRule($rule)
+    # Persist only the modified access rules on this synthetic directory.
+    $directory.SetAccessControl($acl)
+    $acl = $directory.GetAccessControl($section)
+    $matching = @($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | Where-Object {
+        $_.IdentityReference.Value -ceq $users.Value -and $_.AccessControlType -eq $rule.AccessControlType -and
+        $_.FileSystemRights -eq $rule.FileSystemRights -and $_.InheritanceFlags -eq $rule.InheritanceFlags -and
+        $_.PropagationFlags -eq $rule.PropagationFlags
+    })
+    if (-not $acl.AreAccessRulesProtected -or $matching.Count -ne 1) {
+        throw 'The shared synthetic fixture was not configured as intended.'
+    }
+
+    $phase = 'shared fixture refusal'
+    if ((Save-Synthetic (Join-Path $shared 'must stay missing.json')) -ne 13) {
+        throw 'The helper did not report the expected refusal for the shared fixture.'
+    }
+    $phase = 'shared fixture output check'
+    if (@(Get-ChildItem -LiteralPath $shared -Force).Count -ne 0 -or
         @(Get-ChildItem -LiteralPath $destination -Force).Count -ne 1) {
-        throw 'The helper accepted a shared ACL or left staging files.'
+        throw 'The synthetic output locations did not retain their expected contents.'
     }
 } catch {
     $failed = $phase

@@ -129,6 +129,10 @@ try {
     $supportFail = 'BLOCKED: standard-user private support storage missing or invalid completion marker'
     Assert-Proof SupportStorage 1 @() @($support, "$support suffix") @() $support
     $supportGeneric = 'BLOCKED: standard-user private support storage'
+    foreach ($phase in 'shared fixture setup', 'shared fixture refusal', 'shared fixture output check') {
+        $receipt = "$supportGeneric $phase"
+        Assert-Proof SupportStorage 1 @() @($receipt) @() $receipt
+    }
     Assert-Proof SupportStorage 0 @($script:HostedProofTerminal.SupportStorage) @() @() "$supportGeneric controller wait unavailable" -WaitUnavailable
     foreach ($receipt in "$supportGeneric controller wait unavailable", "$supportGeneric controller exit unavailable") {
         if ((Read-SupportStorageMarker $receipt -Controller) -cne $receipt) { throw 'Controller classification cannot reach the public receipt.' }
